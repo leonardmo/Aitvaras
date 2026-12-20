@@ -1276,6 +1276,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func unpair(device: String) async throws 
     
+    /**
+     * The Update button (D32): a card for `running` → `offered`, then
+     * `installer` installs that version. `false` when the user says no.
+     */
+    func updateApp(app: String, running: String, offered: String, installer: AppInstaller, listener: AppUpdateListener) async throws  -> Bool
+    
 }
 /**
  * One per app process.
@@ -3064,6 +3070,26 @@ open func unpair(device: String)async throws   {
         )
 }
     
+    /**
+     * The Update button (D32): a card for `running` → `offered`, then
+     * `installer` installs that version. `false` when the user says no.
+     */
+open func updateApp(app: String, running: String, offered: String, installer: AppInstaller, listener: AppUpdateListener)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(app),FfiConverterString.lower(running),FfiConverterString.lower(offered),FfiConverterTypeAppInstaller_lower(installer),FfiConverterTypeAppUpdateListener_lower(listener)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 
     
 }
@@ -3107,6 +3133,216 @@ public func FfiConverterTypeAitvarasCore_lift(_ handle: UInt64) throws -> Aitvar
 #endif
 @Sendable public func FfiConverterTypeAitvarasCore_lower(_ value: AitvarasCore) -> UInt64 {
     return FfiConverterTypeAitvarasCore.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Presents the local approval card for updating this device's app.
+ */
+public protocol AppUpdateListener: AnyObject, Sendable {
+    
+    func confirm(cardId: String, summary: String) 
+    
+}
+/**
+ * Presents the local approval card for updating this device's app.
+ */
+open class AppUpdateListenerImpl: AppUpdateListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_appupdatelistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_ffi_fn_free_appupdatelistener(handle, $0) }
+    }
+
+    
+
+    
+open func confirm(cardId: String, summary: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_appupdatelistener_confirm(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(cardId),
+        FfiConverterString.lower(summary),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceAppUpdateListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceAppUpdateListener = UniffiVTableCallbackInterfaceAppUpdateListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeAppUpdateListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface AppUpdateListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeAppUpdateListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface AppUpdateListener: handle missing in uniffiClone")
+            }
+        },
+        confirm: { (
+            uniffiHandle: UInt64,
+            cardId: RustBuffer,
+            summary: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let cardId = cardId
+            nonisolated(unsafe) let summary = summary
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeAppUpdateListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.confirm(
+                     cardId: try FfiConverterString.lift(cardId),
+                     summary: try FfiConverterString.lift(summary)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceAppUpdateListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceAppUpdateListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitAppUpdateListener() {
+    uniffi_aitvaras_ffi_fn_init_callback_vtable_appupdatelistener(UniffiCallbackInterfaceAppUpdateListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAppUpdateListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<AppUpdateListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = AppUpdateListener
+
+    public static func lift(_ handle: UInt64) throws -> AppUpdateListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return AppUpdateListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: AppUpdateListener) -> UInt64 {
+         if let rustImpl = value as? AppUpdateListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AppUpdateListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AppUpdateListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAppUpdateListener_lift(_ handle: UInt64) throws -> AppUpdateListener {
+    return try FfiConverterTypeAppUpdateListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAppUpdateListener_lower(_ value: AppUpdateListener) -> UInt64 {
+    return FfiConverterTypeAppUpdateListener.lower(value)
 }
 
 
@@ -6158,6 +6394,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 43038) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() != 31350) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm() != 5295) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_markdownstream_update() != 15094) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6319,6 +6561,7 @@ private let initializationResult: InitializationResult = {
     }
 
     uniffiCallbackInitActivityClearListener()
+    uniffiCallbackInitAppUpdateListener()
     uniffiCallbackInitMemoryEraseListener()
     uniffiCallbackInitNotificationSink()
     uniffiCallbackInitProjectDeletionListener()

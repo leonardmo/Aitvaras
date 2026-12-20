@@ -92,6 +92,15 @@ impl PeerClient {
         Ok((app_version, compat, theirs))
     }
 
+    /// [`PeerClient::hello`] with the other side's protocol, which says
+    /// which side is older when the major versions differ.
+    pub async fn hello_with_protocol(
+        &self,
+        app_version: &str,
+    ) -> Result<(String, Compatibility, ProtocolVersion), ProtocolError> {
+        self.greet(app_version).await
+    }
+
     /// Exchanges versions. Call first on a new connection.
     pub async fn hello(&self, app_version: &str) -> Result<(String, Compatibility), ProtocolError> {
         let (version, compat, _) = self.greet(app_version).await?;

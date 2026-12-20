@@ -15,6 +15,7 @@ use aitvaras_agents::ModelInfo;
 use aitvaras_agents::login::{LoginCli, LoginCommand};
 use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh};
 use aitvaras_peer::protocol::{Envelope, Request, Response};
+use aitvaras_peer::{Compatibility, PROTOCOL, ProtocolVersion};
 use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::LoginRunner;
@@ -119,12 +120,32 @@ async fn peer(
     window: Duration,
 ) -> Peer {
     let info = Arc::new(Info(if serve { "server" } else { "mac" }));
-    peer_with(net, n, serve, runner, window, info, Vec::new(), false).await
+    peer_with(
+        net,
+        n,
+        serve,
+        runner,
+        window,
+        info,
+        Vec::new(),
+        Intercept::No,
+    )
+    .await
+}
+
+/// How a test peer answers besides its core.
+enum Intercept {
+    No,
+    /// Like a build from before protocol 1.7, which can't read the
+    /// actions that name a model.
+    Before17,
+    /// Once set, like a build on this protocol: a hello gets its version,
+    /// everything else "update needed".
+    As(Arc<Mutex<Option<ProtocolVersion>>>),
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
-/// stored before the mesh starts. `older`: it answers like a build from
-/// before protocol 1.7, which can't read the actions that name a model.
+/// stored before the mesh starts, answering as `intercept` says.
 #[allow(clippy::too_many_arguments)]
 async fn peer_with(
     net: &MemoryNetwork,
@@ -134,7 +155,7 @@ async fn peer_with(
     window: Duration,
     info: Arc<dyn PeerHost>,
     models: Vec<ModelInfo>,
-    older: bool,
+    intercept: Intercept,
 ) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let launcher = Arc::new(FakeLauncher::default());
@@ -159,13 +180,33 @@ async fn peer_with(
         assert!(!stored.is_empty());
     }
     let (mesh, mut inbox) = net.join_identity(key(n));
-    if older {
+    if !matches!(intercept, Intercept::No) {
         let (forward, received) = tokio::sync::mpsc::channel(32);
         let mut all = std::mem::replace(&mut inbox, received);
         tokio::spawn(async move {
             while let Some(incoming) = all.recv().await {
                 let body = String::from_utf8_lossy(&incoming.body).into_owned();
-                if body.contains("\"startChatWithModel\"") || body.contains("\"setChatModel\"") {
+                let answer_as = match &intercept {
+                    Intercept::As(version) => *version.lock().unwrap(),
+                    _ => None,
+                };
+                if let Some(protocol) = answer_as {
+                    let hello = serde_json::from_slice::<Envelope<Request>>(&incoming.body)
+                        .is_ok_and(|e| matches!(e.body, Request::Hello { .. }));
+                    let body = if hello {
+                        Response::Hello {
+                            app_version: format!("{}.0.0", protocol.major),
+                            compatibility: Compatibility::UpdateNeeded,
+                        }
+                    } else {
+                        Response::UpdateNeeded { protocol }
+                    };
+                    let reply = Envelope { protocol, body };
+                    incoming.reply(serde_json::to_vec(&reply).unwrap());
+                } else if matches!(intercept, Intercept::Before17)
+                    && (body.contains("\"startChatWithModel\"")
+                        || body.contains("\"setChatModel\""))
+                {
                     let refused = Response::Error {
                         message: "malformed app message".into(),
                     };
@@ -575,6 +616,79 @@ async fn the_devices_list_names_the_server_and_sees_it_go_offline() {
             .any(|r| r.link == DeviceLink::Offline)
     })
     .await;
+}
+
+/// Two peers on different major versions (D9, #148): the Mac shows "needs
+/// an update", and the row says which side is older, so the older one
+/// offers its own update and the newer one asks for the other's. That they
+/// sync nothing is tested in aitvaras-peer (`peer.rs`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_on_another_major_version_say_which_one_needs_the_update() {
+    for (theirs, newer) in [
+        (
+            ProtocolVersion {
+                major: PROTOCOL.major + 1,
+                minor: 0,
+            },
+            true,
+        ),
+        (
+            ProtocolVersion {
+                major: PROTOCOL.major - 1,
+                minor: 9,
+            },
+            false,
+        ),
+    ] {
+        let net = MemoryNetwork::new();
+        let window = Duration::from_secs(60);
+        let switch = Arc::new(Mutex::new(None));
+        let server = peer_with(
+            &net,
+            1,
+            true,
+            None,
+            window,
+            Arc::new(Info("server")),
+            Vec::new(),
+            Intercept::As(switch.clone()),
+        )
+        .await;
+        let mac = peer(&net, 2, false, None, window).await;
+        let link = server.mesh.open_pairing().encode();
+        mac.core.pair(&link).await.unwrap();
+        let rows = Arc::new(Mutex::new(Vec::new()));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let _sub = mac.core.subscribe_devices(Arc::new(DevicesFeed {
+            rows: rows.clone(),
+            tx,
+        }));
+        wait_on(&mut rx, || {
+            rows.lock()
+                .unwrap()
+                .iter()
+                .any(|r: &DeviceRow| r.link == DeviceLink::Online)
+        })
+        .await;
+
+        // The server "updates" to another major version and drops the link.
+        *switch.lock().unwrap() = Some(theirs);
+        net.set_online(device(1), false);
+        net.set_online(device(1), true);
+        let remote = mac.core.on(&device(1).to_hex()).unwrap();
+        let error = remote.list_folder(None, false).await.unwrap_err();
+        let CoreError::Unreachable { message } = &error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(message.contains("Update this device"), newer, "{message}");
+        wait_on(&mut rx, || {
+            rows.lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.link == DeviceLink::UpdateNeeded && r.newer == newer)
+        })
+        .await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1666,7 +1780,7 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
         window,
         Arc::new(WithClaude),
         models,
-        false,
+        Intercept::No,
     )
     .await;
     let mac = peer(&net, 2, false, None, window).await;
@@ -1762,7 +1876,17 @@ async fn an_older_device_still_starts_chats_without_a_model() {
     let net = MemoryNetwork::new();
     let window = Duration::from_secs(60);
     let info = Arc::new(WithClaude);
-    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), true).await;
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        info,
+        Vec::new(),
+        Intercept::Before17,
+    )
+    .await;
     let mac = peer(&net, 2, false, None, window).await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
