@@ -360,6 +360,9 @@ pub(crate) fn remove_text(conn: &Connection, op: &Op) -> Result<(), StoreError> 
             }
         }
     }
+    // A restore may already have written newer text. Keep only the
+    // keywords that belong to the content surviving this erase.
+    replace_keywords(conn, op.entity, &register(conn, op.entity, CONTENT)?)?;
     conn.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
         [ERASING],
@@ -454,13 +457,105 @@ pub fn all(conn: &Connection) -> Result<Vec<Memory>, StoreError> {
 }
 
 pub fn get(conn: &Connection, id: Uuid) -> Result<Option<Memory>, StoreError> {
-    Ok(all(conn)?.into_iter().find(|memory| memory.id == id))
+    let mut statement = conn.prepare_cached(
+        "SELECT field, value FROM registers
+         WHERE kind = 'memory' AND entity = ?1 ORDER BY field",
+    )?;
+    let rows = statement.query_map([id.as_bytes().as_slice()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let fields = rows
+        .map(|row| {
+            let (field, json) = row?;
+            Ok((field, serde_json::from_str(&json)?))
+        })
+        .collect::<Result<Fields, StoreError>>()?;
+    Ok(memory(id, &fields))
 }
 
 /// What exists for an agent.
 pub fn visible(conn: &Connection, access: Access) -> Result<Vec<Memory>, StoreError> {
     let mut memories = all(conn)?;
     memories.retain(|memory| access.allows(memory));
+    Ok(memories)
+}
+
+/// A winning content write changes the per-device keyword index in the
+/// same transaction as the register, whether the op was local or received.
+pub(crate) fn index_content_op(conn: &Connection, op: &Op) -> Result<(), StoreError> {
+    if op.kind == EntityKind::Memory && op.field == CONTENT {
+        replace_keywords(conn, op.entity, &op.value)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn backfill_keywords(conn: &Connection) -> Result<(), StoreError> {
+    let mut statement =
+        conn.prepare("SELECT entity, value FROM registers WHERE kind = 'memory' AND field = ?1")?;
+    let mut rows = statement.query([CONTENT])?;
+    while let Some(row) = rows.next()? {
+        let entity = row.get::<_, Vec<u8>>(0)?;
+        let value = row.get::<_, String>(1)?;
+        replace_keywords(conn, uuid_from(&entity)?, &serde_json::from_str(&value)?)?;
+    }
+    Ok(())
+}
+
+fn replace_keywords(conn: &Connection, id: Uuid, value: &Value) -> Result<(), StoreError> {
+    let key = id.as_bytes().as_slice();
+    conn.execute("DELETE FROM memory_keywords WHERE memory = ?1", [key])?;
+    let Ok(content) = Content::deserialize(value) else {
+        return Ok(());
+    };
+    let title = words(&content.title);
+    let text = words(&content.text);
+    let mut insert =
+        conn.prepare_cached("INSERT INTO memory_keywords (memory, keyword) VALUES (?1, ?2)")?;
+    for word in title.union(&text) {
+        insert.execute(params![key, word.as_bytes()])?;
+    }
+    Ok(())
+}
+
+/// Candidate rows for the user's Memory page, newest first. Apply the
+/// page's filters and score these candidates before showing them.
+pub fn keyword_candidates(conn: &Connection, query: &str) -> Result<Vec<Memory>, StoreError> {
+    matching_words(conn, &words(query), true)
+}
+
+fn matching_words(
+    conn: &Connection,
+    wanted: &BTreeSet<String>,
+    prefixes: bool,
+) -> Result<Vec<Memory>, StoreError> {
+    let mut ids = HashSet::new();
+    let mut exact = conn.prepare_cached("SELECT memory FROM memory_keywords WHERE keyword = ?1")?;
+    let mut prefix = conn.prepare_cached(
+        "SELECT memory FROM memory_keywords WHERE keyword >= ?1 AND keyword < ?2",
+    )?;
+    for word in wanted {
+        let lower = word.as_bytes();
+        let mut upper = lower.to_vec();
+        // 0xff cannot occur in UTF-8. BLOB comparison therefore finds
+        // exactly the stored words that start with this UTF-8 prefix.
+        upper.push(0xff);
+        let mut matches = if prefixes && word.len() >= 3 {
+            prefix.query(params![lower, upper])?
+        } else {
+            exact.query([lower])?
+        };
+        while let Some(row) = matches.next()? {
+            ids.insert(uuid_from(&row.get::<_, Vec<u8>>(0)?)?);
+        }
+    }
+
+    let mut memories = Vec::new();
+    for id in ids {
+        if let Some(memory) = get(conn, id)? {
+            memories.push(memory);
+        }
+    }
+    memories.sort_by_key(|memory| std::cmp::Reverse((memory.changed_ms, memory.id)));
     Ok(memories)
 }
 
@@ -473,8 +568,14 @@ pub fn search(
     limit: usize,
 ) -> Result<Vec<Memory>, StoreError> {
     let wanted = words(query);
-    let mut found: Vec<(usize, Memory)> = visible(conn, access)?
+    let candidates = if wanted.is_empty() {
+        all(conn)?
+    } else {
+        matching_words(conn, &wanted, true)?
+    };
+    let mut found: Vec<(usize, Memory)> = candidates
         .into_iter()
+        .filter(|memory| access.allows(memory))
         .filter_map(|memory| {
             let score = score(&wanted, &memory);
             (wanted.is_empty() || score > 0).then_some((score, memory))
@@ -520,7 +621,7 @@ fn score(wanted: &BTreeSet<String>, memory: &Memory) -> usize {
 
 /// Memories that may say the same, for an agent that just saved `id`.
 pub fn similar(conn: &Connection, access: Access, id: Uuid) -> Result<Vec<Memory>, StoreError> {
-    let Some(own) = get(conn, id)? else {
+    let Some(own) = get(conn, id)?.filter(|memory| access.allows(memory)) else {
         return Ok(Vec::new());
     };
     let long = |memory: &Memory| -> BTreeSet<String> {
@@ -530,9 +631,9 @@ pub fn similar(conn: &Connection, access: Access, id: Uuid) -> Result<Vec<Memory
             .collect()
     };
     let mine = long(&own);
-    let mut found: Vec<(usize, Memory)> = visible(conn, access)?
+    let mut found: Vec<(usize, Memory)> = matching_words(conn, &mine, false)?
         .into_iter()
-        .filter(|memory| memory.id != id)
+        .filter(|memory| memory.id != id && access.allows(memory))
         .filter_map(|memory| {
             let theirs = long(&memory);
             let shared = mine.intersection(&theirs).count();
@@ -600,10 +701,22 @@ pub fn always_known(conn: &Connection, access: Access) -> Result<Vec<Memory>, St
 
 /// How many memories deleting this project moves to the trash.
 pub fn count_in_project(conn: &Connection, project: ProjectId) -> Result<usize, StoreError> {
-    Ok(all(conn)?
-        .iter()
+    Ok(project_trash_targets(conn, project)?.len())
+}
+
+/// The exact memories a project deletion moves to the trash, stable across
+/// changes to their text or display order.
+pub fn project_trash_targets(
+    conn: &Connection,
+    project: ProjectId,
+) -> Result<Vec<Uuid>, StoreError> {
+    let mut ids: Vec<_> = all(conn)?
+        .into_iter()
         .filter(|m| m.scope == project && !matches!(m.state, State::Trashed { .. }))
-        .count())
+        .map(|m| m.id)
+        .collect();
+    ids.sort_unstable();
+    Ok(ids)
 }
 
 /// The winning register versions, including any independently synced
@@ -978,7 +1091,9 @@ pub fn undo(ctx: &mut WriteCtx<'_>, id: Uuid, change: Uuid, by: &By) -> Result<(
     }
     write_change(ctx, id, What::Undone, &by.actor, fields, Some(change))?;
     match get(ctx.conn(), id)? {
-        Some(now) if now.state == State::Active && old.state != State::Active => stay(ctx, &now),
+        Some(now) if leaves_trash || (now.state == State::Active && old.state != State::Active) => {
+            stay(ctx, &now)
+        }
         _ => Ok(()),
     }
 }
@@ -990,11 +1105,19 @@ fn stay(ctx: &mut WriteCtx<'_>, memory: &Memory) -> Result<(), StoreError> {
     if memory.end_ms.is_some_and(|end| end <= ctx.now_ms()) {
         ctx.local_op(EntityKind::Memory, memory.id, END_MS, Value::Null)?;
     }
-    if deleted_projects(ctx.conn())?.contains(&memory.scope) {
-        let general = Value::from(ProjectId::GENERAL.to_string());
-        ctx.local_op(EntityKind::Memory, memory.id, SCOPE, general)?;
-    }
-    enforce_cap(ctx, memory.scope, Some(memory.id))
+    let scope = if deleted_projects(ctx.conn())?.contains(&memory.scope) {
+        let general = ProjectId::GENERAL;
+        ctx.local_op(
+            EntityKind::Memory,
+            memory.id,
+            SCOPE,
+            Value::from(general.to_string()),
+        )?;
+        general
+    } else {
+        memory.scope
+    };
+    enforce_cap(ctx, scope, Some(memory.id))
 }
 
 /// Removes the memory's text for good, on every device. The user only.

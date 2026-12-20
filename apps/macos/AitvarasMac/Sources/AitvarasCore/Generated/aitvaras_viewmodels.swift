@@ -7268,6 +7268,12 @@ public struct MemoryLineView: Equatable, Hashable {
      * The call's change was taken back.
      */
     public var undone: Bool
+    public var alwaysKnown: Bool
+    /**
+     * The full result card after a policy approval. Read from live memory.
+     */
+    public var details: MemoryRow?
+    public var replacements: [MemoryReplacementView]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7280,11 +7286,17 @@ public struct MemoryLineView: Equatable, Hashable {
          */undo: MemoryUndoView?, 
         /**
          * The call's change was taken back.
-         */undone: Bool) {
+         */undone: Bool, alwaysKnown: Bool = false, 
+        /**
+         * The full result card after a policy approval. Read from live memory.
+         */details: MemoryRow? = nil, replacements: [MemoryReplacementView] = []) {
         self.kind = kind
         self.memories = memories
         self.undo = undo
         self.undone = undone
+        self.alwaysKnown = alwaysKnown
+        self.details = details
+        self.replacements = replacements
     }
 
     
@@ -7306,7 +7318,10 @@ public struct FfiConverterTypeMemoryLineView: FfiConverterRustBuffer {
                 kind: FfiConverterTypeMemoryLineKind.read(from: &buf), 
                 memories: FfiConverterSequenceTypeMemoryRefView.read(from: &buf), 
                 undo: FfiConverterOptionTypeMemoryUndoView.read(from: &buf), 
-                undone: FfiConverterBool.read(from: &buf)
+                undone: FfiConverterBool.read(from: &buf), 
+                alwaysKnown: FfiConverterBool.read(from: &buf), 
+                details: FfiConverterOptionTypeMemoryRow.read(from: &buf), 
+                replacements: FfiConverterSequenceTypeMemoryReplacementView.read(from: &buf)
         )
     }
 
@@ -7315,6 +7330,9 @@ public struct FfiConverterTypeMemoryLineView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeMemoryRefView.write(value.memories, into: &buf)
         FfiConverterOptionTypeMemoryUndoView.write(value.undo, into: &buf)
         FfiConverterBool.write(value.undone, into: &buf)
+        FfiConverterBool.write(value.alwaysKnown, into: &buf)
+        FfiConverterOptionTypeMemoryRow.write(value.details, into: &buf)
+        FfiConverterSequenceTypeMemoryReplacementView.write(value.replacements, into: &buf)
     }
 }
 
@@ -7462,6 +7480,67 @@ public func FfiConverterTypeMemoryRefView_lift(_ buf: RustBuffer) throws -> Memo
 #endif
 @Sendable public func FfiConverterTypeMemoryRefView_lower(_ value: MemoryRefView) -> RustBuffer {
     return FfiConverterTypeMemoryRefView.lower(value)
+}
+
+
+/**
+ * One replacement trashed as part of a save or update.
+ */
+public struct MemoryReplacementView: Equatable, Hashable {
+    public var memory: MemoryRefView
+    public var undo: MemoryUndoView?
+    public var undone: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(memory: MemoryRefView, undo: MemoryUndoView?, undone: Bool) {
+        self.memory = memory
+        self.undo = undo
+        self.undone = undone
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryReplacementView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryReplacementView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryReplacementView {
+        return
+            try MemoryReplacementView(
+                memory: FfiConverterTypeMemoryRefView.read(from: &buf), 
+                undo: FfiConverterOptionTypeMemoryUndoView.read(from: &buf), 
+                undone: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryReplacementView, into buf: inout [UInt8]) {
+        FfiConverterTypeMemoryRefView.write(value.memory, into: &buf)
+        FfiConverterOptionTypeMemoryUndoView.write(value.undo, into: &buf)
+        FfiConverterBool.write(value.undone, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryReplacementView_lift(_ buf: RustBuffer) throws -> MemoryReplacementView {
+    return try FfiConverterTypeMemoryReplacementView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryReplacementView_lower(_ value: MemoryReplacementView) -> RustBuffer {
+    return FfiConverterTypeMemoryReplacementView.lower(value)
 }
 
 
@@ -17514,6 +17593,30 @@ fileprivate struct FfiConverterOptionTypeMemoryLineView: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeMemoryRow: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryRow?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeMemoryRow.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeMemoryRow.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeMemoryUndoView: FfiConverterRustBuffer {
     typealias SwiftType = MemoryUndoView?
 
@@ -18515,6 +18618,31 @@ fileprivate struct FfiConverterSequenceTypeMemoryRefView: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMemoryRefView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMemoryReplacementView: FfiConverterRustBuffer {
+    typealias SwiftType = [MemoryReplacementView]
+
+    public static func write(_ value: [MemoryReplacementView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMemoryReplacementView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MemoryReplacementView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MemoryReplacementView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMemoryReplacementView.read(from: &buf))
         }
         return seq
     }

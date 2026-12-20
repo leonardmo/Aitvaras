@@ -107,8 +107,12 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0026_chat_find.sql"),
     ),
     (
-        "0027_chat_backends",
-        include_str!("../migrations/0027_chat_backends.sql"),
+        "0027_memory_keywords",
+        include_str!("../migrations/0027_memory_keywords.sql"),
+    ),
+    (
+        "0028_chat_backends",
+        include_str!("../migrations/0028_chat_backends.sql"),
     ),
 ];
 
@@ -146,13 +150,16 @@ pub(crate) fn migrate_list(
             known,
         });
     }
-    for (index, (_, sql)) in migrations.iter().enumerate() {
+    for (index, (name, sql)) in migrations.iter().enumerate() {
         let version = index as u32 + 1;
         if version <= current || version > target {
             continue;
         }
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
+        if *name == "0027_memory_keywords" {
+            crate::memory::backfill_keywords(&tx)?;
+        }
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
     }

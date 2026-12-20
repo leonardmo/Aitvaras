@@ -29,6 +29,17 @@ public struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ErrorBanner(session: session) }
+        .sheet(item: $session.projectDeletion) { card in
+            ProjectDeletionDialog(
+                card: card, answering: session.answeringProjectDeletion,
+                answer: { session.answerProjectDeletion(card, approve: $0) })
+        }
+        .onChange(of: session.projects.rows.map(\.id)) { _, projects in
+            if case .newChat(let project) = session.selection,
+               let project, !projects.contains(project) {
+                session.select(.newChat(project: nil))
+            }
+        }
         .sheet(item: $session.pickingFolder) { request in
             FolderPicker(session: session, project: request.project, device: request.device) {
                 session.pickingFolder = nil

@@ -2323,6 +2323,73 @@ async fn a_sensitive_memory_shows_in_no_tool_result() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_approved_sensitive_save_has_a_private_one_use_receipt_and_replacement() {
+    let (s, agent) = memory_setup(Mode::Ask).await;
+    let original = spawn_call(
+        &agent.client,
+        "aitvaras_memory_save",
+        json!({"title": "Notes", "text": "An ordinary note."}),
+    );
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    let result: Value = serde_json::from_str(&text(&original.await.unwrap())).unwrap();
+    let old: Uuid = result["saved"].as_str().unwrap().parse().unwrap();
+
+    let save = spawn_call(
+        &agent.client,
+        "aitvaras_memory_save",
+        json!({"title": "Health", "text": "A private example.", "sensitive": true, "replaces": [old]}),
+    );
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    let result = text(&save.await.unwrap());
+    let response: Value = serde_json::from_str(&result).unwrap();
+    let receipt: aitvaras_model::InvocationId =
+        response["receipt"].as_str().unwrap().parse().unwrap();
+    let stored = s.store.read(aitvaras_store::memory::all).unwrap();
+    let private = stored.iter().find(|memory| memory.sensitive).unwrap();
+    assert_eq!(response["saved"], true);
+    for value in [
+        private.id.to_string(),
+        "A private example".into(),
+        "Health".into(),
+    ] {
+        assert!(!result.contains(&value), "{result}");
+    }
+    let different_launch =
+        memory_chat(&s, card.provenance.chat.unwrap(), s.project, Mode::Auto).await;
+    assert!(
+        different_launch
+            .registration
+            .as_ref()
+            .unwrap()
+            .take_memory_receipt(receipt)
+            .is_none()
+    );
+    let registration = agent.registration.as_ref().unwrap();
+    let proved = registration.take_memory_receipt(receipt).unwrap();
+    assert!(proved.approved);
+    assert_eq!(proved.effects[0].memory, private.id);
+    assert_eq!(proved.effects[1].memory, old);
+    assert!(proved.effects[1].change.is_some());
+    assert!(registration.take_memory_receipt(receipt).is_none());
+    let failed = call(
+        &different_launch.client,
+        "aitvaras_memory_update",
+        json!({"id": receipt.to_string(), "text": "Should not change anything"}),
+    )
+    .await;
+    assert_eq!(failed.is_error, Some(true));
+    assert_eq!(s.store.read(aitvaras_store::memory::all).unwrap(), stored);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_eleventh_trashed_memory_waits_for_a_card_in_every_mode() {
     let (s, agent) = memory_setup(Mode::FullAccess).await;
     let dated = json!({"title": "Dated", "text": "x", "end_date": "2999-01-01"});

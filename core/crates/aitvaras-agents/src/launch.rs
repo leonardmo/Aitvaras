@@ -525,6 +525,8 @@ pub struct LaunchSpec {
     /// Appended to the agent's own instructions, for example what the chat
     /// can display.
     pub instructions: Option<String>,
+    /// Codex context for its first model turn after opening a saved thread.
+    pub first_turn_context: Option<String>,
     /// A one-shot isolated run: no tools, one answer (background jobs).
     pub one_shot: bool,
     pub extra_dirs: Vec<PathBuf>,
@@ -544,6 +546,7 @@ impl LaunchSpec {
             gateway: None,
             allow_chat_title: false,
             instructions: None,
+            first_turn_context: None,
             one_shot: false,
             extra_dirs: Vec::new(),
             unsandboxed: false,

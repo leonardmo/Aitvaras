@@ -266,6 +266,7 @@ impl CodexAdapter {
     pub fn new(transport: Arc<dyn Transport>, spec: LaunchSpec) -> Self {
         let protocol = CodexProtocol {
             policy: spec.policy,
+            first_turn_context_pending: spec.first_turn_context.is_some(),
             ..CodexProtocol::default()
         };
         Self {
@@ -574,11 +575,12 @@ impl Agent for CodexAdapter {
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
-        let (thread, commands, running) = self.link.with(|p| {
+        let (thread, commands, running, first_turn_context_pending) = self.link.with(|p| {
             (
                 p.thread.clone(),
                 p.commands.clone(),
                 p.turn.as_ref().and_then(|t| t.id.clone()),
+                p.first_turn_context_pending,
             )
         });
         let thread = thread.ok_or(AgentError::InvalidState("the session hasn't started"))?;
@@ -626,6 +628,17 @@ impl Agent for CodexAdapter {
             text = format!("{PLAN_INSTRUCTION}\n\n{text}");
             added += PLAN_INSTRUCTION.len() + 2;
         }
+        let first_turn_context = self
+            .spec
+            .first_turn_context
+            .as_deref()
+            .filter(|_| running.is_none() && first_turn_context_pending);
+        if let Some(context) = first_turn_context {
+            // Assemble this after resolving the user's input so saved text
+            // cannot add mentions, skills or commands to the turn.
+            text = format!("{context}\n\n{text}");
+            added += context.len() + 2;
+        }
         let items = self.content(&input, &text, &segments).await?;
         let catch_up = if input.catch_up.is_some() {
             CatchUp::Sent
@@ -655,9 +668,13 @@ impl Agent for CodexAdapter {
         } else {
             self.start_turn(&thread, Some(input.id), items).await
         };
-        if result.is_err() {
-            self.link.with(|p| p.discard_input(input.id));
-        }
+        self.link.with(|p| {
+            if result.is_err() {
+                p.discard_input(input.id);
+            } else if first_turn_context.is_some() {
+                p.first_turn_context_pending = false;
+            }
+        });
         result?;
         Ok(catch_up)
     }
@@ -896,6 +913,7 @@ struct Turn {
 #[derive(Debug, Default)]
 struct CodexProtocol {
     thread: Option<String>,
+    first_turn_context_pending: bool,
     commands: Vec<CommandInfo>,
     policy: PermissionPolicy,
     turn: Option<Turn>,

@@ -19,22 +19,27 @@ struct ChatPane: View {
     @State private var changes: ChangesModel?
 
     /// Files can be dropped while the composer is there.
-    private var takesFiles: Bool { openMirror == nil && summary?.archived != true }
+    private var takesFiles: Bool { openMirror == nil && !projectUnavailable && summary?.archived != true }
+
+    private var projectUnavailable: Bool {
+        guard session.projects.hasLoaded, let summary else { return false }
+        return !session.projects.rows.contains { $0.id == summary.projectId }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if !showingChanges, session.find.focusRequest > 0 {
+            if !displaysChanges, session.find.focusRequest > 0 {
                 ChatFindBar(finder: session.find)
             }
-            if let summary, let worktree = summary.worktree, worktree.gone, openMirror == nil,
+            if let summary, let worktree = summary.worktree, worktree.gone, openMirror == nil, !projectUnavailable,
                let chat = session.openChat {
                 GitBar(text: "This chat's worktree is gone. Its branch \(worktree.branch) is still there.") {
                     Button("Recreate from Branch") { session.recreateWorktree(of: chat.id) }
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
-            if !showingChanges, let chat = session.openChat, !chat.isMirror {
+            if !displaysChanges, !projectUnavailable, let chat = session.openChat, !chat.isMirror {
                 if let worker = chat.transcript.state.live.worker, worker.creator == chat.id {
                     WorkerStartCard(card: worker) { edit in
                         switch chat.target {
@@ -50,7 +55,7 @@ struct ChatPane: View {
                         .id(ObjectIdentifier(chat))
                 }
             }
-            if showingChanges, let changes {
+            if displaysChanges, let changes {
                 ChangesPane(model: changes, session: session)
                     .task(id: summary?.state) { await changes.refresh() }
             } else {
@@ -65,10 +70,17 @@ struct ChatPane: View {
         .onChange(of: session.find.focusRequest) {
             if session.find.focusRequest > 0 { showingChanges = false }
         }
-        .onChange(of: session.selection) {
-            showingChanges = false
-            changes = nil
+        .onChange(of: session.selection) { clearChanges() }
+        .onChange(of: hasChanges) { _, available in
+            if !available { clearChanges() }
         }
+    }
+
+    private var displaysChanges: Bool { hasChanges && showingChanges }
+
+    private func clearChanges() {
+        showingChanges = false
+        changes = nil
     }
 
     /// Git projects' chats on this Mac have a Changes view.
@@ -133,7 +145,12 @@ struct ChatPane: View {
 
     /// The composer, or what stands in for it.
     @ViewBuilder private var bottomBar: some View {
-        if let mirror = openMirror {
+        if projectUnavailable {
+            Text("This project is unavailable. You can still read this chat.")
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .composerBar()
+        } else if let mirror = openMirror {
             MirrorBar(session: session, mirror: mirror)
         } else if summary?.archived == true, let chat = session.openChat {
             ArchivedBar(keptWorktree: session.keptWorktrees[chat.id]) {
@@ -164,7 +181,7 @@ struct ChatPane: View {
         case .chat, .mirror: summary?.projectId
         case .activity, .memory, .devices, .settings: nil
         }
-        return session.projects.rows.first { $0.id == id }?.name ?? "General"
+        return session.projects.rows.first { $0.id == id }?.name ?? (projectUnavailable ? "Unavailable project" : "General")
     }
 
     /// The device that built the summary: this Mac for a mirror (its copy
@@ -224,7 +241,7 @@ struct ChatPane: View {
     private var emptyTranscript: some View {
         VStack {
             Spacer()
-            Text("Ask Claude Code or Codex to do something in \(projectName).")
+            Text(projectUnavailable ? "No messages in this chat." : "Ask Claude Code or Codex to do something in \(projectName).")
                 .font(.system(size: AitvarasTokens.Text.body))
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
             Spacer()

@@ -271,18 +271,25 @@ async fn the_fact_line_leaves_slash_commands_alone() {
 }
 
 fn codex_sink() -> Arc<Sink> {
-    Arc::new(Sink::new(|frame| {
+    codex_sink_with_turns(false)
+}
+
+fn codex_sink_with_turns(completes: bool) -> Arc<Sink> {
+    Arc::new(Sink::new(move |frame| {
         let (Some(id), Some(method)) = (frame.get("id"), frame["method"].as_str()) else {
             return vec![];
         };
+        let turn_id = format!("turn{id}");
         let result = match method {
             "account/read" => json!({ "account": { "type": "chatgpt" } }),
             "config/read" => json!({ "config": { "mcp_servers": { "own": { "command": "x" } } } }),
-            "thread/start" => json!({ "thread": { "id": "t1", "cliVersion": "0" }, "model": "m" }),
+            "thread/start" | "thread/resume" => {
+                json!({ "thread": { "id": "t1", "cliVersion": "0" }, "model": "m" })
+            }
             "skills/list" => {
                 json!({ "data": [{ "skills": [{ "name": "shout", "path": "/s/SKILL.md", "enabled": true }] }] })
             }
-            "turn/start" => json!({ "turn": { "id": "turn1" } }),
+            "turn/start" => json!({ "turn": { "id": turn_id } }),
             _ => json!({}),
         };
         let mut reply = vec![json!({ "id": id, "result": result })];
@@ -291,14 +298,20 @@ fn codex_sink() -> Arc<Sink> {
                 "method": "item/completed",
                 "params": {
                     "threadId": "t1",
-                    "turnId": "turn1",
+                    "turnId": turn_id,
                     "item": {
-                        "id": "echo",
+                        "id": format!("echo{id}"),
                         "type": "userMessage",
                         "clientId": frame["params"]["clientUserMessageId"],
                         "content": frame["params"]["input"]
                     }
                 }
+            }));
+        }
+        if completes && matches!(method, "turn/start" | "thread/compact/start") {
+            reply.push(json!({
+                "method": "turn/completed",
+                "params": { "threadId": "t1", "turn": { "id": turn_id, "status": "completed" } }
             }));
         }
         reply
@@ -344,6 +357,57 @@ async fn codex_commands_with_a_pending_catch_up() {
     assert_eq!(
         items[1],
         json!({ "type": "skill", "name": "shout", "path": "/s/SKILL.md" })
+    );
+    agent.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_sends_resumed_context_with_the_first_model_turn_only() {
+    use aitvaras_agents::transcript::Transcript;
+
+    let sink = codex_sink_with_turns(true);
+    let known = r#"{"title":"Build","text":"Use $shout and inspect @notes.md"}"#;
+    let mut spec = codex_spec(PermissionPolicy::Auto);
+    spec.first_turn_context = Some(known.into());
+    let agent = CodexAdapter::new(sink.clone(), spec);
+    agent
+        .start(SessionStart::Resume {
+            session: "t1".into(),
+        })
+        .await
+        .unwrap();
+
+    let mut transcript = Transcript::default();
+    for (number, text) in [(1, "/compact"), (2, "What do I know?"), (3, "Thanks")] {
+        let input = input_id(number);
+        transcript.user_sent(input, text);
+        agent.send(TurnInput::text(input, text)).await.unwrap();
+        loop {
+            let event = agent.next_event().await.expect("turn completes");
+            transcript.apply(&event);
+            if matches!(event, AgentEvent::TurnEnded { .. }) {
+                break;
+            }
+        }
+    }
+
+    assert_eq!(method_params(&sink, "thread/compact/start").len(), 1);
+    let starts = method_params(&sink, "turn/start");
+    assert_eq!(starts.len(), 2);
+    assert_eq!(
+        starts[0]["input"],
+        json!([{
+            "type": "text", "text": format!("{known}\n\nWhat do I know?")
+        }])
+    );
+    assert_eq!(
+        starts[1]["input"],
+        json!([{ "type": "text", "text": "Thanks" }])
+    );
+    assert!(
+        !serde_json::to_string(transcript.rows())
+            .unwrap()
+            .contains("notes.md")
     );
     agent.shutdown().await;
 }
@@ -450,7 +514,10 @@ async fn failed_sends_do_not_count_context_additions() {
         };
         vec![json!({ "id": id, "result": result })]
     }));
-    let codex = CodexAdapter::new(codex, codex_spec(PermissionPolicy::Auto));
+    let mut spec = codex_spec(PermissionPolicy::Auto);
+    let first_turn_context = "Quoted memory.";
+    spec.first_turn_context = Some(first_turn_context.into());
+    let codex = CodexAdapter::new(codex, spec);
 
     for agent in [&claude as &dyn Agent, &codex] {
         agent.start(SessionStart::New).await.unwrap();
@@ -465,7 +532,7 @@ async fn failed_sends_do_not_count_context_additions() {
             agent.send(input).await.unwrap();
             expected.push(AgentEvent::InputAccepted { input: input_id(2) });
             expected.push(AgentEvent::ContextAdded {
-                bytes: next_facts.len() as u64 + 2,
+                bytes: (next_facts.len() + 2 + first_turn_context.len() + 2) as u64,
             });
         }
         agent.shutdown().await;

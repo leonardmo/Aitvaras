@@ -83,9 +83,9 @@ pub use mcp_servers::{
 pub use memory::{
     MemoryActorView, MemoryChangeKind, MemoryChangeRow, MemoryEditInput, MemoryField, MemoryFilter,
     MemoryKindFilter, MemoryLineKind, MemoryLineView, MemoryListener, MemoryPageItem,
-    MemoryPageRow, MemoryPatch, MemoryRefView, MemoryRow, MemoryScopeFilter, MemoryScopeInput,
-    MemorySection, MemoryStateFilter, MemoryStateView, MemorySubscription, MemoryUndoView,
-    NewMemoryInput,
+    MemoryPageRow, MemoryPatch, MemoryRefView, MemoryReplacementView, MemoryRow, MemoryScopeFilter,
+    MemoryScopeInput, MemorySection, MemoryStateFilter, MemoryStateView, MemorySubscription,
+    MemoryUndoView, NewMemoryInput,
 };
 pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;

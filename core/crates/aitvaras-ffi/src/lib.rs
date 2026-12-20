@@ -69,6 +69,12 @@ pub trait MemoryEraseListener: Send + Sync {
     fn confirm(&self, card_id: String, summary: String);
 }
 
+/// Presents the local policy card for deleting a project.
+#[uniffi::export(with_foreign)]
+pub trait ProjectDeletionListener: Send + Sync {
+    fn confirm(&self, card_id: String, project_name: String, memory_count: u32);
+}
+
 /// How the app opens the core.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct CoreOptions {
@@ -820,6 +826,21 @@ impl AitvarasCore {
         let core = self.core.clone();
         self.run(async move { core.create_project(&name).await })
             .await
+    }
+
+    pub async fn delete_project(
+        &self,
+        project_id: String,
+        listener: Arc<dyn ProjectDeletionListener>,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.delete_project(&project_id, move |card, name, count| {
+                listener.confirm(card, name, count)
+            })
+            .await
+        })
+        .await
     }
 
     /// Adds a server; returns its ID. Secret setting values go into the

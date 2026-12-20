@@ -222,6 +222,9 @@ fn memory_result(text: &str) -> Value {
         return Value::Null;
     };
     let id = |value: &Value| value.as_str().and_then(|id| Uuid::try_parse(id).ok());
+    if let Some(receipt) = id(&result["receipt"]) {
+        return serde_json::json!({ "receipt": receipt });
+    }
     let mut ids = Vec::new();
     if let Some(memories) = result["memories"].as_array() {
         ids.extend(memories.iter().filter_map(|memory| id(&memory["id"])));
@@ -249,6 +252,54 @@ pub struct Transcript {
 }
 
 impl Transcript {
+    /// Replaces the opaque tool acknowledgement with the refs kept by
+    /// this launch. Neither the acknowledgement nor arbitrary tool text
+    /// is retained in the transcript.
+    pub fn resolve_memory_receipt(
+        &mut self,
+        call: &str,
+        lookup: impl FnOnce(aitvaras_model::InvocationId) -> Option<aitvaras_model::MemoryReceipt>,
+    ) {
+        let Some(index) = self.tool(call) else { return };
+        let Row::Tool {
+            name,
+            input,
+            output,
+            state,
+            ..
+        } = &mut self.rows[index]
+        else {
+            return;
+        };
+        if *state != ToolState::Succeeded || !is_memory_call(name, input) {
+            return;
+        }
+        let receipt = serde_json::from_str::<Value>(output)
+            .ok()
+            .and_then(|value| value["receipt"].as_str()?.parse().ok());
+        let Some(receipt) = receipt else { return };
+        let expected = input["name"].as_str().unwrap_or(name);
+        let suffix = |tool: &str| {
+            tool.rsplit_once(aitvaras_model::MEMORY_TOOLS)
+                .map(|(_, suffix)| suffix.to_owned())
+        };
+        let resolved = lookup(receipt).filter(|receipt| suffix(expected) == suffix(&receipt.tool));
+        *output = if let Some(resolved) = resolved
+            && let Some((primary, replacements)) = resolved.effects.split_first()
+        {
+            serde_json::json!({
+                "memories": [primary.memory],
+                "change": primary.change,
+                "approved": resolved.approved,
+                "replacements": replacements,
+            })
+            .to_string()
+        } else {
+            serde_json::json!({ "memories": [] }).to_string()
+        };
+        self.changed.insert(index);
+    }
+
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
@@ -807,6 +858,46 @@ mod tests {
         // Accepting twice changes nothing.
         t.apply(&AgentEvent::InputAccepted { input });
         assert!(t.take_changed().is_empty());
+    }
+
+    #[test]
+    fn memory_acknowledgements_keep_only_verified_references() {
+        let receipt = Uuid::from_u128(1);
+        let memory = Uuid::from_u128(2);
+        for known in [false, true] {
+            let mut t = Transcript::default();
+            t.apply(&AgentEvent::ToolStarted {
+                call: "save".into(),
+                name: "aitvaras_memory_save".into(),
+                input: Value::Null,
+            });
+            t.apply(&AgentEvent::ToolFinished {
+                call: "save".into(),
+                status: ToolStatus::Succeeded,
+                output: Value::String(
+                    serde_json::json!({
+                        "saved": true, "receipt": receipt, "note": "erased private text",
+                    })
+                    .to_string(),
+                ),
+            });
+            t.resolve_memory_receipt("save", |id| {
+                assert_eq!(id.to_string(), receipt.to_string());
+                known.then(|| aitvaras_model::MemoryReceipt {
+                    tool: "aitvaras_memory_save".into(),
+                    effects: vec![aitvaras_model::MemoryEffect {
+                        memory,
+                        change: None,
+                    }],
+                    approved: true,
+                })
+            });
+            let Row::Tool { output, .. } = &t.rows()[0] else {
+                panic!("no tool row")
+            };
+            assert!(!output.contains("private text") && !output.contains(&receipt.to_string()));
+            assert_eq!(output.contains(&memory.to_string()), known);
+        }
     }
 
     #[test]

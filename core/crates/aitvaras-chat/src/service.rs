@@ -726,12 +726,6 @@ impl ChatService {
         mut options: StartOptions,
     ) -> Result<ChatId, ChatError> {
         let text = validate_message(text, !options.attachments.is_empty())?;
-        let known = self
-            .read(move |store| store.read(|conn| ops::get_project(conn, project)))
-            .await?;
-        if known.is_none() {
-            return Err(ChatError::NotFound("project"));
-        }
         self.check_runs_here(project).await?;
         let id = ChatId::new(self.store.ids().as_ref());
         // Before the chat exists: an attachment that can't go (discarded,
@@ -822,6 +816,9 @@ impl ChatService {
         let created = self
             .store
             .write(move |ctx| {
+                if !ops::project_is_live(ctx.conn(), project)? {
+                    return Err(StoreError::NotFound("project"));
+                }
                 chats::create(ctx, &chat)?;
                 chats::request_initial_title(ctx, id)?;
                 let queued = if let Some((source, brief)) = brief {
@@ -865,8 +862,16 @@ impl ChatService {
     /// (D22).
     async fn check_runs_here(&self, project: ProjectId) -> Result<(), ChatError> {
         let settings = self
-            .read(move |store| store.read(|conn| ops::project_settings(conn, project)))
-            .await?;
+            .read(move |store| {
+                store.read(|conn| {
+                    if !ops::project_is_live(conn, project)? {
+                        return Ok(None);
+                    }
+                    ops::project_settings(conn, project).map(Some)
+                })
+            })
+            .await?
+            .ok_or(ChatError::NotFound("project"))?;
         if let aitvaras_model::StorageMode::OneDevice { device } = settings.storage {
             let here = self.context.get().and_then(|c| c.device());
             if here.as_deref() != Some(device.as_str()) {
@@ -950,6 +955,13 @@ impl ChatService {
             && start.delivery.is_none()
             && !start.attachments.is_some()
         {
+            let project = record.project;
+            if !self
+                .read(move |store| store.read(|conn| ops::project_is_live(conn, project)))
+                .await?
+            {
+                return Err(ChatError::NotFound("project"));
+            }
             let mut live = lock(&session.live);
             if !live.compacting && !live.compact_queued {
                 live.compact_queued = true;
@@ -979,9 +991,13 @@ impl ChatService {
                 let delivery = start.delivery;
 
                 let queued_attachments = attachments.clone();
+                let project = record.project;
                 let queued = self
                     .store
                     .write(move |ctx| {
+                        if !ops::project_is_live(ctx.conn(), project)? {
+                            return Err(StoreError::NotFound("project"));
+                        }
                         if let Some(id) = delivery
                             && !turns::mark_delivered(ctx, chat, id)?
                         {
@@ -2587,6 +2603,16 @@ impl ChatService {
                 {
                     self.record_wakeup(session, &input).await;
                 }
+                let mut state = session.state.lock().await;
+                state.transcript.apply(&event);
+                state.transcript.resolve_memory_receipt(call, |receipt| {
+                    lock(&session.tools)
+                        .as_ref()?
+                        .connection
+                        .registration()
+                        .take_memory_receipt(receipt)
+                });
+                return true;
             }
             _ => {}
         }
@@ -3175,10 +3201,14 @@ impl ChatService {
             rows.push((state.base + 1 + *index as u64, json));
         }
         let chat = session.chat;
+        let project = session.project;
         let activity = state.unsaved_activity.clone();
         match self
             .store
             .write(move |ctx| {
+                if start.is_some() && !ops::project_is_live(ctx.conn(), project)? {
+                    return Err(StoreError::NotFound("project"));
+                }
                 if !rows.is_empty() {
                     chats::write_rows(ctx, chat, &rows)?;
                 }
