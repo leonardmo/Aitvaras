@@ -4406,6 +4406,69 @@ public func FfiConverterTypeAttachmentView_lift(_ buf: RustBuffer) throws -> Att
 }
 
 
+/**
+ * Another agent with a session in the chat (#282).
+ */
+public struct BackendSessionView: Equatable, Hashable {
+    public var agent: ChatAgent
+    /**
+     * Messages since it last ran.
+     */
+    public var newMessages: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(agent: ChatAgent, 
+        /**
+         * Messages since it last ran.
+         */newMessages: UInt64) {
+        self.agent = agent
+        self.newMessages = newMessages
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BackendSessionView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBackendSessionView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BackendSessionView {
+        return
+            try BackendSessionView(
+                agent: FfiConverterTypeChatAgent.read(from: &buf), 
+                newMessages: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BackendSessionView, into buf: inout [UInt8]) {
+        FfiConverterTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterUInt64.write(value.newMessages, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBackendSessionView_lift(_ buf: RustBuffer) throws -> BackendSessionView {
+    return try FfiConverterTypeBackendSessionView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeBackendSessionView_lower(_ value: BackendSessionView) -> RustBuffer {
+    return FfiConverterTypeBackendSessionView.lower(value)
+}
+
+
 public struct ChangedFileRow: Equatable, Hashable {
     /**
      * Relative to the folder.
@@ -5892,6 +5955,206 @@ public func FfiConverterTypeGroupView_lift(_ buf: RustBuffer) throws -> GroupVie
 #endif
 @Sendable public func FfiConverterTypeGroupView_lower(_ value: GroupView) -> RustBuffer {
     return FfiConverterTypeGroupView.lower(value)
+}
+
+
+/**
+ * The over-budget card (#282).
+ */
+public struct HandoverCardView: Equatable, Hashable {
+    /**
+     * The queued message that waits for the answer.
+     */
+    public var queued: String?
+    /**
+     * Why "Summarize" is greyed, when it is.
+     */
+    public var summarizeBlocked: String?
+    /**
+     * The old agent writes the summary now.
+     */
+    public var summarizing: Bool
+    /**
+     * Why the last summary didn't arrive.
+     */
+    public var failed: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The queued message that waits for the answer.
+         */queued: String?, 
+        /**
+         * Why "Summarize" is greyed, when it is.
+         */summarizeBlocked: String?, 
+        /**
+         * The old agent writes the summary now.
+         */summarizing: Bool, 
+        /**
+         * Why the last summary didn't arrive.
+         */failed: String?) {
+        self.queued = queued
+        self.summarizeBlocked = summarizeBlocked
+        self.summarizing = summarizing
+        self.failed = failed
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HandoverCardView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHandoverCardView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HandoverCardView {
+        return
+            try HandoverCardView(
+                queued: FfiConverterOptionString.read(from: &buf), 
+                summarizeBlocked: FfiConverterOptionString.read(from: &buf), 
+                summarizing: FfiConverterBool.read(from: &buf), 
+                failed: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HandoverCardView, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.queued, into: &buf)
+        FfiConverterOptionString.write(value.summarizeBlocked, into: &buf)
+        FfiConverterBool.write(value.summarizing, into: &buf)
+        FfiConverterOptionString.write(value.failed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHandoverCardView_lift(_ buf: RustBuffer) throws -> HandoverCardView {
+    return try FfiConverterTypeHandoverCardView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeHandoverCardView_lower(_ value: HandoverCardView) -> RustBuffer {
+    return FfiConverterTypeHandoverCardView.lower(value)
+}
+
+
+/**
+ * A pending switch's catch-up (#282).
+ */
+public struct HandoverView: Equatable, Hashable {
+    public var from: ChatAgent
+    public var to: ChatAgent
+    /**
+     * Messages the new agent hasn't seen.
+     */
+    public var messages: UInt64
+    /**
+     * Estimated tokens of the whole handover (UTF-8 bytes ÷ 4).
+     */
+    public var tokens: UInt64
+    /**
+     * What the new model takes at once, in tokens.
+     */
+    public var budget: UInt64
+    public var overBudget: Bool
+    /**
+     * "Send everything" fits the new model's known window.
+     */
+    public var everything: Bool
+    /**
+     * While a message waits for the user's choice.
+     */
+    public var card: HandoverCardView?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(from: ChatAgent, to: ChatAgent, 
+        /**
+         * Messages the new agent hasn't seen.
+         */messages: UInt64, 
+        /**
+         * Estimated tokens of the whole handover (UTF-8 bytes ÷ 4).
+         */tokens: UInt64, 
+        /**
+         * What the new model takes at once, in tokens.
+         */budget: UInt64, overBudget: Bool, 
+        /**
+         * "Send everything" fits the new model's known window.
+         */everything: Bool, 
+        /**
+         * While a message waits for the user's choice.
+         */card: HandoverCardView?) {
+        self.from = from
+        self.to = to
+        self.messages = messages
+        self.tokens = tokens
+        self.budget = budget
+        self.overBudget = overBudget
+        self.everything = everything
+        self.card = card
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HandoverView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHandoverView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HandoverView {
+        return
+            try HandoverView(
+                from: FfiConverterTypeChatAgent.read(from: &buf), 
+                to: FfiConverterTypeChatAgent.read(from: &buf), 
+                messages: FfiConverterUInt64.read(from: &buf), 
+                tokens: FfiConverterUInt64.read(from: &buf), 
+                budget: FfiConverterUInt64.read(from: &buf), 
+                overBudget: FfiConverterBool.read(from: &buf), 
+                everything: FfiConverterBool.read(from: &buf), 
+                card: FfiConverterOptionTypeHandoverCardView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HandoverView, into buf: inout [UInt8]) {
+        FfiConverterTypeChatAgent.write(value.from, into: &buf)
+        FfiConverterTypeChatAgent.write(value.to, into: &buf)
+        FfiConverterUInt64.write(value.messages, into: &buf)
+        FfiConverterUInt64.write(value.tokens, into: &buf)
+        FfiConverterUInt64.write(value.budget, into: &buf)
+        FfiConverterBool.write(value.overBudget, into: &buf)
+        FfiConverterBool.write(value.everything, into: &buf)
+        FfiConverterOptionTypeHandoverCardView.write(value.card, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHandoverView_lift(_ buf: RustBuffer) throws -> HandoverView {
+    return try FfiConverterTypeHandoverView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeHandoverView_lower(_ value: HandoverView) -> RustBuffer {
+    return FfiConverterTypeHandoverView.lower(value)
 }
 
 
@@ -8866,6 +9129,64 @@ public func FfiConverterTypeQueuedMessage_lift(_ buf: RustBuffer) throws -> Queu
 
 
 /**
+ * A message Cancel on the handover card gave back, for the editor: its
+ * text and its attachments, staged again.
+ */
+public struct ReturnedMessage: Equatable, Hashable {
+    public var text: String
+    public var attachments: [AttachmentView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(text: String, attachments: [AttachmentView]) {
+        self.text = text
+        self.attachments = attachments
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReturnedMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReturnedMessage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReturnedMessage {
+        return
+            try ReturnedMessage(
+                text: FfiConverterString.read(from: &buf), 
+                attachments: FfiConverterSequenceTypeAttachmentView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReturnedMessage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterSequenceTypeAttachmentView.write(value.attachments, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReturnedMessage_lift(_ buf: RustBuffer) throws -> ReturnedMessage {
+    return try FfiConverterTypeReturnedMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReturnedMessage_lower(_ value: ReturnedMessage) -> RustBuffer {
+    return FfiConverterTypeReturnedMessage.lower(value)
+}
+
+
+/**
  * The Auto reviewer at work on an approval request (D33): the row says
  * "Reviewing…" with the stage and the time since `started_ms`.
  */
@@ -9493,6 +9814,17 @@ public struct TranscriptLive: Equatable, Hashable {
      * oldest first. Their rows come from the CLI and stay as they are.
      */
     public var reviewing: [ToolReviewView]
+    /**
+     * A switch to another agent waits for the next message (#282): what
+     * it will catch up on, and the over-budget card while a message
+     * waits for it.
+     */
+    public var handover: HandoverView?
+    /**
+     * The chat's other agents that kept a session here, for the Model
+     * menu's dot.
+     */
+    public var sessions: [BackendSessionView]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9517,7 +9849,16 @@ public struct TranscriptLive: Equatable, Hashable {
         /**
          * Calls through Aitvaras's tools the Auto reviewer judges now (D33),
          * oldest first. Their rows come from the CLI and stay as they are.
-         */reviewing: [ToolReviewView] = []) {
+         */reviewing: [ToolReviewView] = [], 
+        /**
+         * A switch to another agent waits for the next message (#282): what
+         * it will catch up on, and the over-budget card while a message
+         * waits for it.
+         */handover: HandoverView? = nil, 
+        /**
+         * The chat's other agents that kept a session here, for the Model
+         * menu's dot.
+         */sessions: [BackendSessionView] = []) {
         self.state = state
         self.context = context
         self.queue = queue
@@ -9528,6 +9869,8 @@ public struct TranscriptLive: Equatable, Hashable {
         self.stop = stop
         self.nextWakeupMs = nextWakeupMs
         self.reviewing = reviewing
+        self.handover = handover
+        self.sessions = sessions
     }
 
     
@@ -9555,7 +9898,9 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 automationPaused: FfiConverterBool.read(from: &buf), 
                 stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
                 nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
-                reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf)
+                reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf), 
+                handover: FfiConverterOptionTypeHandoverView.read(from: &buf), 
+                sessions: FfiConverterSequenceTypeBackendSessionView.read(from: &buf)
         )
     }
 
@@ -9570,6 +9915,8 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
         FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
         FfiConverterSequenceTypeToolReviewView.write(value.reviewing, into: &buf)
+        FfiConverterOptionTypeHandoverView.write(value.handover, into: &buf)
+        FfiConverterSequenceTypeBackendSessionView.write(value.sessions, into: &buf)
     }
 }
 
@@ -12208,6 +12555,89 @@ public func FfiConverterTypeGroupState_lift(_ buf: RustBuffer) throws -> GroupSt
 #endif
 @Sendable public func FfiConverterTypeGroupState_lower(_ value: GroupState) -> RustBuffer {
     return FfiConverterTypeGroupState.lower(value)
+}
+
+
+
+/**
+ * How to send a handover that is over the new agent's budget (#282).
+ */
+
+public enum HandoverChoice: Equatable, Hashable {
+    
+    case shorten
+    case everything
+    case summarize
+    case cancel
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HandoverChoice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHandoverChoice: FfiConverterRustBuffer {
+    typealias SwiftType = HandoverChoice
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HandoverChoice {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .shorten
+        
+        case 2: return .everything
+        
+        case 3: return .summarize
+        
+        case 4: return .cancel
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: HandoverChoice, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .shorten:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .everything:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .summarize:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .cancel:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHandoverChoice_lift(_ buf: RustBuffer) throws -> HandoverChoice {
+    return try FfiConverterTypeHandoverChoice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeHandoverChoice_lower(_ value: HandoverChoice) -> RustBuffer {
+    return FfiConverterTypeHandoverChoice.lower(value)
 }
 
 
@@ -15878,6 +16308,13 @@ public enum TranscriptItem: Equatable, Hashable {
      */
     case marker(text: String, tone: MarkerTone
     )
+    /**
+     * The catch-up handover that went to a new agent (#282): "Caught up
+     * on N messages", the exact text sent (shown on Show) and the
+     * transcript file it names.
+     */
+    case caughtUp(text: String, handover: String, file: String
+    )
 
 
 
@@ -15924,6 +16361,9 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         )
         
         case 9: return .marker(text: try FfiConverterString.read(from: &buf), tone: try FfiConverterTypeMarkerTone.read(from: &buf)
+        )
+        
+        case 10: return .caughtUp(text: try FfiConverterString.read(from: &buf), handover: try FfiConverterString.read(from: &buf), file: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -16009,6 +16449,13 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             writeInt(&buf, Int32(9))
             FfiConverterString.write(text, into: &buf)
             FfiConverterTypeMarkerTone.write(tone, into: &buf)
+            
+        
+        case let .caughtUp(text,handover,file):
+            writeInt(&buf, Int32(10))
+            FfiConverterString.write(text, into: &buf)
+            FfiConverterString.write(handover, into: &buf)
+            FfiConverterString.write(file, into: &buf)
             
         }
     }
@@ -16250,6 +16697,13 @@ public enum TurnAction: Equatable, Hashable {
      */
     case saveQueued(id: String, text: String
     )
+    /**
+     * The user's answer to the over-budget handover card (#282). Cancel
+     * takes the waiting message out of the queue; the app puts its text
+     * back into the editor.
+     */
+    case handover(choice: HandoverChoice
+    )
     case deleteQueued(id: String
     )
     /**
@@ -16304,10 +16758,13 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         case 9: return .saveQueued(id: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
         )
         
-        case 10: return .deleteQueued(id: try FfiConverterString.read(from: &buf)
+        case 10: return .handover(choice: try FfiConverterTypeHandoverChoice.read(from: &buf)
         )
         
-        case 11: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
+        case 11: return .deleteQueued(id: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 12: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -16364,13 +16821,18 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
             FfiConverterString.write(text, into: &buf)
             
         
-        case let .deleteQueued(id):
+        case let .handover(choice):
             writeInt(&buf, Int32(10))
+            FfiConverterTypeHandoverChoice.write(choice, into: &buf)
+            
+        
+        case let .deleteQueued(id):
+            writeInt(&buf, Int32(11))
             FfiConverterString.write(id, into: &buf)
             
         
         case let .sendQueuedNow(id):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterString.write(id, into: &buf)
             
         }
@@ -17027,6 +17489,54 @@ fileprivate struct FfiConverterOptionTypeFolderDifferences: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeFolderDifferences.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeHandoverCardView: FfiConverterRustBuffer {
+    typealias SwiftType = HandoverCardView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeHandoverCardView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeHandoverCardView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeHandoverView: FfiConverterRustBuffer {
+    typealias SwiftType = HandoverView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeHandoverView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeHandoverView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -17708,6 +18218,31 @@ fileprivate struct FfiConverterSequenceTypeAttachmentView: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeAttachmentView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeBackendSessionView: FfiConverterRustBuffer {
+    typealias SwiftType = [BackendSessionView]
+
+    public static func write(_ value: [BackendSessionView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeBackendSessionView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [BackendSessionView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [BackendSessionView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeBackendSessionView.read(from: &buf))
         }
         return seq
     }

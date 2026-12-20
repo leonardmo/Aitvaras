@@ -17,6 +17,65 @@ issues from that app that are still wanted.
   with a stated count of what was left out.
   - The handover is recorded exactly, and the transcript shows it as an
     expandable "Caught up on N messages" line.
+  - **Switching the agent in a running chat** (#282). A backend is an agent
+    plus its account profile (one default profile per agent until profiles
+    exist); everything below is per backend.
+    - Each backend keeps its own native session and its own watermark (the
+      last transcript row it saw) in the chat, out of sight. Switching back
+      resumes that session, and the handover holds only what it missed. A
+      session that can't be resumed is replaced by a fresh one with a full
+      handover (not built yet: #351). A backend that left without a
+      session starts fresh on the whole chat.
+    - The handover holds user messages and answers in full and one line per
+      tool call ("Edited src/a.rs", "Ran cargo test: failed"); tool output
+      and thinking stay out. **Budget:** a quarter of the new model's
+      context window, at most about 50k tokens. Tokens are estimated as
+      UTF-8 bytes ÷ 4 for every agent (no CLI counts them, and an API count
+      would need a key and a cloud call); the window is the last one the
+      CLI reported for that model on this device, else unknown and the cap
+      applies.
+    - Each handover rewrites `transcript.md` in the chat's own folder, next
+      to its attachments: messages in full, tool calls with their target
+      and stored output, attachment paths, no thinking. The handover names
+      it. It's deleted with the chat.
+    - A switch picked during a turn applies from the next Send. The running
+      turn and its cards finish on the old agent; a message sent meanwhile
+      queues. Wake-ups the old agent set are fired by the core on the new
+      one. Mode, Plan, the chat's folder or worktree, attachments, grants,
+      the sandbox and the gateway's MCP servers stay with the chat.
+    - While a switch is pending, a quiet line above the editor says how
+      much the new backend catches up on, and whether that is over budget.
+      The Model chip's menu marks backends with a session in this chat
+      with a dot. The context gauge is empty after a switch until the new
+      backend reports.
+    - **Over budget,** Send leaves the message waiting with a card below
+      it, and the chat waits for the user: **Summarize with the old agent**
+      (one turn there writes a structured handover: task, done, open,
+      decisions, files touched; the Move "prepare handover" turn; then the
+      message sends by itself; greyed with the reason when that agent
+      can't run, for example at its usage limit; a failed or stopped
+      summary, or one lost to a restart, brings the card back with the
+      reason, and any answer then resumes a stopped chat), **Shorten** (the first user message
+      in full, cut in the middle if it alone exceeds the budget, then one
+      line per left-out stretch, then every file touched in the chat, then
+      the newest messages filling the rest), **Send everything** (only
+      while it fits in 75 % of a known window), and **Cancel** (the message
+      goes back into the editor, with its attachments). A slash command
+      sent alone (`/compact`, not a message that starts with a path) never
+      raises it: it runs on the agent the chat still runs on, and the
+      switch waits for the next message.
+    - The "Caught up" line is stored with the turn's start and sits above
+      its message; Show expands the exact text sent and links the file. It
+      says "Shortened" or "Summarized by ‹agent›" when so. A Send the
+      provider didn't acknowledge is replaced by the next one's handover.
+    - A new CLI that is missing, signed out or fails fails the turn with
+      its reason and Retry; nothing switches back on its own, and the
+      watermark stays. The chip offers only agents installed on the chat's
+      device.
+    - It works the same for a chat on another online device: the device
+      that runs the chat builds and checks the handover, and the card's
+      answer travels with the message. An offline device's chats and
+      copies can't switch.
   - **Commands stay commands** (#86). A command the CLI runs without the
     model (`/compact`, `/usage`) goes out alone, and the catch-up waits for
     the next message. A prompt command with a file goes out with the
@@ -131,9 +190,9 @@ issues from that app that are still wanted.
     messages already queued here don't wait either: the CLI itself refuses a
     model it no longer runs, and the chat shows that. "Continue with…"
     starts the other agent on its own model. The Model setting also takes
-    the CLI's aliases (`opus`), pinned when a chat starts. Not built yet:
-    switching the agent in a running chat (with the catch-up handover,
-    #282), and accounts and local models.
+    the CLI's aliases (`opus`), pinned when a chat starts. Switching the agent
+    in a running chat carries a catch-up handover (Transcript, above).
+    Not built yet: accounts and local models.
   - For a chat on another device, the chip offers that device's lists:
     the status report of a device that runs chats for others (the server)
     carries the models of the CLIs it found, and
@@ -431,8 +490,10 @@ issues from that app that are still wanted.
     battery, and it never wakes a sleeping Mac (that is #199, after M1).
   - **Move to server**, the better answer when there is one.
   - **Continue with…**, the Model chip's choices (other accounts, providers,
-    local models). The chat switches from then on, the next turn carries the
-    catch-up, and nothing switches back when the limit resets. Until
+    local models). The chat switches from then on, exactly like a switch in
+    the Model chip, and the Continue carries the catch-up (over budget, the
+    card first, with Summarize greyed). Auto-continue is cancelled, and
+    nothing switches back when the limit resets. Until
     profiles and models exist in the core, the choices are the other agent
     CLIs.
   - Auto-continue fires at the reset time the agent reported, plus 30

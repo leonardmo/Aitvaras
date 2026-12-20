@@ -864,6 +864,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
+    /**
+     * Answers the over-budget handover card (#282); Cancel returns the
+     * waiting message for the editor.
+     */
+    func answerHandover(chatId: String, choice: HandoverChoice) async throws  -> ReturnedMessage?
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -1101,6 +1107,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * when there are some. A busy chat queues the message and its files.
      */
     func sendMessageWith(chatId: String, text: String, attachments: [String]) async throws 
+    
+    /**
+     * Switches the chat to another agent from its next turn, with a
+     * catch-up handover (#282).
+     */
+    func setChatAgent(chatId: String, agent: ChatAgent, model: String, effort: String) async throws 
     
     func setChatArchived(chatId: String, archived: Bool) async throws 
     
@@ -1433,6 +1445,26 @@ open func allowProposalAgain(id: String, revision: UInt32)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Answers the over-budget handover card (#282); Cancel returns the
+     * waiting message for the editor.
+     */
+open func answerHandover(chatId: String, choice: HandoverChoice)async throws  -> ReturnedMessage?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_handover(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeHandoverChoice_lower(choice)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeReturnedMessage.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2424,6 +2456,26 @@ open func sendMessageWith(chatId: String, text: String, attachments: [String])as
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Switches the chat to another agent from its next turn, with a
+     * catch-up handover (#282).
+     */
+open func setChatAgent(chatId: String, agent: ChatAgent, model: String, effort: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_agent(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(model),FfiConverterString.lower(effort)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -4119,6 +4171,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func sendMessageWith(chatId: String, text: String, attachments: [String]) async throws 
     
+    /**
+     * Switches a chat there to another agent from its next turn (#282).
+     */
+    func setChatAgent(chatId: String, agent: ChatAgent, model: String, effort: String) async throws 
+    
     func setChatArchived(chatId: String, archived: Bool) async throws 
     
     func setChatMode(chatId: String, mode: ChatMode) async throws 
@@ -4638,6 +4695,25 @@ open func sendMessageWith(chatId: String, text: String, attachments: [String])as
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Switches a chat there to another agent from its next turn (#282).
+     */
+open func setChatAgent(chatId: String, agent: ChatAgent, model: String, effort: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_agent(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(model),FfiConverterString.lower(effort)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5493,6 +5569,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeReturnedMessage: FfiConverterRustBuffer {
+    typealias SwiftType = ReturnedMessage?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeReturnedMessage.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeReturnedMessage.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeWorkerEdit: FfiConverterRustBuffer {
     typealias SwiftType = WorkerEdit?
 
@@ -5873,6 +5973,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again() != 62215) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_handover() != 21589) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan() != 21418) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6042,6 +6145,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message_with() != 17619) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_agent() != 25345) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_archived() != 32342) {
@@ -6249,6 +6355,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with() != 15078) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_agent() != 13350) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_archived() != 55887) {

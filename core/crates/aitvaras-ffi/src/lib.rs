@@ -19,13 +19,13 @@ use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
     ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, Core,
     CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DevicesListener,
-    FolderListing, GatewayHelper, GroupListener, LoginRequest, McpServerInput, McpServersListener,
-    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
-    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
-    NewMemoryInput, OpenError, PairingOffer, ProjectMirrors, ProjectRow, ProjectStorage,
-    ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription,
-    TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
-    WorktreeRemovalResult,
+    FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput,
+    McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
+    MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
+    NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
+    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
+    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -588,6 +588,32 @@ impl AitvarasCore {
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.set_chat_model(&chat_id, &model, &effort).await })
+            .await
+    }
+
+    /// Answers the over-budget handover card (#282); Cancel returns the
+    /// waiting message for the editor.
+    pub async fn answer_handover(
+        &self,
+        chat_id: String,
+        choice: HandoverChoice,
+    ) -> Result<Option<ReturnedMessage>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.answer_handover(&chat_id, choice).await })
+            .await
+    }
+
+    /// Switches the chat to another agent from its next turn, with a
+    /// catch-up handover (#282).
+    pub async fn set_chat_agent(
+        &self,
+        chat_id: String,
+        agent: ChatAgent,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_chat_agent(&chat_id, agent, &model, &effort).await })
             .await
     }
 
@@ -1349,6 +1375,23 @@ impl RemoteCore {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_model(&chat_id, &model, &effort).await })
             .await
+    }
+
+    /// Switches a chat there to another agent from its next turn (#282).
+    pub async fn set_chat_agent(
+        &self,
+        chat_id: String,
+        agent: ChatAgent,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move {
+            client
+                .set_chat_agent(&chat_id, agent, &model, &effort)
+                .await
+        })
+        .await
     }
 
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {

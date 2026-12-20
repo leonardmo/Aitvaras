@@ -239,6 +239,25 @@ async fn chat_patches_as_json() {
                         started_ms: 1_796_086_800_000,
                     },
                 }],
+                handover: Some(aitvaras_viewmodels::HandoverView {
+                    from: ChatAgent::ClaudeCode,
+                    to: ChatAgent::Codex,
+                    messages: 212,
+                    tokens: 80_000,
+                    budget: 50_000,
+                    over_budget: true,
+                    everything: true,
+                    card: Some(aitvaras_viewmodels::HandoverCardView {
+                        queued: Some("00000000-0000-0000-0000-000000000009".into()),
+                        summarize_blocked: None,
+                        summarizing: false,
+                        failed: None,
+                    }),
+                }),
+                sessions: vec![aitvaras_viewmodels::BackendSessionView {
+                    agent: ChatAgent::ClaudeCode,
+                    new_messages: 12,
+                }],
             },
         },
         TranscriptPatch::Live {
@@ -248,6 +267,8 @@ async fn chat_patches_as_json() {
                 queue: Vec::new(),
                 worker: None,
                 proposals: Vec::new(),
+                handover: None,
+                sessions: Vec::new(),
                 queue_paused: true,
                 automation_paused: false,
                 stop: Some(StopActions {
@@ -378,6 +399,14 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::Turn {
+                chat: "c".into(),
+                action: TurnAction::Handover {
+                    choice: aitvaras_viewmodels::HandoverChoice::Summarize,
+                },
+            },
+        },
+        AppMessage::Action {
             action: Action::DeliverQueued {
                 chat: "c".into(),
                 id: "q".into(),
@@ -399,6 +428,14 @@ fn remote_messages_as_json() {
                 chat: "c".into(),
                 model: "big-1".into(),
                 effort: "low".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::SetChatAgent {
+                chat: "c".into(),
+                agent: ChatAgent::Codex,
+                model: "gpt-big".into(),
+                effort: "medium".into(),
             },
         },
     ];

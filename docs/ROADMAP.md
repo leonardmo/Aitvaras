@@ -28,7 +28,9 @@ scope:
   and attachments (#203), git and worktrees (#204), project collaboration
   (#205, D34) including the index from #206 and independent workers, titles and archiving (#208), context
   gauge, 5-hour and weekly usage limits in the composer, command warnings
-  (#126, the fixed rules).
+  (#126, the fixed rules), model and effort per chat and switching the agent
+  mid-chat with a catch-up handover (#282), several accounts per agent CLI
+  (#344).
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
 - **MCP gateway in every chat launch,** so Aitvaras's own tools reach agents
   (part of #123).
