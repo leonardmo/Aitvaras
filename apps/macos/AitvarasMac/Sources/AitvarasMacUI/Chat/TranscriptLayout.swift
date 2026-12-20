@@ -275,6 +275,9 @@ struct TranscriptActions {
     var undoMemory: (_ undo: MemoryUndoView) -> Void = { _ in }
     /// Opens the Memory page.
     var openMemory: () -> Void = {}
+    /// Opens a file of this chat's on this Mac, such as the transcript a
+    /// catch-up named; `nil` for a chat on another device (#282).
+    var openFile: ((String) -> Void)?
 }
 
 @MainActor
@@ -375,6 +378,21 @@ enum TranscriptLayouts {
                         })
                     }
                 ]), inputs)
+        case .caughtUp(let message, let handover, let file):
+            // The exact handover sent, on Show (#282).
+            var layout = line(QuietLine(
+                mark: .symbol("arrow.triangle.swap", text.secondary),
+                text: RowStyle.caption(message, color: text.secondary), wraps: true,
+                button: RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle)))
+            if expanded {
+                layout.parts.append(.text(RowStyle.mono(handover, color: text.secondary)))
+                if let open = actions.openFile, !file.isEmpty {
+                    layout.parts.append(.buttons([
+                        RowButton(title: "Open transcript.md", kind: .plain) { open(file) }
+                    ]))
+                }
+            }
+            return layout
         case .marker(let message, let tone):
             let (symbol, color): (String, SwiftUI.Color) = switch tone {
             case .info: ("text.alignleft", text.secondary)

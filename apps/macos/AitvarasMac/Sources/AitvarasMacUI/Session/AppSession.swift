@@ -546,9 +546,12 @@ public final class AppSession {
 
     /// Changes the open chat's model and effort; they apply from its next
     /// turn.
+    /// The agent, model and effort from the chat's next turn; another
+    /// agent there catches up on what it missed (#282).
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
         do {
-            try await chat.target.setModel(chat: chat.id, model: choice.model, effort: choice.effort)
+            try await chat.target.setAgent(
+                chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort)
         } catch {
             lastError = Self.describe(error)
         }
@@ -758,6 +761,15 @@ public final class AppSession {
         }
     }
 
+    /// Answers the over-budget handover card (#282). Cancel takes the
+    /// waiting message out of the queue and returns its text for the editor.
+    public func answerHandover(_ choice: HandoverChoice) async -> String? {
+        let live = openChat?.transcript.state.live
+        let waiting = live?.handover?.card?.queued.flatMap { id in live?.queue.first { $0.id == id }?.text }
+        guard await turn(.handover(choice: choice)) else { return nil }
+        return choice == .cancel ? waiting : nil
+    }
+
     /// Sets the folder a project's agents work in on this Mac.
     public func setFolder(_ folder: URL?, for project: String) {
         perform { try await $0.setProjectFolder(projectId: project, folder: folder?.path) }
@@ -903,7 +915,8 @@ public final class AppSession {
                 // wherever the chat runs.
                 self?.memory.undo(memoryId: undo.memoryId, changeId: undo.changeId)
             },
-            openMemory: { [weak self] in self?.select(.memory) })
+            openMemory: { [weak self] in self?.select(.memory) },
+            openFile: target.isMac ? { NSWorkspace.shared.open(URL(fileURLWithPath: $0)) } : nil)
     }
 
     // MARK: Other devices (#146)

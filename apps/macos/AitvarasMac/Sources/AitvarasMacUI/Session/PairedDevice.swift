@@ -144,11 +144,16 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
-    func setModel(chat: String, model: String, effort: String) async throws {
+    func setAgent(chat: String, agent: ChatAgent, model: String, effort: String) async throws {
         switch self {
-        case .mac(let c): try await c.setChatModel(chatId: chat, model: model, effort: effort)
-        case .device(let r): try await r.setChatModel(chatId: chat, model: model, effort: effort)
+        case .mac(let c): try await c.setChatAgent(chatId: chat, agent: agent, model: model, effort: effort)
+        case .device(let r): try await r.setChatAgent(chatId: chat, agent: agent, model: model, effort: effort)
         }
+    }
+
+    /// This Mac's own core, where a chat's files are on this disk.
+    var isMac: Bool {
+        if case .mac = self { true } else { false }
     }
 
     func setMode(chat: String, mode: ChatMode) async throws {
