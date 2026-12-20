@@ -13,6 +13,8 @@
 
 #[path = "../../../crates/aitvaras-viewmodels/tests/approving/mod.rs"]
 mod approving;
+#[path = "../../../crates/aitvaras-mesh/tests/two_process/refusal.rs"]
+mod refusal;
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -21,7 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aitvaras_mesh::{
-    DeviceId, MemorySecretStore, Mesh, PairingLink, QuicConfig, QuicMesh, TrustStore,
+    DeviceId, DeviceIdentity, FileSecretStore, MemorySecretStore, Mesh, PairingLink, QuicConfig,
+    QuicMesh, TrustStore,
 };
 use aitvaras_model::NoNotifier;
 use aitvaras_peer::{PeerClient, PeerHost, ProtocolError, StatusReport};
@@ -220,6 +223,21 @@ impl Device {
         keys: Arc<MemorySecretStore>,
         dir: Arc<tempfile::TempDir>,
     ) -> Self {
+        Self::with_mesh(
+            name,
+            keys,
+            dir,
+            QuicConfig::outgoing_only(([127, 0, 0, 1], 0).into()),
+        )
+        .await
+    }
+
+    async fn with_mesh(
+        name: &'static str,
+        keys: Arc<MemorySecretStore>,
+        dir: Arc<tempfile::TempDir>,
+        network: QuicConfig,
+    ) -> Self {
         let config = CoreConfig::new(dir.path().join("core.sqlite"));
         let core = Core::open(config, Arc::new(NoNotifier))
             .await
@@ -229,13 +247,9 @@ impl Device {
             .device_identity(keys.clone(), &peers_file)
             .await
             .expect("identity");
-        let (mesh, inbox) = QuicMesh::start(
-            identity,
-            TrustStore::new(),
-            QuicConfig::outgoing_only(([127, 0, 0, 1], 0).into()),
-        )
-        .await
-        .expect("mesh");
+        let (mesh, inbox) = QuicMesh::start(identity, TrustStore::new(), network)
+            .await
+            .expect("mesh");
         core.attach_mesh(MeshSetup {
             network: Arc::new(mesh.clone()),
             inbox,
@@ -387,6 +401,65 @@ async fn three_peers_pair_through_any_device_sync_without_one_and_remove_everywh
     }
     phone.stop().await;
     stranger.stop().await;
+}
+
+/// Exactly three devices. Both servers pair through the screen. The
+/// second is removed on the first, which never paired with it directly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_server_on_another_reaches_the_device_that_paired_it() {
+    let (one, two) = (Env::new(), Env::new());
+    let _first = one.start();
+    let second = two.start();
+    // A fixed listener so both survivors can be dialed independently.
+    let screen = Device::with_mesh(
+        "Screen",
+        Arc::default(),
+        Arc::new(tempfile::tempdir().expect("dir")),
+        QuicConfig::listener(([127, 0, 0, 1], 0).into()),
+    )
+    .await;
+    let first_link = one.pairing_link();
+    let s1 = screen.pair(&first_link).await;
+    let s2 = screen.pair(&two.pairing_link()).await;
+    eventually("servers know each other", CONVERGE, async || {
+        one.knows(&s2) && two.knows(&s1)
+    })
+    .await;
+
+    second.terminate();
+    let project = "Offline edits";
+    screen.core.create_project(project).await.expect("create");
+    eventually(
+        "first server syncs while second is offline",
+        CONVERGE,
+        async || one.has_project(project),
+    )
+    .await;
+
+    one.cli(&["unpair", &s2.to_hex()]);
+    assert_eq!(one.standing(&s2), Standing::Removed);
+    eventually("screen cuts off the second server", CONVERGE, async || {
+        screen.mesh.trust().is_removed(&s2)
+    })
+    .await;
+
+    // Come back with the offline server's unchanged key and fresh QUIC
+    // connections. Both survivors must refuse it in the handshake.
+    let keys = FileSecretStore::new(two.root.path().join("state/secrets"));
+    let identity = DeviceIdentity::load_or_create(&keys).expect("second server");
+    assert_eq!(identity.id(), s2);
+    refusal::refused_by(
+        identity,
+        &[
+            (s1, first_link.addrs[0]),
+            (
+                screen.id(),
+                screen.mesh.local_addr().expect("screen address"),
+            ),
+        ],
+    )
+    .await;
+    screen.stop().await;
 }
 
 /// `aitvarasd stop-waiting` while the server itself waits for the user's

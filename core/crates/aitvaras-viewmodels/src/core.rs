@@ -648,6 +648,16 @@ impl Core {
         }
         // Before the first sync round, so it reaches every device it knows.
         let _ = trust_paired(&self.store, setup.network.as_ref(), &client);
+        // The server binds before attaching. Only now can it answer a
+        // waiting device without turning it down during a restart.
+        if setup.role == DeviceRole::Server && setup.network.listens_on_demand() {
+            setup
+                .network
+                .set_listening(true)
+                .map_err(|e| CoreError::Invalid {
+                    message: format!("Other devices can't reach this one: {e}"),
+                })?;
+        }
         let host = setup
             .serve_screens
             .then(|| ScreenHost::new(self, mesh.clone(), setup.info.clone(), self.logins.clone()));
@@ -837,7 +847,7 @@ impl Core {
     /// and as long as none of the user's devices is a server.
     async fn listen_if_needed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        if !mesh.network.listens_on_demand() {
+        if mesh.joiner.role == DeviceRole::Server || !mesh.network.listens_on_demand() {
             return Ok(());
         }
         let me = mesh.network.local_id().to_hex();

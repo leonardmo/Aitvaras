@@ -67,8 +67,23 @@ impl MemoryNetwork {
         (mesh, rx)
     }
 
+    /// Like a restarting listener, reachable only after its owner restores
+    /// trust and calls [`MemoryNetwork::bring_back`].
+    pub fn join_offline(
+        &self,
+        identity: crate::DeviceIdentity,
+    ) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
+        let (mesh, rx) = self.add(identity.id(), false);
+        mesh.set_key(identity);
+        (mesh, rx)
+    }
+
     /// Adds a device with an empty trust store.
     pub fn join(&self, id: DeviceId) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
+        self.add(id, true)
+    }
+
+    fn add(&self, id: DeviceId, online: bool) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
         let (tx, rx) = mpsc::channel(INBOX);
         let trust = TrustStore::new();
         let pairing = PairingState::default();
@@ -81,7 +96,7 @@ impl MemoryNetwork {
                     inbox: tx,
                     trust: trust.clone(),
                     pairing: pairing.clone(),
-                    online: true,
+                    online,
                     listens: true,
                     offline: offline.clone(),
                     farewell: farewell.clone(),

@@ -285,7 +285,9 @@ async fn start_mesh(
     } else {
         SocketAddr::from(([0u8; 4], port))
     };
-    QuicMesh::start(identity, trust, QuicConfig::listener(bind)).await
+    // Bind now, but let attach_mesh restore waiting and removed keys
+    // before the first handshake. A refusal ends a device's wait.
+    QuicMesh::start(identity, trust, QuicConfig::on_demand(bind)).await
 }
 
 /// Saves the paired devices when the file holds other ones. The core writes
@@ -536,6 +538,23 @@ pub fn host_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An early handshake would tell a waiting device it was turned down
+    /// before the core could restore its key from the database.
+    #[tokio::test]
+    async fn a_restarting_server_does_not_answer_before_trust_is_restored() {
+        let identity = DeviceIdentity::generate().expect("key");
+        let (mesh, _inbox) = start_mesh(
+            identity,
+            aitvaras_mesh::TrustStore::new(),
+            Some(std::net::Ipv4Addr::LOCALHOST.into()),
+            0,
+        )
+        .await
+        .expect("mesh");
+        assert!(!mesh.is_listening());
+        mesh.close().await;
+    }
 
     /// During a change of keys the file is emptied before the old pairings
     /// leave memory (D11). A save in between would put them back on file

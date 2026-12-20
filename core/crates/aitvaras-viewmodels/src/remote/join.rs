@@ -494,9 +494,10 @@ impl Joiner {
     /// this one belongs with or waits for, and not once this one has a new
     /// key.
     pub(crate) async fn dismissed(&self, said: Dismissal) -> Result<(), StoreError> {
-        let me = self.network.local_id();
+        let network = self.network.clone();
         self.store
             .write(move |ctx| {
+                let me = network.local_id();
                 let from = said.from.to_hex();
                 let waits = joining(ctx.conn())?.is_some_and(|j| j.device == from);
                 // Refused before the goodbye was read: now it has a name.
@@ -510,6 +511,12 @@ impl Joiner {
                     let elsewhere = waits && is_grouped(ctx.conn(), &me.to_hex())?;
                     if !elsewhere {
                         ctx.set_removed_by(Some(&said.by))?;
+                        // End the pairing in the same writer turn. Otherwise
+                        // a late answer can put us back into Waiting and the
+                        // next refusal erases the name. Keep members' pins.
+                        if (waits || unnamed) && network.waiting().contains(&said.from) {
+                            network.revoke(&said.from);
+                        }
                     }
                 }
                 Ok(())

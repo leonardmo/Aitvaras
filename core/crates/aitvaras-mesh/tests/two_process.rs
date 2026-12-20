@@ -1,9 +1,16 @@
-//! Pairing and messaging between two real processes (#108).
+//! Pairing and messaging between real processes (#108, #159).
+//! The same refusal check runs after replicated removal in
+//! aitvarasd/tests/three_peers.rs, where the full core is available.
+
+#[path = "two_process/refusal.rs"]
+mod refusal;
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
+
+use aitvaras_mesh::{DeviceIdentity, FileSecretStore, PairingLink};
 
 const BIN: &str = env!("CARGO_BIN_EXE_aitvaras-mesh-demo");
 const WAIT: Duration = Duration::from_secs(20);
@@ -46,8 +53,8 @@ fn run(args: &[&str]) -> (bool, String) {
     (ok, out)
 }
 
-#[test]
-fn two_processes_pair_exchange_and_reconnect_from_pins() {
+#[tokio::test]
+async fn two_processes_pair_exchange_and_reconnect_from_pins() {
     let listen_dir = tempfile::tempdir().expect("dir");
     let join_dir = tempfile::tempdir().expect("dir");
     let other_dir = tempfile::tempdir().expect("dir");
@@ -94,6 +101,14 @@ fn two_processes_pair_exchange_and_reconnect_from_pins() {
         out.contains("PAIRED") && out.contains("REPLY echo:hello"),
         "{out}"
     );
+
+    // With the window used up, the third device from the failed pairing
+    // can't connect even with the right address and pin.
+    let listener_link = PairingLink::parse(&link).expect("link");
+    let other =
+        DeviceIdentity::load_or_create(&FileSecretStore::new(other_dir.path().join("secrets")))
+            .expect("third device");
+    refusal::refused_by(other, &[(listener_link.listener, listener_link.addrs[0])]).await;
 
     // A new process with only the stored identity and pins: no pairing.
     let (ok, out) = run(&["join", join_path, "--bye"]);

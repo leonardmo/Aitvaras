@@ -80,7 +80,7 @@ async fn start_with(
         .device_identity(keys.clone(), &peers_file)
         .await
         .unwrap();
-    let (mesh, inbox) = net.join_identity(identity);
+    let (mesh, inbox) = net.join_offline(identity);
     for id in Peers::load(&peers_file).pinned {
         mesh.trust().pin(DeviceId::from_hex(&id).unwrap());
     }
@@ -105,6 +105,7 @@ async fn start_with(
         serve_screens: server,
     })
     .unwrap();
+    net.bring_back(mesh.local_id());
     Peer {
         core,
         mesh,
@@ -548,6 +549,7 @@ async fn waiting_survives_a_restart() {
     let phone = peer(&net, "Phone").await;
     phone.core.pair(&server.link()).await.unwrap();
     let before = phone.state().await;
+    assert!(matches!(before, GroupState::Waiting { .. }));
     let phone = phone.restart(&net).await;
     let server = server.restart(&net).await;
     assert_eq!(phone.state().await, before);
@@ -555,6 +557,9 @@ async fn waiting_survives_a_restart() {
         phone.client(&server).status().await,
         Err(ProtocolError::NotAccepted)
     ));
+    // The restart can interrupt the sync that carries the introduction.
+    // Fetch it now instead of waiting for the next minute's sync.
+    mac.client(&server).sync(mac.core.store()).await.unwrap();
     let_in(&mac.core, &phone.core).await;
     assert!(phone.accepts(&mac));
 }
@@ -637,6 +642,9 @@ async fn a_removed_device_says_who_removed_it() {
         by: Some("Server".into()),
     };
     eventually(async || laptop.state().await == by_server).await;
+    // A reply already on its way must no longer be able to put the
+    // laptop back into Waiting or admit it through the old pairing.
+    assert!(!laptop.mesh.trust().is_waiting(&server.mesh.local_id()));
     // Nobody can approve it any more.
     eventually(async || {
         mac.catch_up().await;
