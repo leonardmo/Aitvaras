@@ -244,6 +244,16 @@ cargo-deny`) to run exactly what CI runs.
   approved, and a build without a key. Update pressed while a scheduled
   check runs still installs. A valid update signed with
   another certificate still installs; the test pins that known limit.
+  Self-signed certificates stand in for the Developer ID there.
+  `make test-mac-signing` (`scripts/test-mac-sign-check.sh`) tests the
+  release signing: `mac-sign.sh` signs every nested piece with the
+  hardened runtime and drops nested entitlements, and `mac-sign-check.sh`
+  passes a Developer ID release of one team and refuses ad-hoc or unsigned
+  nested code, another team, a code-injection entitlement, a missing
+  timestamp or hardened runtime, a development certificate and a
+  requirement without the team (a stand-in `codesign` for the Developer ID
+  cases). Notarization needs the Apple account and is checked only when a
+  release runs.
   `UpdateTests` covers the gate (only the approved version, nothing while
   pinned, the answer that cancels a staged update, skipped versions
   forgotten before each check), the required Info.plist guards and

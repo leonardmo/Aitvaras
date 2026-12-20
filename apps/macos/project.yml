@@ -71,14 +71,13 @@ targets:
         ONLY_ACTIVE_ARCH: YES
         # The app's signer. Settings of their own, because these on the
         # command line would reach the package targets too: ad-hoc, or the
-        # self-signed certificate (mac-release.yml, make app-mac MAC_SIGN=…)
-        # with App/SelfSigned.entitlements.
+        # Developer ID (mac-release.yml, make app-mac). Hardened runtime
+        # with library validation on, and no entitlements that turn a
+        # protection off (scripts/mac-sign-check.sh, make rules).
         AITVARAS_SIGN_IDENTITY: "-"
         AITVARAS_SIGN_FLAGS: ""
-        AITVARAS_ENTITLEMENTS: ""
         CODE_SIGN_IDENTITY: $(AITVARAS_SIGN_IDENTITY)
         OTHER_CODE_SIGN_FLAGS: $(AITVARAS_SIGN_FLAGS)
-        CODE_SIGN_ENTITLEMENTS: $(AITVARAS_ENTITLEMENTS)
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
@@ -86,3 +85,8 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "0.1.0"
         AITVARAS_UPDATE_PUBLIC_KEY: ""
+      configs:
+        Release:
+          # No get-task-allow in a release: it lets a debugger attach, and
+          # notarization refuses it (scripts/mac-sign-check.sh).
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
