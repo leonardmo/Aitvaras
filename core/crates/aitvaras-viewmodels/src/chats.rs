@@ -58,7 +58,7 @@ pub enum ChatAgent {
 }
 
 impl ChatAgent {
-    fn of(kind: aitvaras_agents::AgentKind) -> Self {
+    pub(crate) fn of(kind: aitvaras_agents::AgentKind) -> Self {
         match kind {
             aitvaras_agents::AgentKind::Claude => ChatAgent::ClaudeCode,
             aitvaras_agents::AgentKind::Codex => ChatAgent::Codex,

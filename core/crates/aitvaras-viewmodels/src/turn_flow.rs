@@ -5,7 +5,7 @@
 
 use aitvaras_agents::TurnOutcome;
 use aitvaras_agents::transcript::{Marker, Row};
-use aitvaras_chat::parse_agent;
+use aitvaras_chat::{HandoverAnswer, parse_agent};
 use aitvaras_store::StoreError;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::turns::{self, TriggerKind};
@@ -63,6 +63,17 @@ pub struct UsageLimitOptions {
     pub continue_with: Vec<ChatAgent>,
 }
 
+/// How to send a handover that is over the new agent's budget (#282).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum HandoverChoice {
+    Shorten,
+    Everything,
+    Summarize,
+    Cancel,
+}
+
 /// One action on a chat's turn flow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -105,6 +116,12 @@ pub enum TurnAction {
     SaveQueued {
         id: String,
         text: String,
+    },
+    /// The user's answer to the over-budget handover card (#282). Cancel
+    /// takes the waiting message out of the queue; the app puts its text
+    /// back into the editor.
+    Handover {
+        choice: HandoverChoice,
     },
     DeleteQueued {
         id: String,
@@ -237,6 +254,16 @@ impl Core {
             }
             TurnAction::DeleteQueued { id } => {
                 service.delete_queued(chat, queued_id(&id)?).await?;
+            }
+            TurnAction::Handover { choice } => {
+                use aitvaras_chat::handover::Choice;
+                let answer = match choice {
+                    HandoverChoice::Shorten => HandoverAnswer::Send(Choice::Shorten),
+                    HandoverChoice::Everything => HandoverAnswer::Send(Choice::Everything),
+                    HandoverChoice::Summarize => HandoverAnswer::Send(Choice::Summarize),
+                    HandoverChoice::Cancel => HandoverAnswer::Cancel,
+                };
+                service.answer_handover(chat, answer).await?;
             }
             TurnAction::SendQueuedNow { id } => {
                 service.send_queued_now(chat, queued_id(&id)?).await?;

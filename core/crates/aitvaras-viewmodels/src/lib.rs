@@ -103,14 +103,15 @@ pub use remote::join::{GroupState, WaitingDevice};
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
-    AttachmentKind, AttachmentView, ContextGauge, MarkerTone, QuestionOptionView, QuestionView,
-    ReviewStage, ReviewingView, StreamChange, Streaming, ToolReviewView, ToolRowState,
-    TranscriptItem, TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
+    AttachmentKind, AttachmentView, BackendSessionView, ContextGauge, HandoverCardView,
+    HandoverView, MarkerTone, QuestionOptionView, QuestionView, ReviewStage, ReviewingView,
+    StreamChange, Streaming, ToolReviewView, ToolRowState, TranscriptItem, TranscriptListener,
+    TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
 };
-pub use turn_flow::{QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
+pub use turn_flow::{HandoverChoice, QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
 pub use usage::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
 
 #[cfg(feature = "ffi")]

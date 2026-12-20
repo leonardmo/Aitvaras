@@ -585,6 +585,20 @@ impl AitvarasCore {
             .await
     }
 
+    /// Switches the chat to another agent from its next turn, with a
+    /// catch-up handover (#282).
+    pub async fn set_chat_agent(
+        &self,
+        chat_id: String,
+        agent: ChatAgent,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_chat_agent(&chat_id, agent, &model, &effort).await })
+            .await
+    }
+
     /// The models an agent offers on this device, as last read.
     pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
         let core = self.core.clone();
@@ -1328,6 +1342,23 @@ impl RemoteCore {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_model(&chat_id, &model, &effort).await })
             .await
+    }
+
+    /// Switches a chat there to another agent from its next turn (#282).
+    pub async fn set_chat_agent(
+        &self,
+        chat_id: String,
+        agent: ChatAgent,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move {
+            client
+                .set_chat_agent(&chat_id, agent, &model, &effort)
+                .await
+        })
+        .await
     }
 
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {

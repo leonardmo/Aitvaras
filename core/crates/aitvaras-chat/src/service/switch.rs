@@ -82,6 +82,8 @@ pub struct HandoverState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandoverCard {
+    /// The queued message that waits.
+    pub queued: Option<Uuid>,
     /// Why the old agent can't summarize, when it can't.
     pub summarize_blocked: Option<String>,
     /// The old agent writes the summary now.
@@ -191,6 +193,7 @@ pub fn handover_state(
     let budget = handover::budget(prepared.window);
     let card = match &prepared.wait {
         Some(wait) => Some(HandoverCard {
+            queued: wait.queued,
             summarize_blocked: summarize_blocked(conn, record)?,
             summarizing: wait.summarizing_from.is_some() && wait.summary.is_none(),
             failed: wait.failed.clone(),

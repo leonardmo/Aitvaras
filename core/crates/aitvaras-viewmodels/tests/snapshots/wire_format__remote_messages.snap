@@ -175,5 +175,15 @@ expression: messages
       "model": "big-1",
       "effort": "low"
     }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "setChatAgent",
+      "chat": "c",
+      "agent": "codex",
+      "model": "gpt-big",
+      "effort": "medium"
+    }
   }
 ]

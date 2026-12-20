@@ -2230,6 +2230,7 @@ impl Core {
                 stream: crate::streaming::StreamParser::default(),
                 stream_after: 0,
                 turns: crate::turn_activity::Turns::default(),
+                switch: None,
             },
             self.store.clone(),
             request,
@@ -2542,6 +2543,22 @@ impl Core {
         effort: &str,
     ) -> Result<(), CoreError> {
         Ok(self.chats.set_model(chat_id(chat)?, model, effort).await?)
+    }
+
+    /// Switches the chat to another agent from its next turn (#282): the
+    /// turn carries a catch-up handover of what that agent hasn't seen.
+    /// The same agent only changes the model.
+    pub async fn set_chat_agent(
+        &self,
+        chat: &str,
+        agent: ChatAgent,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), CoreError> {
+        Ok(self
+            .chats
+            .set_agent(chat_id(chat)?, agent.kind(), model, effort)
+            .await?)
     }
 
     /// The models `agent` offers on this device, as last read; empty
@@ -3357,6 +3374,23 @@ impl RemoteDevice {
     ) -> Result<(), CoreError> {
         self.done(Action::SetChatModel {
             chat: chat.to_owned(),
+            model: model.to_owned(),
+            effort: effort.to_owned(),
+        })
+        .await
+    }
+
+    /// Switches a chat there to another agent from its next turn (#282).
+    pub async fn set_chat_agent(
+        &self,
+        chat: &str,
+        agent: ChatAgent,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), CoreError> {
+        self.done(Action::SetChatAgent {
+            chat: chat.to_owned(),
+            agent,
             model: model.to_owned(),
             effort: effort.to_owned(),
         })

@@ -1412,3 +1412,108 @@ async fn pause_and_resume_preserve_retry_after_a_failed_launch() {
     );
     core.shutdown().await;
 }
+
+/// Switching the agent mid-chat (#282): the pending catch-up, the Model
+/// menu's dot and the Caught up row reach the transcript screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_shows_its_catch_up_and_the_old_session() {
+    use aitvaras_agents::{AgentEvent, ModelInfo, Role};
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    *c.launcher.models.lock().unwrap() = vec![ModelInfo {
+        id: "m-1".into(),
+        aliases: Vec::new(),
+        name: "m-1".into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }];
+    core.refresh_agent_models(ChatAgent::ClaudeCode)
+        .await
+        .unwrap();
+    core.refresh_agent_models(ChatAgent::Codex).await.unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Plan the garden")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let claude = c.launcher.latest().await;
+    claude.emit(AgentEvent::SessionStarted {
+        session: "claude-1".into(),
+    });
+    claude.emit(AgentEvent::Message {
+        item: "a1".into(),
+        role: Role::Assistant,
+        text: "Beds by the fence.".into(),
+        input: None,
+        commentary: false,
+    });
+    claude.end_turn();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.state != ChatState::Running)
+        })
+        .await;
+
+    core.set_chat_agent(&chat, ChatAgent::Codex, "m-1", "")
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.handover.is_some()))
+        .await;
+    let handover = mirror.window().live.unwrap().handover.unwrap();
+    assert_eq!(
+        (handover.from, handover.to),
+        (ChatAgent::ClaudeCode, ChatAgent::Codex)
+    );
+    assert_eq!(handover.messages, 2);
+    assert!(!handover.over_budget);
+    assert!(handover.card.is_none());
+
+    core.send_message(&chat, "Now the shed").await.unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .rows
+                .iter()
+                .any(|r| matches!(r.item, TranscriptItem::CaughtUp { .. }))
+        })
+        .await;
+    let window = mirror.window();
+    let live = window.live.clone().unwrap();
+    assert!(live.handover.is_none(), "the switch applied");
+    assert_eq!(live.sessions.len(), 1);
+    assert_eq!(live.sessions[0].agent, ChatAgent::ClaudeCode);
+    let caught = window
+        .rows
+        .iter()
+        .find_map(|r| match &r.item {
+            TranscriptItem::CaughtUp {
+                text,
+                handover,
+                file,
+            } => Some((text.clone(), handover.clone(), file.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(caught.0, "Caught up on 2 messages");
+    assert!(caught.1.contains("Beds by the fence."), "{}", caught.1);
+    assert!(caught.2.ends_with("transcript.md"), "{}", caught.2);
+    // The user's message follows the note.
+    assert!(
+        matches!(&window.rows.last().unwrap().item, TranscriptItem::User { text, .. } if text == "Now the shed")
+    );
+}
