@@ -27,6 +27,23 @@ final class QuitSignalTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    /// Programs the app starts get the signal's default back: an ignored
+    /// signal would stay ignored in agent CLIs and every command they run,
+    /// so `kill -TERM` couldn't stop them. Spawned without resetting
+    /// signals, as the core's sandbox spawn does.
+    func testProgramsTheAppStartsKeepTheDefault() throws {
+        QuitSignal.install(SIGUSR2) {}
+        let script = "sleep 5 & p=$!; kill -USR2 $p; sleep 0.5; ! kill -0 $p 2>/dev/null"
+        var pid: pid_t = 0
+        let args = ["/bin/bash", "-c", script]
+        var argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        XCTAssertEqual(posix_spawn(&pid, "/bin/bash", nil, nil, &argv, environ), 0)
+        var status: Int32 = 0
+        XCTAssertEqual(waitpid(pid, &status, 0), pid)
+        XCTAssertEqual(status, 0, "a program the app started ignored the signal")
+    }
+
     /// `terminate` waits in a nested run loop until the session has closed
     /// on the main actor. Run from inside a main-queue block, that wait
     /// never ends: the app hung on SIGTERM. The action here waits the same

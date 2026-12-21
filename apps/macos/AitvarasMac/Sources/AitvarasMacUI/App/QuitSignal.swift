@@ -16,8 +16,15 @@ enum QuitSignal {
     /// session to close, and that work is main-queue work too, which can't
     /// run while a main-queue block is still running.
     static func install(_ signal: Int32 = SIGTERM, action: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
-        // Ignored by default, so only the source below sees it.
-        Darwin.signal(signal, SIG_IGN)
+        // Caught by a handler that does nothing, so only the source below
+        // acts on it. Not ignored: an ignored signal stays ignored in every
+        // program the app starts (agent CLIs and their commands), a caught
+        // one goes back to its default when a program starts.
+        var handler = sigaction()
+        handler.__sigaction_u.__sa_handler = { _ in }
+        handler.sa_flags = SA_RESTART
+        sigemptyset(&handler.sa_mask)
+        sigaction(signal, &handler, nil)
         let source = DispatchSource.makeSignalSource(signal: signal, queue: .main)
         source.setEventHandler {
             RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated { action() } }

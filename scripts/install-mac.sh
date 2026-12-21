@@ -160,9 +160,15 @@ setup() { # <p12>
     # Locks itself after 15 minutes and on sleep, even if a run is killed.
     security set-keychain-settings -l -u -t 900 "$keychain"
     if [ "$(security list-keychains -d user)" != "$search_list" ]; then
-        # Some macOS versions add a new keychain to the search list.
-        # shellcheck disable=SC2046
-        security list-keychains -d user -s $(printf '%s\n' "$search_list" | tr -d '"')
+        # Some macOS versions add a new keychain to the search list. Paths
+        # may hold spaces: one array entry per line.
+        local entries=() entry
+        while IFS= read -r entry; do
+            entry=$(printf '%s' "$entry" | sed 's/^[[:space:]]*"//; s/"[[:space:]]*$//')
+            [ -n "$entry" ] && entries+=("$entry")
+        done <<< "$search_list"
+        [ "${#entries[@]}" -gt 0 ] || die "can't read the keychain search list to restore it"
+        security list-keychains -d user -s "${entries[@]}"
     fi
     say "The .p12's password"
     # Not extractable, and usable by /usr/bin/codesign only.
@@ -255,6 +261,10 @@ install() {
         CARGO_TARGET_DIR="$build_dir/cargo" "$root/scripts/core-bindings.sh"
         (cd "$root/apps/macos" && xcodegen generate --quiet)
         mkdir -p "$build_dir/xcode"
+        # Xcode doesn't remove files a build no longer makes from the
+        # product, and the build folder is shared by every branch: the app
+        # is made anew (its intermediates stay), so nothing stale is signed.
+        rm -rf "$build_dir/xcode/Build/Products/Release/$app_name.app"
         # Signed ad-hoc here, with the self-signed entitlements; the release
         # certificate signs it all below. No get-task-allow.
         if ! xcodebuild -project "$root/apps/macos/AitvarasNext.xcodeproj" -scheme AitvarasNext \
@@ -346,13 +356,20 @@ quit_installed() {
     done
 }
 
+# The version comes from the checkout the script is in, wherever it's run.
+p12_arg=${2:-}
+case $p12_arg in
+    ""|/*) ;;
+    *) p12_arg="$PWD/$p12_arg" ;;
+esac
+cd "$root"
 case $keychain in
     /*) ;;
     *) die "AITVARAS_SIGNING_KEYCHAIN must be an absolute path: $keychain" ;;
 esac
 case ${1:-} in
     "") install ;;
-    setup) setup "${2:-}" ;;
+    setup) setup "$p12_arg" ;;
     keychain-state) keychain_state "${2:?keychain}" ;;
     *) echo "usage: $0 [setup <p12> | keychain-state <keychain>]" >&2; exit 2 ;;
 esac
