@@ -22,9 +22,20 @@ Decisions: D2, D11, D22.
 - **General** is the built-in default project. It can't be deleted.
 - **Project definitions replicate to every device** (D8). Folders resolve per
   device (below).
-- **One home for project settings:** a single project page with General,
-  Folders, Agent setup, MCP servers and Scopes. The composer and the sidebar
-  link there. There are no separate editors.
+- **One home for project settings:** a single project page: name and
+  instructions, folders, files and devices, what new chats start with, MCP
+  servers, linked projects and what is always allowed (agent setup and scopes
+  come later). The composer and the sidebar link there. There are no separate
+  editors.
+- **New Project…** opens the same page, empty. It needs a name and a folder on
+  at least one device; this Mac's is preset to `~/Aitvaras/Projects/<name>` and
+  created if missing. Nothing exists until **Create Project**, and leaving the
+  page keeps what was typed. If a setting fails after that, the project stays
+  and the page shows what to set again.
+- **No folder yet:** a project without a folder on any device, for example one
+  whose folder was removed, shows "Choose the folder agents work in" where the
+  message field is. A device without one asks for it when it's picked for a
+  chat.
 - **Folders can be added and removed at any time.** Running chats keep their
   working folder, and changes apply to the next turn or new chats. The page
   says so.
@@ -43,7 +54,7 @@ Decisions: D2, D11, D22.
 | Linked folder | folders the user keeps in sync with their own tool; large files | a path per device, set once | the folder must exist on the target; differences ask before moving |
 | Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
 
-- **The storage mode** is set in the project's menu ("Files") and
+- **The storage mode** is set on the project page ("Files") and
   replicated; new projects use a linked folder, and General always does.
   A project that becomes one device's runs its chats only there: chats
   that began on another device stop taking messages there (and can't
@@ -78,7 +89,7 @@ Decisions: D2, D11, D22.
   Differences don't block: the card shows a summary ("14 files differ, 3
   missing on Server") with the list one click away, and Move anyway or
   Cancel. The catch-up note lists those files as not synced.
-- **Picking a folder on another device.** The project's menu has a folder
+- **Picking a folder on another device.** The project page has a folder
   picker per online device. It browses that device's folders over the mesh,
   only what its service user can read, and offers the default
   `~/Aitvaras/Projects/<name>`, created there if missing; when another

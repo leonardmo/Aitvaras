@@ -19,7 +19,9 @@ final class ProjectDraft {
     var macFolder: MacFolder = .standard
     /// A folder per other device; `nil` for the default one there.
     var deviceFolders: [String: String?] = [:]
-    var serversOff: Set<String> = []
+    /// MCP servers switched here, by id; the others stay as they are for a
+    /// new project.
+    var servers: [String: Bool] = [:]
     /// `nil` leaves it to what was used last.
     var agent: ModelChoice?
     var mode: ChatMode?
@@ -70,8 +72,9 @@ extension AppSession {
         // The project is there from here on: what fails now can be set again
         // on its page.
         do {
-            for server in settings.mcpServers.rows where draft.serversOff.contains(server.id) {
-                try await core.setMcpServerOn(serverId: server.id, projectId: id, on: false)
+            for server in settings.mcpServers.rows {
+                guard let on = draft.servers[server.id], on != server.allProjects else { continue }
+                try await core.setMcpServerOn(serverId: server.id, projectId: id, on: on)
             }
             for (setting, value) in Self.startSettings(agent: draft.agent, mode: draft.mode) {
                 try await core.setSetting(settingId: setting, projectId: id, valueJson: value)

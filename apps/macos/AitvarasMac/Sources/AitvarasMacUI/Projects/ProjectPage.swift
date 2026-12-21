@@ -225,8 +225,8 @@ private struct NewProjectGroups: View {
                 ForEach(servers, id: \.id) { server in
                     SettingsRow(label: server.name) {
                         Toggle(server.name, isOn: Binding(
-                            get: { !draft.serversOff.contains(server.id) },
-                            set: { if $0 { draft.serversOff.remove(server.id) } else { draft.serversOff.insert(server.id) } }))
+                            get: { draft.servers[server.id] ?? server.allProjects },
+                            set: { draft.servers[server.id] = $0 }))
                             .toggleStyle(.aitvaras)
                             .labelsHidden()
                     }

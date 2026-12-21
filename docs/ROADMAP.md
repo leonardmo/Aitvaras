@@ -60,8 +60,8 @@ Order decided as it starts:
   entry ([features/dispatcher.md](features/dispatcher.md)).
 - **Local models:** model router, built-in agent, MLX on the Mac; the
   `inference` capability.
-- **Linked projects** (#225): read another project's files after one approval, and
-  local-only projects ([features/projects.md](features/projects.md)).
+- **Local-only projects** ([features/projects.md](features/projects.md), "Linked
+  projects"; linking itself came right after 0.1.0, #225).
 - **Copilot and opencode.**
 - **Accounts:** Apple Calendar/Reminders/Mail, Microsoft 365, Google
   Workspace, CalDAV, mail triage.

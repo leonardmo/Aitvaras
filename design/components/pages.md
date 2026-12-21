@@ -25,6 +25,11 @@ settings page, with the title and search in the header.
 
 ## Project
 
-Opens from the project's menu. Groups: name and instructions; files (storage
-kind, the folder on each device); what new chats start with; worktrees; what
-agents may use in this folder.
+Opens from the project's menu and the new chat's header. Groups: name and
+instructions; folders, one row per device; files and devices (storage kind,
+worktrees, where new chats run, copies); what new chats start with; MCP
+servers; linked projects; what agents may always do; delete.
+
+**New Project…** is the same page without what needs a project, with Cancel and
+Create Project at the bottom. Create Project is greyed until there is a name
+and a folder, and says which is missing.

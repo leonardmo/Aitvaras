@@ -474,7 +474,11 @@ issues from that app that are still wanted.
   their paths stay text. Diffs stay in the Changes view.
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
   Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details
-  copies only the category).
+  copies only the category). An agent process that ends without a word is
+  Connection lost, too.
+  - **A silent agent:** after 3 minutes without any output, and with no card
+    waiting, the turn shows "No output for 3:04", counting up, beside Stop. It
+    isn't stopped by itself: a long build says nothing either.
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
   - **Retry** resends what the stopped turn started with: the user's

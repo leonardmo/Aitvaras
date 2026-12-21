@@ -24,8 +24,14 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
   (D12), and unsupported controls keep their space empty. The current tables
   are in [agent-capabilities.md](agent-capabilities.md), generated from the
   code.
+- **No agent is preset.** Each device's page has an Agents group: **Add
+  Agent…**, the version, sign-in, and per account Rename and Remove. A fresh
+  install has none, and the new chat says "Add an agent to start chatting" with
+  the button. An update from a version without the list keeps every installed
+  CLI. The model picker lists only what is set up on the chat's device.
 - **Account profiles.** Users add named accounts per agent, for example two
-  Claude accounts and one Codex account.
+  Claude accounts and one Codex account. From the second one on, an account
+  needs a name, which the picker, the chat and a handover show.
   - Each profile has its own CLI home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …)
     and signs in with the CLI's own browser flow.
   - One profile per CLI uses the default home, Aitvaras's own

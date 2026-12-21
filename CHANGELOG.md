@@ -7,6 +7,29 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Agents per device:** add, rename and remove agents and several accounts of
+  one CLI. A fresh install starts with none.
+- **Project page:** New Project… and the project's settings are one page, with
+  a folder per device.
+- **Linked projects:** a chat can read another project's files after one
+  approval.
+- **May use this device:** a newly paired device syncs, but runs or changes
+  nothing on another one until the user allows it there.
+- **Reachable on and Port** for each device, **Update on its own**, and
+  notification settings.
+
+### Fixed
+
+- Package installs work in the sandbox, with caches of the project's own.
+- Server chats failed on kernels with an older Landlock, and no model could be
+  picked there.
+- An agent that ended without a word left the chat "working"; it now says
+  "Connection lost" with Retry, and a silent one counts up "No output for".
+- A message sent while a card waits no longer cancels the card.
+- Codex asked for a sign-in while its status was still being read.
+
 ## [0.1.0] - 2026-12-21
 
 The first build of the rewrite (M1): a Rust core with a native Mac app
