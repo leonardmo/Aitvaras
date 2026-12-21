@@ -61,9 +61,20 @@ scan "email sending capability (D18: no mail sending)" \
     'MFMailComposeViewController|\.composeEmail([^a-z0-9_]|$)|outgoing message|smtplib|nodemailer|SwiftSMTP|smtps?://|(^|[^a-z0-9_])lettre([^a-z0-9_]|$)|async-smtp|mail-send' \
     "${ALL_CODE_PATHS[@]}"
 
-scan "entitlement that allows code injection (D32: library validation stays on)" \
-    'com\.apple\.security\.cs\.(disable-library-validation|allow-dyld-environment-variables|allow-unsigned-executable-memory|disable-executable-page-protection)' \
+scan "entitlement that allows code injection (D32)" \
+    'com\.apple\.security\.cs\.(allow-dyld-environment-variables|allow-unsigned-executable-memory|disable-executable-page-protection)' \
     apps
+# Library validation goes off only for self-signed builds, only through
+# their one entitlements file, and that file holds nothing else.
+SELF_SIGNED_ENTITLEMENTS=apps/macos/App/SelfSigned.entitlements
+scan "library validation off outside $SELF_SIGNED_ENTITLEMENTS (D32)" \
+    'com\.apple\.security\.cs\.disable-library-validation' \
+    apps ":(exclude)$SELF_SIGNED_ENTITLEMENTS"
+if [[ -f $SELF_SIGNED_ENTITLEMENTS ]] \
+    && [[ $(grep -o '<key>[^<]*</key>' "$SELF_SIGNED_ENTITLEMENTS") != '<key>com.apple.security.cs.disable-library-validation</key>' ]]; then
+    echo "✗ $SELF_SIGNED_ENTITLEMENTS may hold only com.apple.security.cs.disable-library-validation" >&2
+    FAILED=1
+fi
 
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.

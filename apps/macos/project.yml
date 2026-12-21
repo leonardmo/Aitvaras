@@ -70,14 +70,18 @@ targets:
         ARCHS: arm64
         ONLY_ACTIVE_ARCH: YES
         # The app's signer. Settings of their own, because these on the
-        # command line would reach the package targets too: ad-hoc, or the
-        # Developer ID (mac-release.yml, make app-mac). Hardened runtime
-        # with library validation on, and no entitlements that turn a
-        # protection off (scripts/mac-sign-check.sh, make rules).
+        # command line would reach the package targets too: ad-hoc, the
+        # Developer ID, or the self-signed release certificate with
+        # App/SelfSigned.entitlements (mac-release.yml, make app-mac).
+        # Hardened runtime always; no entitlement that turns a protection
+        # off, except library validation for self-signed builds
+        # (scripts/mac-sign-check.sh, make rules).
         AITVARAS_SIGN_IDENTITY: "-"
         AITVARAS_SIGN_FLAGS: ""
+        AITVARAS_ENTITLEMENTS: ""
         CODE_SIGN_IDENTITY: $(AITVARAS_SIGN_IDENTITY)
         OTHER_CODE_SIGN_FLAGS: $(AITVARAS_SIGN_FLAGS)
+        CODE_SIGN_ENTITLEMENTS: $(AITVARAS_ENTITLEMENTS)
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO

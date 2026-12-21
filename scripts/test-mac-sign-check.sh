@@ -5,6 +5,12 @@
 # Real codesign, ad-hoc only (no certificate needed): mac-sign.sh signs every
 # piece with the hardened runtime, strips nested entitlements and keeps the
 # app's; the check refuses ad-hoc and unsigned nested code.
+# Real codesign with two throwaway self-signed certificates in their own
+# keychain (the self-signed mode): a release signed with one certificate
+# and App/SelfSigned.entitlements passes; nested code signed by the other
+# certificate, a forbidden entitlement next to the library-validation one,
+# entitlements other than the file's, no timestamp, ad-hoc code and an
+# entitlements file that holds more fail. Nothing touches the login keychain.
 # A stand-in codesign: a Developer ID release passes the check, and each way
 # a release can go wrong fails it (another team, a code-injection
 # entitlement, no timestamp, no hardened runtime, a development certificate,
@@ -18,7 +24,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 sign="$root/scripts/mac-sign.sh"
 check="$root/scripts/mac-sign-check.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/aitvaras-sign-test.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+keychain="$work/test.keychain-db"
+trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$work"' EXIT
 team=ABCDE12345
 passed=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -96,6 +103,95 @@ expect_fail "unsigned nested code is refused" "MacOS/fixture-tool: not signed" "
 expect_fail "a modified bundle is refused" "doesn't verify" "$app" "$team"
 if "$check" "$app" not-a-team >/dev/null 2>&1; then fail "a bogus team id was accepted"; fi
 ok "a bogus team id is a usage error"
+
+echo "== mac-sign-check.sh, self-signed, real codesign"
+openssl=$("$root/scripts/update-key.sh" openssl)
+keychain_password=$("$openssl" rand -hex 16)
+security create-keychain -p "$keychain_password" "$keychain"
+security set-keychain-settings "$keychain"
+security unlock-keychain -p "$keychain_password" "$keychain"
+certificate() { # <name> -> SHA-1 of a throwaway code-signing certificate
+    "$openssl" req -x509 -newkey rsa:2048 -sha256 -days 2 -nodes -subj "/CN=Aitvaras sign test $1" \
+        -keyout "$work/$1.key" -out "$work/$1.crt" \
+        -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" \
+        -addext "basicConstraints=critical,CA:false" 2>/dev/null
+    "$openssl" pkcs12 -export -legacy -inkey "$work/$1.key" -in "$work/$1.crt" -out "$work/$1.p12" \
+        -passout pass:test 2>/dev/null
+    security import "$work/$1.p12" -k "$keychain" -P test -f pkcs12 -T /usr/bin/codesign >/dev/null
+    rm "$work/$1.key" "$work/$1.p12"
+    "$openssl" x509 -in "$work/$1.crt" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g'
+}
+cert_a=$(certificate A)
+cert_b=$(certificate B)
+security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null 2>&1
+self_ents="$root/apps/macos/App/SelfSigned.entitlements"
+selfsign() { # <cert> <path> [codesign option...]
+    local cert=$1 path=$2
+    shift 2
+    codesign --force --sign "$cert" --keychain "$keychain" --options runtime --timestamp "$@" "$path" 2>/dev/null
+}
+self_release() { # a fresh fixture signed like a self-signed release
+    rm -rf "$work/self"
+    mkdir -p "$work/self"
+    fixture "$work/self"
+    app="$work/self/Fixture.app"
+    codesign -s - -f --entitlements "$self_ents" "$app" 2>/dev/null
+    "$sign" "$app" "$cert_a" --keychain "$keychain" >/dev/null 2>&1 || fail "mac-sign.sh with a certificate failed"
+}
+reseal() { selfsign "$cert_a" "$app" --preserve-metadata=entitlements; }
+
+self_release
+out=$("$check" "$app" --self-signed "$cert_a" "$self_ents" 2>&1) || { echo "$out" >&2; fail "a good self-signed release was refused"; }
+grep -q '✓ 5 signed items' <<< "$out" || { echo "$out" >&2; fail "not every item was checked"; }
+ok "a self-signed release of one certificate passes (5 items)"
+lowercase=$(tr 'A-F' 'a-f' <<< "$cert_a")
+"$check" "$app" --self-signed "$lowercase" "$self_ents" >/dev/null 2>&1 || fail "a lowercase SHA-1 was refused"
+colons=$(sed 's/../&:/g; s/:$//' <<< "$lowercase")
+"$check" "$app" --self-signed "$colons" "$self_ents" >/dev/null 2>&1 || fail "a SHA-1 with colons was refused"
+ok "the certificate's SHA-1 is matched in either case, with or without colons"
+expect_fail "another expected certificate is refused" "expected $cert_b" "$app" --self-signed "$cert_b" "$self_ents"
+
+self_release
+selfsign "$cert_b" "$app/Contents/MacOS/fixture-tool"; reseal
+expect_fail "nested code signed by another certificate is refused" \
+    "MacOS/fixture-tool: signed with certificate $cert_b" "$app" --self-signed "$cert_a" "$self_ents"
+self_release
+selfsign "$cert_b" "$app/Contents/Helpers/Helper.app"; reseal
+expect_fail "a nested app signed by another certificate is refused" \
+    "Contents/Helpers/Helper.app: signed with certificate $cert_b" "$app" --self-signed "$cert_a" "$self_ents"
+
+entitlements "$work/dyld.entitlements" com.apple.security.cs.disable-library-validation \
+    com.apple.security.cs.allow-dyld-environment-variables
+self_release; selfsign "$cert_a" "$app" --entitlements "$work/dyld.entitlements"
+expect_fail "allow-dyld-environment-variables next to library validation is refused" \
+    "the app: entitlement com.apple.security.cs.allow-dyld-environment-variables" "$app" --self-signed "$cert_a" "$self_ents"
+entitlements "$work/debug.entitlements" com.apple.security.cs.disable-library-validation com.apple.security.get-task-allow
+self_release; selfsign "$cert_a" "$app" --entitlements "$work/debug.entitlements"
+expect_fail "get-task-allow in a self-signed build is refused" \
+    "the app: entitlement com.apple.security.get-task-allow" "$app" --self-signed "$cert_a" "$self_ents"
+entitlements "$work/other.entitlements" com.apple.security.network.client
+self_release; selfsign "$cert_a" "$app/Contents/MacOS/fixture-tool" --entitlements "$work/other.entitlements"; reseal
+expect_fail "entitlements other than the self-signed file's are refused" \
+    "fixture-tool: entitlements other than the self-signed file's" "$app" --self-signed "$cert_a" "$self_ents"
+self_release; selfsign "$cert_a" "$app/Contents/MacOS/fixture-tool" --timestamp=none; reseal
+expect_fail "a self-signed piece without a secure timestamp is refused" \
+    "fixture-tool: no secure timestamp" "$app" --self-signed "$cert_a" "$self_ents"
+self_release; codesign -f -s - -o runtime "$app/Contents/MacOS/fixture-tool" 2>/dev/null; reseal
+expect_fail "ad-hoc nested code in a self-signed build is refused" \
+    "fixture-tool: signed ad-hoc" "$app" --self-signed "$cert_a" "$self_ents"
+self_release; selfsign "$cert_a" "$app" --preserve-metadata=entitlements -r='designated => identifier "app.example.fixture"'
+expect_fail "a requirement that doesn't name the certificate is refused" \
+    "doesn't name certificate $cert_a" "$app" --self-signed "$cert_a" "$self_ents"
+self_release
+if "$check" "$app" --self-signed "$cert_a" "$work/debug.entitlements" >/dev/null 2>&1; then
+    fail "an entitlements file with more than library validation was accepted"
+fi
+ok "an entitlements file with more than library validation is a usage error"
+self_release
+expect_fail "the Developer ID mode refuses a self-signed build" \
+    "not signed with a Developer ID Application certificate" "$app" "$team"
+expect_fail "the Developer ID mode refuses library validation off" \
+    "the app: entitlement com.apple.security.cs.disable-library-validation" "$app" "$team"
 
 echo "== mac-sign-check.sh, stand-in codesign"
 stub="$work/stub"
@@ -180,6 +276,39 @@ grep -q "AITVARAS_SIGN_IDENTITY=\"Developer ID Application: Example Person ($tea
 grep -q 'CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO' <<< "$signed" \
     || fail "a Developer ID build of make app-mac gets get-task-allow"
 ok "a Developer ID build of make app-mac isn't debuggable"
+grep -q 'AITVARAS_ENTITLEMENTS' <<< "$signed" && fail "a Developer ID build of make app-mac turns library validation off"
+ok "a Developer ID build of make app-mac keeps library validation"
+selfsigned=$(make -s -n -C "$root" app-mac MAC_SIGN="Aitvaras Release" 2>/dev/null)
+grep -q 'AITVARAS_SIGN_IDENTITY="Aitvaras Release"' <<< "$selfsigned" \
+    && grep -q 'AITVARAS_ENTITLEMENTS=App/SelfSigned.entitlements' <<< "$selfsigned" \
+    && grep -q 'CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO' <<< "$selfsigned" \
+    || fail "a self-signed build of make app-mac isn't signed like a self-signed release"
+ok "a self-signed build of make app-mac uses the self-signed entitlements, not get-task-allow"
+hash=$(make -s -n -C "$root" app-mac MAC_SIGN="$cert_a" 2>/dev/null)
+grep -q 'AITVARAS_ENTITLEMENTS' <<< "$hash" && fail "an identity given by its SHA-1 turns library validation off"
+ok "only \"Aitvaras Release\" by name gets the self-signed entitlements"
+# The default identity, with a stand-in security(1) listing what's in the
+# Keychain: the Developer ID is used on its own, the self-signed
+# certificate never is.
+mkdir -p "$work/keychain-stub"
+cat > "$work/keychain-stub/security" <<'EOF2'
+#!/usr/bin/env bash
+case " $* " in
+    *" -v "*) [ -n "${STUB_DEVELOPER_ID:-}" ] && printf '  1) %s "%s"\n     1 valid identities found\n' "$(printf 'D%.0s' {1..40})" "$STUB_DEVELOPER_ID" ;;
+    *) printf '  1) %s "Aitvaras Release" (CSSMERR_TP_NOT_TRUSTED)\n     1 identities found\n' "$(printf 'A%.0s' {1..40})" ;;
+esac
+exit 0
+EOF2
+chmod +x "$work/keychain-stub/security"
+default=$(PATH="$work/keychain-stub:$PATH" make -s -n -C "$root" app-mac 2>/dev/null)
+grep -q AITVARAS_SIGN_IDENTITY <<< "$default" && fail "make app-mac signs with the self-signed certificate on its own"
+ok "make app-mac doesn't pick the self-signed certificate on its own"
+default=$(PATH="$work/keychain-stub:$PATH" STUB_DEVELOPER_ID="Developer ID Application: Example Person ($team)" \
+    make -s -n -C "$root" app-mac 2>/dev/null)
+grep -q "AITVARAS_SIGN_IDENTITY=\"Developer ID Application: Example Person ($team)\"" <<< "$default" \
+    || fail "make app-mac doesn't pick the Developer ID on its own"
+grep -q AITVARAS_ENTITLEMENTS <<< "$default" && fail "the default Developer ID build turns library validation off"
+ok "make app-mac picks the Developer ID on its own, library validation on"
 adhoc=$(make -s -n -C "$root" app-mac MAC_SIGN=- 2>/dev/null)
 grep -q AITVARAS_SIGN_IDENTITY <<< "$adhoc" && fail "MAC_SIGN=- still signs with an identity"
 ok "MAC_SIGN=- builds ad-hoc"

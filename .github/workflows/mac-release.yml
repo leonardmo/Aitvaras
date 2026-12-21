@@ -1,36 +1,52 @@
 name: Mac release
 
 # Builds the new Mac app ("Aitvaras Next", apps/macos) for one-button
-# updates (D32, #148): signed with the project's Developer ID, notarized and
-# stapled, zipped, and published with a signed Sparkle feed on the tag's
-# release.
+# updates (D32, #148), signs it, zips it, and publishes it with a signed
+# Sparkle feed on the tag's release.
 #
-# A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs,
-# notarizes and uploads the archive and `aitvaras-mac-appcast.xml` to the
-# release. Only tags, and no manual run (CI builds the app on every change),
-# so this workflow signs nothing but a release. The secrets themselves are
-# still repository-wide until they move to an environment limited to tags
-# (#357). Never runs on pull requests.
+# A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs and
+# uploads the archive and `aitvaras-mac-appcast.xml` to the release. Only
+# tags, and no manual run (CI builds the app on every change), so this
+# workflow signs nothing but a release. The secrets themselves are still
+# repository-wide until they move to an environment limited to tags (#357).
+# Never runs on pull requests.
 #
-# Needs, added by the maintainer (CONTRIBUTING.md, "Mac updates"):
+# Two ways to sign, picked by which secrets exist (CONTRIBUTING.md,
+# "Mac updates"):
+# - Developer ID: signed by the team, notarized and stapled, library
+#   validation on. Used when all of its secrets exist.
+# - Self-signed (the plan until there is a Developer ID): signed with the
+#   one stable self-signed certificate, hardened runtime on, library
+#   validation off through App/SelfSigned.entitlements only, so the app can
+#   load its own Sparkle framework. Not notarized: the first download
+#   must be allowed once in System Settings → Privacy & Security.
+# Moving from self-signed to Developer ID changes the designated
+# requirement once: Keychain items and permissions are asked for again.
+#
+# Needs, added by the maintainer:
 #   secret UPDATE_SIGNING_KEY            the Ed25519 update key (PEM), shared
-#                                        with server-release.yml
+#                                        with server-release.yml; both ways
 #   variable AITVARASD_UPDATE_PUBLIC_KEY its public key (base64), built into
-#                                        the app as SUPublicEDKey
-#   secret MAC_DEVELOPER_ID_P12          the Developer ID Application
-#                                        certificate, its key and Apple's
-#                                        intermediate (.p12, base64)
-#   secret MAC_DEVELOPER_ID_P12_PASSWORD its password
-#   variable MAC_TEAM_ID                 the Apple team id (10 characters);
-#                                        every piece of the app must be signed
-#                                        by this team
-#   secret NOTARY_API_KEY                App Store Connect API key (.p8) for
-#                                        notarytool, role Developer
-#   secret NOTARY_API_KEY_ID             its key id
-#   secret NOTARY_API_ISSUER_ID          its issuer id
-# Until all of them exist this workflow builds nothing and says so: an app
-# without them couldn't update itself, keep its permissions or open without
-# a Gatekeeper warning.
+#                                        the app as SUPublicEDKey; both ways
+#   secret MAC_SIGNING_P12               self-signed: the certificate and its
+#                                        key (.p12, base64)
+#   secret MAC_SIGNING_P12_PASSWORD      self-signed: its password
+#   variable MAC_SIGNING_CERT_SHA1       self-signed: the certificate's SHA-1;
+#                                        the .p12 must hold exactly this one,
+#                                        so a replaced .p12 can't ship
+#   secret MAC_DEVELOPER_ID_P12          Developer ID: the Developer ID
+#                                        Application certificate, its key and
+#                                        Apple's intermediate (.p12, base64)
+#   secret MAC_DEVELOPER_ID_P12_PASSWORD Developer ID: its password
+#   variable MAC_TEAM_ID                 Developer ID: the Apple team id; every
+#                                        piece must be signed by this team
+#   secret NOTARY_API_KEY                Developer ID: App Store Connect API key
+#                                        (.p8) for notarytool, role Developer
+#   secret NOTARY_API_KEY_ID             Developer ID: its key id
+#   secret NOTARY_API_ISSUER_ID          Developer ID: its issuer id
+# Without the update key and one complete way to sign, this workflow builds
+# nothing and says so. A partly set up way fails, rather than quietly
+# signing the other way.
 
 on:
   push:
@@ -46,18 +62,51 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      READY: ${{ secrets.UPDATE_SIGNING_KEY != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != '' && secrets.MAC_DEVELOPER_ID_P12 != '' && secrets.MAC_DEVELOPER_ID_P12_PASSWORD != '' && vars.MAC_TEAM_ID != '' && secrets.NOTARY_API_KEY != '' && secrets.NOTARY_API_KEY_ID != '' && secrets.NOTARY_API_ISSUER_ID != '' }}
     outputs:
       ready: ${{ steps.gate.outputs.ready }}
     steps:
+      # Sets READY and MODE (developer-id or self-signed) for the steps
+      # below.
       - name: Signing secrets
         id: gate
-        run: echo "ready=$READY" >> "$GITHUB_OUTPUT"
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != '' }}
+          DEVID_SET: >-
+            ${{ secrets.MAC_DEVELOPER_ID_P12 != '' }} ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD != '' }}
+            ${{ vars.MAC_TEAM_ID != '' }} ${{ secrets.NOTARY_API_KEY != '' }}
+            ${{ secrets.NOTARY_API_KEY_ID != '' }} ${{ secrets.NOTARY_API_ISSUER_ID != '' }}
+          SELF_SET: >-
+            ${{ secrets.MAC_SIGNING_P12 != '' }} ${{ secrets.MAC_SIGNING_P12_PASSWORD != '' }}
+            ${{ vars.MAC_SIGNING_CERT_SHA1 != '' }}
+        run: |
+          set -euo pipefail
+          count() { printf '%s\n' $1 | grep -c '^true$' || true; }
+          devid=$(count "$DEVID_SET")
+          self=$(count "$SELF_SET")
+          if [ "$devid" -ne 0 ] && [ "$devid" -ne 6 ]; then
+            echo "::error::The Developer ID setup is incomplete ($devid of 6 secrets and variables)."
+            exit 1
+          fi
+          if [ "$self" -ne 0 ] && [ "$self" -ne 3 ]; then
+            echo "::error::The self-signed setup is incomplete (MAC_SIGNING_P12, its password, MAC_SIGNING_CERT_SHA1)."
+            exit 1
+          fi
+          mode=none
+          if [ "$UPDATE_KEY" = true ]; then
+            if [ "$devid" -eq 6 ]; then mode=developer-id
+            elif [ "$self" -eq 3 ]; then mode=self-signed
+            fi
+          fi
+          ready=false
+          [ "$mode" = none ] || ready=true
+          echo "Signing: $mode"
+          { echo "READY=$ready"; echo "MODE=$mode"; } >> "$GITHUB_ENV"
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
 
       - name: Waiting for the signing secrets
         if: env.READY != 'true'
         run: |
-          echo "::notice::Mac release skipped: the update key, the Developer ID certificate or the notarization key isn't set up yet (CONTRIBUTING.md, \"Mac updates\")."
+          echo "::notice::Mac release skipped: the update key or a certificate to sign with isn't set up yet (CONTRIBUTING.md, \"Mac updates\")."
 
       - uses: actions/checkout@v7
         if: env.READY == 'true'
@@ -96,38 +145,68 @@ jobs:
 
       # The key file is the only copy on disk and lives in the runner's
       # temporary folder; the keychain and the file go at the end.
-      - name: Developer ID certificate
+      - name: Signing certificate
         id: certificate
         if: env.READY == 'true'
         env:
           MAC_DEVELOPER_ID_P12: ${{ secrets.MAC_DEVELOPER_ID_P12 }}
           MAC_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD }}
+          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
+          MAC_SIGNING_P12_PASSWORD: ${{ secrets.MAC_SIGNING_P12_PASSWORD }}
           TEAM: ${{ vars.MAC_TEAM_ID }}
+          PINNED: ${{ vars.MAC_SIGNING_CERT_SHA1 }}
         run: |
           set -euo pipefail
           umask 077
-          printf '%s' "$TEAM" | grep -Eq '^[A-Z0-9]{10}$' \
-            || { echo "::error::MAC_TEAM_ID isn't a team id"; exit 1; }
+          if [ "$MODE" = developer-id ]; then
+            printf '%s' "$TEAM" | grep -Eq '^[A-Z0-9]{10}$' \
+              || { echo "::error::MAC_TEAM_ID isn't a team id"; exit 1; }
+            p12=$MAC_DEVELOPER_ID_P12
+            p12_password=$MAC_DEVELOPER_ID_P12_PASSWORD
+          else
+            p12=$MAC_SIGNING_P12
+            p12_password=$MAC_SIGNING_P12_PASSWORD
+          fi
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password=$(uuidgen)
-          printf '%s' "$MAC_DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          printf '%s' "$p12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
           security create-keychain -p "$password" "$keychain"
+          # Named at once, so the cleanup step removes it even if a check
+          # below fails.
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
           security set-keychain-settings -lut 7200 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           # Not extractable (-x) and usable by codesign only (-T): build
           # scripts that run later in this job can't copy the key out.
-          security import "$RUNNER_TEMP/signing.p12" -P "$MAC_DEVELOPER_ID_P12_PASSWORD" \
+          security import "$RUNNER_TEMP/signing.p12" -P "$p12_password" \
             -x -T /usr/bin/codesign -t agg -f pkcs12 -k "$keychain"
           rm "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          # The one valid Developer ID Application identity of the team.
-          identity=$(security find-identity -v -p codesigning "$keychain" \
-            | awk -v team="($TEAM)\"" '/"Developer ID Application: / && index($0, team) {print $2}')
+          if [ "$MODE" = developer-id ]; then
+            # The one valid Developer ID Application identity of the team.
+            identity=$(security find-identity -v -p codesigning "$keychain" \
+              | awk -v team="($TEAM)\"" '/"Developer ID Application: / && index($0, team) {print $2}')
+            what="valid Developer ID Application identity of team $TEAM"
+          else
+            # A self-signed certificate isn't "valid" for find-identity -v:
+            # take the one code-signing identity the .p12 holds. Its SHA-1
+            # is the certificate every piece must be signed with.
+            identity=$(security find-identity -p codesigning "$keychain" \
+              | awk '/^ *[0-9]+\) [0-9A-F]{40} / {print $2}' | sort -u)
+            what="code-signing identity"
+          fi
           [ "$(printf '%s\n' "$identity" | grep -c .)" = 1 ] \
-            || { echo "::error::MAC_DEVELOPER_ID_P12 needs exactly one valid Developer ID Application identity of team $TEAM"; exit 1; }
+            || { echo "::error::the signing .p12 needs exactly one $what"; exit 1; }
+          # The certificate every installed copy trusts, pinned apart from
+          # the .p12: a replaced certificate would cost every Mac its
+          # Keychain items and permissions, so it fails here instead.
+          if [ "$MODE" = self-signed ] \
+            && [ "$identity" != "$(printf '%s' "$PINNED" | tr -d ': ' | tr 'a-f' 'A-F')" ]; then
+            echo "::error::MAC_SIGNING_P12 holds certificate $identity, not MAC_SIGNING_CERT_SHA1"
+            exit 1
+          fi
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
-          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
 
       - name: Build (Release)
         if: env.READY == 'true'
@@ -143,14 +222,19 @@ jobs:
             || { echo "::error::the Swift bindings don't match the core"; exit 1; }
           cd apps/macos
           xcodegen generate --quiet
-          # Hardened runtime with library validation on: the app loads only
-          # code signed by its own team or Apple.
+          # Hardened runtime. With Developer ID, library validation stays
+          # on: the app loads only code signed by its own team or Apple. A
+          # self-signed certificate has no team, so those builds turn
+          # library validation off, and only that (SelfSigned.entitlements).
+          entitlements=
+          [ "$MODE" = self-signed ] && entitlements=App/SelfSigned.entitlements
           xcodebuild -project AitvarasNext.xcodeproj -scheme AitvarasNext \
             -destination 'platform=macOS,arch=arm64' -configuration Release \
             -derivedDataPath .build-release -skipMacroValidation -skipPackagePluginValidation \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" \
             AITVARAS_UPDATE_PUBLIC_KEY="$AITVARAS_UPDATE_PUBLIC_KEY" \
             AITVARAS_SIGN_IDENTITY="$IDENTITY" AITVARAS_SIGN_FLAGS="--keychain $KEYCHAIN --timestamp" \
+            AITVARAS_ENTITLEMENTS="$entitlements" \
             build > "$RUNNER_TEMP/build.log" 2>&1 \
             || { grep -E 'error:' "$RUNNER_TEMP/build.log" | sort -u | head -40; exit 1; }
 
@@ -172,15 +256,22 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TEAM: ${{ vars.MAC_TEAM_ID }}
+          PINNED: ${{ vars.MAC_SIGNING_CERT_SHA1 }}
           AITVARAS_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           app="apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app"
-          # Every piece signed by the team, hardened runtime, timestamped, no
-          # entitlement that would let code be injected; the designated
-          # requirement names the team, so permissions and Keychain items
-          # stay with the app across updates.
-          scripts/mac-sign-check.sh "$app" "$TEAM"
+          # Every piece signed by the team (or the one self-signed
+          # certificate), hardened runtime, timestamped, no entitlement that
+          # would let code be injected beyond the self-signed exception; the
+          # designated requirement names the team or the certificate, so
+          # permissions and Keychain items stay with the app across updates.
+          if [ "$MODE" = developer-id ]; then
+            scripts/mac-sign-check.sh "$app" "$TEAM"
+          else
+            # Against the pinned certificate, not the one the .p12 holds.
+            scripts/mac-sign-check.sh "$app" --self-signed "$PINNED" apps/macos/App/SelfSigned.entitlements
+          fi
           plist="$app/Contents/Info.plist"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION" ]
           [ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")" = "$AITVARAS_UPDATE_PUBLIC_KEY" ]
@@ -189,7 +280,7 @@ jobs:
       # The API key goes from the secret into one file in the runner's
       # temporary folder and is deleted right after.
       - name: Notarize and staple
-        if: env.READY == 'true'
+        if: env.READY == 'true' && env.MODE == 'developer-id'
         env:
           NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
           NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
