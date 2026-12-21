@@ -217,8 +217,13 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
     on; library validation is off, through one entitlements file, because
     a certificate without an Apple team can't pass it for the app's own
     Sparkle framework. Nothing else is turned off: no `DYLD_` variables, no
-    debugger, no unsigned executable memory. The first download isn't
-    notarized and needs right-click → Open.
+    debugger, no unsigned executable memory. It does mean macOS would load
+    a library inside the app that isn't signed with the certificate, so
+    anyone who can write to the installed app could add code to it; the
+    release check catches a changed bundle before it ships, but macOS
+    doesn't check the whole bundle at every launch. The first download
+    isn't notarized and must be allowed once in System Settings → Privacy
+    & Security → Open Anyway.
   - **Developer ID**, once it exists: signed by the team, notarized and
     stapled, library validation on, and the requirement names Apple's
     anchor and the team. Switching changes the signing identity, so the
@@ -227,8 +232,8 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   - Either way the release checks that the app and every piece in it
     (Sparkle's framework, its helper app and services, `aitvaras-mcp`) is
     signed with that one identity, the hardened runtime and a secure
-    timestamp. Local builds are signed the same way when the identity is in
-    the Keychain, and ad-hoc otherwise.
+    timestamp. Local builds use the Developer ID when it's in the Keychain,
+    the self-signed certificate only when asked for, and ad-hoc otherwise.
   - A build signed with another certificate but a valid update signature
     would still install: the update key is the trust root, and it never
     leaves the release workflow and its offline backup.

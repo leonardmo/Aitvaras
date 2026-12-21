@@ -177,6 +177,9 @@ expect_fail "a self-signed piece without a secure timestamp is refused" \
 self_release; codesign -f -s - -o runtime "$app/Contents/MacOS/fixture-tool" 2>/dev/null; reseal
 expect_fail "ad-hoc nested code in a self-signed build is refused" \
     "fixture-tool: signed ad-hoc" "$app" --self-signed "$cert_a" "$self_ents"
+self_release; selfsign "$cert_a" "$app" --preserve-metadata=entitlements -r='designated => identifier "app.example.fixture"'
+expect_fail "a requirement that doesn't name the certificate is refused" \
+    "doesn't name certificate $cert_a" "$app" --self-signed "$cert_a" "$self_ents"
 self_release
 if "$check" "$app" --self-signed "$cert_a" "$work/debug.entitlements" >/dev/null 2>&1; then
     fail "an entitlements file with more than library validation was accepted"

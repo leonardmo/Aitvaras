@@ -1045,13 +1045,15 @@ background process, or a job that runs on a schedule or a trigger.
     notarization. The hardened runtime is always on. Self-signed builds turn
     off library validation and nothing else, through one entitlements file,
     because a certificate without an Apple team can't pass it for the app's
-    own Sparkle framework; Developer ID builds keep it on. The release
+    own Sparkle framework (so a library planted inside the installed app
+    would load); Developer ID builds keep it on. The release
     workflow checks that every nested piece is signed with the one identity
     and carries no other entitlement that weakens the runtime. Switching to
     the Developer ID changes the signing identity once, so Keychain items
     and permissions are asked for again at that update. The certificate is
-    a release-workflow secret with an offline backup; local builds use it
-    when it's in the Keychain and are ad-hoc otherwise. The feed is a
+    a release-workflow secret with an offline backup; local builds use the
+    Developer ID when it's in the Keychain, the self-signed certificate
+    only when asked for, and are ad-hoc otherwise. The feed is a
     Sparkle appcast signed with the same Ed25519 key, and the app refuses to
     update unless the feed, the archive and the bundle id all check out. In
     M1 updates install from the button only; installing on its own comes

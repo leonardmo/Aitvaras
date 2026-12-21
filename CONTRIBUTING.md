@@ -66,9 +66,17 @@ stable self-signed certificate signs every release, so an update keeps the
 app's Keychain items and permissions. The hardened runtime stays on; only
 library validation is off, through `apps/macos/App/SelfSigned.entitlements`
 alone, because a certificate without an Apple team can't pass it for the
-app's own Sparkle framework. The first download isn't notarized and needs
-right-click → Open. When the Developer ID secrets exist, the workflow signs
-with them instead (below).
+app's own Sparkle framework. The first download isn't notarized: macOS
+refuses to open it until it's allowed once in System Settings → Privacy &
+Security → Open Anyway. When the Developer ID secrets exist, the workflow
+signs with them instead (below).
+
+Library validation off means macOS would load a library inside the app
+that isn't signed with the release certificate. Replacing one breaks the
+bundle's seal, so `codesign --verify` and the release check catch it, but
+macOS doesn't check the whole bundle on every launch: anyone who can write
+to the installed app could add code to it. That is the price of signing
+without a Developer ID, and why it ends with one.
 
 The workflow does nothing until the update key and one complete way to
 sign exist, and fails if a way is only partly set up:
@@ -79,6 +87,7 @@ sign exist, and fails if a way is only partly set up:
 | `AITVARASD_UPDATE_PUBLIC_KEY` | variable | Its public key (base64), built into the apps. |
 | `MAC_SIGNING_P12` | secret | Self-signed: the code-signing certificate and its key, a `.p12` in base64. |
 | `MAC_SIGNING_P12_PASSWORD` | secret | Self-signed: the `.p12`'s password. |
+| `MAC_SIGNING_CERT_SHA1` | variable | Self-signed: the certificate's SHA-1. The release fails if the `.p12` holds another one, since a new certificate costs every installed copy its Keychain items and permissions. |
 
 Once, by the maintainer, on a trusted Mac, in an empty folder that isn't
 synced anywhere (`brew install openssl@3` first: macOS's own LibreSSL has
@@ -91,7 +100,9 @@ umask 077
 "$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
 gh secret set UPDATE_SIGNING_KEY < update-key.pem
 gh variable set AITVARASD_UPDATE_PUBLIC_KEY --body "$(scripts/update-key.sh public < update-key.pem)"
-# The code-signing certificate: ten years, code signing only.
+# The code-signing certificate: ten years, code signing only. Never make a
+# second one: skip the rest if MAC_SIGNING_CERT_SHA1 already exists
+# (gh variable list), or every Mac loses its Keychain items and permissions.
 "$OPENSSL" req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
   -keyout signing.key -out signing.crt -subj "/CN=Aitvaras Release" \
   -addext "basicConstraints=critical,CA:false" \
@@ -102,6 +113,8 @@ read -rs "P12_PASSWORD?.p12 password: "; echo; export P12_PASSWORD   # zsh; in b
   -name "Aitvaras Release" -out signing.p12 -passout env:P12_PASSWORD
 base64 -i signing.p12 | gh secret set MAC_SIGNING_P12
 printf '%s' "$P12_PASSWORD" | gh secret set MAC_SIGNING_P12_PASSWORD
+gh variable set MAC_SIGNING_CERT_SHA1 --body \
+  "$("$OPENSSL" x509 -in signing.crt -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
 ```
 
 Then keep `update-key.pem`, `signing.p12` and its password on offline
@@ -114,9 +127,11 @@ Local builds are ad-hoc. To sign them like releases (D32), open
 without giving any app access to the key: macOS then asks before every
 signing. Answer **Allow**, never **Always Allow**, so nothing else running
 as you (a build script, a dependency, an agent's command) can sign as the
-release without you seeing it. `make app-mac` then signs with the
-"Aitvaras Release" certificate and the self-signed entitlements on its own,
-without `get-task-allow` even in Debug (`MAC_SIGN=-` forces ad-hoc).
+release without you seeing it. Then build with
+`make app-mac MAC_SIGN="Aitvaras Release"`: the self-signed entitlements,
+no `get-task-allow` even in Debug. It's opt-in, because such a build runs
+with library validation off as the release, so anything that can write to
+its build folder could add code to it.
 
 #### Later: Developer ID
 
@@ -186,8 +201,8 @@ once. After that they follow the team, also across a renewed certificate.
    only if its key leaked: Apple may then refuse to open copies signed with
    it. Once the Developer ID works, delete the self-signed secrets.
 
-Local builds then use the Developer ID when it's in the Keychain (it wins
-over the self-signed certificate), with library validation on.
+Local builds then use the Developer ID on their own when it's in the
+Keychain, with library validation on.
 
 ## Repository settings
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails unless a Mac app and every piece of code in it is signed the way a
-# release must be (D32, #148), so nothing can inject code into it.
+# release must be (D32, #148): nothing in it that turns a protection
+# against code injection off, beyond what self-signed builds can't avoid.
 #
 # Developer ID:  scripts/mac-sign-check.sh <app> <team id>
 # Self-signed:   scripts/mac-sign-check.sh <app> --self-signed <certificate SHA-1> <entitlements file>

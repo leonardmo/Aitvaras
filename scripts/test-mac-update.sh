@@ -14,8 +14,7 @@
 # the same certificate keeps the app's Keychain access (an item the old
 # build stored reads without a prompt in the new one). Releases are signed
 # with the one self-signed certificate until there is a Developer ID; the
-# throwaway certificates stand in for it here, and the probe app has no
-# hardened runtime.
+# throwaway certificates stand in for it here.
 #
 # Usage: scripts/test-mac-update.sh   (macOS, Xcode, network once for Sparkle's tools)
 set -euo pipefail

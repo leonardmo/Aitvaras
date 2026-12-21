@@ -19,7 +19,7 @@ name: Mac release
 #   one stable self-signed certificate, hardened runtime on, library
 #   validation off through App/SelfSigned.entitlements only, so the app can
 #   load its own Sparkle framework. Not notarized: the first download
-#   needs right-click → Open.
+#   must be allowed once in System Settings → Privacy & Security.
 # Moving from self-signed to Developer ID changes the designated
 # requirement once: Keychain items and permissions are asked for again.
 #
@@ -31,6 +31,9 @@ name: Mac release
 #   secret MAC_SIGNING_P12               self-signed: the certificate and its
 #                                        key (.p12, base64)
 #   secret MAC_SIGNING_P12_PASSWORD      self-signed: its password
+#   variable MAC_SIGNING_CERT_SHA1       self-signed: the certificate's SHA-1;
+#                                        the .p12 must hold exactly this one,
+#                                        so a replaced .p12 can't ship
 #   secret MAC_DEVELOPER_ID_P12          Developer ID: the Developer ID
 #                                        Application certificate, its key and
 #                                        Apple's intermediate (.p12, base64)
@@ -72,7 +75,9 @@ jobs:
             ${{ secrets.MAC_DEVELOPER_ID_P12 != '' }} ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD != '' }}
             ${{ vars.MAC_TEAM_ID != '' }} ${{ secrets.NOTARY_API_KEY != '' }}
             ${{ secrets.NOTARY_API_KEY_ID != '' }} ${{ secrets.NOTARY_API_ISSUER_ID != '' }}
-          SELF_SET: ${{ secrets.MAC_SIGNING_P12 != '' }} ${{ secrets.MAC_SIGNING_P12_PASSWORD != '' }}
+          SELF_SET: >-
+            ${{ secrets.MAC_SIGNING_P12 != '' }} ${{ secrets.MAC_SIGNING_P12_PASSWORD != '' }}
+            ${{ vars.MAC_SIGNING_CERT_SHA1 != '' }}
         run: |
           set -euo pipefail
           count() { printf '%s\n' $1 | grep -c '^true$' || true; }
@@ -82,14 +87,14 @@ jobs:
             echo "::error::The Developer ID setup is incomplete ($devid of 6 secrets and variables)."
             exit 1
           fi
-          if [ "$self" -eq 1 ]; then
-            echo "::error::The self-signed setup is incomplete (MAC_SIGNING_P12 and its password)."
+          if [ "$self" -ne 0 ] && [ "$self" -ne 3 ]; then
+            echo "::error::The self-signed setup is incomplete (MAC_SIGNING_P12, its password, MAC_SIGNING_CERT_SHA1)."
             exit 1
           fi
           mode=none
           if [ "$UPDATE_KEY" = true ]; then
             if [ "$devid" -eq 6 ]; then mode=developer-id
-            elif [ "$self" -eq 2 ]; then mode=self-signed
+            elif [ "$self" -eq 3 ]; then mode=self-signed
             fi
           fi
           ready=false
@@ -149,6 +154,7 @@ jobs:
           MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
           MAC_SIGNING_P12_PASSWORD: ${{ secrets.MAC_SIGNING_P12_PASSWORD }}
           TEAM: ${{ vars.MAC_TEAM_ID }}
+          PINNED: ${{ vars.MAC_SIGNING_CERT_SHA1 }}
         run: |
           set -euo pipefail
           umask 077
@@ -189,6 +195,14 @@ jobs:
           fi
           [ "$(printf '%s\n' "$identity" | grep -c .)" = 1 ] \
             || { echo "::error::the signing .p12 needs exactly one $what"; exit 1; }
+          # The certificate every installed copy trusts, pinned apart from
+          # the .p12: a replaced certificate would cost every Mac its
+          # Keychain items and permissions, so it fails here instead.
+          if [ "$MODE" = self-signed ] \
+            && [ "$identity" != "$(printf '%s' "$PINNED" | tr -d ': ' | tr 'a-f' 'A-F')" ]; then
+            echo "::error::MAC_SIGNING_P12 holds certificate $identity, not MAC_SIGNING_CERT_SHA1"
+            exit 1
+          fi
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
 
