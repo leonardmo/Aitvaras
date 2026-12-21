@@ -145,15 +145,23 @@ app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 # What docs/INSTALL.md installs when it builds the app itself, signed like
 # a release with MAC_SIGN. AITVARAS_UPDATE_PUBLIC_KEY=<base64> builds in
 # the releases' update key, so the copy can take later releases through its
-# Update button; without it, it can't update itself.
+# Update button; without it, it can't update itself. Sparkle refuses only
+# versions that aren't newer, so a build with the key must be a release:
+# HEAD on a vX.Y.Z tag, whose version it takes, as mac-release.yml does.
+# Otherwise the app says 0.1.0 and any release, even older code, would
+# look newer.
+RELEASE_TAG = $(shell git describe --exact-match --tags --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null)
 release-mac: ## Release build of the new Mac app into apps/macos/.build-release (to install, docs/INSTALL.md)
 	@test -n "$(filter-out -,$(MAC_SIGN))" || { echo 'A Release build needs a signing identity: an ad-hoc one fails library validation for its own framework and does not start.'; \
 		echo 'make release-mac MAC_SIGN="Aitvaras Release" (docs/INSTALL.md)'; exit 1; }
+	@test -z "$(AITVARAS_UPDATE_PUBLIC_KEY)" || printf '%s' '$(RELEASE_TAG)' | grep -Eq '^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$$' || \
+		{ echo 'AITVARAS_UPDATE_PUBLIC_KEY needs a release: check out its tag (git checkout vX.Y.Z), or leave the key out (docs/INSTALL.md).'; exit 1; }
 	$(MAKE) bindings
 	cd $(MAC_DIR) && xcodegen generate --quiet
 	@mkdir -p $(MAC_DIR)/.build-release; xcodebuild $(MAC_FLAGS) -configuration Release \
 		-derivedDataPath $(MAC_DIR)/.build-release $(MAC_SIGNING) \
-		$(if $(AITVARAS_UPDATE_PUBLIC_KEY),AITVARAS_UPDATE_PUBLIC_KEY="$(AITVARAS_UPDATE_PUBLIC_KEY)") \
+		$(if $(AITVARAS_UPDATE_PUBLIC_KEY),AITVARAS_UPDATE_PUBLIC_KEY="$(AITVARAS_UPDATE_PUBLIC_KEY)" \
+			MARKETING_VERSION="$(RELEASE_TAG:v%=%)" CURRENT_PROJECT_VERSION="$(RELEASE_TAG:v%=%)") \
 		build > $(MAC_DIR)/.build-release/build.log 2>&1 \
 		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-release/build.log \
 		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-release/build.log | sort -u | head -40; \

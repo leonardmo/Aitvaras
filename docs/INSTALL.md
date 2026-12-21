@@ -43,42 +43,53 @@ later updates to a release. Create it (and the update key) as described in
 [CONTRIBUTING.md](../CONTRIBUTING.md), "Mac updates": it makes
 `signing.p12`, which you keep on offline backup media. Open `signing.p12`
 in Keychain Access to import it into the login keychain, without giving
-any app access to the key. macOS then asks before every signing: answer
+any app access to the key. macOS then asks before every signing, once
+for each signed piece of the bundle (about a dozen times a build): answer
 **Allow**, never **Always Allow**, so nothing else running as you can sign
 as the release without you seeing it.
 
-This is for whoever publishes the releases (`gh variable get` below needs
-access to the repository's variables). Anyone else makes a certificate of
-their own the same way, under the same name, and leaves out
-`AITVARAS_UPDATE_PUBLIC_KEY`: releases are signed with another
-certificate, so such a copy updates by being rebuilt.
+Anyone without the releases' certificate makes one of their own the same
+way, under the same name. Such a copy can't take the releases (they are
+signed with another certificate) and updates by being rebuilt.
 
 **Build and install:**
 
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git
 cd Aitvaras
-make release-mac MAC_SIGN="Aitvaras Release" \
-  AITVARAS_UPDATE_PUBLIC_KEY="$(gh variable get AITVARASD_UPDATE_PUBLIC_KEY)"
-osascript -e 'quit app "Aitvaras Next"'
-rm -rf "/Applications/Aitvaras Next.app"
-ditto "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "/Applications/Aitvaras Next.app"
-open "/Applications/Aitvaras Next.app"
+make release-mac MAC_SIGN="Aitvaras Release" &&
+  osascript -e 'quit app "Aitvaras Next"' &&
+  rm -rf "/Applications/Aitvaras Next.app" &&
+  ditto "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "/Applications/Aitvaras Next.app" &&
+  open "/Applications/Aitvaras Next.app"
 ```
+
+To take later releases through the Update button, build a release with
+the releases' update key instead: check out its tag first (`git checkout
+v<version>`; the build takes the tag's version and refuses a key on any
+other commit, so a release with older code can't look newer), and
+replace the `make` line with:
+
+```sh
+key="$(gh variable get AITVARASD_UPDATE_PUBLIC_KEY)" && [ -n "$key" ] &&
+  make release-mac MAC_SIGN="Aitvaras Release" AITVARAS_UPDATE_PUBLIC_KEY="$key" &&
+```
+
+`gh variable get` needs access to the repository's variables; the key is
+also in every release's `Info.plist` (`SUPublicEDKey`).
 
 The build runs with the hardened runtime, so nothing can inject code into
 it through `DYLD_` variables or a debugger. Library validation is off,
 through `apps/macos/App/SelfSigned.entitlements` alone, because a
 certificate without an Apple team can't pass it for the app's own Sparkle
 framework. So keep `/Applications/Aitvaras Next.app` writable only by
-you, as it is by default. `AITVARAS_UPDATE_PUBLIC_KEY` builds in the
-releases' update key, so this copy takes later releases through its
-Update button. Leave it out and the app says it can't update itself;
-rebuild to update. `make release-mac` signs every piece of the bundle again
-and checks it the way a release is checked, and stops if anything is
-missing. Remove the old copy before copying the new one, as above: copying
-over it would keep files the new build no longer has, and macOS would
-refuse the app's signature.
+you, as it is by default. Without the update key the app says it can't
+update itself; rebuild to update. `make release-mac` signs every piece of
+the bundle again and checks it the way a release is checked, and stops
+if anything is missing; the lines after it run only if it succeeded.
+Remove the old copy before copying the new one, as above: copying over it
+would keep files the new build no longer has, and macOS would refuse the
+app's signature.
 
 `make release-mac` refuses to build without `MAC_SIGN`: an ad-hoc build
 fails library validation for its own framework and doesn't start.
@@ -207,9 +218,9 @@ would use the wrong folder.
 
 - **Mac:** a copy installed from a release, or built with the update key,
   updates through its Update button once a newer release is published.
-  The update is checked against the release's signature and certificate
-  before anything is replaced (D32). Otherwise `git pull`, quit the app,
-  and build and copy it again as above.
+  The update is checked against the release's Ed25519 signature
+  before anything is replaced (D32). Otherwise `git pull` and run the
+  build-and-install lines again.
 - **Server:** until server releases are published, `git pull`, build again
   and run `install.sh` again (native), or rebuild the image and recreate
   the container (Docker; the volume keeps your data and sign-ins). A
