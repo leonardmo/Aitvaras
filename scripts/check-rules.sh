@@ -117,7 +117,8 @@ refuse() {
 }
 
 # In test scripts each line holds at most one security call, called by
-# name, and it names the script's own "$keychain" outside a comment; only
+# name, and that command names the script's own "$keychain" outside a
+# comment; only
 # reading the search list goes without. A KeychainKeyStore has no default
 # backend, so a test has to pass one, and SystemKeychain is refused above.
 # Sparkle's sign_update reads its key from a file, never the Keychain.
@@ -128,16 +129,22 @@ refuse "a security or sign_update call in a test script that may reach the user'
         { line = $0; sub(/^[^:]+:[0-9]+:/, "", line); sub(/[[:space:]]#.*$/, "", line) }
         line ~ /^[[:space:]]*(#|$)/ { next }
         {
+            # A call is security by name, quoted or not.
+            call = "(^|[^[:alnum:]_.-])(security|\"security\"|\x27security\x27)[[:space:]]"
             calls = 0; rest = line
-            while (match(rest, /(^|[^[:alnum:]_.-])security[[:space:]]/)) {
-                calls++; rest = substr(rest, RSTART + RLENGTH)
-            }
+            while (match(rest, call)) { calls++; rest = substr(rest, RSTART + RLENGTH) }
             ok = 1
             if (line ~ /sign_update/ && line !~ /--ed-key-file/) ok = 0
             if (calls > 1) ok = 0
-            if (calls == 1 && index(line, "\"$keychain\"") == 0 \
-                && line !~ /^[^#]*\$\(security list-keychains -d user\)[^#]*$/) ok = 0
-            if (calls == 1 && line ~ /security list-keychains/ && line ~ /[[:space:]]-s([[:space:]]|$)/) ok = 0
+            # The keychain must be named by the call itself, not by another
+            # command on the same line.
+            n = split(line, cmds, /;|&&|\|\||\|/)
+            for (i = 1; i <= n; i++) {
+                if (cmds[i] !~ call) continue
+                if (index(cmds[i], "\"$keychain\"") == 0 \
+                    && cmds[i] !~ /\$\(security list-keychains -d user\)/) ok = 0
+                if (cmds[i] ~ /security list-keychains/ && cmds[i] ~ /[[:space:]]-s([[:space:]]|$)/) ok = 0
+            }
             if (!ok) print
         }' <<< "$HITS")"
 refuse "security run through a variable in a test script (call it by name)" "$HITS_VAR"
