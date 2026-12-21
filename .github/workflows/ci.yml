@@ -325,7 +325,7 @@ jobs:
       # A debug library: the workspace crates compile from scratch in every
       # run (the cache keeps only dependencies), and a release build of them
       # took about 5 of the job's 11 minutes. The bindings are the same in
-      # both profiles; release builds of the app come from release.yml.
+      # both profiles; release builds of the app come from mac-release.yml.
       - name: Bindings match the core
         if: env.MAC == 'true'
         run: |

@@ -125,7 +125,7 @@ jobs:
           version=${REF_NAME#v}
           # Release versions only: Sparkle compares them, and a pre-release
           # suffix would sort unpredictably.
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$'; then
+          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'; then
             echo "::error::not a release version: $version"
             exit 1
           fi
@@ -354,7 +354,7 @@ jobs:
     needs: build
     if: github.ref_type == 'tag' && needs.build.outputs.ready == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 130
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -366,15 +366,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          NOTES: "What changed: https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md"
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # release.yml creates the release with its notes; wait for it
-          # rather than race it, and create it only if it never appears.
-          for _ in $(seq 200); do
-            gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 && break
-            sleep 30
-          done
+          # This workflow and server-release.yml each create the release if
+          # it doesn't exist yet. If both try at once, one create fails and
+          # the release the other made is there, so look again.
           gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+            || gh release create "$TAG" --repo "$REPOSITORY" --verify-tag --title "$TAG" --notes "$NOTES" \
+            || gh release view "$TAG" --repo "$REPOSITORY" >/dev/null
           gh release upload "$TAG" --repo "$REPOSITORY" --clobber dist/*.zip dist/aitvaras-mac-appcast.xml

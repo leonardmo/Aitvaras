@@ -48,9 +48,19 @@ The maintainer cuts releases:
    version heading and merge that change.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-The `Release` workflow builds the app and attaches a zip to a GitHub
-Release. It signs and notarizes when the signing secrets are configured;
-otherwise the build is ad-hoc signed.
+**Version numbers** (D32): Semantic Versioning, one number for every
+platform, taken from the tag. Below 1.0.0, raise the minor version
+(`v0.2.0`) for a release with new features and the patch version
+(`v0.1.1`) for one with fixes only. 1.0.0 comes when other people should
+use the app. Tags are release versions only (`vX.Y.Z`): there are no alpha
+or beta tags until there is a beta channel. Which devices work together
+depends on the protocol version (D9), not on these numbers. From v0.1.0 on,
+every release must update cleanly from every release since v0.1.0: a
+pinned device can skip several.
+
+A tag runs the `Mac release` and `Server release` workflows below; the
+first one to upload creates the GitHub Release. The frozen Swift app is no
+longer released.
 
 ### Mac updates
 

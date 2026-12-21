@@ -57,8 +57,10 @@ jobs:
           else
             version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/bins/aitvarasd/Cargo.toml | head -1)
           fi
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::not a version: $version"
+          # Release versions only (D32): no pre-release suffix, the same
+          # rule as mac-release.yml, so a mistaken tag publishes nothing.
+          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'; then
+            echo "::error::not a release version: $version"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -182,7 +184,7 @@ jobs:
     needs: build
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 130
+    timeout-minutes: 30
     permissions:
       contents: write
       packages: write
@@ -233,21 +235,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          NOTES: "What changed: https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md"
         run: |
           set -euo pipefail
           files=(artifacts/aitvarasd-*-linux-*.tar.gz artifacts/*.deb)
           if [ "$HAS_SIGNING_KEY" = true ]; then
             files+=(artifacts/aitvarasd-update.json artifacts/aitvarasd-update.json.sig)
           fi
-          # release.yml creates the release with its notes when the Mac
-          # build is done; wait for it rather than race it. Create it only
-          # if it never appears (the Mac build failed).
-          for _ in $(seq 200); do
-            gh release view "$TAG" >/dev/null 2>&1 && break
-            sleep 30
-          done
+          # This workflow and mac-release.yml each create the release if it
+          # doesn't exist yet. If both try at once, one create fails and the
+          # release the other made is there, so look again.
           gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+            || gh release create "$TAG" --verify-tag --title "$TAG" --notes "$NOTES" \
+            || gh release view "$TAG" >/dev/null
           gh release upload "$TAG" --clobber "${files[@]}"
 
       - name: Push the image
