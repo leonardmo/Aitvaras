@@ -378,6 +378,21 @@ impl RemoteClient {
             .map(|r| r.link)
     }
 
+    /// Checks every device again now, which also sends kept messages.
+    pub(crate) fn check_soon(&self) {
+        self.kick.notify_one();
+    }
+
+    /// Whether the device lets this one use it, as it last said (D35).
+    pub(crate) fn allowed(&self, device: &DeviceId) -> Option<bool> {
+        let hex = device.to_hex();
+        self.devices
+            .borrow()
+            .iter()
+            .find(|r| r.id == hex)
+            .and_then(|r| r.may_use)
+    }
+
     pub(crate) fn store(&self) -> &Store {
         &self.store
     }

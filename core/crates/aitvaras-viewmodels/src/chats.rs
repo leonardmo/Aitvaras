@@ -234,7 +234,7 @@ impl ChatSummary {
             (None, agent) => agent.map(|agent| agent.kind().into()),
         };
         if let Some(backend) = backend {
-            self.agent_title = crate::accounts::title(conn, &backend)?;
+            self.agent_title = aitvaras_chat::backend_title(conn, &backend)?;
         }
         let Ok(id) = self.id.parse::<aitvaras_model::ChatId>() else {
             return Ok(self);

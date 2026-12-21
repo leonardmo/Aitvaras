@@ -91,19 +91,6 @@ pub trait AgentsListener: Send + Sync {
     fn on_agents(&self, agents: AgentsView);
 }
 
-/// "Claude Code (Work)": how chats and lists call a backend.
-pub(crate) fn title(conn: &rusqlite::Connection, backend: &Backend) -> Result<String, StoreError> {
-    let title = agent_title(backend.kind);
-    let name = accounts::get(conn, &backend.name())?
-        .map(|account| account.name)
-        .unwrap_or_default();
-    Ok(if name.is_empty() {
-        title.to_owned()
-    } else {
-        format!("{title} ({name})")
-    })
-}
-
 pub(crate) fn load(
     conn: &rusqlite::Connection,
     logins: &Logins,
@@ -120,7 +107,7 @@ pub(crate) fn load(
             .unwrap_or_default();
         rows.push(AgentAccount {
             agent: ChatAgent::of(backend.kind),
-            title: title(conn, &backend)?,
+            title: aitvaras_chat::backend_title(conn, &backend)?,
             name: account.name,
             state: logins.account_state(&account.id),
             version: read

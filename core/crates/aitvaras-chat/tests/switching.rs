@@ -629,7 +629,12 @@ async fn two_accounts_of_one_agent_keep_their_own_sessions() {
         *fake.accounts.lock().unwrap(),
         [None, Some("b2".to_owned())]
     );
-    assert!(second.catch_ups()[0].is_some());
+    // Named, or it would read "from Claude Code to Claude Code".
+    let caught_up = second.catch_ups()[0].clone().unwrap();
+    assert!(
+        caught_up.contains("switched from Claude Code to Claude Code (Work)"),
+        "{caught_up}"
+    );
     assert_eq!(s.chat(chat).ran, "claude@b2");
     second.emit(AgentEvent::SessionStarted {
         session: "native-2".into(),

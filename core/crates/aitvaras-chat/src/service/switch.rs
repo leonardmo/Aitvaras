@@ -20,7 +20,7 @@ use super::flow::{Opening, TurnStart};
 use super::{
     ChatError, ChatService, Session, StartOptions, blocking, lock, parse_agent, parse_backend,
 };
-use crate::bridge::{Backend, agent_title};
+use crate::bridge::{Backend, agent_title, backend_title};
 use crate::handover::{self, Choice, How, Missed, TRANSCRIPT_FILE};
 
 /// The held message's card, as stored with it.
@@ -165,6 +165,10 @@ pub(super) enum Gate {
 
 /// What a backend missed and how big it is.
 struct Prepared {
+    /// What the two agents are called, with the account's name if it has
+    /// one: two accounts of one agent read alike otherwise.
+    from: String,
+    to: String,
     seen: u64,
     missed: Missed,
     /// Files edited anywhere in the chat, for a shortened handover.
@@ -189,6 +193,10 @@ fn rows(conn: &Connection, chat: ChatId, first: u64, last: u64) -> Result<Vec<Ro
 /// every file the chat touched, for a shortened handover, which reads the
 /// whole chat.
 fn prepare(conn: &Connection, record: &ChatRecord, files: bool) -> Result<Prepared, StoreError> {
+    let title = |name: &str| match Backend::parse(name) {
+        Some(backend) => backend_title(conn, &backend),
+        None => Ok(name.to_owned()),
+    };
     let seen = backends::parked_one(conn, record.id, &record.agent)?
         .map_or(0, |parked| parked.seen)
         .min(record.rows);
@@ -199,6 +207,8 @@ fn prepare(conn: &Connection, record: &ChatRecord, files: bool) -> Result<Prepar
         BTreeSet::new()
     };
     Ok(Prepared {
+        from: title(&record.ran)?,
+        to: title(&record.agent)?,
         seen,
         missed,
         files,
@@ -240,8 +250,8 @@ pub fn handover_state(
     };
     let prepared = prepare(conn, record, false)?;
     let header = handover::header(
-        agent_title(from),
-        agent_title(to),
+        &prepared.from,
+        &prepared.to,
         prepared.missed.messages(),
         TRANSCRIPT_FILE,
     );
@@ -305,13 +315,11 @@ pub fn backend_sessions(
 }
 
 /// The question the old agent answers for "Summarize".
-fn summary_prompt(from: AgentKind, to: AgentKind) -> String {
+fn summary_prompt(from: &str, to: &str) -> String {
     format!(
-        "[Aitvaras] The user is switching this chat from {} to {}, which starts without \
+        "[Aitvaras] The user is switching this chat from {from} to {to}, which starts without \
          your context. Answer with a structured handover for it: the task, what's done, \
-         what's open, decisions made and why, and every file touched. Don't start new work.",
-        agent_title(from),
-        agent_title(to)
+         what's open, decisions made and why, and every file touched. Don't start new work."
     )
 }
 
@@ -404,8 +412,8 @@ impl ChatService {
             return Ok(Gate::Stay);
         }
         let chat = record.id;
-        let from = parse_agent(&record.ran)?;
-        let to = parse_agent(&record.agent)?;
+        parse_agent(&record.ran)?;
+        parse_agent(&record.agent)?;
         let rec = record.clone();
         let prepared = self
             .read(move |store| store.read(|conn| prepare(conn, &rec, true)))
@@ -420,8 +428,8 @@ impl ChatService {
             None
         } else {
             let header = handover::header(
-                agent_title(from),
-                agent_title(to),
+                &prepared.from,
+                &prepared.to,
                 missed.messages(),
                 &file_text,
             );
@@ -436,8 +444,8 @@ impl ChatService {
             } else if choice == Some(Choice::Summarize) && summary.is_some() {
                 let summary = summary.unwrap_or_default();
                 Some((
-                    handover::summarized(&header, agent_title(from), &summary),
-                    How::Summarized(agent_title(from).into()),
+                    handover::summarized(&header, &prepared.from, &summary),
+                    How::Summarized(prepared.from.clone()),
                 ))
             } else if choice == Some(Choice::Shorten) || matches!(opening, Opening::Autonomous(_)) {
                 Some((
@@ -670,8 +678,10 @@ impl ChatService {
                 {
                     return Err(ChatError::Invalid(format!("{reason}: it can't summarize.")));
                 }
-                let from = parse_agent(&record.ran)?;
-                let to = parse_agent(&record.agent)?;
+                let rec = record.clone();
+                let titles = self
+                    .read(move |store| store.read(|conn| prepare(conn, &rec, false)))
+                    .await?;
                 let mut next = wait.clone();
                 next.choice = Some(Choice::Summarize);
                 next.summarizing_from = Some(record.rows);
@@ -687,7 +697,7 @@ impl ChatService {
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
                     .await?;
-                if let Err(error) = self.send_note(chat, &summary_prompt(from, to)).await {
+                if let Err(error) = self.send_note(chat, &summary_prompt(&titles.from, &titles.to)).await {
                     let mut back = wait;
                     back.summarizing_from = None;
                     back.failed = Some(error.to_string());

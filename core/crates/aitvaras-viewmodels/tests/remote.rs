@@ -1531,8 +1531,43 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
         .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 2))
         .await;
 
-    // Back online: they go out in order, as separate turns.
+    // Meanwhile the user switched "May use this device" off there: back
+    // online, the messages keep waiting and say for what (D35).
+    let me = mac.core.device_id().unwrap();
+    server
+        .core
+        .set_device_access(&me, false, None)
+        .await
+        .unwrap();
     net.set_online(device(1), true);
+    let blocked = || {
+        rows.lock()
+            .unwrap()
+            .iter()
+            .any(|r: &DeviceRow| r.name == "server" && r.may_use == Some(false))
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !blocked() {
+        assert!(tokio::time::Instant::now() < deadline, "the refusal shows");
+        let _ = remote.list_folder(None, false).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Err(CoreError::Invalid { message }) = remote
+        .turn_action(
+            &chat,
+            TurnAction::HoldQueued {
+                id: queue[0].id.clone(),
+            },
+        )
+        .await
+    else {
+        panic!("a kept message can't be edited");
+    };
+    assert!(message.contains("until you allow this device"), "{message}");
+    assert_eq!(agent.sent(), ["Hello"], "nothing went out without the yes");
+
+    // Allowed again: they go out in order, as separate turns.
+    remote.set_access(&me, true).await.unwrap();
     // Any contact sees it back (in the app: the subscription's keep-alive
     // or the minute's check), once the mesh's back-off after the failed
     // contact (10 s, OFFLINE_BACKOFF) is over.

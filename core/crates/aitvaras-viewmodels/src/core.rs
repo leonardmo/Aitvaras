@@ -1972,7 +1972,7 @@ impl Core {
             .ok_or_else(|| CoreError::not_found("account"))?;
         let store = self.store.clone();
         Ok(tokio::task::spawn_blocking(move || {
-            store.read(|conn| crate::accounts::title(conn, &backend))
+            store.read(|conn| aitvaras_chat::backend_title(conn, &backend))
         })
         .await
         .map_err(|_| CoreError::Storage {
@@ -4487,7 +4487,10 @@ impl RemoteDevice {
             device: device.to_owned(),
             allowed,
         })
-        .await
+        .await?;
+        // What waited for the yes goes out now, not at the next check.
+        self.client.check_soon();
+        Ok(())
     }
 
     /// Adds an account of `agent` there ([`Core::add_agent`]).

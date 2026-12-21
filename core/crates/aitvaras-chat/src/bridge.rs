@@ -37,6 +37,22 @@ pub fn agent_title(kind: AgentKind) -> &'static str {
     }
 }
 
+/// "Claude Code (Work)": how chats, lists and handovers call a backend.
+pub fn backend_title(
+    conn: &rusqlite::Connection,
+    backend: &Backend,
+) -> Result<String, aitvaras_store::StoreError> {
+    let title = agent_title(backend.kind);
+    let name = aitvaras_store::accounts::get(conn, &backend.name())?
+        .map(|account| account.name)
+        .unwrap_or_default();
+    Ok(if name.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} ({name})")
+    })
+}
+
 /// What a chat runs on: an agent CLI and which of its accounts on this
 /// device (#344). Its name is what chats store.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
