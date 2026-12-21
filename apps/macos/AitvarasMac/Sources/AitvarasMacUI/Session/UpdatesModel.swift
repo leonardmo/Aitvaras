@@ -84,11 +84,7 @@ public final class UpdatesModel {
                 card = nil
             }
             do {
-                // Whether macOS will ask for the app's Keychain item after
-                // the update: a build without an Apple team (self-signed or
-                // ad hoc) has its items tied to the exact build (D32). The
-                // card says so. Read off the main thread.
-                let keychainAsks = await Task.detached { !Self.hasAppleTeam(bundleURL) }.value
+                let keychainAsks = await Self.keychainAsks(at: bundleURL)
                 let started = try await core.updateApp(
                     app: Self.appName, running: running, offered: version,
                     keychainAsks: keychainAsks, installer: installer, listener: listener)
@@ -114,6 +110,14 @@ public final class UpdatesModel {
                 feedback = AppSession.describe(error)
             }
         }
+    }
+
+    /// Whether macOS will ask for the app's Keychain item after an update:
+    /// a build without an Apple team (self-signed or ad hoc) has its items
+    /// tied to the exact build (D32). The card says so. Read off the main
+    /// thread.
+    nonisolated static func keychainAsks(at url: URL) async -> Bool {
+        await Task.detached { !hasAppleTeam(url) }.value
     }
 
     /// Whether the code at `url` is signed by an Apple team (Developer ID).

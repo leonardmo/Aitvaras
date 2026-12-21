@@ -144,7 +144,7 @@ final class UpdateTests: XCTestCase {
 
     /// Only a build signed by an Apple team keeps its Keychain item across
     /// updates; anything else gets the card's Keychain sentence.
-    func testOnlyABuildWithAnAppleTeamSkipsTheKeychainSentence() throws {
+    func testOnlyABuildWithAnAppleTeamSkipsTheKeychainSentence() async throws {
         let unsigned = FileManager.default.temporaryDirectory
             .appendingPathComponent("aitvaras-unsigned-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: unsigned, withIntermediateDirectories: true)
@@ -153,6 +153,11 @@ final class UpdateTests: XCTestCase {
         XCTAssertFalse(UpdatesModel.hasAppleTeam(unsigned.appendingPathComponent("missing")), "missing")
         // Apple's own apps are platform code, without a team.
         XCTAssertFalse(UpdatesModel.hasAppleTeam(URL(fileURLWithPath: "/System/Applications/Calculator.app")))
+        // What the Update button passes to the core.
+        let asksUnsigned = await UpdatesModel.keychainAsks(at: unsigned)
+        XCTAssertTrue(asksUnsigned)
+        let asksMissing = await UpdatesModel.keychainAsks(at: unsigned.appendingPathComponent("missing"))
+        XCTAssertTrue(asksMissing)
     }
 }
 
