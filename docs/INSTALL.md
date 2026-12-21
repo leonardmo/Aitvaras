@@ -6,15 +6,18 @@ Swift app ("Aitvaras") and shares nothing with it: its own bundle id
 (`app.aitvaras.next`), its own data in
 `~/Library/Application Support/Aitvaras Next`, its own device key.
 
-Until the first release is published, both parts are built from source.
-Once releases exist, download them instead and skip the builds; updates
-then come through the Update button ("Updates" below).
+The Mac app is always a signed Release build: either a published release,
+or one you build yourself and sign with your own self-signed certificate,
+the same one the releases use. The server is built from source until its
+releases are published. Nothing is imported from the old app; the new one
+starts empty.
 
 ## What you need
 
-- **Mac:** Apple Silicon, macOS 27, Xcode 27, Homebrew with `xcodegen`,
-  and Rust 1.92 or newer (`rustup`). The agent CLIs you want to use:
-  Claude Code (`claude`), Codex (`codex`), and `gh` for pull requests.
+- **Mac:** Apple Silicon, macOS 27. To build it yourself also Xcode 27,
+  Homebrew with `xcodegen` and `openssl@3`, and Rust 1.92 or newer
+  (`rustup`). The agent CLIs you want to use: Claude Code (`claude`),
+  Codex (`codex`), and `gh`, which also sets up the release keys.
 - **Server:** Linux on amd64 or arm64, reachable from the Mac over your
   LAN or a VPN (one UDP port, never public), and either Docker or a user
   with a systemd session. Ubuntu 23.10 and later need the sandbox's
@@ -22,18 +25,51 @@ then come through the Update button ("Updates" below).
 
 ## 1. The Mac app
 
+### From a release
+
+Download `Aitvaras-Next-<version>-macos-arm64.zip` from the project's
+GitHub Releases, unzip it and move `Aitvaras Next.app` to
+`/Applications`. The release is self-signed, not notarized, so macOS
+refuses to open it the first time: open it once, then allow it in System
+Settings, Privacy & Security, Open Anyway. Updates then come through its
+Update button.
+
+### Built yourself
+
+**The certificate, once.** Releases and your own builds are signed with
+one stable self-signed certificate, "Aitvaras Release", so the app keeps
+its Keychain items and permissions from one build to the next and when it
+later updates to a release. Create it (and the update key) as described in
+[CONTRIBUTING.md](../CONTRIBUTING.md), "Mac updates": it makes
+`signing.p12`, which you keep on offline backup media. Open `signing.p12`
+in Keychain Access to import it into the login keychain, without giving
+any app access to the key. macOS then asks before every signing: answer
+**Allow**, never **Always Allow**, so nothing else running as you can sign
+as the release without you seeing it.
+
+**Build and install:**
+
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git
 cd Aitvaras
-make release-mac
+make release-mac MAC_SIGN="Aitvaras Release" \
+  AITVARAS_UPDATE_PUBLIC_KEY="$(gh variable get AITVARASD_UPDATE_PUBLIC_KEY)"
 ditto "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "/Applications/Aitvaras Next.app"
 open "/Applications/Aitvaras Next.app"
 ```
 
-`make release-mac` signs with your Developer ID Application certificate
-if one is in the Keychain, else ad hoc. An ad-hoc build is a new app to
-macOS after every rebuild, so it may ask again for its Keychain item and
-for permissions such as notifications.
+The build runs with the hardened runtime, so nothing can inject code into
+it through `DYLD_` variables or a debugger. Library validation is off,
+through `apps/macos/App/SelfSigned.entitlements` alone, because a
+certificate without an Apple team can't pass it for the app's own Sparkle
+framework. So keep `/Applications/Aitvaras Next.app` writable only by
+you, as it is by default. `AITVARAS_UPDATE_PUBLIC_KEY` builds in the
+releases' update key, so this copy takes later releases through its
+Update button. Leave it out and the app says it can't update itself;
+rebuild to update.
+
+`make release-mac` refuses to build without `MAC_SIGN`: an ad-hoc build
+fails library validation for its own framework and doesn't start.
 
 **First start.** The Mac is your first device and starts your group of
 devices; there is nothing to set up. Close the old Swift app or keep it
@@ -156,18 +192,18 @@ would use the wrong folder.
 
 ## Updates
 
-- **Until releases are published:** rebuild. On the Mac, `git pull`,
-  `make release-mac` and copy the app again (quit it first). On the
-  server, `git pull`, build again and run `install.sh` again (native), or
-  rebuild the image and recreate the container (Docker; the volume keeps
-  your data and sign-ins). A local build has no update key, so its Update
-  button says it can't update itself.
-- **Once releases are published:** install the release's Mac app and
-  server archive (or image) once. From then on the Devices page offers
-  updates for every device: the Mac through its Update button, the native
-  server by itself after you approve its card, the `.deb` and the image
-  with the command it shows. Every update is checked against the
-  project's signature before anything is replaced (D32).
+- **Mac:** a copy installed from a release, or built with the update key,
+  updates through its Update button once a newer release is published.
+  The update is checked against the release's signature and certificate
+  before anything is replaced (D32). Otherwise `git pull`, quit the app,
+  and build and copy it again as above.
+- **Server:** until server releases are published, `git pull`, build again
+  and run `install.sh` again (native), or rebuild the image and recreate
+  the container (Docker; the volume keeps your data and sign-ins). A
+  server you built has no update key. Once releases exist, install the
+  release archive (or image) once; from then on the Devices page offers
+  its updates: the native server updates itself after you approve its
+  card, the `.deb` and the image show the command to run.
 
 Both apps back up their database before every migration (the last three
 are kept) and restore it if a migration fails.
