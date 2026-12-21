@@ -1,5 +1,7 @@
 //! The agents set up on a device and their accounts (#344).
 
+#![allow(clippy::unwrap_used)]
+
 mod common;
 
 use aitvaras_store::{StoreError, accounts, migrate_to};
@@ -157,4 +159,47 @@ async fn names_and_ids_are_checked() {
     ] {
         assert_eq!(accounts::split(bad), None, "{bad}");
     }
+}
+
+/// A project remembers the account last used there, on this device only:
+/// the synced setting never names one, and a removed account is forgotten.
+#[tokio::test]
+async fn a_project_remembers_an_account_until_it_is_removed() {
+    use aitvaras_model::ProjectId;
+    use aitvaras_store::settings;
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open(dir.path(), 1);
+    let store = &peer.store;
+    store
+        .write(|ctx| {
+            ctx.ensure_general()?;
+            accounts::add(ctx, "codex", "", "a1")?;
+            accounts::add(ctx, "codex", "Work", "b2")?;
+            ctx.remember_choice(ProjectId::GENERAL, "chats.agent", "codex@b2")
+        })
+        .await
+        .unwrap();
+    let agent = || {
+        store
+            .read(|conn| settings::new_chat_defaults(conn, ProjectId::GENERAL))
+            .unwrap()
+            .agent
+    };
+    assert_eq!(agent(), "codex@b2");
+    for bad in ["other@b2", "codex@../x", "codex@"] {
+        assert!(
+            store
+                .write(move |ctx| ctx.remember_choice(ProjectId::GENERAL, "chats.agent", bad))
+                .await
+                .is_err(),
+            "{bad}"
+        );
+    }
+    let def = aitvaras_model::settings::find("chats.agent").unwrap();
+    assert!(!def.accepts(&serde_json::json!("codex@b2")));
+    store
+        .write(|ctx| accounts::remove(ctx, "codex@b2"))
+        .await
+        .unwrap();
+    assert_eq!(agent(), "claude");
 }

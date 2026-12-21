@@ -360,6 +360,8 @@ pub struct FakeLauncher {
     pub model_reads: std::sync::atomic::AtomicUsize,
     /// The model and effort each chat launch got.
     pub chat_models: Mutex<Vec<(String, String)>>,
+    /// The account each chat launch got (#344).
+    pub accounts: Mutex<Vec<Option<String>>>,
     /// The agent each launch started.
     pub kinds: Mutex<Vec<AgentKind>>,
     /// Launching these agents fails as if their CLI weren't installed.
@@ -411,6 +413,7 @@ impl Launcher for FakeLauncher {
         if let Some(hook) = &chat.edit_hook {
             self.edit_hooks.lock().unwrap().push(hook.clone());
         }
+        self.accounts.lock().unwrap().push(chat.account.clone());
         self.chat_models
             .lock()
             .unwrap()
@@ -451,7 +454,7 @@ impl Launcher for FakeLauncher {
 
     async fn models(
         &self,
-        _kind: AgentKind,
+        _backend: &aitvaras_chat::Backend,
     ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
         self.model_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -461,7 +464,10 @@ impl Launcher for FakeLauncher {
         Ok(self.models.lock().unwrap().clone())
     }
 
-    fn reviewer(&self, _kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {
+    fn reviewer(
+        &self,
+        _backend: &aitvaras_chat::Backend,
+    ) -> Option<aitvaras_review::agent::Launch> {
         let says = self.review.lock().unwrap().clone();
         if says == Says::NoReviewer {
             return None;
@@ -562,9 +568,9 @@ impl Launcher for GatedLauncher {
 
     async fn models(
         &self,
-        kind: AgentKind,
+        backend: &aitvaras_chat::Backend,
     ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
-        self.inner.models(kind).await
+        self.inner.models(backend).await
     }
 }
 

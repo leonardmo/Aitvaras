@@ -66,8 +66,11 @@ impl Launcher for ByKind {
         self.of(kind).cli_version(kind).await
     }
 
-    async fn models(&self, kind: AgentKind) -> Result<Vec<ModelInfo>, LaunchError> {
-        self.of(kind).models(kind).await
+    async fn models(
+        &self,
+        backend: &aitvaras_chat::Backend,
+    ) -> Result<Vec<ModelInfo>, LaunchError> {
+        self.of(backend.kind).models(backend).await
     }
 }
 

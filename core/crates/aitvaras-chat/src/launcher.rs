@@ -16,7 +16,7 @@ use aitvaras_store::memory::{self, Access};
 use aitvaras_tools::LaunchConnection;
 use async_trait::async_trait;
 
-use crate::bridge::agent_title;
+use crate::bridge::{Backend, agent_title};
 use crate::gateway::{ChatGateway, ChatLaunch};
 
 #[derive(Debug, thiserror::Error)]
@@ -116,7 +116,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
     /// returned launch is a fresh run, not yet started
     /// ([`aitvaras_review::agent::Launch`]). `None` where this launcher has
     /// no reviewer: Auto falls back to D30's rules there.
-    fn reviewer(&self, _kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {
+    fn reviewer(&self, _backend: &Backend) -> Option<aitvaras_review::agent::Launch> {
         None
     }
 
@@ -128,10 +128,10 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
 
     /// The models and effort levels the CLI offers (#282): a run that
     /// starts the CLI, reads its list and ends without a turn.
-    async fn models(&self, kind: AgentKind) -> Result<Vec<ModelInfo>, LaunchError> {
+    async fn models(&self, backend: &Backend) -> Result<Vec<ModelInfo>, LaunchError> {
         Err(LaunchError::Failed(format!(
             "{} can't list its models here.",
-            agent_title(kind)
+            agent_title(backend.kind)
         )))
     }
 }
@@ -258,10 +258,13 @@ impl Launcher for CliLauncher {
         aitvaras_agents::probe::version(&program, &env).await
     }
 
-    async fn models(&self, kind: AgentKind) -> Result<Vec<ModelInfo>, LaunchError> {
+    async fn models(&self, backend: &Backend) -> Result<Vec<ModelInfo>, LaunchError> {
+        let kind = backend.kind;
         // The reviewer's one-shot launch: no tools, no gateway, an empty
         // folder. Nothing is sent, so no turn runs.
-        let agent = self.review_agent(kind)?;
+        let agent = self
+            .for_account(kind, backend.account())?
+            .review_agent(kind)?;
         let started = tokio::time::timeout(
             std::time::Duration::from_secs(60),
             agent.start(SessionStart::New),
@@ -300,11 +303,14 @@ impl Launcher for CliLauncher {
         mode: LaunchMode,
         chat: &ChatLaunch,
     ) -> Result<Launched, LaunchError> {
-        self.start(kind, cwd, start, mode, Some(chat)).await
+        self.for_account(kind, chat.account.as_deref())?
+            .start(kind, cwd, start, mode, Some(chat))
+            .await
     }
 
-    fn reviewer(&self, kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {
-        let launcher = Arc::new(self.clone());
+    fn reviewer(&self, backend: &Backend) -> Option<aitvaras_review::agent::Launch> {
+        let kind = backend.kind;
+        let launcher = Arc::new(self.for_account(kind, backend.account()).ok()?);
         Some(Box::new(move || {
             let launcher = Arc::clone(&launcher);
             Box::pin(async move {
@@ -317,6 +323,28 @@ impl Launcher for CliLauncher {
 }
 
 impl CliLauncher {
+    /// This launcher for one account: its own CLI home, made if missing.
+    fn for_account(&self, kind: AgentKind, account: Option<&str>) -> Result<Self, LaunchError> {
+        let mut launcher = self.clone();
+        let Some(account) = account else {
+            return Ok(launcher);
+        };
+        let home = self
+            .home
+            .as_deref()
+            .and_then(|home| launch::account_home(home, kind, account))
+            .ok_or_else(|| LaunchError::Failed("this account has no folder here".into()))?;
+        launch::ensure_account_home(&home).map_err(|error| {
+            LaunchError::Failed(format!("can't create the account's folder: {error}"))
+        })?;
+        launcher.profile = Profile {
+            name: account.to_owned(),
+            home: Some(home),
+            ..Profile::default_home("")
+        };
+        Ok(launcher)
+    }
+
     /// The launch before the gateway is added.
     async fn spec(
         &self,
@@ -836,6 +864,7 @@ mod mode_tests {
         });
         let chat = ChatLaunch {
             instructions: String::new(),
+            account: None,
             edit_hook: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
             project,
@@ -918,6 +947,7 @@ mod mode_tests {
         let launcher = CliLauncher::from_environment();
         let chat = |model: &str, effort: &str| ChatLaunch {
             instructions: String::new(),
+            account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
             project: aitvaras_model::ProjectId(uuid::Uuid::from_u128(2)),
             state: tokio::sync::watch::channel(aitvaras_tools::CallState {
@@ -969,6 +999,7 @@ mod mode_tests {
         });
         let mut chat = ChatLaunch {
             instructions: "Write in German.".into(),
+            account: None,
             edit_hook: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
             project: ProjectId::GENERAL,

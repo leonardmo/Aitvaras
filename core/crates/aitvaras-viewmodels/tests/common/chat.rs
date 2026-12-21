@@ -65,18 +65,21 @@ impl Launcher for FakeLauncher {
 
     async fn models(
         &self,
-        kind: AgentKind,
+        backend: &aitvaras_chat::Backend,
     ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
         let models = self.models.lock().unwrap().clone();
         if models.is_empty() {
-            return Err(LaunchError::NotInstalled(kind));
+            return Err(LaunchError::NotInstalled(backend.kind));
         }
         Ok(models)
     }
 
     /// The Auto reviewer blocks every change: each review run answers
     /// with something it can't read, which blocks (D33).
-    fn reviewer(&self, _kind: AgentKind) -> Option<aitvaras_chat::reviewer::agent::Launch> {
+    fn reviewer(
+        &self,
+        _backend: &aitvaras_chat::Backend,
+    ) -> Option<aitvaras_chat::reviewer::agent::Launch> {
         Some(Box::new(|| {
             Box::pin(async {
                 let agent = FakeAgent::new();

@@ -29,6 +29,8 @@ pub struct Helper {
 pub struct ChatLaunch {
     /// The user's instructions for the project; empty for none.
     pub instructions: String,
+    /// Which of the CLI's accounts runs it ([`crate::Backend::account`]).
+    pub account: Option<String>,
     pub edit_hook: Option<Arc<dyn aitvaras_agents::claude::EditHook>>,
     pub chat: ChatId,
     pub project: ProjectId,

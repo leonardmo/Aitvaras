@@ -673,15 +673,16 @@ impl ChatService {
         self: &Arc<Self>,
         chat: ChatId,
         after_seq: u64,
-        kind: AgentKind,
+        backend: impl Into<Backend> + Send,
     ) -> Result<(), ChatError> {
+        let backend = backend.into();
         if self.attempted(chat, after_seq).await? {
             return Ok(());
         }
         let record = self.record(chat).await?;
-        if parse_agent(&record.agent)? != kind {
+        if parse_backend(&record.agent)? != backend {
             self.stopped_row(chat, after_seq).await?;
-            self.switch_for_continue(chat, kind).await?;
+            self.switch_for_continue(chat, backend).await?;
         }
         self.attempt(chat, after_seq, AttemptKind::Continue)
             .await

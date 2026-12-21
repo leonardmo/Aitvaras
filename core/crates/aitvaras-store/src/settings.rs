@@ -243,7 +243,7 @@ impl WriteCtx<'_> {
                 "{setting:?} isn't remembered per project"
             )));
         }
-        if !def.accepts(&Value::from(value)) {
+        if !choice_fits(def, value) {
             return Err(StoreError::Invalid(format!(
                 "{value:?} isn't a value for {setting:?}"
             )));
@@ -325,5 +325,22 @@ fn last_choice(
         )
         .optional()?;
     let def = def_for(setting, None)?;
-    Ok(text.filter(|text| def.accepts(&Value::from(text.as_str()))))
+    let Some(text) = text.filter(|text| choice_fits(def, text)) else {
+        return Ok(None);
+    };
+    // An account removed since is no choice any more.
+    if def.id == id::CHATS_AGENT && crate::accounts::get(conn, &text)?.is_some_and(|a| a.removed) {
+        return Ok(None);
+    }
+    Ok(Some(text))
+}
+
+/// Whether a project may remember `value`. Unlike the synced setting, a
+/// remembered agent may name one of this device's accounts.
+fn choice_fits(def: &aitvaras_model::settings::SettingDef, value: &str) -> bool {
+    let value = match crate::accounts::split(value) {
+        Some((kind, Some(_))) if def.id == id::CHATS_AGENT => kind,
+        _ => value,
+    };
+    def.accepts(&Value::from(value))
 }

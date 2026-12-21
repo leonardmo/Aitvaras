@@ -595,3 +595,95 @@ async fn a_model_the_new_cli_doesnt_list_is_refused() {
     assert!(s.service.set_agent(chat, CODEX, "gone", "").await.is_err());
     assert!(!s.chat(chat).switch_pending());
 }
+
+/// #344: two accounts of one CLI are two backends. Switching between them
+/// is a handover, each keeps its own session, and a removed one runs
+/// nothing more while its chat stays readable.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_accounts_of_one_agent_keep_their_own_sessions() {
+    use aitvaras_chat::Backend;
+    use aitvaras_store::accounts;
+    let (s, fake) = with_models().await;
+    s.store
+        .write(|ctx| {
+            accounts::add(ctx, "claude", "", "unused")?;
+            accounts::add(ctx, "claude", "Work", "b2")
+        })
+        .await
+        .unwrap();
+    let work = Backend::parse("claude@b2").unwrap();
+    s.service.refresh_models(work.clone(), false).await.unwrap();
+    let (chat, _) = chat_with_history(&s, &fake, "plan the garden").await;
+
+    s.service
+        .set_agent(chat, work.clone(), "m-1", "")
+        .await
+        .unwrap();
+    assert!(s.chat(chat).switch_pending());
+    s.service.send(chat, "next step").await.unwrap();
+    let second = next_agent(&s, &fake, 2).await;
+    wait_sent(&second, 1).await;
+    // Another account can't resume the first one's session.
+    assert_eq!(fake.starts.lock().unwrap()[1], SessionStart::New);
+    assert_eq!(
+        *fake.accounts.lock().unwrap(),
+        [None, Some("b2".to_owned())]
+    );
+    assert!(second.catch_ups()[0].is_some());
+    assert_eq!(s.chat(chat).ran, "claude@b2");
+    second.emit(AgentEvent::SessionStarted {
+        session: "native-2".into(),
+    });
+    answer(&second, "a2", "Then the path.");
+    second.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+
+    // Back on the first account, its own session resumes.
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+    s.service.send(chat, "and then?").await.unwrap();
+    let third = next_agent(&s, &fake, 3).await;
+    wait_sent(&third, 1).await;
+    assert_eq!(
+        fake.starts.lock().unwrap()[2],
+        SessionStart::Resume {
+            session: "native-1".into()
+        }
+    );
+    assert_eq!(fake.accounts.lock().unwrap()[2], None);
+    third.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+
+    // Removed: no switch to it, no new chat on it, and nothing launches.
+    s.store
+        .write(|ctx| accounts::remove(ctx, "claude@b2"))
+        .await
+        .unwrap();
+    assert!(
+        s.service
+            .set_agent(chat, work.clone(), "m-1", "")
+            .await
+            .is_err()
+    );
+    assert!(
+        s.service
+            .start_chat(ProjectId::GENERAL, work, "hello")
+            .await
+            .is_err()
+    );
+    let never = Backend::parse("claude@zz").unwrap();
+    assert!(
+        s.service
+            .start_chat(ProjectId::GENERAL, never, "hello")
+            .await
+            .is_err()
+    );
+    assert_eq!(fake.launched(), 3);
+    s.store
+        .write(|ctx| accounts::remove(ctx, "claude"))
+        .await
+        .unwrap();
+    let _ = s.service.send(chat, "still there?").await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(fake.launched(), 3, "a removed account never launches");
+    assert!(s.rows(chat).len() > 4, "its transcript stays");
+}

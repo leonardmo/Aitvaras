@@ -17,8 +17,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::flow::{Opening, TurnStart};
-use super::{ChatError, ChatService, Session, StartOptions, blocking, lock, parse_agent};
-use crate::bridge::{agent_name, agent_title};
+use super::{
+    ChatError, ChatService, Session, StartOptions, blocking, lock, parse_agent, parse_backend,
+};
+use crate::bridge::{Backend, agent_title};
 use crate::handover::{self, Choice, How, Missed, TRANSCRIPT_FILE};
 
 /// The held message's card, as stored with it.
@@ -321,24 +323,26 @@ impl ChatService {
     pub async fn set_agent(
         self: &Arc<Self>,
         chat: ChatId,
-        kind: AgentKind,
+        backend: impl Into<Backend> + Send,
         model: &str,
         effort: &str,
     ) -> Result<(), ChatError> {
+        let backend = backend.into();
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        if parse_agent(&record.agent)? == kind {
+        if parse_backend(&record.agent)? == backend {
             return self.set_model(chat, model, effort).await;
         }
-        let models = self.agent_models(kind).await?;
-        let (model, effort) = super::pin_choice(kind, &models, model, effort)?;
-        let name = agent_name(kind);
+        self.check_account(&backend).await?;
+        let models = self.agent_models(backend.clone()).await?;
+        let (model, effort) = super::pin_choice(backend.kind, &models, model, effort)?;
+        let name = backend.name();
         let cancelled = self
             .store
             .write(move |ctx| {
-                backends::pick(ctx, chat, name, &model, &effort)?;
+                backends::pick(ctx, chat, &name, &model, &effort)?;
                 // Back to the agent it runs on: no switch, so no card. A
                 // message held for one goes as it is.
                 let pending = chats::get(ctx.conn(), chat)?.is_some_and(|r| r.switch_pending());
@@ -462,7 +466,7 @@ impl ChatService {
         // written: a Send that reads the new agent waits for this turn to
         // run, then joins the queue.
         let fresh = self.record(chat).await?;
-        let session = ChatService::new_session(&fresh, to);
+        let session = ChatService::new_session(&fresh, parse_backend(&fresh.agent)?);
         let sending = Arc::clone(&session.sending).lock_owned().await;
         lock(&self.sessions).insert(chat, Arc::clone(&session));
         let seen = prepared.seen;
@@ -816,16 +820,17 @@ impl ChatService {
     pub(super) async fn switch_for_continue(
         &self,
         chat: ChatId,
-        kind: AgentKind,
+        backend: Backend,
     ) -> Result<(), ChatError> {
+        self.check_account(&backend).await?;
         let record = self.record(chat).await?;
         let (model, effort) = self
-            .new_chat_model(record.project, kind, &StartOptions::default())
+            .new_chat_model(record.project, &backend, &StartOptions::default())
             .await?;
-        let name = agent_name(kind);
+        let name = backend.name();
         self.store
             .write(move |ctx| {
-                backends::pick(ctx, chat, name, &model, &effort)?;
+                backends::pick(ctx, chat, &name, &model, &effort)?;
                 turns::cancel_auto_continue(ctx, chat).map(|_| ())
             })
             .await?;
@@ -855,10 +860,10 @@ impl ChatService {
         let Some((model, _)) = lock(&session.launched_model).clone() else {
             return;
         };
-        let agent = agent_name(session.kind);
+        let agent = session.backend.name();
         let _ = self
             .store
-            .write(move |ctx| backends::save_window(ctx, agent, &model, window))
+            .write(move |ctx| backends::save_window(ctx, &agent, &model, window))
             .await;
     }
 }

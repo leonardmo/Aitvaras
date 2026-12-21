@@ -27,8 +27,8 @@ use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
-    AgentApproval, ApprovalGate, Judged, agent_name, agent_title, command_warnings, definition,
-    is_command, moves_shell,
+    AgentApproval, ApprovalGate, Backend, Judged, agent_name, agent_title, command_warnings,
+    definition, is_command, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
 use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
@@ -207,6 +207,8 @@ struct Session {
     chat: ChatId,
     project: ProjectId,
     kind: AgentKind,
+    /// The account it runs on, with [`Session::kind`].
+    backend: Backend,
     state: tokio::sync::Mutex<SessionState>,
     live: Mutex<Live>,
     agent: Mutex<Option<Arc<dyn Agent>>>,
@@ -698,23 +700,23 @@ impl ChatService {
     pub async fn start_chat(
         self: &Arc<Self>,
         project: ProjectId,
-        kind: AgentKind,
+        backend: impl Into<Backend> + Send,
         text: &str,
     ) -> Result<ChatId, ChatError> {
-        self.start_chat_in_mode(project, kind, text, None).await
+        self.start_chat_in_mode(project, backend, text, None).await
     }
 
     /// Starts the first turn in the selected mode and remembers the choice.
     pub async fn start_chat_in_mode(
         self: &Arc<Self>,
         project: ProjectId,
-        kind: AgentKind,
+        backend: impl Into<Backend> + Send,
         text: &str,
         mode: Option<Mode>,
     ) -> Result<ChatId, ChatError> {
         self.start_chat_with(
             project,
-            kind,
+            backend,
             text,
             StartOptions {
                 mode,
@@ -728,10 +730,11 @@ impl ChatService {
     pub async fn start_chat_with(
         self: &Arc<Self>,
         project: ProjectId,
-        kind: AgentKind,
+        backend: impl Into<Backend> + Send,
         text: &str,
         mut options: StartOptions,
     ) -> Result<ChatId, ChatError> {
+        let backend = backend.into();
         let text = validate_message(text, !options.attachments.is_empty())?;
         self.check_runs_here(project).await?;
         let id = ChatId::new(self.store.ids().as_ref());
@@ -746,7 +749,7 @@ impl ChatService {
             blocking(move || store.commit(id, &ids, NATIVE)).await?
         };
         let result = self
-            .create_and_send(id, project, kind, text, &options, (&attachments, None))
+            .create_and_send(id, project, backend, text, &options, (&attachments, None))
             .await;
         if result.is_err() && !attachments.is_empty() {
             let store = self.attachments().clone();
@@ -762,28 +765,36 @@ impl ChatService {
         id: ChatId,
         creator: ChatId,
         project: ProjectId,
-        kind: AgentKind,
+        backend: impl Into<Backend> + Send,
         brief: &str,
         options: StartOptions,
     ) -> Result<(), ChatError> {
         self.check_runs_here(project).await?;
         let text = validate_message(brief, false)?;
-        self.create_and_send(id, project, kind, text, &options, (&[], Some(creator)))
-            .await
+        self.create_and_send(
+            id,
+            project,
+            backend.into(),
+            text,
+            &options,
+            (&[], Some(creator)),
+        )
+        .await
     }
 
     async fn create_and_send(
         self: &Arc<Self>,
         id: ChatId,
         project: ProjectId,
-        kind: AgentKind,
+        backend: Backend,
         text: String,
         options: &StartOptions,
         input: (&[AttachmentRef], Option<ChatId>),
     ) -> Result<(), ChatError> {
         let (attachments, creator) = input;
         let mode = options.mode;
-        let (model, effort) = self.new_chat_model(project, kind, options).await?;
+        self.check_account(&backend).await?;
+        let (model, effort) = self.new_chat_model(project, &backend, options).await?;
         if creator.is_some()
             && (mode.is_none()
                 || model.is_empty()
@@ -813,7 +824,7 @@ impl ChatService {
         } else {
             text
         };
-        let mut chat = NewChat::by_user(id, project, agent_name(kind), title);
+        let mut chat = NewChat::by_user(id, project, backend.name(), title);
         chat.user_started = creator.is_none();
         chat.mode = mode;
         chat.model = model;
@@ -1992,6 +2003,9 @@ impl ChatService {
         record: &ChatRecord,
         title_input: Option<String>,
     ) -> Result<Arc<dyn Agent>, String> {
+        self.check_account(&session.backend)
+            .await
+            .map_err(|error| error.to_string())?;
         let cwd = self.chat_folder(session.chat, session.project).await?;
         *lock(&session.worktree_note) = self.worktree_note(session.chat).await;
         let start = match &record.session {
@@ -2018,6 +2032,7 @@ impl ChatService {
         let instructions = self.project_instructions(session.project).await;
         let launch = ChatLaunch {
             instructions: instructions.clone(),
+            account: session.backend.account().map(str::to_owned),
             edit_hook: Some(self.edit_hook(session)),
             chat: session.chat,
             project: session.project,
@@ -2082,6 +2097,27 @@ impl ChatService {
         });
         *lock(&session.events) = Some(handle);
         Ok(agent)
+    }
+
+    /// Refuses an account that was removed, or was never set up here. The
+    /// first account of a CLI needs no entry: its home is Aitvaras's own.
+    pub(super) async fn check_account(&self, backend: &Backend) -> Result<(), ChatError> {
+        let name = backend.name();
+        let account = self
+            .read(move |store| store.read(|conn| aitvaras_store::accounts::get(conn, &name)))
+            .await?;
+        let usable = match account {
+            Some(account) => !account.removed,
+            None => backend.account().is_none(),
+        };
+        if usable {
+            Ok(())
+        } else {
+            Err(ChatError::Invalid(format!(
+                "This {} account was removed. Pick another agent to continue.",
+                agent_title(backend.kind)
+            )))
+        }
     }
 
     /// What the user tells agents in this project. Unreadable counts as
@@ -2351,12 +2387,12 @@ impl ChatService {
                     *lock(&session.last_reset) = Some(resets_at);
                 }
                 if !limit.limits.is_empty() {
-                    let (agent, limits) = (agent_name(session.kind), limit.limits);
+                    let (agent, limits) = (session.backend.name(), limit.limits);
                     // The figures are only shown: a failed write costs the
                     // turn nothing.
                     let _ = self
                         .store
-                        .write(move |ctx| usage::record(ctx, agent, limits))
+                        .write(move |ctx| usage::record(ctx, &agent, limits))
                         .await;
                 }
                 session.state.lock().await.transcript.apply(&event);
@@ -2747,7 +2783,7 @@ impl ChatService {
         let judged = session.judge(tool, input);
         let reviewed = judged == Judged::Change && reviews(mode, judged.risk(), false);
         let review = if reviewed {
-            self.launcher.reviewer(session.kind).map(|launch| {
+            self.launcher.reviewer(&session.backend).map(|launch| {
                 let folder = lock(&session.cwd).clone();
                 let reviewed_call = crate::review::review_call(
                     session.kind,
@@ -2866,7 +2902,7 @@ impl ChatService {
         session: &Arc<Session>,
         folder: &std::path::Path,
     ) -> Option<aitvaras_tools::CallReviewer> {
-        self.launcher.reviewer(session.kind).as_ref()?;
+        self.launcher.reviewer(&session.backend).as_ref()?;
         let service = Arc::downgrade(self);
         let session = Arc::downgrade(session);
         let folder = folder.to_path_buf();
@@ -2877,7 +2913,7 @@ impl ChatService {
                 let (Some(service), Some(session)) = (service.upgrade(), session.upgrade()) else {
                     return Some(crate::review::Unreviewable::chat_ended());
                 };
-                let Some(launch) = service.launcher.reviewer(session.kind) else {
+                let Some(launch) = service.launcher.reviewer(&session.backend) else {
                     return Some(crate::review::Unreviewable::chat_ended());
                 };
                 if call.mode == Mode::FullAccess {
@@ -2941,7 +2977,7 @@ impl ChatService {
         if judged != Judged::Change && !critical {
             return;
         }
-        let Some(launch) = self.launcher.reviewer(session.kind) else {
+        let Some(launch) = self.launcher.reviewer(&session.backend) else {
             return;
         };
         let folder = lock(&session.cwd).clone();
@@ -3312,11 +3348,11 @@ impl ChatService {
 
     fn session(&self, record: &ChatRecord, kind: AgentKind) -> Arc<Session> {
         // Until a pending switch applies, the chat runs on its old agent.
-        let kind = parse_agent(record.running_agent()).unwrap_or(kind);
+        let backend = Backend::parse(record.running_agent()).unwrap_or(kind.into());
         let mut sessions = lock(&self.sessions);
         sessions
             .entry(record.id)
-            .or_insert_with(|| Self::new_session(record, kind))
+            .or_insert_with(|| Self::new_session(record, backend))
             .clone()
     }
 
@@ -3327,11 +3363,12 @@ impl ChatService {
             .is_some_and(|current| Arc::ptr_eq(current, session))
     }
 
-    fn new_session(record: &ChatRecord, kind: AgentKind) -> Arc<Session> {
+    fn new_session(record: &ChatRecord, backend: Backend) -> Arc<Session> {
         Arc::new(Session {
             chat: record.id,
             project: record.project,
-            kind,
+            kind: backend.kind,
+            backend,
             state: tokio::sync::Mutex::new(SessionState {
                 transcript: Transcript::default(),
                 base: record.rows,
@@ -3426,13 +3463,14 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| ChatError::Invalid(error.to_string()))
 }
 
-/// The agent kind stored with a chat.
+/// The backend stored with a chat.
+pub fn parse_backend(name: &str) -> Result<Backend, ChatError> {
+    Backend::parse(name).ok_or_else(|| ChatError::Invalid(format!("unknown agent {name:?}")))
+}
+
+/// The agent kind stored with a chat, whichever its account.
 pub fn parse_agent(name: &str) -> Result<AgentKind, ChatError> {
-    match name {
-        "claude" => Ok(AgentKind::Claude),
-        "codex" => Ok(AgentKind::Codex),
-        _ => Err(ChatError::Invalid(format!("unknown agent {name:?}"))),
-    }
+    parse_backend(name).map(|backend| backend.kind)
 }
 
 /// What to tell the agent after the policy decided on its request: a
