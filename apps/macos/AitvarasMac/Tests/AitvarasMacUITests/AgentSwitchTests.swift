@@ -46,7 +46,7 @@ final class AgentSwitchTests: XCTestCase {
         var opened: String?
         var toggled = false
         let item = TranscriptItem.caughtUp(
-            text: "Caught up on 3 messages · Shortened", handover: "This chat switched from Claude Code to Codex.",
+            text: "Caught up on 3 messages, shortened", handover: "This chat switched from Claude Code to Codex.",
             file: "/tmp/chat/transcript.md")
         let actions = TranscriptActions(openFile: { opened = $0 })
         let folded = TranscriptLayouts.layout(item, actions: actions) { toggled = true }

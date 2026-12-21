@@ -50,7 +50,7 @@ struct ActivityPane: View {
                 }
             }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 1), value: follow.isFollowing)
+        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: follow.isFollowing)
         .task(id: SearchRequest(query: query, retentionRevision: session.activityRetentionRevision)) {
             results = nil
             let text = query.trimmingCharacters(in: .whitespaces)
@@ -95,20 +95,21 @@ struct JumpToLatest: View {
 
     var body: some View {
         Button(action: action) {
-            Label(
-                newer > 0 ? "Jump to latest (\(newer.formatted()) new)" : "Jump to latest",
-                systemImage: "arrow.down")
-                .font(.system(size: AitvarasTokens.Text.footnote, weight: .medium))
-                .padding(.horizontal, AitvarasTokens.Space.md)
-                .padding(.vertical, AitvarasTokens.Space.s)
+            HStack(spacing: AitvarasTokens.Space.s) {
+                Image(systemName: "arrow.down")
+                Text("Jump to Latest")
+                if newer > 0 {
+                    Text("(\(newer.formatted()) new)").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
+            }
+            .font(.aitvaras(.footnote, weight: .medium))
+            .padding(.horizontal, AitvarasTokens.Space.md)
+            .padding(.vertical, AitvarasTokens.Space.s)
         }
         .buttonStyle(.plain)
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
-        .background(.regularMaterial, in: .capsule)
-        .shadow(
-            color: AitvarasTokens.Shadow.floating.color,
-            radius: AitvarasTokens.Shadow.floating.radius,
-            x: AitvarasTokens.Shadow.floating.x, y: AitvarasTokens.Shadow.floating.y)
+        .glassPanel(radius: AitvarasTokens.Radius.full)
+        .help("⌘↓")
         .keyboardShortcut(.downArrow, modifiers: [.command])
     }
 }

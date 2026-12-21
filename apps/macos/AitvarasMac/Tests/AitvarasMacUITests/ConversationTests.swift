@@ -60,7 +60,7 @@ final class ConversationTests: XCTestCase {
         var cancelled: String?
         var opened = false
         let item = TranscriptItem.conversation(
-            id: "sample", summary: "Queued · Request to Tests", detail: "Check the results.",
+            id: "sample", summary: "Request to Tests: queued", detail: "Check the results.",
             cancellable: true)
         let actions = TranscriptActions(cancelMessage: { cancelled = $0 })
         let folded = TranscriptLayouts.layout(item, actions: actions) { opened = true }

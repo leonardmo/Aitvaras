@@ -158,70 +158,77 @@ struct StopRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
             HStack(spacing: AitvarasTokens.Space.sm) {
-                Image(systemName: "pause.circle.fill")
-                    .font(.system(size: 14))
+                Image(systemName: stop.usageLimit == nil ? "pause.circle.fill" : "hourglass")
+                    .font(.system(size: AitvarasTokens.Icon.glyph))
                     .foregroundStyle(AitvarasTokens.Color.State.stopped)
                     .accessibilityHidden(true)
-                Text(stop.usageLimit == nil ? "Stopped" : "Usage limit reached")
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                if let limit = stop.usageLimit {
+                    Text(Self.limitTitle(limit))
+                        .font(.aitvaras(.footnote, weight: .semibold))
+                        .foregroundStyle(AitvarasTokens.Color.Text.primary)
+                } else {
+                    Text("Stopped by you")
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
                 Spacer(minLength: 0)
                 if let limit = stop.usageLimit {
+                    // DS37: moving on is the better answer, so it comes first.
+                    if let server {
+                        Button("Move to \(session.name(of: server))") { moveTo(server) }
+                    }
                     if !limit.continueWith.isEmpty {
-                        Menu("Continue with…") {
+                        Menu("Continue With") {
                             ForEach(limit.continueWith, id: \.self) { agent in
                                 Button(agent.title) {
                                     act(.continueWith(afterSeq: stop.afterSeq, agent: agent))
                                 }
                             }
                         }
+                        .menuStyle(.button)
                         .fixedSize()
-                        .help("Switch this chat to another agent; it catches up on what it missed")
+                        .help("Another agent catches up and goes on")
                     }
-                    if let server {
-                        Button("Move to \(session.name(of: server))") { moveTo(server) }
-                            .help("Continue on the server instead")
+                } else {
+                    if stop.canRetry {
+                        Button("Retry") { act(.retry(afterSeq: stop.afterSeq)) }
+                            .help("Send your last message again")
                     }
+                    Button("Continue") { act(.continue(afterSeq: stop.afterSeq)) }
+                        .help("Go on where it stopped")
                 }
-                if stop.canRetry {
-                    Button("Retry") { act(.retry(afterSeq: stop.afterSeq)) }
-                        .help("Send your last message again")
-                }
-                Button("Continue") { act(.continue(afterSeq: stop.afterSeq)) }
-                    .help("Send “Continue where you stopped.” to the same session")
             }
             if let limit = stop.usageLimit {
-                Toggle(isOn: Binding(get: { limit.autoContinue }, set: { act(.autoContinue(on: $0)) })) {
-                    Text(autoContinueLabel(limit))
+                HStack(spacing: AitvarasTokens.Space.lg) {
+                    Toggle("Continue Then", isOn: Binding(get: { limit.autoContinue }, set: { act(.autoContinue(on: $0)) }))
+                        .disabled(limit.continuesAtMs == nil && !limit.autoContinue)
+                    if chat.place == .mac {
+                        Toggle(
+                            "Keep This Mac Awake Until Then",
+                            isOn: Binding(get: { limit.keepAwake }, set: { act(.keepAwake(on: $0)) })
+                        )
+                        .disabled(!limit.autoContinue)
+                        .help("Stops idle sleep. A sleeping Mac stays asleep.")
+                    }
                 }
-                .disabled(limit.continuesAtMs == nil && !limit.autoContinue)
-                if chat.place == .mac {
-                    Toggle(
-                        "Keep this Mac awake until it continues",
-                        isOn: Binding(get: { limit.keepAwake }, set: { act(.keepAwake(on: $0)) })
-                    )
-                    .disabled(!limit.autoContinue)
-                    .help("Prevents idle sleep until the chat continues. It doesn't wake a sleeping Mac.")
-                }
+                .toggleStyle(.aitvaras)
             }
         }
-        .toggleStyle(.checkbox)
         .buttonStyle(.aitvaras(.plain, size: .sm))
         .controlSize(.small)
-        .font(.system(size: AitvarasTokens.Text.footnote))
+        .font(.aitvaras(.footnote))
         .disabled(busy)
         .padding(.vertical, AitvarasTokens.Space.s)
         .overlay(alignment: .top) { DashedLine() }
         .overlay(alignment: .bottom) { DashedLine() }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Stopped turn")
+        .accessibilityLabel(stop.usageLimit == nil ? "Stopped turn" : "Usage limit")
     }
 
-    private func autoContinueLabel(_ limit: UsageLimitOptions) -> String {
-        guard let ms = limit.continuesAtMs else {
-            return "Auto-continue when the limit resets (the agent didn't say when)"
-        }
+    /// "Usage limit reached. It resets at 16:00."
+    static func limitTitle(_ limit: UsageLimitOptions) -> String {
+        guard let ms = limit.continuesAtMs else { return "Usage limit reached." }
         let at = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-        return "Auto-continue when the limit resets (\(at.formatted(date: .omitted, time: .shortened)))"
+        return "Usage limit reached. It resets at \(at.formatted(date: .omitted, time: .shortened))."
     }
 
     private func act(_ action: TurnAction) {

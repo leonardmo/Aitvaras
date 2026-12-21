@@ -752,6 +752,8 @@ public final class AppSession {
     /// composer keeps the text).
     public func send(_ text: String, attachments: [String] = []) async -> Bool {
         guard let chat = openChat else { return false }
+        // The reply streams into view: back to the bottom, following (T2).
+        chat.transcript.jumpToLatest()
         do {
             try await chat.target.send(chat: chat.id, text: text, attachments: attachments)
             return true

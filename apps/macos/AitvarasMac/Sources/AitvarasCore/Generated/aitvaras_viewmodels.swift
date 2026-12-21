@@ -16367,6 +16367,10 @@ public enum ToolRowState: Equatable, Hashable {
     case succeeded
     case failed
     case denied
+    /**
+     * Stopped before it ran: the turn ended first (S2).
+     */
+    case notRun
 
 
 
@@ -16398,6 +16402,8 @@ public struct FfiConverterTypeToolRowState: FfiConverterRustBuffer {
         
         case 5: return .denied
         
+        case 6: return .notRun
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -16424,6 +16430,10 @@ public struct FfiConverterTypeToolRowState: FfiConverterRustBuffer {
         
         case .denied:
             writeInt(&buf, Int32(5))
+        
+        
+        case .notRun:
+            writeInt(&buf, Int32(6))
         
         }
     }

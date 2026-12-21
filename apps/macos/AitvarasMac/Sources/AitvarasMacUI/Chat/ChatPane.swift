@@ -398,7 +398,7 @@ private struct TranscriptArea: View {
     private var follow: TranscriptFollowState { chat.transcript.state }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottom) {
             TranscriptListView(controller: chat.transcript, bottomInset: bottomInset)
                 .padding(.top, AitvarasTokens.Space.sm)
             if !follow.isFollowing {
@@ -408,7 +408,7 @@ private struct TranscriptArea: View {
                     .transition(.opacity)
             }
         }
-        .animation(AitvarasTokens.Spring.snappy, value: follow.isFollowing)
+        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .linear(duration: AitvarasTokens.Duration.fast), value: follow.isFollowing)
     }
 }
 

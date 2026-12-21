@@ -125,7 +125,7 @@ struct AitvarasSwitchStyle: ToggleStyle {
                 .buttonStyle(.plain)
             }
             .opacity(enabled ? 1 : 0.45)
-            .animation(AitvarasTokens.Spring.snappy, value: configuration.isOn)
+            .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: configuration.isOn)
             .accessibilityElement(children: .ignore)
             .accessibilityRepresentation {
                 Toggle(isOn: configuration.$isOn) { configuration.label }

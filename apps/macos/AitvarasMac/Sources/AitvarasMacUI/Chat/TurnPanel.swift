@@ -671,6 +671,7 @@ private struct LiveView: View {
                 case .waitingForApproval: Text("waiting for you").opacity(0.7)
                 case .failed: Text("failed").foregroundStyle(dark ? Tokens.Palette.Red.light : Tokens.Color.Accent.destructive)
                 case .denied: Text("denied").opacity(0.7)
+                case .notRun: Text("not run").opacity(0.7)
                 case .succeeded, nil: EmptyView()
                 }
             }

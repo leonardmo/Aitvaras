@@ -137,7 +137,8 @@ final class ActivityRowView: NSTableCellView {
         }
         let text = NSMutableAttributedString()
         if let warnings {
-            text.append(part(warnings + " · ", CommandWarnings.color))
+            text.append(CommandWarnings.marked(warnings, size: AitvarasTokens.Text.caption))
+            text.append(part("   ", AitvarasTokens.Color.Text.secondary))
         }
         text.append(part(info, AitvarasTokens.Color.Text.secondary))
         subtitle.attributedStringValue = text
