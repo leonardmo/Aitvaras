@@ -128,6 +128,8 @@ struct PickerRow<Icon: View, Extra: View>: View {
     /// It opens what is beside it (an agent its models): an arrow instead of
     /// the checkmark.
     var opens = false
+    /// At the row's end, before the checkmark: an agent's usage.
+    var trailing: AnyView?
     let action: () -> Void
     @ViewBuilder let icon: Icon
     /// Beside the title.
@@ -146,6 +148,7 @@ struct PickerRow<Icon: View, Extra: View>: View {
                     .lineLimit(1)
                 extra
                 Spacer(minLength: AitvarasTokens.Space.sm)
+                if let trailing { trailing }
                 Image(systemName: opens ? "chevron.right" : "checkmark")
                     .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
                     .foregroundStyle(opens ? AitvarasTokens.Color.Text.secondary : AitvarasTokens.Color.Text.primary)

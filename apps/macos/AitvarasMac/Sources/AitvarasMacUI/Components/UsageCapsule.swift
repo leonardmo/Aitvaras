@@ -170,6 +170,8 @@ struct MiniUsageCapsule: View {
     let readings: [UsageReading]
     /// 0 to 1; nil without a context to show.
     var context: Double?
+    var width = AitvarasTokens.Composer.usageMiniWidth
+    var height = AitvarasTokens.Control.heightMd
 
     var body: some View {
         VStack(spacing: 0) {
@@ -188,7 +190,7 @@ struct MiniUsageCapsule: View {
         }
         // Behind the whole capsule, so the empty part has no edge of its own.
         .background(AitvarasTokens.Color.Fill.pressed)
-        .frame(width: AitvarasTokens.Composer.usageMiniWidth, height: AitvarasTokens.Control.heightMd)
+        .frame(width: width, height: height)
         .gauge()
     }
 }

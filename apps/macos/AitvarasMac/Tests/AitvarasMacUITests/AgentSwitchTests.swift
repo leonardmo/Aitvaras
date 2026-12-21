@@ -24,6 +24,9 @@ final class AgentSwitchTests: XCTestCase {
         XCTAssertEqual(fresh[.codex]?.summary, "Starts fresh", "unknown until it's picked")
         let pending = AgentSwitch.of(agents, running: .claudeCode, sessions: [], handover: handover())
         XCTAssertEqual(pending[.codex]?.summary, "Starts fresh, 212 messages")
+        XCTAssertEqual(resumes[.claudeCode]?.short, "12 new")
+        XCTAssertEqual(fresh[.codex]?.short, "Fresh")
+        XCTAssertEqual(AgentSwitch(hasSession: true, messages: 0).short, "Up to date")
         XCTAssertNil(pending[.claudeCode], "the agent the chat runs on has no dot")
     }
 

@@ -108,12 +108,21 @@ for meaning: only a risky choice has one. One-column panels have no heading (the
 chip says what they are); arrow keys and Return work in them.
 
 - **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
-- **Model:** columns for agent, model and effort. An agent row has an arrow
-  instead of a checkmark, and the column beside it is named after it ("Claude Code
-  models"): the agent is the category, its models are what is chosen. An effort level has its bars, the default one says so. An agent (later each account) that
-  already has a session in this chat has a small dot (6 pt, secondary text color)
-  after its name; the one the chat runs on has none. Its tooltip says
-  what switching does: "Has a session, 12 new" or "Starts fresh, 212 messages".
+- **Model:** three columns divided by lines: agent, model, effort. The panel has
+  one fixed size (five rows tall), so it doesn't jump while choosing; a longer
+  list scrolls in its column. An agent row ends in its usage as a small capsule
+  (the mini capsule's colours, the numbers in the tooltip) and an arrow instead
+  of a checkmark, and the column beside it is named after it ("Claude Code
+  models"): the agent is the category, its models are what is chosen. The CLI's
+  default model and the default effort say "Default"; an effort level has its
+  bars; a model without levels leaves "No levels" in the last column. In a running
+  chat every other agent (later each account) says after its name what
+  switching to it does: "12 new" or "Up to date" when it has a session here,
+  "Fresh" when it starts one; the tooltip has it in full ("Starts fresh, 212
+  messages"). An agent its device reported as "Not installed" or "Signed out"
+  says that in place of its usage. A model's context size ("200k", "1M")
+  stands at the end of its row once a turn on it reported one; the CLIs don't
+  list it.
 - **Mode:** Full access in the risk
   color, and while it runs its minutes and Add an Hour.
 

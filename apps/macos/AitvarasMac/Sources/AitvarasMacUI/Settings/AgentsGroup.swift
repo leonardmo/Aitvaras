@@ -140,7 +140,7 @@ struct AddAgentSheet: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
                 Text("Add an agent").font(.aitvaras(.title3, weight: .semibold))
-                Text("On \(session.name(of: place))")
+                Text(place == .mac ? "On this Mac" : "On \(session.name(of: place))")
                     .font(.aitvaras(.footnote))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
@@ -263,7 +263,7 @@ struct AccessGroup: View {
 
     private func hint(_ row: AccessRow, mine: Bool) -> String {
         if !row.allowed, !row.canAllow {
-            return "Allow it on \(session.name(of: place)) or on another device with a screen."
+            return "Allow it on \(place == .mac ? "this Mac" : session.name(of: place)) or on another device with a screen."
         }
         return row.allowed ? "Runs chats, changes settings and answers questions there." : "Syncs, and reads copies of chats."
     }

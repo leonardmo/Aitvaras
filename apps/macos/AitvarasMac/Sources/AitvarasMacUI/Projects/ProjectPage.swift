@@ -123,7 +123,7 @@ private struct FolderRow<Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        SettingsRow(label: name, hint: path ?? note) {
+        SettingsRow(label: name, hint: path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? note) {
             HStack(spacing: AitvarasTokens.Space.sm) { actions }
                 .buttonStyle(.aitvaras(.secondary, size: .sm))
         }
@@ -405,7 +405,7 @@ private struct ProjectGroups: View {
                 if !others.isEmpty {
                     SettingsRow(
                         label: "Read another project",
-                        hint: linked.isEmpty ? "Chats here could read its files, not change them." : ""
+                        hint: linked.isEmpty ? "Lets chats here read its files, not change them." : ""
                     ) {
                         Menu("Link…") {
                             ForEach(others, id: \.id) { other in

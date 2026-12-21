@@ -118,6 +118,9 @@ public final class AppSession {
         return AppSession(core: core, notifier: notifier, userCheck: userCheck)
     }
 
+    /// Model context sizes learned from turns, for the model picker.
+    let contextSizes = ContextSizes()
+
     init(core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck()) {
         self.core = core
         find = ChatFinder(core: core)
