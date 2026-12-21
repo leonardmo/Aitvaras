@@ -80,14 +80,10 @@ version = "0.1.0"
 dependencies = [
  "aitvaras-model",
  "aitvaras-peer",
- "aitvaras-tools",
  "aitvaras-viewmodels",
- "security-framework",
  "tempfile",
  "tokio",
  "uniffi",
- "uuid",
- "zeroize",
 ]
 
 [[package]]

@@ -19,13 +19,13 @@ use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, AppInstaller, ApprovalsListener,
     AttachmentView, ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch,
     ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
-    DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest,
-    McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
-    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
-    MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer, ProjectMirrors,
-    ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
-    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    DeviceSecrets, DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
+    LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
+    MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
+    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer,
+    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
+    RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
+    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -138,6 +138,8 @@ pub struct AitvarasCore {
     runtime: Arc<CoreRuntime>,
     /// Keeps other copies of the app out until `shutdown`.
     database: std::sync::Mutex<Option<AppDatabase>>,
+    /// MCP secrets, in the store `connect_devices` hands over.
+    secrets: Arc<DeviceSecrets>,
 }
 
 /// Whether opening this database migrates it first, which can take a while.
@@ -208,15 +210,16 @@ impl AitvarasCore {
             AgentSource::Disabled
         };
         config.gateway_helper = Some(bundled_helper());
-        #[cfg(target_os = "macos")]
-        {
-            config.mcp_secrets = Some(Arc::new(mcp_secrets::Keychain));
-        }
+        // MCP secrets live in the app's own store, next to the device key
+        // (one Keychain item on the Mac), from when it connects devices.
+        let secrets = Arc::new(DeviceSecrets::new());
+        config.mcp_secrets = Some(secrets.clone());
         let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
         Ok(Arc::new(AitvarasCore {
             core,
             runtime: Arc::new(CoreRuntime(Some(runtime))),
             database: std::sync::Mutex::new(Some(database)),
+            secrets,
         }))
     }
 
@@ -1158,8 +1161,14 @@ impl AitvarasCore {
             name: device_name,
             version: app_version,
         });
-        self.run(async move { core.connect_devices(keys, peers_path.into(), info).await })
-            .await
+        let store = keys.clone();
+        let me = self
+            .run(async move { core.connect_devices(keys, peers_path.into(), info).await })
+            .await?;
+        // Only now: the store has been read with the user's OK, so an MCP
+        // secret can't bring up a Keychain question nobody explained (D32).
+        self.secrets.attach(store);
+        Ok(me)
     }
 
     /// This device's id, once it connects to others. Pairing changes it
@@ -1800,6 +1809,3 @@ impl MarkdownStream {
             .update(&text)
     }
 }
-
-#[cfg(target_os = "macos")]
-mod mcp_secrets;
