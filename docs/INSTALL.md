@@ -43,15 +43,26 @@ one stable self-signed certificate, "Aitvaras Release", so the app keeps
 its permissions from one build to the next and when it later updates to a
 release. Create it (and the update key) as described in
 [CONTRIBUTING.md](../CONTRIBUTING.md), "Mac updates": it makes
-`signing.p12`, which you keep on offline backup media. Open `signing.p12`
-in Keychain Access to import it into the login keychain, without giving
-any app access to the key. macOS then asks before every signing, once
-for each signed piece of the bundle (about a dozen times a build): answer
-**Allow**, never **Always Allow**, so nothing else running as you can sign
-as the release without you seeing it.
+`signing.p12`, which you keep on offline backup media. Then put it into a
+keychain of its own, never the login keychain:
+
+```sh
+make install-mac-setup P12=/path/to/signing.p12
+```
+
+It asks for a new password for that keychain
+(`~/Library/Keychains/aitvaras-signing.keychain-db`), the `.p12`'s
+password, and the new password once more. The key can't be exported
+again and only `/usr/bin/codesign` may use it; the keychain isn't on the
+keychain search list, so no other tool finds it, and it locks itself
+after 15 minutes and when the Mac sleeps. It checks that the `.p12`
+holds the releases' certificate (`MAC_SIGNING_CERT_SHA1`, read with
+`gh variable get`, or the installed app's); set `MAC_SIGNING_CERT_SHA1`
+yourself to use another one.
 
 Anyone without the releases' certificate makes one of their own the same
-way, under the same name. Such a copy can't take the releases (they are
+way, under the same name, and passes its SHA-1 as
+`MAC_SIGNING_CERT_SHA1`. Such a copy can't take the releases (they are
 signed with another certificate) and updates by being rebuilt.
 
 **Build and install:**
@@ -59,23 +70,36 @@ signed with another certificate) and updates by being rebuilt.
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git
 cd Aitvaras
-make release-mac MAC_SIGN="Aitvaras Release" &&
-  osascript -e 'quit app "Aitvaras Next"' &&
-  rm -rf "/Applications/Aitvaras Next.app" &&
-  ditto "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "/Applications/Aitvaras Next.app" &&
-  open "/Applications/Aitvaras Next.app"
+make install-mac
 ```
 
-To take later releases through the Update button, build a release with
-the releases' update key instead: check out its tag first (`git checkout
-v<version>`; the build takes the tag's version and refuses a key on any
-other commit, so a release with older code can't look newer), and
-replace the `make` line with:
+`make install-mac` builds a Release, signs every piece of it with the
+certificate as a release is signed, checks it the way a release is
+checked, and only then quits the running app, replaces
+`/Applications/Aitvaras Next.app` and opens it. It asks once, when the
+build is done, for the signing keychain's password, and locks the
+keychain again however the run ends. Your data in
+`~/Library/Application Support/Aitvaras Next` is never touched; the app
+backs it up itself before a new version updates it. Run it again in the
+same checkout, or any other, to update: it builds incrementally in
+`~/Library/Caches/Aitvaras/install-mac`, so after a small change it takes
+a few minutes. The first time, quit the app yourself when it asks (v0.1.0
+can't be quit from a script); later builds quit like ⌘Q on their own.
 
-```sh
-key="$(gh variable get AITVARASD_UPDATE_PUBLIC_KEY)" && [ -n "$key" ] &&
-  make release-mac MAC_SIGN="Aitvaras Release" AITVARAS_UPDATE_PUBLIC_KEY="$key" &&
-```
+The version is the last release tag's plus the commits since (0.1.0.7
+seven commits after v0.1.0), so the Update button takes the next release
+and never an older one. The update key is the installed app's
+(`AITVARAS_UPDATE_PUBLIC_KEY` sets it, for a first install), and with it
+the release tag must be on origin as it is in your checkout. A build
+older than the installed copy is refused; `ALLOW_OLDER=1` installs it
+anyway (the app then refuses data from the newer version, untouched).
+
+`make release-mac MAC_SIGN="Aitvaras Release"` only builds, into
+`apps/macos/.build-release`, signing with a certificate in the login
+keychain (macOS asks before every signing, about a dozen times a build:
+answer **Allow**, never **Always Allow**). With
+`AITVARAS_UPDATE_PUBLIC_KEY="$(gh variable get AITVARASD_UPDATE_PUBLIC_KEY)"`
+it builds the key in, with the same version rule.
 
 `gh variable get` needs access to the repository's variables; the key is
 also in every release's `Info.plist` (`SUPublicEDKey`).
@@ -86,12 +110,11 @@ through `apps/macos/App/SelfSigned.entitlements` alone, because a
 certificate without an Apple team can't pass it for the app's own Sparkle
 framework. So keep `/Applications/Aitvaras Next.app` writable only by
 you, as it is by default. Without the update key the app says it can't
-update itself; rebuild to update. `make release-mac` signs every piece of
-the bundle again and checks it the way a release is checked, and stops
-if anything is missing; the lines after it run only if it succeeded.
-Remove the old copy before copying the new one, as above: copying over it
-would keep files the new build no longer has, and macOS would refuse the
-app's signature.
+update itself; rebuild to update. Both targets sign every piece of
+the bundle again and check it the way a release is checked, and stop
+if anything is missing. When you copy a build yourself, remove the old
+copy first: copying over it would keep files the new build no longer
+has, and macOS would refuse the app's signature.
 
 `make release-mac` refuses to build without `MAC_SIGN`: an ad-hoc build
 fails library validation for its own framework and doesn't start.

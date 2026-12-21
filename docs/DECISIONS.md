@@ -1081,6 +1081,15 @@ background process, or a job that runs on a schedule or a trigger.
   releases while there is one update channel; a beta channel
   (`vX.Y.Z-beta.N` on its own Sparkle channel) comes only with testers,
   and a beta becomes the release after a week with no new bug.
+- **Builds from a checkout** (`make install-mac`, `make release-mac` with
+  the update key) take the highest release tag in their history plus the
+  commits since: 0.1.0 on the tag, build version (`CFBundleVersion`)
+  0.1.0.7 seven commits later, marketing version still 0.1.0. Sparkle
+  sorts that above 0.1.0 and below 0.1.1, so the Update button takes the
+  next release and never an older one. With the update key the tag must
+  be on origin as it is locally, and without a release tag the key is
+  refused: a local build must never look newer than a release with newer
+  code.
 - **Upgrades from v0.1.0 on:** until v0.1.0 was installed nothing needed an
   upgrade path. From then on every release updates cleanly from every
   release since v0.1.0, since a pinned device can skip several: database

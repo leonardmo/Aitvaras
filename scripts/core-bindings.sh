@@ -10,6 +10,8 @@
 # The bindings are checked in (apps/macos/AitvarasMac/Sources), so the app builds
 # and reviews show API changes without running this. The library goes to
 # apps/macos/.build-rust/ (ignored), where the Swift package links it.
+# CARGO_TARGET_DIR moves Cargo's build folder (make install-mac keeps one
+# outside the worktree).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,7 +36,8 @@ cd "$core"
 # The app's deployment target, so the linker sees matching objects.
 export MACOSX_DEPLOYMENT_TARGET=27.0
 cargo build --quiet -p aitvaras-ffi --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
-library="$core/target/$target/$profile/libaitvaras_ffi.dylib"
+built="${CARGO_TARGET_DIR:-$core/target}/$target/$profile"
+library="$built/libaitvaras_ffi.dylib"
 
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
@@ -70,16 +73,21 @@ if [[ "$mode" == "check" ]]; then
     exit 0
 fi
 
-rm -rf "$package/Sources/AitvarasCore/Generated"
-mkdir -p "$package/Sources/AitvarasCore"
-cp -R "$staged/AitvarasCore/Generated" "$package/Sources/AitvarasCore/Generated"
-for dir in "$staged"/*FFI; do
-    rm -rf "$package/Sources/$(basename "$dir")"
-    cp -R "$dir" "$package/Sources/$(basename "$dir")"
-done
+# Only what changed is replaced: a new modification time alone makes Xcode
+# and SwiftPM compile and link everything after it again.
+if ! compare >/dev/null 2>&1; then
+    rm -rf "$package/Sources/AitvarasCore/Generated"
+    mkdir -p "$package/Sources/AitvarasCore"
+    cp -R "$staged/AitvarasCore/Generated" "$package/Sources/AitvarasCore/Generated"
+    for dir in "$staged"/*FFI; do
+        rm -rf "$package/Sources/$(basename "$dir")"
+        cp -R "$dir" "$package/Sources/$(basename "$dir")"
+    done
+fi
+place() { cmp -s "$1" "$2" || cp "$1" "$2"; }
 
 mkdir -p "$root/apps/macos/.build-rust"
-cp "$core/target/$target/$profile/libaitvaras_ffi.a" "$root/apps/macos/.build-rust/libaitvaras_ffi.a"
+place "$built/libaitvaras_ffi.a" "$root/apps/macos/.build-rust/libaitvaras_ffi.a"
 cargo build --quiet -p aitvaras-tools --bin aitvaras-mcp --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
-cp "$core/target/$target/$profile/aitvaras-mcp" "$root/apps/macos/.build-rust/aitvaras-mcp"
+place "$built/aitvaras-mcp" "$root/apps/macos/.build-rust/aitvaras-mcp"
 echo "Bindings written; library ($profile) in apps/macos/.build-rust/."

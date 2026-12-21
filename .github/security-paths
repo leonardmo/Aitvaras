@@ -28,3 +28,5 @@
 ^scripts/(check|test)-reviewed\.sh$
 # Defines the branch rules and required checks
 ^scripts/configure-github\.sh$
+# Release signing and the versions updates compare (D32)
+^scripts/(mac-sign|mac-sign-check|install-mac|mac-version)\.sh$

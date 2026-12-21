@@ -148,14 +148,61 @@ backup media, and delete the folder. Losing the update key means no
 installed copy can update anymore; losing the certificate means every Mac
 asks for its permissions again after the next update.
 
-Local builds are ad-hoc. To sign them like releases (D32), open
-`signing.p12` in Keychain Access to import it into the login keychain,
-without giving any app access to the key: macOS then asks before every
-signing. Answer **Allow**, never **Always Allow**, so nothing else running
+#### Your installed copy from a checkout
+
+A release run takes about half an hour. `make install-mac` updates the
+installed Mac app from the current checkout in a few minutes, through the
+same pipeline: a Release build, every nested piece signed with the release
+certificate (hardened runtime, secure timestamp,
+`App/SelfSigned.entitlements` only), `scripts/mac-sign-check.sh
+--self-signed` against the installed app's certificate, then the running
+app is quit, the old copy removed, the new one copied in with `ditto` and
+opened. Anything that fails stops it before `/Applications` is touched.
+It builds incrementally in `~/Library/Caches/Aitvaras/install-mac`
+(`AITVARAS_INSTALL_BUILD_DIR`), outside every worktree, so `make clean`
+and the worktree sweeps leave it alone and other worktrees reuse it.
+
+The certificate stays out of the login keychain, in a keychain file of
+its own that is never on the search list, with a key only
+`/usr/bin/codesign` may use. Once, with `signing.p12` and its password
+from your password manager:
+
+```sh
+make install-mac-setup P12=/path/to/signing.p12
+```
+
+It asks for a new password for `~/Library/Keychains/aitvaras-signing.keychain-db`
+(twice; keep it with the `.p12`), then the `.p12`'s password, then the new
+password once more, and checks that the `.p12` holds the certificate
+`MAC_SIGNING_CERT_SHA1` names (`gh variable get`, or set it in the
+environment). Delete the `.p12` copy afterwards. To start over:
+`security delete-keychain ~/Library/Keychains/aitvaras-signing.keychain-db`.
+
+Each `make install-mac` then asks once in the terminal for that keychain's
+password, after the build and right before signing, and locks the
+keychain again however the run ends (it also locks itself after 15
+minutes and on sleep). macOS asks once more, at the first launch, for the
+login password for the app's Keychain item (**Always Allow**), as after
+every update. The version is the last release tag's plus the commits
+since (`scripts/mac-version.sh`, D32): 0.1.0 on the tag, 0.1.0.7 seven
+commits later, marketing version 0.1.0. The update key is the installed
+app's, so the copy still takes the next release, and the tag must be on
+origin as it is here. A build older than the installed copy is refused
+unless `ALLOW_OLDER=1`. The app's data is never touched; the app backs its
+database up before a new version migrates it. The installed copy is quit
+with SIGTERM, which the app answers like ⌘Q (`QuitSignal`), since an
+Apple event would need the Automation permission; a copy without that
+(v0.1.0) is quit by hand when the script asks.
+`make test-install-mac` tests all of it with throwaway certificates,
+keychains and install folders.
+
+Debug builds are ad-hoc unless `MAC_SIGN` names an identity in the login
+keychain. `make app-mac MAC_SIGN="Aitvaras Release"` signs with the
+self-signed entitlements and no `get-task-allow`, even in Debug, but needs
+the certificate in the login keychain, where macOS asks before every
+signing: answer **Allow**, never **Always Allow**, so nothing else running
 as you (a build script, a dependency, an agent's command) can sign as the
-release without you seeing it. Then build with
-`make app-mac MAC_SIGN="Aitvaras Release"`: the self-signed entitlements,
-no `get-task-allow` even in Debug. It's opt-in, because such a build runs
+release without you seeing it. It's opt-in, because such a build runs
 with library validation off as the release, so anything that can write to
 its build folder could add code to it.
 

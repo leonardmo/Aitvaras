@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -147,23 +147,27 @@ app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 # What docs/INSTALL.md installs when it builds the app itself, signed like
 # a release with MAC_SIGN. AITVARAS_UPDATE_PUBLIC_KEY=<base64> builds in
 # the releases' update key, so the copy can take later releases through its
-# Update button; without it, it can't update itself. Sparkle refuses only
-# versions that aren't newer, so a build with the key must be a release:
-# HEAD on a vX.Y.Z tag, whose version it takes, as mac-release.yml does.
-# Otherwise the app says 0.1.0 and any release, even older code, would
-# look newer.
-RELEASE_TAG = $(shell git describe --exact-match --tags --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null)
+# Update button; without it, it can't update itself. Sparkle installs any
+# newer version, so a build with the key takes its version from the release
+# tags (scripts/mac-version.sh): on a vX.Y.Z tag the tag's, N commits later
+# X.Y.Z.N, which sorts above that release and below the next. The tag must
+# be on origin as it is here. Without a release tag in its history, a build
+# with the key is refused: it would say 0.1.0, and a release with older code
+# could look newer. MAC_VERSION is read once, only by targets that use it,
+# and can't be set from outside.
+override MAC_VERSION = $(eval override MAC_VERSION := $(shell scripts/mac-version.sh $(if $(AITVARAS_UPDATE_PUBLIC_KEY),--check-origin) 2>/dev/null))$(MAC_VERSION)
 release-mac: ## Release build of the new Mac app into apps/macos/.build-release (to install, docs/INSTALL.md)
 	@test -n "$(filter-out -,$(MAC_SIGN))" || { echo 'A Release build needs a signing identity: an ad-hoc one fails library validation for its own framework and does not start.'; \
 		echo 'make release-mac MAC_SIGN="Aitvaras Release" (docs/INSTALL.md)'; exit 1; }
-	@test -z "$(AITVARAS_UPDATE_PUBLIC_KEY)" || printf '%s' '$(RELEASE_TAG)' | grep -Eq '^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$$' || \
-		{ echo 'AITVARAS_UPDATE_PUBLIC_KEY needs a release: check out its tag (git checkout vX.Y.Z), or leave the key out (docs/INSTALL.md).'; exit 1; }
+	@test -z "$(AITVARAS_UPDATE_PUBLIC_KEY)" || printf '%s' '$(MAC_VERSION)' | grep -Eq '^[0-9]{1,9}(\.[0-9]{1,9}){2} [0-9]{1,9}(\.[0-9]{1,9}){2,3}$$' || \
+		{ scripts/mac-version.sh --check-origin > /dev/null; \
+		  echo 'AITVARAS_UPDATE_PUBLIC_KEY needs a version from a release tag on origin, or leave the key out (docs/INSTALL.md).'; exit 1; }
 	$(MAKE) bindings
 	cd $(MAC_DIR) && xcodegen generate --quiet
 	@mkdir -p $(MAC_DIR)/.build-release; xcodebuild $(MAC_FLAGS) -configuration Release \
 		-derivedDataPath $(MAC_DIR)/.build-release $(MAC_SIGNING) \
-		$(if $(AITVARAS_UPDATE_PUBLIC_KEY),AITVARAS_UPDATE_PUBLIC_KEY="$(AITVARAS_UPDATE_PUBLIC_KEY)" \
-			MARKETING_VERSION="$(RELEASE_TAG:v%=%)" CURRENT_PROJECT_VERSION="$(RELEASE_TAG:v%=%)") \
+		$(if $(AITVARAS_UPDATE_PUBLIC_KEY),AITVARAS_UPDATE_PUBLIC_KEY="$(AITVARAS_UPDATE_PUBLIC_KEY)") \
+		$(if $(MAC_VERSION),MARKETING_VERSION="$(word 1,$(MAC_VERSION))" CURRENT_PROJECT_VERSION="$(word 2,$(MAC_VERSION))") \
 		build > $(MAC_DIR)/.build-release/build.log 2>&1 \
 		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-release/build.log \
 		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-release/build.log | sort -u | head -40; \
@@ -182,6 +186,13 @@ release-mac: ## Release build of the new Mac app into apps/macos/.build-release 
 				$(MAC_DIR)/App/SelfSigned.entitlements; \
 		else \
 			scripts/mac-sign-check.sh "$$app" "$$(codesign -dv "$$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"; \
+		fi; \
+		if [ -n '$(AITVARAS_UPDATE_PUBLIC_KEY)' ]; then \
+			plist="$$app/Contents/Info.plist"; \
+			[ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$$plist")" = '$(word 2,$(MAC_VERSION))' ] \
+				&& [ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$$plist")" = '$(word 1,$(MAC_VERSION))' ] \
+				&& [ "$$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$$plist")" = '$(AITVARAS_UPDATE_PUBLIC_KEY)' ] \
+				|| { echo "The app's version or update key isn't what was built in."; exit 1; }; \
 		fi
 	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'
 
@@ -213,6 +224,18 @@ smoke: check app ## check + app build (before PRs touching App/ or project.yml)
 
 install: ## Release build installed to /Applications
 	scripts/build-release.sh
+
+# Updates the installed new Mac app from this checkout in a few minutes,
+# signed and checked as a release (scripts/install-mac.sh, CONTRIBUTING.md
+# "Mac updates"). Asks once for the signing keychain's password.
+install-mac: ## Build, sign as a release, check and install Aitvaras Next from this checkout (incremental)
+	scripts/install-mac.sh
+
+install-mac-setup: ## Once: the signing keychain for install-mac (P12=<path to signing.p12>)
+	scripts/install-mac.sh setup "$(P12)"
+
+test-install-mac: ## Tests install-mac with throwaway certificates, keychain and install folder
+	scripts/test-install-mac.sh
 
 clean: ## Remove this worktree's build products (all of them are rebuilt on demand)
 	scripts/clean-worktrees.sh builds

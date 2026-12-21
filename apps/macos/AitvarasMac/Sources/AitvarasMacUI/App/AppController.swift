@@ -21,6 +21,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build(settingsTarget: self)
+        QuitSignal.install()
         Appearance.shared.apply()
         #if DEBUG
         if GalleryWindow.only {
