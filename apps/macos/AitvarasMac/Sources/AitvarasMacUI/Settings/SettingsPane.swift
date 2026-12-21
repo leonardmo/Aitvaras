@@ -106,11 +106,11 @@ private struct SettingsSidebar: View {
     @ViewBuilder private var pages: some View {
         GroupTitle("All devices")
         entry(.chats, "Chats", "bubble.left.and.bubble.right")
-        entry(.mcpServers, "MCP servers", "puzzlepiece.extension")
+        entry(.mcpServers, "MCP servers", "sparkles")
         entry(.permissions, "Permissions", "checkmark.shield")
         GroupTitle("Devices")
         entry(.thisMac, "This Mac", "laptopcomputer")
-        entry(.appearance, "Appearance", "paintpalette", indent: true)
+        entry(.appearance, "Appearance", "sun.max", indent: true)
         ForEach(session.devices) { device in
             entry(.device(device.id), device.name, device.symbol, dimmed: !device.isOnline)
         }

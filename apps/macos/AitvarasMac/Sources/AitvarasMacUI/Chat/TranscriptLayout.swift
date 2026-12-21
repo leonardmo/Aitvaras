@@ -375,7 +375,7 @@ enum TranscriptLayouts {
                 ] : []), inputs)
         case .questions(let request, let questions, let answered, let actionable):
             guard actionable else {
-                return resolved(answered, questions.map(\.prompt).joined(separator: " · "))
+                return resolved(answered, questions.map(\.prompt).joined(separator: "; "))
             }
             return card(CardContent(
                 symbol: "questionmark.circle",
@@ -427,7 +427,7 @@ enum TranscriptLayouts {
             mark: .running,
             text: QuietLine.tool(RequestContent.plainName(tool), summary.isEmpty ? tool : summary),
             ticking: .init(
-                words: "Reviewing · \(stage)",
+                words: "Reviewing, \(stage)",
                 since: Date(timeIntervalSince1970: Double(reviewing.startedMs) / 1000))))
         layout.parts += warningParts(warnings)
         return layout
@@ -498,7 +498,7 @@ enum TranscriptLayouts {
             }
             if let undoButton { buttons.append(undoButton) }
             let source = MemoryWords.source(details.source)
-            let caption = details.alwaysKnown ? source + " · Always known" : source
+            let caption = details.alwaysKnown ? source + ", always known" : source
             var parts: [RowLayout.Part] = [
                 .line(QuietLine(mark: .symbol(symbol, secondary),
                     text: RowStyle.caption(text, color: secondary), trailing: status)),

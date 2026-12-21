@@ -177,6 +177,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func setGlyph(chat: String, glyph: String) async throws {
+        switch self {
+        case .mac(let c): try await c.setChatGlyph(chatId: chat, glyph: glyph)
+        case .device(let r): try await r.setChatGlyph(chatId: chat, glyph: glyph)
+        }
+    }
+
     func setArchived(chat: String, archived: Bool) async throws {
         switch self {
         case .mac(let c): try await c.setChatArchived(chatId: chat, archived: archived)

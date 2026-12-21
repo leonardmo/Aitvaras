@@ -2063,6 +2063,27 @@ async fn archived_chats_keep_their_history_and_can_be_reopened() {
         && entry.provenance.trigger == Trigger::User));
 }
 
+/// The user picks a chat's glyph from the set; anything else is refused,
+/// and the change is logged as the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_picks_a_glyph_from_the_set() {
+    let s = setup(ReplayLauncher::new(CLAUDE, "plain")).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, sent_text(CLAUDE, "plain", 0))
+        .await
+        .unwrap();
+    s.finish_turn(chat, None).await;
+    s.service.set_glyph(chat, "database").await.unwrap();
+    assert_eq!(s.chat(chat).glyph, "database");
+    assert!(s.service.set_glyph(chat, "not-a-glyph").await.is_err());
+    assert!(s.service.set_glyph(chat, "").await.is_err());
+    assert_eq!(s.chat(chat).glyph, "database", "a refused glyph changes nothing");
+    assert!(s.entries().iter().any(|entry| entry.tool == "chat.glyph"
+        && entry.provenance.chat == Some(chat)
+        && entry.provenance.trigger == Trigger::User));
+}
+
 /// A command that only reads is answered without a card, even in Ask
 /// (D14); one that changes something still gets one.
 #[tokio::test(flavor = "multi_thread")]

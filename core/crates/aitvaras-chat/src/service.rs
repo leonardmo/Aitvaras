@@ -1450,6 +1450,15 @@ impl ChatService {
             .await
     }
 
+    /// Sets the chat's glyph to one of the design set.
+    pub async fn set_glyph(self: &Arc<Self>, chat: ChatId, glyph: &str) -> Result<(), ChatError> {
+        if aitvaras_tools::title::glyph_name(glyph) != glyph {
+            return Err(ChatError::Invalid("That glyph isn't in the set.".into()));
+        }
+        self.edit_label(chat, LabelEdit::Glyph(glyph.to_owned()))
+            .await
+    }
+
     pub async fn set_archived(
         self: &Arc<Self>,
         chat: ChatId,

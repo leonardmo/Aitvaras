@@ -50,7 +50,7 @@ struct McpServersPage: View {
         if server.unencrypted { parts.append("not encrypted") }
         if server.runsLocallyOnly { parts.append("this device only") }
         if !server.secretSettings.isEmpty { parts.append("secrets: \(server.secretSettings.joined(separator: ", "))") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 }
 

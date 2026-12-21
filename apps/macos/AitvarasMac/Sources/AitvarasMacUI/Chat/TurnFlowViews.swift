@@ -37,7 +37,7 @@ struct ReviewStrip: View {
         case .reasoned: "taking a closer look"
         }
         return QuietLine.Ticking(
-            words: "Reviewing \(review.title) · \(stage)",
+            words: "Reviewing \(review.title), \(stage)",
             since: Date(timeIntervalSince1970: Double(review.reviewing.startedMs) / 1000))
     }
 }

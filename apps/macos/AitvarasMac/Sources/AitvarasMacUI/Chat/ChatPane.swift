@@ -191,45 +191,44 @@ struct ChatPane: View {
         return session.openChat?.place ?? .mac
     }
 
-    /// " · on <device>" for a chat a paired device runs.
+    /// ", on <device>" for a chat a paired device runs.
     private var whereSuffix: String {
-        if let mirror = openMirror { return " · on \(session.ownerName(of: mirror))" }
+        if let mirror = openMirror { return ", on \(session.ownerName(of: mirror))" }
         guard let place = session.openChat?.place, place != .mac else { return "" }
-        return " · on \(session.name(of: place))"
+        return ", on \(session.name(of: place))"
     }
 
     private var header: some View {
         PaneHeader {
             if let summary {
                 GlyphIcon(name: summary.glyph, state: DotState(summary.state))
-                PaneTitle(title: summary.title, detail: "\(summary.agentTitle) · \(projectName)\(whereSuffix)")
+                PaneTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)")
+                if let worktree = summary.worktree, !worktree.gone {
+                    Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
+                        .help("Own worktree: \(worktree.path)")
+                }
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
+                if !summary.sandboxed {
+                    UnsandboxedBadge()
+                }
                 if hasChanges {
-                    Picker("View", selection: Binding(
+                    let view = Binding(
                         get: { showingChanges },
-                        set: { show in
+                        set: { (show: Bool) in
                             if show, changes?.chat != session.openChat?.id, let chat = session.openChat {
                                 changes = ChangesModel(chat: chat.id, core: session.core)
                             }
                             showingChanges = show
                         })
-                    ) {
-                        Text("Chat").tag(false)
-                        Text("Changes").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("The chat, or the files it changed (⌘⇧C)")
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
-                }
-                if let worktree = summary.worktree, !worktree.gone {
-                    Chip(text: worktree.branch, symbol: "arrow.triangle.branch")
-                        .help("This chat works in its own worktree: \(worktree.path)")
-                }
-                if !summary.sandboxed {
-                    UnsandboxedBadge()
+                    SegmentedControl(label: "View", options: [(false, "Chat"), (true, "Changes")], selection: view)
+                        .fixedSize()
+                        .help("⌘⇧C")
+                        .background {
+                            Button("Switch View") { view.wrappedValue.toggle() }
+                                .keyboardShortcut("c", modifiers: [.command, .shift])
+                                .hidden()
+                        }
                 }
             } else {
                 PaneTitle(title: "New chat", detail: projectName)
@@ -239,14 +238,13 @@ struct ChatPane: View {
     }
 
     private var emptyTranscript: some View {
-        VStack {
-            Spacer()
-            Text(projectUnavailable ? "No messages in this chat." : "Ask Claude Code or Codex to do something in \(projectName).")
-                .font(.system(size: AitvarasTokens.Text.body))
-                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            Spacer()
+        Group {
+            if projectUnavailable {
+                EmptyState(title: "No messages", look: .gray)
+            } else {
+                EmptyState(title: "What should happen in \(projectName)?")
+            }
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -274,7 +272,7 @@ private struct ChatLinks: View {
             } label: {
                 Label("\(label) \(target.title)", systemImage: icon)
             }
-            .buttonStyle(.link)
+            .buttonStyle(.aitvaras(.plain, size: .sm))
             .font(.system(size: AitvarasTokens.Text.footnote))
             .lineLimit(1)
             .help("Open the linked chat")
@@ -312,7 +310,7 @@ private struct MirrorBar: View {
                 Button("Open on \(owner)") {
                     session.select(.chat(mirror.chat.id, on: .device(mirror.owner)))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.aitvaras(.primary))
             } else {
                 Button {
                     continuing = true
@@ -329,7 +327,7 @@ private struct MirrorBar: View {
                         Label("Continue Here", systemImage: "arrow.turn.down.right")
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.aitvaras(.primary))
                 .disabled(continuing)
                 .help("Start a new chat on this Mac from this copy. The original stays on \(owner); nothing merges.")
             }
@@ -731,6 +729,11 @@ struct Composer: View {
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
             worktree = await session.suggestsWorktree(in: id)
         }
+        .onChange(of: session.pendingMove, initial: true) {
+            guard let destination = session.pendingMove, session.openChat != nil else { return }
+            session.pendingMove = nil
+            moving = destination
+        }
         .sheet(item: Binding(get: { moving.map(MoveRequest.init) }, set: { moving = $0?.place })) { request in
             if let chat = session.openChat {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
@@ -1075,7 +1078,7 @@ struct FullAccessClock: Equatable {
 /// the header always says so (D31).
 struct UnsandboxedBadge: View {
     var body: some View {
-        Chip(text: "Outside the sandbox", symbol: "lock.open", tone: .risk)
+        Chip(text: "Outside the sandbox", symbol: "exclamationmark.shield", tone: .risk, small: true)
             .help("Full access: this chat's agent runs with your full access to files and network, without Aitvaras's sandbox. It applies from the next message.")
             .accessibilityLabel("Full access, outside the sandbox")
     }

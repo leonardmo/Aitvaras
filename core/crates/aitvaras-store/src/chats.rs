@@ -413,6 +413,20 @@ pub fn rename(ctx: &mut WriteCtx<'_>, id: ChatId, title: &str) -> Result<(), Sto
     Ok(())
 }
 
+/// The user's glyph for the chat; the titler doesn't change it after.
+pub fn set_glyph(ctx: &mut WriteCtx<'_>, id: ChatId, glyph: &str) -> Result<(), StoreError> {
+    let count = ctx.conn().execute(
+        "UPDATE chats SET glyph = ?2, rev = rev + 1
+         WHERE id = ?1 AND arriving IS NULL AND status != 'moving'",
+        params![id.as_bytes().as_slice(), glyph],
+    )?;
+    if count == 0 {
+        return Err(StoreError::NotFound("editable chat"));
+    }
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
 pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Result<(), StoreError> {
     let count = ctx.conn().execute(
         "UPDATE chats SET archived = ?2, title_input = NULL, rev = rev + 1

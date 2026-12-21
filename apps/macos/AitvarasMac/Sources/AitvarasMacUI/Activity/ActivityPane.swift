@@ -44,9 +44,7 @@ struct ActivityPane: View {
             }
             .overlay {
                 if follow.total == 0 {
-                    Text("Nothing has run yet. Actions the agents take will be listed here.")
-                        .font(.system(size: AitvarasTokens.Text.body))
-                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                    EmptyState(title: "Nothing yet", text: "What agents do shows up here.", look: .gray)
                 }
             }
         }
@@ -151,11 +149,7 @@ struct SearchResults: View {
         .font(.system(size: AitvarasTokens.Text.body))
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
         .frame(maxWidth: 480)
-        .background(.regularMaterial, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
-        .shadow(
-            color: AitvarasTokens.Shadow.popover.color,
-            radius: AitvarasTokens.Shadow.popover.radius,
-            x: AitvarasTokens.Shadow.popover.x, y: AitvarasTokens.Shadow.popover.y)
+        .glassPanel(radius: AitvarasTokens.Radius.lg)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.top, AitvarasTokens.Space.sm)
     }

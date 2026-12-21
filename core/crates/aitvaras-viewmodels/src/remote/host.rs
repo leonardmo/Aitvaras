@@ -389,6 +389,10 @@ impl ScreenHost {
                 core.rename_chat(&chat, &title).await?;
                 Reply::Done
             }
+            Action::SetChatGlyph { chat, glyph } => {
+                core.set_chat_glyph(&chat, &glyph).await?;
+                Reply::Done
+            }
             Action::SetChatArchived { chat, archived } => {
                 core.set_chat_archived(&chat, archived).await?;
                 Reply::Done

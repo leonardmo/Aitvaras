@@ -474,6 +474,10 @@ pub enum Action {
         chat: String,
         title: String,
     },
+    SetChatGlyph {
+        chat: String,
+        glyph: String,
+    },
     SetChatArchived {
         chat: String,
         archived: bool,

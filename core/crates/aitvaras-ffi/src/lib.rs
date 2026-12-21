@@ -352,6 +352,12 @@ impl AitvarasCore {
             .await
     }
 
+    pub async fn set_chat_glyph(&self, chat_id: String, glyph: String) -> Result<(), CoreError> {
+        let client = self.core.clone();
+        self.run(async move { client.set_chat_glyph(&chat_id, &glyph).await })
+            .await
+    }
+
     pub async fn set_chat_archived(
         &self,
         chat_id: String,
@@ -1452,6 +1458,12 @@ impl RemoteCore {
     pub async fn rename_chat(&self, chat_id: String, title: String) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.rename_chat(&chat_id, &title).await })
+            .await
+    }
+
+    pub async fn set_chat_glyph(&self, chat_id: String, glyph: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_glyph(&chat_id, &glyph).await })
             .await
     }
 

@@ -57,7 +57,7 @@ final class ActivityRowView: NSTableCellView {
         var parts = [row.outcomeText]
         if let project = row.projectName { parts.append(project) }
         parts.append(Self.time(row.createdMs))
-        info = parts.joined(separator: " · ")
+        info = parts.joined(separator: ", ")
         warnings = CommandWarnings.line(row.warnings)
         toolTip = [row.tool, warnings, row.detail].compactMap(\.self).joined(separator: "\n")
         outcome = row.outcome

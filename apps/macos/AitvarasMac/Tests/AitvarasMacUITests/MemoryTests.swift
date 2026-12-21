@@ -259,7 +259,7 @@ final class MemoryLineTests: XCTestCase {
               case .text(let source) = layout.parts[2], case .buttons(let buttons) = layout.parts[3]
         else { return XCTFail("No full memory card") }
         XCTAssertEqual(fact.string, "Prefers mint tea.")
-        XCTAssertEqual(source.string, "From “Plan the week” · Always known")
+        XCTAssertEqual(source.string, "From “Plan the week”, always known")
         XCTAssertEqual(buttons.map(\.title), ["Forget", "Edit", "Undo"])
         buttons.forEach { $0.action() }
         XCTAssertEqual(performed, ["forget m0", "edit m0", "undo c"])

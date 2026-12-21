@@ -19,6 +19,8 @@ struct Chip: View {
     var detail: String?
     /// The detail's own color, for a countdown that turns urgent.
     var detailColor: Color?
+    /// Small (22 pt) in headers, medium in the composer.
+    var small = false
     @Environment(\.chipLabelsHidden) private var labelHidden
     @Environment(\.chipInPill) private var inPill
 
@@ -36,6 +38,8 @@ struct Chip: View {
             capsule
         }
     }
+
+    private var height: CGFloat { small ? AitvarasTokens.Control.heightSm : AitvarasTokens.Control.heightMd }
 
     private var capsule: some View {
         HStack(spacing: AitvarasTokens.Space.s) {
@@ -64,13 +68,13 @@ struct Chip: View {
         .foregroundStyle(label)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 10)
-        .frame(height: AitvarasTokens.Control.heightMd)
+        .padding(.horizontal, small ? AitvarasTokens.Space.sm : 10)
+        .frame(height: height)
         .background(fill, in: .capsule)
         .overlay {
             if tone == .on {
                 // Not a Capsule: its border gets stray lines at both ends.
-                RoundedRectangle(cornerRadius: AitvarasTokens.Control.heightMd / 2, style: .circular)
+                RoundedRectangle(cornerRadius: height / 2, style: .circular)
                     .strokeBorder(AitvarasTokens.Color.Line.focus)
             }
         }

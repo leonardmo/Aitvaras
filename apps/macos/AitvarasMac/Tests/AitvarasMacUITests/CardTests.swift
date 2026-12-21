@@ -169,7 +169,7 @@ final class CardTests: XCTestCase {
                 title: "Save a memory", reviewing: ReviewingView(stage: stage, startedMs: 1_000_000)))
             XCTAssertEqual(ticking.since, started)
             XCTAssertEqual(
-                ticking.text(at: started.addingTimeInterval(64)), "Reviewing Save a memory · \(words) · 1:04")
+                ticking.text(at: started.addingTimeInterval(64)), "Reviewing Save a memory, \(words)  1:04")
         }
     }
 
@@ -194,7 +194,7 @@ final class CardTests: XCTestCase {
             if case .running = line.mark {} else { XCTFail("no running dot") }
             XCTAssertEqual(line.text.string, "Bash  make test")
             XCTAssertEqual(ticking.since, started)
-            XCTAssertEqual(ticking.text(at: started.addingTimeInterval(64)), "Reviewing · \(words) · 1:04")
+            XCTAssertEqual(ticking.text(at: started.addingTimeInterval(64)), "Reviewing, \(words)  1:04")
         }
         let layout = TranscriptLayouts.layout(
             item(reviewing: nil, blocked: "You didn't ask to upload anything.", actionable: true),
@@ -207,17 +207,20 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(content.buttons.map(\.title), ["Deny", "Allow once"])
     }
 
-    func testOnlyAFailedToolShowsItsOutput() {
-        func parts(_ state: ToolRowState) -> Int {
+    /// T3: every call is one line until it's opened; then its output shows.
+    func testAToolShowsItsOutputOnlyWhenOpened() {
+        func parts(_ state: ToolRowState, open: Bool = false) -> Int {
             TranscriptLayouts.layout(
                 .tool(
                     name: "Bash", summary: "make", state: state, reason: nil, output: "boom", outputCut: false,
                     warnings: []),
-                actions: TranscriptActions()).parts.count
+                actions: TranscriptActions(), expanded: open).parts.count
         }
         XCTAssertEqual(parts(.succeeded), 1)
         XCTAssertEqual(parts(.running), 1)
-        XCTAssertEqual(parts(.failed), 2)
+        XCTAssertEqual(parts(.failed), 1)
+        XCTAssertEqual(parts(.failed, open: true), 2)
+        XCTAssertEqual(parts(.succeeded, open: true), 2)
     }
 
     func testALongNoteWrapsInFull() {

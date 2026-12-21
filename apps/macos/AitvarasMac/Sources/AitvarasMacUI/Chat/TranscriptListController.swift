@@ -341,7 +341,7 @@ public final class TranscriptListController: NSObject {
                 // Some hits are in a long argument, a panel lead or a
                 // reasoning summary that the ordinary row abbreviates.
                 layout.parts.insert(.text(RowStyle.caption(
-                    "Match · " + findPreview, color: AitvarasTokens.Color.Text.link)), at: 0)
+                    "Match: " + findPreview, color: AitvarasTokens.Color.Text.link)), at: 0)
             }
             layout.panel = panels[entry.seq]
             return layout

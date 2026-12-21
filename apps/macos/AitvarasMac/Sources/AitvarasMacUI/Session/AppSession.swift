@@ -43,6 +43,9 @@ public final class AppSession {
     var closingProjectDeletion = false
     /// The last action that failed, in words for the user.
     public var lastError: String?
+    /// A move the sidebar asked for; the open chat's composer opens the
+    /// Move sheet for it.
+    var pendingMove: Place?
     /// The models each agent's CLI offers on this Mac, for the Model chip
     /// (#282). Empty until read, or when a CLI lists none.
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
@@ -596,6 +599,17 @@ public final class AppSession {
     func rename(_ chat: String, on place: Place, title: String) {
         guard let target = target(place) else { return }
         run(target) { try await $0.rename(chat: chat, title: title) }
+    }
+
+    func setGlyph(_ glyph: String, for chat: String, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.setGlyph(chat: chat, glyph: glyph) }
+    }
+
+    /// Opens the chat and its Move sheet for `destination`.
+    func requestMove(_ chat: String, from place: Place, to destination: Place) {
+        select(.chat(chat, on: place))
+        pendingMove = destination
     }
 
     func setArchived(_ archived: Bool, for chat: String, on place: Place) {

@@ -2445,6 +2445,10 @@ impl Core {
         Ok(self.chats.rename(chat_id(chat)?, title).await?)
     }
 
+    pub async fn set_chat_glyph(&self, chat: &str, glyph: &str) -> Result<(), CoreError> {
+        Ok(self.chats.set_glyph(chat_id(chat)?, glyph).await?)
+    }
+
     pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
         Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
     }
@@ -3476,6 +3480,14 @@ impl RemoteDevice {
         self.done(Action::RenameChat {
             chat: chat.to_owned(),
             title: title.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn set_chat_glyph(&self, chat: &str, glyph: &str) -> Result<(), CoreError> {
+        self.done(Action::SetChatGlyph {
+            chat: chat.to_owned(),
+            glyph: glyph.to_owned(),
         })
         .await
     }

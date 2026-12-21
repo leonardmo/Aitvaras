@@ -59,7 +59,7 @@ private struct ConfigurationProposalCard: View {
                 }
                 if proposal.status == "pending" {
                     ForEach(proposal.fields, id: \.self) { field in
-                        SecureField("\(field.server) · \(field.field)", text: Binding(
+                        SecureField("\(field.server): \(field.field)", text: Binding(
                             get: { credentials[field, default: ""] },
                             set: { credentials[field] = $0 }
                         ))
@@ -84,15 +84,15 @@ private struct ConfigurationProposalCard: View {
                             .buttonStyle(.aitvaras(.secondary))
                             .disabled(submitting)
                     }
-                    if let error { Text(error).foregroundStyle(.red) }
+                    if let error { Text(error).foregroundStyle(AitvarasTokens.Color.Accent.destructive) }
                 }
             }
             .padding(.top, AitvarasTokens.Space.sm)
         } label: {
             Text(title).fontWeight(.semibold)
         }
-        .padding(AitvarasTokens.Space.sm)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(AitvarasTokens.Space.md)
+        .glassPanel(radius: AitvarasTokens.Radius.lg)
         .onChange(of: proposal.status) {
             credentials.removeAll()
             expanded = proposal.status == "pending" || !proposal.servers.isEmpty

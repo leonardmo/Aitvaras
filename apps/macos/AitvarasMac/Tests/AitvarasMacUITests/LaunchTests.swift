@@ -49,7 +49,8 @@ final class LaunchTests: XCTestCase {
         let before = try Data(contentsOf: database)
         let problem = await problem()
         XCTAssertEqual(problem?.title, "Aitvaras couldn't update your data")
-        XCTAssertEqual(problem?.text.contains("restored from the backup"), true)
+        XCTAssertEqual(problem?.text, "Your data was restored from the copy.")
+        XCTAssertEqual(problem?.detail?.isEmpty, false, "what failed, for the code well")
         XCTAssertEqual(problem?.backups?.standardizedFileURL.path, backups.standardizedFileURL.path)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backups.path).count, 1)
         XCTAssertEqual(try Data(contentsOf: database).count, before.count)
@@ -69,7 +70,7 @@ final class LaunchTests: XCTestCase {
         try Data().write(to: backups)
         let before = try Data(contentsOf: database)
         let problem = await problem()
-        XCTAssertEqual(problem?.title, "Aitvaras couldn't update your data")
+        XCTAssertEqual(problem?.title, "Aitvaras couldn't back up your data")
         XCTAssertNil(problem?.backups)
         XCTAssertEqual(try Data(contentsOf: database), before)
     }
@@ -77,7 +78,7 @@ final class LaunchTests: XCTestCase {
     func testASecondCopyIsRefusedUntilTheFirstCloses() async throws {
         let first = try await open()
         let refused = await problem()
-        XCTAssertEqual(refused?.title, "Aitvaras is already running")
+        XCTAssertEqual(refused?.title, "Aitvaras is open already")
         await first.close()
         let after = await problem()
         XCTAssertNil(after)

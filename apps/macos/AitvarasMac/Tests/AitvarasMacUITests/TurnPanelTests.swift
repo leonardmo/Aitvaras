@@ -116,7 +116,7 @@ final class TurnPanelTests: XCTestCase {
         activity.waitedMs = 4_000
         let model = model(activity)
         XCTAssertEqual(model.elapsed(at: time), "0:06")
-        XCTAssertEqual(model.meta(at: time), "2 of 4 · 0:06")
+        XCTAssertEqual(model.meta(at: time), "2 of 4  0:06")
         activity.startedMs = nil
         model.update(activity)
         XCTAssertNil(model.elapsed(at: time), "an unknown time is left out")

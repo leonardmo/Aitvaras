@@ -49,6 +49,11 @@ struct SidebarView: View {
             rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
             archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
             delete: { chat in Task { await session.delete(chat) } },
+            setGlyph: { session.setGlyph($1.rawValue, for: $0.chat.id, on: $0.place) },
+            moveTargets: { chat in
+                session.moveTargets(from: chat.place).map { ($0, session.name(of: $0)) }
+            },
+            move: { appearance.endPeek(); session.requestMove($0.chat.id, from: $0.place, to: $1) },
             continueHere: { mirror in Task { await session.continueHere(mirror) } },
             search: { appearance.endPeek(); session.search.presented = true },
             openNotice: { appearance.endPeek(); openNotice($0) })
@@ -183,6 +188,10 @@ struct SidebarActions {
     var rename: (PlacedChat, String) -> Void = { _, _ in }
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
     var delete: (PlacedChat) -> Void = { _ in }
+    var setGlyph: (PlacedChat, AitvarasGlyph) -> Void = { _, _ in }
+    /// Where a chat could move, and moving it there.
+    var moveTargets: (PlacedChat) -> [(place: Place, name: String)] = { _ in [] }
+    var move: (PlacedChat, Place) -> Void = { _, _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
     var search: () -> Void = {}
     var openNotice: (SidebarNotice) -> Void = { _ in }
@@ -201,6 +210,8 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     @State private var naming = false
     /// The chat whose row is a text field.
     @State private var renaming: String?
+    /// The chat whose glyph picker is open.
+    @State private var choosingGlyph: String?
     @State private var hovered: String?
     @Environment(\.colorScheme) private var scheme
 
@@ -377,31 +388,54 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             .help(help(placed, marks))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { chatMenu(placed) }
+            .popover(isPresented: Binding(
+                get: { choosingGlyph == placed.id }, set: { if !$0 { choosingGlyph = nil } }
+            ), arrowEdge: .trailing) {
+                GlyphPicker(selected: AitvarasGlyph(rawValue: placed.chat.glyph)) { glyph in
+                    actions.setGlyph(placed, glyph)
+                    choosingGlyph = nil
+                }
+            }
         }
     }
 
     private func help(_ placed: PlacedChat, _ marks: RowMarks) -> String {
-        var parts = [placed.chat.title, placed.chat.agentTitle]
-        if let device = marks.device {
-            parts.append((marks.copy ? "a copy from \(device)" : "on \(device)") + (marks.offline ? " (offline)" : ""))
-        }
-        return parts.joined(separator: " · ")
+        guard let device = marks.device else { return placed.chat.title }
+        if marks.copy { return marks.offline ? "Copy from \(device), offline" : "Copy from \(device)" }
+        return marks.offline ? "On \(device), offline" : "On \(device)"
     }
 
     @ViewBuilder
     private func chatMenu(_ placed: PlacedChat) -> some View {
         let chat = placed.chat
         if let mirror = placed.mirror {
-            Button("Continue Here") { actions.continueHere(mirror) }
+            Button("Continue Here", systemImage: "arrow.turn.down.right") { actions.continueHere(mirror) }
                 .disabled(!model.projects.contains { $0.id == placed.chat.projectId })
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
-            Button("Rename") { renaming = placed.id }
+            Button("Rename", systemImage: "pencil") { renaming = placed.id }
                 .disabled(chat.state == .moving)
-            Button(chat.archived ? "Unarchive" : "Archive") { actions.archive(placed, !chat.archived) }
+            Button("Choose Glyph…", systemImage: AitvarasGlyph(rawValue: placed.chat.glyph)?.sfSymbol ?? "face.smiling") {
+                choosingGlyph = placed.id
+            }
+            .disabled(chat.state == .moving)
+            let targets = actions.moveTargets(placed)
+            if !targets.isEmpty, !chat.archived {
+                Menu {
+                    ForEach(targets, id: \.place) { target in
+                        Button(target.name) { actions.move(placed, target.place) }
+                    }
+                } label: {
+                    Label("Move To", systemImage: "arrow.right.circle")
+                }
                 .disabled(busy)
+            }
+            Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
+                actions.archive(placed, !chat.archived)
+            }
+            .disabled(busy)
             Divider()
-            Button("Delete…", role: .destructive) { actions.delete(placed) }
+            Button("Delete…", systemImage: "trash", role: .destructive) { actions.delete(placed) }
                 .disabled(busy)
         }
     }
@@ -468,26 +502,26 @@ private struct ProjectMenu: View {
 
     var body: some View {
         Group {
-            Button("New Chat") { session.select(.newChat(project: project.id)) }
+            Button("New Chat", systemImage: "square.and.pencil") { session.select(.newChat(project: project.id)) }
             Divider()
             Section("This Mac") {
-                Button("Choose Folder…") { chooseFolder() }
+                Button("Choose Folder…", systemImage: "folder") { chooseFolder() }
                 if let folder = project.folder {
-                    Button("Show in Finder") {
+                    Button("Show in Finder", systemImage: "magnifyingglass") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
                     }
-                    Button("Remove Folder") { session.setFolder(nil, for: project.id) }
+                    Button("Remove Folder", systemImage: "folder.badge.minus") { session.setFolder(nil, for: project.id) }
                 }
             }
             ForEach(session.devices.filter(\.isOnline), id: \.id) { device in
                 Section(device.name) {
-                    Button("Choose Folder…") { session.pickingFolder = FolderRequest(project: project, device: device) }
+                    Button("Choose Folder…", systemImage: "folder") { session.pickingFolder = FolderRequest(project: project, device: device) }
                     if device.folder(for: project.id) == nil {
-                        Button("Use the Default Folder") {
+                        Button("Use the Default Folder", systemImage: "folder.badge.plus") {
                             session.createDefaultFolder(for: project.id, on: device)
                         }
                     } else {
-                        Button("Remove Folder") {
+                        Button("Remove Folder", systemImage: "folder.badge.minus") {
                             session.setFolder(nil, for: project.id, on: .device(device.id))
                         }
                     }
@@ -502,7 +536,7 @@ private struct ProjectMenu: View {
             mirrorsMenu
             if !project.isGeneral {
                 Divider()
-                Button("Delete Project…", role: .destructive, action: delete)
+                Button("Delete Project…", systemImage: "trash", role: .destructive, action: delete)
             }
         }
     }
@@ -512,7 +546,7 @@ private struct ProjectMenu: View {
     /// Where chats' own worktrees go, and the ones no chat uses
     /// (chat.md, "Git, worktrees, forge"). Those are listed, never removed.
     private var worktreesMenu: some View {
-        Menu("Worktrees") {
+        Menu {
             Button("Choose Folder for Worktrees…") { chooseWorktreeFolder() }
             Button("Use the Default Folder") { session.setWorktreeFolder(nil, for: project.id) }
             let unowned = session.unownedWorktrees[project.id] ?? []
@@ -524,6 +558,8 @@ private struct ProjectMenu: View {
                     .help("Show \(path) in Finder")
                 }
             }
+        } label: {
+            Label("Worktrees", systemImage: "arrow.triangle.branch")
         }
     }
 
@@ -543,7 +579,7 @@ private struct ProjectMenu: View {
     /// How the project's files reach other devices (projects.md,
     /// "Storage modes").
     private var storageMenu: some View {
-        Menu("Files") {
+        Menu {
             Toggle("Linked Folder", isOn: binding(storage == .linkedFolder) {
                 session.setStorage(.linkedFolder, for: project.id)
             })
@@ -559,12 +595,14 @@ private struct ProjectMenu: View {
                     }
                 }
             }
+        } label: {
+            Label("Files", systemImage: "doc.on.doc")
         }
     }
 
     /// Which device new chats start on.
     private var runsOnMenu: some View {
-        Menu("New Chats Run On") {
+        Menu {
             Toggle("The Device You Start Them On", isOn: binding(runsOn == .thisDevice) {
                 session.setRunsOn(.thisDevice, for: project.id)
             })
@@ -575,6 +613,8 @@ private struct ProjectMenu: View {
                     })
                 }
             }
+        } label: {
+            Label("New Chats Run On", systemImage: "desktopcomputer")
         }
     }
 
@@ -583,7 +623,7 @@ private struct ProjectMenu: View {
     /// Which devices keep read-only copies of the project's chats
     /// (devices-and-sync.md, "Mirrors").
     private var mirrorsMenu: some View {
-        Menu("Copies of Chats") {
+        Menu {
             Toggle("On All Devices", isOn: binding(mirrors == .allDevices) {
                 session.setMirrors(.allDevices, for: project.id)
             })
@@ -609,6 +649,8 @@ private struct ProjectMenu: View {
             Toggle("Off", isOn: binding(mirrors == .off) {
                 session.setMirrors(.off, for: project.id)
             })
+        } label: {
+            Label("Copies of Chats", systemImage: "square.on.square")
         }
         .help("Which devices keep read-only copies of this project's chats, to read when the device that runs one is offline")
     }

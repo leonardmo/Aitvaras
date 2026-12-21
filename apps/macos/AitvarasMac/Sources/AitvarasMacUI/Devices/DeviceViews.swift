@@ -255,7 +255,7 @@ private struct LoginCard: View {
             }
             if layout.offersBrowser {
                 Button("Open in Browser") { Task { await session.openSignIn(login, on: device) } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.aitvaras(.primary))
                     .help(login.relaysCallback
                         ? "This Mac takes the browser's answer and passes it to \(device.name)"
                         : "Opens the sign-in page in your browser")
