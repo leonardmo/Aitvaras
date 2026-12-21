@@ -293,10 +293,15 @@ async fn a_chat_in_another_project_starts_only_with_the_approved_message() {
         project: other,
         message: message.into(),
     };
-    let theirs = || {
+    let last = ChatId::new(core.store().ids().as_ref());
+    let started = || -> Vec<Mode> {
         core.store()
-            .read(|conn| chats::project_has_chats(conn, other))
+            .read(chats::list)
             .unwrap()
+            .into_iter()
+            .filter(|chat| chat.project == other && chat.id != last)
+            .map(|chat| chat.mode)
+            .collect()
     };
     // Text that would look different on the card than to the agent.
     for hidden in [
@@ -307,6 +312,14 @@ async fn a_chat_in_another_project_starts_only_with_the_approved_message() {
     ] {
         assert!(w.stage("1", start(hidden)).await.is_err());
     }
+    // The user's last chat there ran in Full access; this one must not.
+    core.store()
+        .write(move |ctx| {
+            chats::create(ctx, &NewChat::by_user(last, other, "claude", "Last"))?;
+            chats::set_mode(ctx, last, Mode::FullAccess)
+        })
+        .await
+        .unwrap();
     let message = "Check the dimmer.\n\nIt flickers.";
     let card = w.stage("1", start(message)).await.unwrap();
     let shown = core
@@ -315,7 +328,7 @@ async fn a_chat_in_another_project_starts_only_with_the_approved_message() {
         .unwrap()
         .remove(0);
     assert_eq!(shown.diff[0].after, message);
-    assert!(!theirs());
+    assert_eq!(started(), []);
     core.decide_proposal(&card, 1, true, vec![]).await.unwrap();
     let agent = w.c.launcher.latest().await;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -324,7 +337,7 @@ async fn a_chat_in_another_project_starts_only_with_the_approved_message() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     assert!(agent.sent()[0].contains(message));
-    assert!(theirs());
+    assert_eq!(started(), [Mode::Auto]);
     // Approving again starts nothing.
     assert!(core.decide_proposal(&card, 1, true, vec![]).await.is_err());
     assert_eq!(w.c.launcher.launched(), 1);

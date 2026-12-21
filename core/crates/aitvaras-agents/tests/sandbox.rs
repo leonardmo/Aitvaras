@@ -75,6 +75,7 @@ impl Home {
             home: Some(self.path.clone()),
             deny: vec![layout.denied.clone()],
             read: vec![layout.readable.clone()],
+            caches: None,
         }
     }
 
@@ -655,4 +656,80 @@ async fn full_access_in_a_users_chat_runs_unwrapped_but_disclaimed() {
             "acts under Aitvaras's grants"
         );
     }
+}
+
+/// Real installs through the launch's own proxy, policy and caches (D31).
+/// Downloads small packages, so it only runs when asked for:
+/// `cargo nextest run -p aitvaras-agents --run-ignored only live_installs`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "downloads packages from the real registries"]
+async fn live_installs_work_with_the_projects_own_caches() {
+    use_test_helper();
+    let dir = tempfile::tempdir_in(std::env::current_dir().expect("cwd")).expect("dir");
+    let root = dir.path().canonicalize().expect("root");
+    let (project, caches, home) = (root.join("p"), root.join("caches"), root.join("home"));
+    for dir in [&project, &caches, &home] {
+        std::fs::create_dir_all(dir).expect("dirs");
+    }
+    std::fs::create_dir_all(project.join("src")).expect("src");
+    std::fs::write(project.join("src/lib.rs"), "").expect("lib");
+    std::fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [dependencies]\nitoa = \"1\"\n[workspace]\n",
+    )
+    .expect("manifest");
+    let mut spec = LaunchSpec::new(&project, Profile::default_home("default"));
+    spec.policy = PermissionPolicy::Auto;
+    let host = Host {
+        home: Some(home.clone()),
+        caches: Some(caches.clone()),
+        ..Host::default()
+    };
+    let sandbox =
+        aitvaras_agents::sandbox::for_launch(AgentKind::Claude, &spec, &host).expect("sandboxed");
+    let env = |key: &str| std::env::var(key).unwrap_or_default();
+    let runs = [
+        ("cargo", "cargo fetch"),
+        ("npm", "npm install --no-audit --no-fund is-odd@3.0.1"),
+        (
+            "pip",
+            "python3 -m venv v && v/bin/pip install --no-input six==1.17.0",
+        ),
+        ("uv", "uv pip install --target u six==1.17.0"),
+    ];
+    let mut failed = Vec::new();
+    for (cache, command) in runs {
+        let prepared = Prepared::new(&ProcessSpec {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), format!("{command} 2>&1; echo \"exit $?\"")],
+            cwd: project.clone(),
+            env: vec![
+                ("PATH".into(), env("PATH")),
+                ("HOME".into(), home.to_string_lossy().into_owned()),
+                (
+                    "RUSTUP_HOME".into(),
+                    std::env::var("RUSTUP_HOME")
+                        .unwrap_or_else(|_| format!("{}/.rustup", env("HOME"))),
+                ),
+            ],
+            sandbox: Some(sandbox.clone()),
+        })
+        .expect("prepare");
+        let mut child = spawn::spawn(&prepared.command).expect("spawn");
+        let mut out = String::new();
+        let mut stdout = child.stdout.take().expect("stdout");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            stdout.read_to_string(&mut out),
+        )
+        .await
+        .expect("in time")
+        .expect("read");
+        let filled = std::fs::read_dir(caches.join(cache)).is_ok_and(|dir| dir.count() > 0);
+        if !out.trim_end().ends_with("exit 0") || !filled {
+            failed.push(format!("{cache} (cache filled: {filled}):\n{out}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }

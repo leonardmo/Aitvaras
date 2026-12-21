@@ -404,6 +404,11 @@ impl Core {
             .db_path
             .parent()
             .map_or_else(|| PathBuf::from("moves"), |dir| dir.join("moves"));
+        let caches_dir = config.db_path.with_file_name("caches");
+        let old_caches = caches_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            aitvaras_chat::caches::drop_unused(&old_caches, std::time::SystemTime::now());
+        });
         // Inside the state folder no agent may read, except each chat's
         // agent its own `<attachments>/<chat>`.
         let attachments_dir = config.db_path.parent().map_or_else(
@@ -468,6 +473,7 @@ impl Core {
                 let mut launcher = CliLauncher::from_environment()
                     .with_denied(state_dir.iter().cloned().collect())
                     .with_attachments(attachments_dir.clone())
+                    .with_caches(caches_dir.clone())
                     .with_memory(store.clone());
                 #[cfg(test)]
                 if let Some(home) = config.recording_profile.clone() {
@@ -508,6 +514,7 @@ impl Core {
             home: Some(home.clone()),
             deny: state_dir.iter().cloned().collect(),
             read: vec![workspace.clone()],
+            ..Default::default()
         };
         let chats = ChatService::new(
             store.clone(),
@@ -2115,7 +2122,15 @@ impl Core {
                     project_id(&project)?,
                     backend,
                     &message,
-                    aitvaras_chat::StartOptions::default(),
+                    aitvaras_chat::StartOptions {
+                        // Never the project's last Full access: the user
+                        // chooses that chat by chat (D14).
+                        mode: Some(match defaults.mode {
+                            ChatMode::Ask => aitvaras_model::Mode::Ask,
+                            _ => aitvaras_model::Mode::Auto,
+                        }),
+                        ..Default::default()
+                    },
                 )
                 .await
                 .map_err(|error| CoreError::Invalid {

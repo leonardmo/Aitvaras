@@ -67,6 +67,7 @@ impl Launcher for Live {
             home: user_home,
             deny: Vec::new(),
             read: Vec::new(),
+            caches: None,
         };
         let transport = ProcessTransport::spawn(&ProcessSpec {
             program,

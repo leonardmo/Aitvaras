@@ -148,6 +148,8 @@ pub struct CliLauncher {
     /// Where each chat's attachments are (`<root>/<chat>`): a chat's
     /// agent may read its own folder, even inside a denied one.
     attachments: Option<PathBuf>,
+    /// Where each project's package caches are (`<root>/<project>`, D31).
+    caches: Option<PathBuf>,
     profile: Profile,
     model: Option<String>,
     /// The MCP gateway, for chats.
@@ -172,6 +174,7 @@ impl CliLauncher {
             home,
             denied: Vec::new(),
             attachments: None,
+            caches: None,
             profile: Profile::default_home("default"),
             model: None,
             gateway: None,
@@ -196,6 +199,13 @@ impl CliLauncher {
     /// like), on top of the sandbox's own list.
     pub fn with_denied(mut self, denied: Vec<PathBuf>) -> Self {
         self.denied = denied;
+        self
+    }
+
+    /// Gives each project's agents package caches of their own in
+    /// `<root>/<project>` (D31).
+    pub fn with_caches(mut self, root: PathBuf) -> Self {
+        self.caches = Some(root);
         self
     }
 
@@ -457,7 +467,7 @@ impl CliLauncher {
         let host = Host {
             home: self.home.clone(),
             deny: self.denied.clone(),
-            read: Vec::new(),
+            ..Host::default()
         };
         self.spawn(kind, program, &spec, &SessionStart::New, &host, None)
     }
@@ -576,10 +586,16 @@ impl CliLauncher {
             }
             _ => Vec::new(),
         };
+        // Builds still work without them, only downloads fail.
+        let caches = match (&self.caches, chat) {
+            (Some(root), Some(chat)) => crate::caches::for_project(root, chat.project).ok(),
+            _ => None,
+        };
         let host = Host {
             home: self.home.clone(),
             deny: self.denied.clone(),
             read,
+            caches,
         };
         let (connection, missing_tools) = match (&self.gateway, chat) {
             (Some(gateway), Some(chat)) => {
@@ -749,6 +765,7 @@ mod tests {
             home: Some(PathBuf::from("/home/user")),
             denied: Vec::new(),
             attachments: None,
+            caches: None,
             profile: Profile::default_home("default"),
             model: None,
             gateway: None,

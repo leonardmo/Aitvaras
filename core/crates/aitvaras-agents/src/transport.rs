@@ -131,6 +131,8 @@ impl Prepared {
             for key in ["TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] {
                 env.push((key.to_owned(), temp_dir.display().to_string()));
             }
+            env.retain(|(key, _)| !sandbox.env.iter().any(|(own, _)| own == key));
+            env.extend(sandbox.env.iter().cloned());
             policy.network = Network::Off;
             if !sandbox.hosts.entries().is_empty() || sandbox.gateway.is_some() {
                 let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())

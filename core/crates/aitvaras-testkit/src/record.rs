@@ -259,6 +259,7 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
                 home: std::env::var_os("HOME").map(PathBuf::from),
                 deny: Vec::new(),
                 read: Vec::new(),
+                caches: None,
             };
             let process = aitvaras_agents::ProcessSpec {
                 program,

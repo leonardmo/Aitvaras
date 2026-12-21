@@ -300,6 +300,45 @@ pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
 /// and `gh` (as the Swift app's Auto did).
 pub const MODE_HOSTS: &[&str] = &["github.com", "api.github.com"];
 
+/// The package registries the same modes reach (D31), so installs and
+/// builds work inside the sandbox: npm, PyPI, crates.io, Go's module proxy,
+/// RubyGems, Maven Central and Homebrew's bottles. Publishing needs a
+/// token, and those can't be read ([`DENIED`]).
+pub const REGISTRY_HOSTS: &[&str] = &[
+    "registry.npmjs.org",
+    "registry.yarnpkg.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "crates.io",
+    "index.crates.io",
+    "static.crates.io",
+    "proxy.golang.org",
+    "sum.golang.org",
+    "rubygems.org",
+    "index.rubygems.org",
+    "repo.maven.apache.org",
+    "repo1.maven.org",
+    "formulae.brew.sh",
+    "ghcr.io",
+    "pkg-containers.githubusercontent.com",
+];
+
+/// Where each package manager keeps what it downloads, inside the
+/// project's own cache folder ([`Host::caches`]).
+const CACHE_ENV: &[(&str, &str)] = &[
+    ("CARGO_HOME", "cargo"),
+    ("npm_config_cache", "npm"),
+    ("npm_config_store_dir", "pnpm"),
+    ("YARN_CACHE_FOLDER", "yarn"),
+    ("PIP_CACHE_DIR", "pip"),
+    ("UV_CACHE_DIR", "uv"),
+    ("GOMODCACHE", "go-mod"),
+    ("GOCACHE", "go-build"),
+    ("BUNDLE_USER_CACHE", "bundle"),
+    ("GRADLE_USER_HOME", "gradle"),
+    ("HOMEBREW_CACHE", "homebrew"),
+];
+
 /// What one launch's sandbox is built from besides the launch itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Host {
@@ -311,6 +350,9 @@ pub struct Host {
     /// Folders inside a denied one that this launch may read, never
     /// write: its chat's attachments (`Policy::read_dirs`).
     pub read: Vec<PathBuf>,
+    /// The project's own package caches, which must exist already. Agents
+    /// never write the caches the user's own builds run from.
+    pub caches: Option<PathBuf>,
 }
 
 /// A launch's sandbox: the policy (its network is set when the proxy
@@ -320,13 +362,16 @@ pub struct Host {
 pub struct SandboxSpec {
     pub policy: Policy,
     pub hosts: HostList,
+    /// Variables that point the launch at its own package caches.
+    pub env: Vec<(String, String)>,
     pub gateway: Option<PathBuf>,
 }
 
 /// How much a launch may change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
-    /// Writes in the project, GitHub on the network.
+    /// Writes in the project, GitHub and the package registries on the
+    /// network.
     Workspace,
     /// The provider only, nothing in the project.
     Locked,
@@ -431,14 +476,26 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         .and_then(|g| g.socket())
         .filter(|_| !spec.one_shot);
     let mut hosts = HostList::new(provider_hosts(kind));
+    let mut env = Vec::new();
     if preset != Preset::Locked {
-        for extra in MODE_HOSTS {
+        for extra in MODE_HOSTS.iter().chain(REGISTRY_HOSTS) {
             hosts.add(extra);
+        }
+        if let Some(caches) = host.caches.as_ref().and_then(|c| c.canonicalize().ok()) {
+            policy.write_dir(&caches);
+            env = CACHE_ENV
+                .iter()
+                .map(|(key, dir)| {
+                    let dir = caches.join(dir).to_string_lossy().into_owned();
+                    ((*key).to_owned(), dir)
+                })
+                .collect();
         }
     }
     Some(SandboxSpec {
         policy,
         hosts,
+        env,
         gateway,
     })
 }
@@ -636,7 +693,43 @@ mod tests {
         Host {
             home: Some(f.home.clone()),
             deny: vec![f.home.join("state")],
-            read: Vec::new(),
+            ..Host::default()
+        }
+    }
+
+    /// A project's launches write their own caches inside the denied state
+    /// folder, never another project's and never the user's.
+    #[test]
+    fn package_caches_are_the_projects_own() {
+        let f = fixture();
+        let caches = f.home.join("state/caches/one");
+        let other = f.home.join("state/caches/two");
+        for dir in [&caches, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let host = Host {
+            caches: Some(caches.clone()),
+            ..host(&f)
+        };
+        for policy in [PermissionPolicy::Ask, PermissionPolicy::Auto] {
+            let sandbox = for_launch(AgentKind::Claude, &spec(&f, policy), &host).unwrap();
+            assert!(sandbox.policy.write_dirs.contains(&caches));
+            assert!(!sandbox.policy.is_read_denied(&caches.join("cargo")));
+            assert!(sandbox.policy.is_read_denied(&other.join("cargo")));
+            assert!(!sandbox.policy.write_dirs.contains(&f.home.join(".cargo")));
+            let cargo = caches.join("cargo").to_string_lossy().into_owned();
+            assert!(sandbox.env.contains(&("CARGO_HOME".into(), cargo)));
+            assert!(sandbox.hosts.allows("index.crates.io"));
+            assert!(!sandbox.hosts.allows("evil.crates.io"));
+        }
+        // Lockdown and background jobs: no caches, no registries.
+        let mut one_shot = spec(&f, PermissionPolicy::Auto);
+        one_shot.one_shot = true;
+        for spec in [spec(&f, PermissionPolicy::Lockdown), one_shot] {
+            let sandbox = for_launch(AgentKind::Claude, &spec, &host).unwrap();
+            assert!(!sandbox.policy.write_dirs.contains(&caches));
+            assert!(sandbox.env.is_empty());
+            assert!(!sandbox.hosts.allows("registry.npmjs.org"));
         }
     }
 
