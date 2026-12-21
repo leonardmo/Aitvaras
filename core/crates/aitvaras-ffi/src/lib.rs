@@ -22,10 +22,10 @@ use aitvaras_viewmodels::{
     DeviceSecrets, DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
     LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
     MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
-    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
-    RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
-    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, NewProject, OpenError,
+    PairingOffer, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
+    QuestionAnswer, RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener,
+    TurnAction, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -831,6 +831,40 @@ impl AitvarasCore {
         let core = self.core.clone();
         self.run(async move { core.create_project(&name).await })
             .await
+    }
+
+    /// Creates a project with its folder and instructions, all or nothing.
+    pub async fn create_project_with(&self, project: NewProject) -> Result<ProjectRow, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.create_project_with(project).await })
+            .await
+    }
+
+    /// The folder a new project of this name gets by default.
+    pub async fn default_project_folder(&self, name: String) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.default_project_folder(&name).await })
+            .await
+    }
+
+    pub async fn rename_project(&self, project_id: String, name: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.rename_project(&project_id, &name).await })
+            .await
+    }
+
+    /// Sets what every agent in the project is told (replicated).
+    pub async fn set_project_instructions(
+        &self,
+        project_id: String,
+        instructions: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_project_instructions(&project_id, &instructions)
+                .await
+        })
+        .await
     }
 
     pub async fn delete_project(

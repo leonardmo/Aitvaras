@@ -653,7 +653,11 @@ mod tests {
     /// The running kernel answers with the ABI it has; CI's has Landlock.
     #[test]
     fn the_kernel_reports_its_landlock_abi() {
-        assert!(kernel_abi() >= i64::from(4), "Landlock ABI {}", kernel_abi());
+        assert!(
+            kernel_abi() >= i64::from(4),
+            "Landlock ABI {}",
+            kernel_abi()
+        );
     }
 
     #[test]

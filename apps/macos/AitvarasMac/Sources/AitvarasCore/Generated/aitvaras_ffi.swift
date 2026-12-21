@@ -934,6 +934,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func createProject(name: String) async throws  -> ProjectRow
     
     /**
+     * Creates a project with its folder and instructions, all or nothing.
+     */
+    func createProjectWith(project: NewProject) async throws  -> ProjectRow
+    
+    /**
      * Decides an in-chat configuration card from the native UI.
      */
     func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential]) async throws 
@@ -942,6 +947,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Stops the running turn.
      */
     func decideWorker(creator: String, id: String, edit: WorkerEdit?) async throws 
+    
+    /**
+     * The folder a new project of this name gets by default.
+     */
+    func defaultProjectFolder(name: String) async throws  -> String
     
     /**
      * Asks to delete a chat of this device; returns the approval card.
@@ -1074,6 +1084,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func renameChat(chatId: String, title: String) async throws 
     
+    func renameProject(projectId: String, name: String) async throws 
+    
     /**
      * Brings a trashed or archived memory back into use.
      */
@@ -1137,6 +1149,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Sets or removes the folder a project's agents work in on this device.
      */
     func setProjectFolder(projectId: String, folder: String?) async throws 
+    
+    /**
+     * Sets what every agent in the project is told (replicated).
+     */
+    func setProjectInstructions(projectId: String, instructions: String) async throws 
     
     /**
      * Sets which devices keep mirrors of the project's chats (replicated).
@@ -1743,6 +1760,25 @@ open func createProject(name: String)async throws  -> ProjectRow  {
 }
     
     /**
+     * Creates a project with its folder and instructions, all or nothing.
+     */
+open func createProjectWith(project: NewProject)async throws  -> ProjectRow  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_create_project_with(
+                        self.uniffiCloneHandle(),FfiConverterTypeNewProject_lower(project)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeProjectRow_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Decides an in-chat configuration card from the native UI.
      */
 open func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential])async throws   {
@@ -1776,6 +1812,25 @@ open func decideWorker(creator: String, id: String, edit: WorkerEdit?)async thro
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The folder a new project of this name gets by default.
+     */
+open func defaultProjectFolder(name: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_default_project_folder(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2325,6 +2380,22 @@ open func renameChat(chatId: String, title: String)async throws   {
         )
 }
     
+open func renameProject(projectId: String, name: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_project(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(name)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * Brings a trashed or archived memory back into use.
      */
@@ -2578,6 +2649,25 @@ open func setProjectFolder(projectId: String, folder: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_folder(
                         self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(folder)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets what every agent in the project is told (replicated).
+     */
+open func setProjectInstructions(projectId: String, instructions: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_instructions(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(instructions)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6261,10 +6351,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_create_project() != 16511) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_create_project_with() != 17150) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_proposal() != 20043) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_worker() != 13180) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_default_project_folder() != 50837) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() != 20221) {
@@ -6360,6 +6456,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_chat() != 45094) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_project() != 47280) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() != 6260) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6403,6 +6502,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_folder() != 5555) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_instructions() != 21939) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_mirrors() != 62898) {

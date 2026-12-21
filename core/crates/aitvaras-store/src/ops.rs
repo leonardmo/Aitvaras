@@ -142,6 +142,7 @@ pub(crate) mod field {
     pub const STORAGE: &str = "storage";
     pub const RUNS_ON: &str = "runsOn";
     pub const MIRRORS: &str = "mirrors";
+    pub const INSTRUCTIONS: &str = "instructions";
     pub const MESH_ID: &str = "meshId";
     pub const PAIRED_MS: &str = "pairedMs";
     pub const REVOKED_MS: &str = "revokedMs";
@@ -357,7 +358,14 @@ impl WriteCtx<'_> {
         })
     }
 
+    /// Refused for General, whose name is the same on every device.
     pub fn rename_project(&mut self, id: ProjectId, name: &str) -> Result<(), StoreError> {
+        if id == ProjectId::GENERAL {
+            return Err(StoreError::Refused("General can't be renamed"));
+        }
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
         self.local_op(EntityKind::Project, id.0, field::NAME, Value::from(name))?;
         Ok(())
     }
@@ -399,6 +407,24 @@ impl WriteCtx<'_> {
         }
         let value = serde_json::to_value(runs_on)?;
         self.local_op(EntityKind::Project, id.0, field::RUNS_ON, value)?;
+        Ok(())
+    }
+
+    /// Sets what every agent in the project is told (empty: nothing).
+    pub fn set_project_instructions(
+        &mut self,
+        id: ProjectId,
+        instructions: &str,
+    ) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        self.local_op(
+            EntityKind::Project,
+            id.0,
+            field::INSTRUCTIONS,
+            Value::from(instructions),
+        )?;
         Ok(())
     }
 
@@ -622,13 +648,14 @@ pub fn presence_storage(
 pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSettings, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
-         AND field IN (?2, ?3, ?4)",
+         AND field IN (?2, ?3, ?4, ?5)",
     )?;
     let mut rows = statement.query(params![
         id.0.as_bytes().as_slice(),
         field::STORAGE,
         field::RUNS_ON,
-        field::MIRRORS
+        field::MIRRORS,
+        field::INSTRUCTIONS
     ])?;
     let mut settings = ProjectSettings::default();
     while let Some(row) = rows.next()? {
@@ -638,6 +665,8 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
             settings.storage = serde_json::from_str(&value).unwrap_or_default();
         } else if name == field::MIRRORS {
             settings.mirrors = serde_json::from_str(&value).unwrap_or_default();
+        } else if name == field::INSTRUCTIONS {
+            settings.instructions = serde_json::from_str(&value).unwrap_or_default();
         } else {
             settings.runs_on = serde_json::from_str(&value).unwrap_or_default();
         }

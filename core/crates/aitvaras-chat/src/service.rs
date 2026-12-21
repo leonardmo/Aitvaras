@@ -217,6 +217,9 @@ struct Session {
     /// The model and effort the running agent was started with. A turn
     /// after they changed starts the agent again, resuming (#282).
     launched_model: Mutex<Option<(String, String)>>,
+    /// The project instructions the running agent was started with. A turn
+    /// after they changed starts it again, resuming.
+    launched_instructions: Mutex<String>,
     /// The running agent's access to Aitvaras's tools; `None` without it.
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
@@ -1755,9 +1758,11 @@ impl ChatService {
             // the gateway's ordinary tools can carry over to another turn.
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
             let model = Some(record.running_model());
+            let instructions = self.project_instructions(session.project).await;
             if session.agent().is_some()
                 && (*lock(&session.launched) != Some(wanted)
                     || *lock(&session.launched_model) != model
+                    || *lock(&session.launched_instructions) != instructions
                     || new_title_grant)
             {
                 self.detach(&session).await;
@@ -2010,7 +2015,9 @@ impl ChatService {
             mode: mode.mode,
             turn,
         });
+        let instructions = self.project_instructions(session.project).await;
         let launch = ChatLaunch {
+            instructions: instructions.clone(),
             edit_hook: Some(self.edit_hook(session)),
             chat: session.chat,
             project: session.project,
@@ -2061,6 +2068,7 @@ impl ChatService {
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
         *lock(&session.launched_model) = Some(record.running_model());
+        *lock(&session.launched_instructions) = instructions;
         *lock(&session.cwd) = Some(cwd.clone());
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
@@ -2074,6 +2082,15 @@ impl ChatService {
         });
         *lock(&session.events) = Some(handle);
         Ok(agent)
+    }
+
+    /// What the user tells agents in this project. Unreadable counts as
+    /// none: the chat still starts.
+    async fn project_instructions(&self, project: ProjectId) -> String {
+        self.read(move |store| store.read(|conn| ops::project_settings(conn, project)))
+            .await
+            .map(|settings| settings.instructions)
+            .unwrap_or_default()
     }
 
     /// Where the project's chats run: its folder on this device, or for
@@ -3333,6 +3350,7 @@ impl ChatService {
             agent: Mutex::new(None),
             launched: Mutex::new(None),
             launched_model: Mutex::new(None),
+            launched_instructions: Mutex::default(),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),
             launch_root: Mutex::new(None),

@@ -8471,6 +8471,68 @@ public func FfiConverterTypeNewMemoryInput_lift(_ buf: RustBuffer) throws -> New
 
 
 /**
+ * A project as the project page creates it: everything at once, so a
+ * project never exists without a folder because a later step failed (J1).
+ */
+public struct NewProject: Equatable, Hashable {
+    public var name: String
+    public var instructions: String
+    public var folder: NewProjectFolder
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, instructions: String, folder: NewProjectFolder) {
+        self.name = name
+        self.instructions = instructions
+        self.folder = folder
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NewProject: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewProject: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewProject {
+        return
+            try NewProject(
+                name: FfiConverterString.read(from: &buf), 
+                instructions: FfiConverterString.read(from: &buf), 
+                folder: FfiConverterTypeNewProjectFolder.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewProject, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.instructions, into: &buf)
+        FfiConverterTypeNewProjectFolder.write(value.folder, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewProject_lift(_ buf: RustBuffer) throws -> NewProject {
+    return try FfiConverterTypeNewProject.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewProject_lower(_ value: NewProject) -> RustBuffer {
+    return FfiConverterTypeNewProject.lower(value)
+}
+
+
+/**
  * A pairing link to show, as a code to scan and to copy.
  */
 public struct PairingOffer: Equatable, Hashable {
@@ -8566,6 +8628,10 @@ public struct ProjectRow: Equatable, Hashable {
      * Which devices keep mirrors of its chats (D11). Absent on older peers.
      */
     public var mirrors: ProjectMirrors?
+    /**
+     * What the user tells every agent in the project; empty for nothing.
+     */
+    public var instructions: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8587,7 +8653,10 @@ public struct ProjectRow: Equatable, Hashable {
          */runsOn: NewChatsRunOn?, 
         /**
          * Which devices keep mirrors of its chats (D11). Absent on older peers.
-         */mirrors: ProjectMirrors?) {
+         */mirrors: ProjectMirrors?, 
+        /**
+         * What the user tells every agent in the project; empty for nothing.
+         */instructions: String = "") {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
@@ -8596,6 +8665,7 @@ public struct ProjectRow: Equatable, Hashable {
         self.storage = storage
         self.runsOn = runsOn
         self.mirrors = mirrors
+        self.instructions = instructions
     }
 
     
@@ -8621,7 +8691,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 mode: FfiConverterOptionTypeChatMode.read(from: &buf), 
                 storage: FfiConverterOptionTypeProjectStorage.read(from: &buf), 
                 runsOn: FfiConverterOptionTypeNewChatsRunOn.read(from: &buf), 
-                mirrors: FfiConverterOptionTypeProjectMirrors.read(from: &buf)
+                mirrors: FfiConverterOptionTypeProjectMirrors.read(from: &buf), 
+                instructions: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8634,6 +8705,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterOptionTypeProjectStorage.write(value.storage, into: &buf)
         FfiConverterOptionTypeNewChatsRunOn.write(value.runsOn, into: &buf)
         FfiConverterOptionTypeProjectMirrors.write(value.mirrors, into: &buf)
+        FfiConverterString.write(value.instructions, into: &buf)
     }
 }
 
@@ -14851,6 +14923,94 @@ public func FfiConverterTypeNewChatsRunOn_lift(_ buf: RustBuffer) throws -> NewC
 #endif
 @Sendable public func FfiConverterTypeNewChatsRunOn_lower(_ value: NewChatsRunOn) -> RustBuffer {
     return FfiConverterTypeNewChatsRunOn.lower(value)
+}
+
+
+
+/**
+ * Where a new project's agents work on this device.
+ */
+
+public enum NewProjectFolder: Equatable, Hashable {
+    
+    /**
+     * `~/Aitvaras/Projects/<name>`, created if missing.
+     */
+    case `default`
+    /**
+     * An existing folder the user picked.
+     */
+    case existing(path: String
+    )
+    /**
+     * None here: the project only has a folder on another device.
+     */
+    case elsewhere
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NewProjectFolder: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewProjectFolder: FfiConverterRustBuffer {
+    typealias SwiftType = NewProjectFolder
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewProjectFolder {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .`default`
+        
+        case 2: return .existing(path: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .elsewhere
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NewProjectFolder, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .`default`:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .existing(path):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(path, into: &buf)
+            
+        
+        case .elsewhere:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewProjectFolder_lift(_ buf: RustBuffer) throws -> NewProjectFolder {
+    return try FfiConverterTypeNewProjectFolder.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewProjectFolder_lower(_ value: NewProjectFolder) -> RustBuffer {
+    return FfiConverterTypeNewProjectFolder.lower(value)
 }
 
 

@@ -55,7 +55,8 @@ use crate::memory::{
 use crate::metrics::{Metrics, MetricsSnapshot};
 use crate::projects::ProjectsPatch;
 use crate::projects::{
-    NewChatsRunOn, ProjectRow, ProjectStorage, ProjectsListener, ProjectsScreen,
+    NewChatsRunOn, NewProject, NewProjectFolder, ProjectRow, ProjectStorage, ProjectsListener,
+    ProjectsScreen,
 };
 use crate::remote::client::RemoteClient;
 use crate::remote::devices::{
@@ -80,6 +81,44 @@ use std::sync::OnceLock;
 
 /// Longest project name, in characters.
 pub const MAX_PROJECT_NAME: usize = 200;
+/// The longest project instructions, in characters: they go along with
+/// every launch.
+pub const MAX_PROJECT_INSTRUCTIONS: usize = 16_000;
+
+fn project_name(name: &str) -> Result<String, CoreError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CoreError::Invalid {
+            message: "A project needs a name.".into(),
+        });
+    }
+    if name.chars().count() > MAX_PROJECT_NAME {
+        return Err(CoreError::Invalid {
+            message: format!("Project names can be at most {MAX_PROJECT_NAME} characters."),
+        });
+    }
+    Ok(name.to_owned())
+}
+
+/// Trimmed; no control characters but line breaks and tabs, which couldn't
+/// be passed to a CLI.
+fn project_instructions(text: &str) -> Result<String, CoreError> {
+    let text = text.trim().replace("\r\n", "\n");
+    if text.chars().count() > MAX_PROJECT_INSTRUCTIONS {
+        return Err(CoreError::Invalid {
+            message: format!("Instructions can be at most {MAX_PROJECT_INSTRUCTIONS} characters."),
+        });
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(CoreError::Invalid {
+            message: "Instructions can't contain control characters.".into(),
+        });
+    }
+    Ok(text)
+}
 
 /// Most search hits returned at once.
 pub const MAX_SEARCH_HITS: u32 = 500;
@@ -444,7 +483,9 @@ impl Core {
             let chats = Arc::downgrade(&chats);
             tokio::spawn(async move {
                 loop {
-                    let Some(service) = chats.upgrade() else { return };
+                    let Some(service) = chats.upgrade() else {
+                        return;
+                    };
                     for kind in [
                         aitvaras_agents::AgentKind::Claude,
                         aitvaras_agents::AgentKind::Codex,
@@ -2706,22 +2747,112 @@ impl Core {
     }
 
     pub async fn create_project(&self, name: &str) -> Result<ProjectRow, CoreError> {
-        let name = name.trim().to_owned();
-        if name.is_empty() {
-            return Err(CoreError::Invalid {
-                message: "A project needs a name.".into(),
-            });
-        }
-        if name.chars().count() > MAX_PROJECT_NAME {
-            return Err(CoreError::Invalid {
-                message: format!("Project names can be at most {MAX_PROJECT_NAME} characters."),
-            });
-        }
+        let name = project_name(name)?;
         let project = self
             .store
             .write(move |ctx| ctx.create_project(&name))
             .await?;
         Ok(ProjectRow::from(&project))
+    }
+
+    /// Creates a project with its folder and instructions in one write.
+    /// Everything is checked first; when it fails, there is no project.
+    pub async fn create_project_with(&self, new: NewProject) -> Result<ProjectRow, CoreError> {
+        let name = project_name(&new.name)?;
+        let instructions = project_instructions(&new.instructions)?;
+        let (folder, made) = match new.folder {
+            NewProjectFolder::Elsewhere => (None, false),
+            NewProjectFolder::Existing { path } => {
+                let is_dir = tokio::fs::metadata(&path)
+                    .await
+                    .is_ok_and(|meta| meta.is_dir());
+                if !std::path::Path::new(&path).is_absolute() || !is_dir {
+                    return Err(CoreError::Invalid {
+                        message: "Choose an existing folder.".into(),
+                    });
+                }
+                (Some(path), false)
+            }
+            NewProjectFolder::Default => {
+                let path = self.default_project_folder(&name).await?;
+                let existed = tokio::fs::metadata(&path).await.is_ok();
+                tokio::fs::create_dir_all(&path)
+                    .await
+                    .map_err(|error| CoreError::Invalid {
+                        message: format!("Can't create {path}: {error}"),
+                    })?;
+                (Some(path), !existed)
+            }
+        };
+        let stored = folder.clone();
+        let created = self
+            .store
+            .write(move |ctx| {
+                let project = ctx.create_project(&name)?;
+                if !instructions.is_empty() {
+                    ctx.set_project_instructions(project.id, &instructions)?;
+                }
+                if let Some(folder) = &stored {
+                    aitvaras_store::chats::set_folder(ctx, project.id, Some(folder))?;
+                }
+                Ok(project)
+            })
+            .await;
+        match created {
+            Ok(project) => Ok(ProjectRow {
+                folder,
+                ..ProjectRow::from(&project)
+            }),
+            Err(error) => {
+                if let (true, Some(folder)) = (made, folder) {
+                    // Only an empty folder goes.
+                    let _ = tokio::fs::remove_dir(folder).await;
+                }
+                Err(error.into())
+            }
+        }
+    }
+
+    /// The folder [`NewProjectFolder::Default`] would use for `name`.
+    pub async fn default_project_folder(&self, name: &str) -> Result<String, CoreError> {
+        let name = project_name(name)?;
+        let store = self.store.clone();
+        let used = tokio::task::spawn_blocking(move || store.read(aitvaras_store::chats::folders))
+            .await
+            .map_err(|error| CoreError::Invalid {
+                message: error.to_string(),
+            })??;
+        // A project that doesn't exist yet: every used folder is another's.
+        let fresh = aitvaras_model::ProjectId(uuid::Uuid::from_u128(u128::MAX));
+        folders::free_default_folder(&self.home, &name, fresh, &used)
+            .map(|path| path.to_string_lossy().into_owned())
+            .ok_or_else(|| CoreError::Invalid {
+                message: "No free folder name is left.".into(),
+            })
+    }
+
+    /// Renames a project on every device. Its folders keep their names.
+    pub async fn rename_project(&self, project: &str, name: &str) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let name = project_name(name)?;
+        self.store
+            .write(move |ctx| ctx.rename_project(project, &name))
+            .await?;
+        Ok(())
+    }
+
+    /// Sets what every agent in the project is told, from the next turn.
+    pub async fn set_project_instructions(
+        &self,
+        project: &str,
+        instructions: &str,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let instructions = project_instructions(instructions)?;
+        self.store
+            .write(move |ctx| ctx.set_project_instructions(project, &instructions))
+            .await?;
+        Ok(())
     }
 
     /// Sets where the project's files live (D22). Replicated, so every

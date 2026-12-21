@@ -82,6 +82,36 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
+/// Whether each found CLI is signed in, through the device page's own
+/// check (`InstalledLogins`); `None` where the check couldn't run.
+pub fn sign_ins() -> Vec<(&'static str, Option<&'static str>)> {
+    use aitvaras_agents::login::LoginCli;
+    use aitvaras_viewmodels::logins::{InstalledLogins, LoginRunner, SignInState};
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return Vec::new();
+    };
+    let logins = InstalledLogins::from_environment();
+    LoginCli::ALL
+        .iter()
+        .map(|cli| {
+            let state = runtime.block_on(logins.check(*cli));
+            let word = match state {
+                SignInState::SignedIn => Some("signed in"),
+                SignInState::SignedOut => {
+                    Some("signed out: aitvarasd login, or Sign In on the Mac")
+                }
+                SignInState::ApiKey => Some("API key"),
+                SignInState::Missing => None,
+                SignInState::Unknown => Some("sign-in couldn't be checked"),
+            };
+            (cli.program(), word)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,32 +155,4 @@ mod tests {
         assert_eq!(found, [("claude", true), ("codex", true), ("gh", false)]);
         assert!(probes[0].install.is_none());
     }
-}
-
-/// Whether each found CLI is signed in, through the device page's own
-/// check (`InstalledLogins`); `None` where the check couldn't run.
-pub fn sign_ins() -> Vec<(&'static str, Option<&'static str>)> {
-    use aitvaras_agents::login::LoginCli;
-    use aitvaras_viewmodels::logins::{InstalledLogins, LoginRunner, SignInState};
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        return Vec::new();
-    };
-    let logins = InstalledLogins::from_environment();
-    LoginCli::ALL
-        .iter()
-        .map(|cli| {
-            let state = runtime.block_on(logins.check(*cli));
-            let word = match state {
-                SignInState::SignedIn => Some("signed in"),
-                SignInState::SignedOut => Some("signed out: aitvarasd login, or Sign In on the Mac"),
-                SignInState::ApiKey => Some("API key"),
-                SignInState::Missing => None,
-                SignInState::Unknown => Some("sign-in couldn't be checked"),
-            };
-            (cli.program(), word)
-        })
-        .collect()
 }

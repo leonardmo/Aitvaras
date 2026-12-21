@@ -93,7 +93,8 @@ pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
 pub use projects::{
-    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, ProjectsPatch,
+    NewChatsRunOn, NewProject, NewProjectFolder, ProjectMirrors, ProjectRow, ProjectStorage,
+    ProjectsListener, ProjectsPatch,
 };
 pub use remote::Network;
 pub use remote::devices::{
