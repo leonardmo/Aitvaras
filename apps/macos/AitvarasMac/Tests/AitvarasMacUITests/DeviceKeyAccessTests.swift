@@ -109,6 +109,22 @@ final class KeychainKeyStoreTests: XCTestCase {
         XCTAssertNil(store.readFailure)
     }
 
+    func testAFailureIsForgottenWhenTheItemIsGoneOrANewAttemptStarts() throws {
+        let keychain = FakeKeychain()
+        try KeychainKeyStore(account: "/p", backend: keychain).store(name: "device-identity", value: Data([1]))
+        keychain.answer = .refuse
+        let store = KeychainKeyStore(account: "/p", backend: keychain)
+        XCTAssertThrowsError(try store.load(name: "device-identity"))
+        XCTAssertNotNil(store.readFailure)
+        store.clearReadFailure()
+        XCTAssertNil(store.readFailure, "a new attempt starts clean")
+
+        XCTAssertThrowsError(try store.load(name: "device-identity"))
+        keychain.item = nil  // the item was removed meanwhile
+        XCTAssertNil(try store.load(name: "device-identity"))
+        XCTAssertNil(store.readFailure, "nothing stored is no read failure")
+    }
+
     func testAFailedWriteThrowsAndIsNotKept() throws {
         let keychain = FakeKeychain()
         keychain.writeFailure = errSecWrPerm

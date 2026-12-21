@@ -18,6 +18,9 @@ public protocol KeyAccessCheck: AnyObject, Sendable {
     /// Why the last read of the stored item failed (refused, cancelled,
     /// unreadable), or nil: the item is still there, only not read.
     var readFailure: String? { get }
+    /// Forgets `readFailure` when a new attempt starts, so an old one is
+    /// never shown for a later failure.
+    func clearReadFailure()
 }
 
 /// The two Keychain calls `KeychainKeyStore` makes; tests use a fake.
@@ -58,6 +61,8 @@ public final class KeychainKeyStore: DeviceKeyStore, KeyAccessCheck, @unchecked 
     }
 
     public var readFailure: String? { lock.withLock { failure } }
+
+    public func clearReadFailure() { lock.withLock { failure = nil } }
 
     public func access() -> KeychainAccess {
         lock.withLock {

@@ -978,6 +978,7 @@ public final class AppSession {
                 return
             }
         }
+        (keys as? KeyAccessCheck)?.clearReadFailure()
         do {
             deviceId = try await core.connectDevices(
                 keys: keys, peersPath: peersFile.path, deviceName: name, appVersion: version)

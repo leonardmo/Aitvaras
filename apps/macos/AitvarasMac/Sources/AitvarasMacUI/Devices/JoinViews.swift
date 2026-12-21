@@ -338,8 +338,8 @@ struct DeviceKeyDialog: View {
             case .macOSWillAsk:
                 Text("macOS will ask for your login password").font(.headline)
                 Text("""
-                    Aitvaras was updated. Until it is signed with a Developer ID, macOS asks once \
-                    after each update before the new version may use this Mac's device key in your Keychain.
+                    Aitvaras needs this Mac's device key from your Keychain. Until Aitvaras is signed with \
+                    a Developer ID, macOS asks once after each update before the new version may use it.
                     """)
                 Text("Enter your login password and choose Always Allow. Aitvaras never sees the password.")
             case .failed(let message):
