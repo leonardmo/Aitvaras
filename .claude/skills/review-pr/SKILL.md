@@ -67,7 +67,7 @@ in model.
 | | Model |
 |---|---|
 | **Claude Code** | `opus`, effort `high` |
-| **Every other agent** (Codex, ChatGPT, others) | the newest one your model list recommends for coding in general, at `high` effort; never the small, affordable tier for easier tasks. If the list recommends its most capable model for coding, or has nothing between that and the small tier, take the most capable |
+| **Every other agent** (Codex, ChatGPT, others) | the newest one your model list recommends for coding in general, at `high` effort; never the small, affordable tier for easier tasks. If the list recommends its most capable model for coding, or has nothing between that and the small tier, the most capable one is your main coding model |
 
 Always the newest of its kind. Use only your own provider's models: never ask
 for another provider's model, and never start another provider's CLI to get one.
@@ -75,9 +75,10 @@ for another provider's model, and never start another provider's CLI to get one.
 **The most capable model** (`fable` in Claude Code, the one your model list
 describes as the most capable elsewhere) reviews only when the maintainer asks
 for it on a PR: `review-pr <n> top` (or `review-pr <n> fable` in Claude Code),
-at either level. The request covers the round it is given for; later rounds
-use the main coding model unless the maintainer asks again. Never pick it yourself; a review the maintainer didn't ask it
-for never waits for it.
+at either level, and only in a round started with that argument. Where the
+most capable model is also the main coding model (table above), it is the
+normal reviewer and needs no request. Otherwise never pick it yourself, and a
+review the maintainer didn't ask it for never waits for it.
 
 - **Claude Code:** this skill runs as a subagent of its own (set in the
   frontmatter above), on the main coding model. It starts the `reviewer` on the
@@ -88,9 +89,9 @@ for never waits for it.
   Start the reviewer at `high` effort or more.
 - **Your tool can't choose a subagent's model or effort:** it inherits yours.
   Say so in the report. It only counts if your session runs at `high` effort or
-  more on the main coding model, or on the top model (and on the top model when
-  the maintainer asked for it); otherwise stop and ask the user to switch the
-  session's model or effort and call the skill again.
+  more, on the main coding model or the top model; when the maintainer asked
+  for the top model, only on the top model. Otherwise stop and ask the user to
+  switch the session's model or effort and call the skill again.
 - **The model isn't available** (limit reached, not in the plan): report only
   `Review pending: <level>, <model>, <why>`, without a `Review level` or
   `Reviewed up to` line, and leave the PR's lines as they are; the PR waits.
@@ -154,10 +155,11 @@ after every completed round, so it says what has been read at which level.
      `git log -p --remerge-diff --format='commit %h' <sha>..HEAD ^origin/main`.
      That leaves out commit messages and what a merge brought in from `main`, but
      shows conflicts resolved by hand. This is round `<n>` + 1; from round three, Must fix only.
-   - Anything else (no line, a placeholder, an unknown commit, or a line that says
-     standard while this round is critical): the whole PR,
+   - Anything else (no line, a placeholder, an unknown commit, a line that says
+     standard while this round is critical, or a round with the top model asked
+     for while the line names another model): the whole PR,
      `git diff $BASE..HEAD`, as round 1 with every grade. Nobody has read it at
-     this level yet.
+     this level, or on this model, yet.
 
 ## 1. Brief the reviewer (you)
 

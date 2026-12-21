@@ -333,7 +333,8 @@ grade, and review ends when nothing graded Must fix is left:
   run on the provider's main coding model at high effort, never on a weaker
   one. The skill decides the level, the same way for every provider; the author
   can ask for critical, never for standard. The provider's most capable model
-  reviews only when the maintainer asks for it on a PR. After every completed round, put the
+  reviews only when the maintainer asks for it on a PR (or when it is also the
+  provider's main coding model). After every completed round, put the
   report's `Review level: …` on its own line in the PR description; when no Must
   fix is open, also `Reviewed up to <sha>`. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
   fails without it, and when commits came after that SHA. Clean merges of
