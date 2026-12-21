@@ -32,14 +32,16 @@ GitHub Releases, unzip it and move `Aitvaras Next.app` to
 `/Applications`. The release is self-signed, not notarized, so macOS
 refuses to open it the first time: open it once, then allow it in System
 Settings, Privacy & Security, Open Anyway. Updates then come through its
-Update button.
+Update button; after each one, macOS asks once for your Mac password so
+the new version can open the keys the old one saved. Choose **Always
+Allow**.
 
 ### Built yourself
 
 **The certificate, once.** Releases and your own builds are signed with
 one stable self-signed certificate, "Aitvaras Release", so the app keeps
-its Keychain items and permissions from one build to the next and when it
-later updates to a release. Create it (and the update key) as described in
+its permissions from one build to the next and when it later updates to a
+release. Create it (and the update key) as described in
 [CONTRIBUTING.md](../CONTRIBUTING.md), "Mac updates": it makes
 `signing.p12`, which you keep on offline backup media. Open `signing.p12`
 in Keychain Access to import it into the login keychain, without giving
@@ -97,6 +99,12 @@ fails library validation for its own framework and doesn't start.
 **First start.** The Mac is your first device and starts your group of
 devices; there is nothing to set up. Close the old Swift app or keep it
 running: the two don't touch each other.
+
+**After each new build or update.** At its first launch, Aitvaras Next
+asks macOS for its own Keychain item, "Aitvaras keys", and macOS asks
+once for your Mac password, because the item doesn't carry over to a new
+build. For this prompt choose **Always Allow**. It is a different prompt
+from the signing one above, where the answer stays **Allow**.
 
 ## 2. The server
 
