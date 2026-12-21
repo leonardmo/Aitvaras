@@ -102,7 +102,7 @@ pub use remote::devices::{
 };
 pub use remote::group::{GroupListener, GroupPatch, GroupView, PairingOffer};
 pub use remote::join::{GroupState, WaitingDevice};
-pub use remote::keys::{DeviceKeyStore, KeyStoreError};
+pub use remote::keys::{DeviceKeyStore, DeviceSecrets, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     AttachmentKind, AttachmentView, BackendSessionView, ContextGauge, HandoverCardView,

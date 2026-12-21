@@ -75,8 +75,10 @@ Until there is an Apple Developer ID, releases are **self-signed**: one
 stable self-signed certificate signs every release, so an update keeps the
 permissions macOS gave the app. Keychain items don't carry over: macOS ties
 them to the exact build when the app has no Apple team, so after each update
-it asks once for the login password ("Always Allow") before the new version
-may read the app's one Keychain item. The app says why before macOS asks.
+it asks once for the login password ("Always Allow"; "Allow" covers one
+launch only) before the new version may read the app's one Keychain item.
+The Update card says so before the update, and the app again before macOS
+asks.
 No test can check that prompt without touching the login keychain, so
 after the first self-signed update, and after each new major macOS
 version, check by hand that the app explains the question first and that

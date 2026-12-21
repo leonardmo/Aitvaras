@@ -13,7 +13,7 @@ struct UpdateSection: View {
                 control
             }
             if let card = updates.card {
-                SettingsRow(label: card.summary) {
+                SettingsRow(label: card.summary, bold: "Always Allow") {
                     HStack {
                         Button("Cancel") { updates.answer(approved: false) }
                         Button("Update") { updates.answer(approved: true) }

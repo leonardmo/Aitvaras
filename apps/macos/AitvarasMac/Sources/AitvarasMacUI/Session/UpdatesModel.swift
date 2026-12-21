@@ -2,6 +2,7 @@ import AitvarasCore
 import AitvarasUpdates
 import Foundation
 import Observation
+import Security
 
 /// This Mac's update section (D32, #148): what the signed feed offers, the
 /// Update button and its card. Sparkle finds and verifies the update
@@ -25,11 +26,13 @@ public final class UpdatesModel {
 
     @ObservationIgnored private let core: AitvarasCore
     @ObservationIgnored private let updater: AppUpdater?
+    @ObservationIgnored private let bundleURL: URL
 
     /// `enabled` is false in isolated test profiles: they never reach the
     /// network for updates.
     init(core: AitvarasCore, bundle: Bundle = .main, enabled: Bool) {
         self.core = core
+        bundleURL = bundle.bundleURL
         let running = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         self.running = running
         var enabled = enabled
@@ -74,15 +77,17 @@ public final class UpdatesModel {
             self?.card = Card(id: id, summary: summary)
         }
         let installer = SparkleInstaller(updater: updater)
+        let bundleURL = bundleURL
         Task {
             defer {
                 asking = false
                 card = nil
             }
             do {
+                let keychainAsks = await Self.keychainAsks(at: bundleURL)
                 let started = try await core.updateApp(
                     app: Self.appName, running: running, offered: version,
-                    installer: installer, listener: listener)
+                    keychainAsks: keychainAsks, installer: installer, listener: listener)
                 if !started { feedback = "Not updated." }
             } catch {
                 feedback = AppSession.describe(error)
@@ -106,6 +111,33 @@ public final class UpdatesModel {
             }
         }
     }
+
+    /// Whether macOS will ask for the app's Keychain item after an update:
+    /// a build without an Apple team (self-signed or ad hoc) has its items
+    /// tied to the exact build (D32). The card says so. Read off the main
+    /// thread.
+    nonisolated static func keychainAsks(at url: URL) async -> Bool {
+        await Task.detached { !hasAppleTeam(url) }.value
+    }
+
+    /// Whether the code at `url` is signed by an Apple team (Developer ID).
+    /// Reads only the signature, never the Keychain.
+    nonisolated static func hasAppleTeam(_ url: URL) -> Bool {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
+            return false
+        }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+            == errSecSuccess, let info = info as? [String: Any]
+        else { return false }
+        return (info[kSecCodeInfoTeamIdentifier as String] as? String)?.isEmpty == false
+    }
+
+    #if DEBUG
+    /// Snapshot tests draw the card without a core.
+    func showForTesting(card: Card) { self.card = card }
+    #endif
 
     static var appName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Aitvaras"

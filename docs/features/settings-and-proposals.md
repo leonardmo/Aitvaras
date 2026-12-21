@@ -125,7 +125,10 @@ chat's owner. An offline peer's decisions are never put in the chat outbox.
 Server definitions show the exact command and arguments or HTTP address,
 their project scope, and where they run. Public header and environment values
 are visible in the diff. Credentials go into secure fields and stay in the
-executing device's secret store. A
+executing device's secret store, in the same entry as its device key (on
+the Mac one Keychain item, so a self-signed update asks once, D32). They
+are available once the app has read that entry with the user's OK; until
+then a server's credential counts as missing and a new one can't be saved. A
 server that uses plaintext HTTP cannot take credentials. An approved server
 starts disabled. Its connection check lists the discovered tools and the
 user can confirm or tighten their marks before turning the server on.

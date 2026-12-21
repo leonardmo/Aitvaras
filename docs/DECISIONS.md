@@ -1045,8 +1045,10 @@ background process, or a job that runs on a schedule or a trigger.
     notarization. Keychain items survive only with the Developer ID: macOS
     ties an item made by an app without an Apple team to the exact build
     that made it, so after each self-signed update it asks for the login
-    password once per item ("Always Allow"). The app keeps everything in
-    one Keychain item, explains the question before macOS asks, and when
+    password once per item ("Always Allow": "Allow" covers one read, and
+    the app reads its item at every launch, so macOS would ask each time it
+    opens). The app keeps everything in one Keychain item, says so on the
+    Update card, explains the question again before macOS asks, and when
     the read is refused or cancelled shows Try Again instead of making a
     new device key. The hardened runtime is always on. Self-signed builds turn
     off library validation and nothing else, through one entitlements file,

@@ -19,13 +19,13 @@ use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, AppInstaller, ApprovalsListener,
     AttachmentView, ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch,
     ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
-    DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest,
-    McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
-    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
-    MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer, ProjectMirrors,
-    ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
-    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    DeviceSecrets, DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
+    LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
+    MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
+    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer,
+    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
+    RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
+    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -208,10 +208,9 @@ impl AitvarasCore {
             AgentSource::Disabled
         };
         config.gateway_helper = Some(bundled_helper());
-        #[cfg(target_os = "macos")]
-        {
-            config.mcp_secrets = Some(Arc::new(mcp_secrets::Keychain));
-        }
+        // MCP secrets live in the app's own store, next to the device key
+        // (one Keychain item on the Mac), from when it connects devices.
+        config.device_secrets = Some(Arc::new(DeviceSecrets::new()));
         let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
         Ok(Arc::new(AitvarasCore {
             core,
@@ -1077,19 +1076,29 @@ impl AitvarasCore {
 
     /// The Update button (D32): a card for `running` → `offered`, then
     /// `installer` installs that version. `false` when the user says no.
+    /// `keychain_asks`: this build has no Apple team, so the card says
+    /// macOS will ask once for its Keychain item after the update.
     pub async fn update_app(
         &self,
         app: String,
         running: String,
         offered: String,
+        keychain_asks: bool,
         installer: Arc<dyn AppInstaller>,
         listener: Arc<dyn AppUpdateListener>,
     ) -> Result<bool, CoreError> {
         let core = self.core.clone();
         self.run(async move {
-            core.update_app(app, running, offered, installer, move |card, summary| {
-                listener.confirm(card, summary);
-            })
+            core.update_app(
+                app,
+                running,
+                offered,
+                keychain_asks,
+                installer,
+                move |card, summary| {
+                    listener.confirm(card, summary);
+                },
+            )
             .await
         })
         .await
@@ -1790,6 +1799,3 @@ impl MarkdownStream {
             .update(&text)
     }
 }
-
-#[cfg(target_os = "macos")]
-mod mcp_secrets;

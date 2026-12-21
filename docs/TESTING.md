@@ -255,9 +255,9 @@ cargo-deny`) to run exactly what CI runs.
   test scripts, fixtures, the Swift and Mac package tests and the core's
   `tests/` folders; `scripts/rules-regression.sh` tests these checks in CI.
   A text scan can be got around, so this catches slips, not intent. It
-  doesn't see Rust unit tests in `src/`, the frozen app's `KeychainStore`,
-  or the core's login-keychain store for MCP secrets, which a Mac test
-  could reach by saving an MCP secret through the real core.
+  doesn't see Rust unit tests in `src/` or the frozen app's
+  `KeychainStore`. MCP secrets go through the app's device key store (a
+  stub or memory in tests), never a Keychain item of the core's own.
   `KeychainKeyStore` has no default backend, so every test passes a stub. That an updated
   self-signed build's quiet read is refused (-25293), not "not found", was
   checked by hand on macOS for #364; it needs the login keychain, so no

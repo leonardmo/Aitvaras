@@ -87,8 +87,8 @@ fi
 # Tests never reach the user's Keychain items or bring up a macOS prompt:
 # test scripts use a keychain file of their own (signing only), app tests a
 # stubbed Keychain. Only these paths are scanned: Rust unit tests inside
-# src/, the frozen app's KeychainStore and the core's login-keychain MCP
-# secrets (aitvaras-ffi) are not. scripts/rules-regression.sh tests these checks.
+# src/ and the frozen app's KeychainStore are not. MCP secrets go through
+# the app's device key store. scripts/rules-regression.sh tests these checks.
 KEYCHAIN_TEST_PATHS=(
     'scripts/test-*.sh' 'scripts/fixtures/**' Tests apps/macos/AitvarasMac/Tests
     'core/crates/*/tests/**' 'core/bins/*/tests/**'
