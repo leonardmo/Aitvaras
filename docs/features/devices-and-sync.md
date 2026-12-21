@@ -209,19 +209,29 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   (`SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`, key rotation
   and package installs off); the app refuses to update when any of these
   settings is missing.
-- **Signing.** Every release is signed with the project's Developer ID,
-  notarized and stapled, so it opens without a Gatekeeper warning and an
+- **Signing.** Every release is signed with one stable identity, so an
   update keeps the app's Keychain items and the permissions macOS gave it
-  (both follow the designated requirement, which names Apple's anchor and
-  the team). The hardened runtime stays on with library validation, and no
-  entitlement turns a protection off, so nothing can inject code into the
-  app. The release checks that the app and every piece in it (Sparkle's
-  framework, its helper app and services, `aitvaras-mcp`) is signed by the
-  team with a secure timestamp. Local builds are ad-hoc unless a Developer
-  ID identity is in the Keychain. A build signed with another certificate
-  but a valid update signature would still install: the update key is the
-  trust root, and it never leaves the release workflow and its offline
-  backup.
+  (both follow the signature's designated requirement).
+  - **Self-signed**, until there is a Developer ID: one self-signed
+    certificate, and the requirement names it. The hardened runtime stays
+    on; library validation is off, through one entitlements file, because
+    a certificate without an Apple team can't pass it for the app's own
+    Sparkle framework. Nothing else is turned off: no `DYLD_` variables, no
+    debugger, no unsigned executable memory. The first download isn't
+    notarized and needs right-click → Open.
+  - **Developer ID**, once it exists: signed by the team, notarized and
+    stapled, library validation on, and the requirement names Apple's
+    anchor and the team. Switching changes the signing identity, so the
+    update to the first Developer ID release asks for Keychain items and
+    permissions again, once.
+  - Either way the release checks that the app and every piece in it
+    (Sparkle's framework, its helper app and services, `aitvaras-mcp`) is
+    signed with that one identity, the hardened runtime and a secure
+    timestamp. Local builds are signed the same way when the identity is in
+    the Keychain, and ad-hoc otherwise.
+  - A build signed with another certificate but a valid update signature
+    would still install: the update key is the trust root, and it never
+    leaves the release workflow and its offline backup.
 - **Another version on another device.** A device on the same major
   version syncs and shows "update available". One on another major
   version syncs nothing; the Devices page says which side needs the
