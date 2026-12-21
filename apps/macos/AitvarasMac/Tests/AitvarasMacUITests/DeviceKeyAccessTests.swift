@@ -13,6 +13,10 @@ final class FakeKeychain: KeychainBackend, @unchecked Sendable {
     private var _answer: Answer = .allow
     private var _item: Data?
     private(set) var writes = 0
+    /// Overrides the status of a read with questions off.
+    var quietStatus: OSStatus?
+    /// Every write fails with this.
+    var writeFailure: OSStatus?
     private(set) var interactiveReads = 0
     private(set) var accounts: Set<String> = []
 
@@ -29,6 +33,7 @@ final class FakeKeychain: KeychainBackend, @unchecked Sendable {
     func read(service: String, account: String, interactive: Bool) -> (OSStatus, Data?) {
         lock.withLock {
             if interactive { interactiveReads += 1 }
+            if !interactive, let quietStatus { return (quietStatus, nil) }
             guard let item = _item else { return (errSecItemNotFound, nil) }
             switch _answer {
             case .allow: return (errSecSuccess, item)
@@ -41,6 +46,7 @@ final class FakeKeychain: KeychainBackend, @unchecked Sendable {
 
     func write(service: String, account: String, value: Data, exists: Bool) -> OSStatus {
         lock.withLock {
+            if let writeFailure { return writeFailure }
             guard _answer == .allow || _item == nil else { return errSecAuthFailed }
             if !exists, _item != nil { return errSecDuplicateItem }
             writes += 1
@@ -98,6 +104,25 @@ final class KeychainKeyStoreTests: XCTestCase {
         // Allowed on the next try: the same key.
         keychain.answer = .allow
         XCTAssertEqual(try store.load(name: "device-identity"), Data([7]))
+    }
+
+    func testAFailedWriteThrowsAndIsNotKept() throws {
+        let keychain = FakeKeychain()
+        keychain.writeFailure = errSecWrPerm
+        let store = KeychainKeyStore(account: "/p", backend: keychain)
+        XCTAssertThrowsError(try store.store(name: "device-identity", value: Data([1])))
+        XCTAssertNil(try store.load(name: "device-identity"), "an unsaved key isn't handed out")
+    }
+
+    func testBothQuietRefusalsMeanMacOSWillAsk() throws {
+        let keychain = FakeKeychain()
+        try KeychainKeyStore(account: "/p", backend: keychain).store(name: "device-identity", value: Data([1]))
+        for status in [errSecInteractionNotAllowed, errSecAuthFailed] {
+            keychain.quietStatus = status
+            XCTAssertEqual(KeychainKeyStore(account: "/p", backend: keychain).access(), .macOSWillAsk, "\(status)")
+        }
+        keychain.quietStatus = errSecItemNotFound
+        XCTAssertEqual(KeychainKeyStore(account: "/p", backend: keychain).access(), .ready)
     }
 
     func testAnUnreadableItemIsNeverTakenForEmpty() {
@@ -213,6 +238,18 @@ final class DeviceKeyAccessTests: XCTestCase {
         keychain.answer = .allow
         await session.continueWithDeviceKey()
         XCTAssertEqual(session.deviceId, id)
+    }
+
+    /// A failure that isn't about reading the stored key (here a first
+    /// key that can't be saved) stays on Add device, without the dialog
+    /// that says the key is still there.
+    func testOtherFailuresShowNoKeyDialog() async throws {
+        let keychain = FakeKeychain()
+        keychain.writeFailure = errSecWrPerm
+        await connect(session, keychain)
+        XCTAssertNil(session.deviceId)
+        XCTAssertNotNil(session.devicesProblem)
+        XCTAssertNil(session.deviceKeyNotice)
     }
 
     func testAReadableKeyAsksNothing() async throws {

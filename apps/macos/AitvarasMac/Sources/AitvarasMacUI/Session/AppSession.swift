@@ -994,7 +994,11 @@ public final class AppSession {
         } catch {
             let problem = Self.describe(error)
             devicesProblem = problem
-            if keys is KeyAccessCheck { deviceKeyNotice = .failed(problem) }
+            // The dialog only for a stored key that couldn't be read; other
+            // failures stay on Settings > Add device.
+            if let check = keys as? KeyAccessCheck, let failure = check.readFailure {
+                deviceKeyNotice = .failed(failure)
+            }
         }
     }
 

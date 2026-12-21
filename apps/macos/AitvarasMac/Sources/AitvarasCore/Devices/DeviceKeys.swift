@@ -15,6 +15,9 @@ public enum KeychainAccess: Equatable, Sendable {
 /// read will make macOS ask. `AppSession` explains the question first.
 public protocol KeyAccessCheck: AnyObject, Sendable {
     func access() -> KeychainAccess
+    /// Why the last read of the stored item failed (refused, cancelled,
+    /// unreadable), or nil: the item is still there, only not read.
+    var readFailure: String? { get }
 }
 
 /// The two Keychain calls `KeychainKeyStore` makes; tests use a fake.
@@ -43,6 +46,7 @@ public final class KeychainKeyStore: DeviceKeyStore, KeyAccessCheck, @unchecked 
     /// The item's values once read; nil before.
     private var cache: [String: Data]?
     private var exists = false
+    private var failure: String?
 
     public init(
         service: String = "app.aitvaras.next.device", account: String,
@@ -52,6 +56,8 @@ public final class KeychainKeyStore: DeviceKeyStore, KeyAccessCheck, @unchecked 
         self.account = account
         self.backend = backend
     }
+
+    public var readFailure: String? { lock.withLock { failure } }
 
     public func access() -> KeychainAccess {
         lock.withLock {
@@ -89,17 +95,23 @@ public final class KeychainKeyStore: DeviceKeyStore, KeyAccessCheck, @unchecked 
         switch status {
         case errSecSuccess:
             guard let data, let values = try? PropertyListDecoder().decode([String: Data].self, from: data) else {
-                throw KeyStoreError.Unavailable(message: "The Keychain item with this Mac's device key can't be read.")
+                let message = "The Keychain item with this Mac's device key can't be read."
+                failure = message
+                throw KeyStoreError.Unavailable(message: message)
             }
             cache = values
             exists = true
+            failure = nil
             return values
         case errSecItemNotFound:
             cache = [:]
             exists = false
+            failure = nil
             return [:]
         default:
-            throw KeyStoreError.Unavailable(message: Self.describe(status))
+            let message = Self.describe(status)
+            failure = message
+            throw KeyStoreError.Unavailable(message: message)
         }
     }
 

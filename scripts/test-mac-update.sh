@@ -32,11 +32,17 @@ probe_service="aitvaras.update.test.$(basename "$work")"
 cleanup() {
     [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
     security delete-generic-password -s "$probe_service" >/dev/null 2>&1 || true
+    sparkle_reset
     if [ -n "${KEEP:-}" ]; then echo "kept: $work"; return; fi
     security delete-keychain "$keychain" 2>/dev/null || true
     rm -rf "$work"
 }
 trap cleanup EXIT
+
+# Sparkle keeps a downloaded update per bundle id and installs it instead
+# of downloading again, so a case could pass on another case's archive.
+# Every case starts without one.
+sparkle_reset() { [ -n "${bundle_id:-}" ] && rm -rf "$HOME/Library/Caches/$bundle_id" || true; }
 
 # `timeout` isn't on every Mac.
 run_for() { perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -216,6 +222,7 @@ run_case() {
     [ "${#mode[@]}" -gt 0 ] || mode=(install)
     local dir="$work/case-$name" app
     rm -rf "$dir"; mkdir -p "$dir"
+    sparkle_reset
     app="$dir/Update Test.app"
     ditto "$work/v1/Update Test.app" "$app"
     local status=0
@@ -240,6 +247,7 @@ run_case() {
 say "The update installs; its Keychain item needs the user's OK once (D32)"
 dir="$work/case-good"
 mkdir -p "$dir"
+sparkle_reset
 ditto "$work/v1/Update Test.app" "$dir/Update Test.app"
 probe_ready=
 if "$dir/Update Test.app/Contents/MacOS/probe" write "$probe_service" >/dev/null \
@@ -259,6 +267,12 @@ if [ -n "$probe_ready" ]; then
     if refused=$("$dir/Update Test.app/Contents/MacOS/probe" read "$probe_service"); then
         fail "the updated self-signed build read the old build's item without the user's OK; D32 and the app's explanation assume it can't: check them"
     fi
+    # Refused, as the app expects (it explains, then asks). Not found would
+    # make the app take the key for missing.
+    case "$refused" in
+        "read: -25293" | "read: -25308") ;;
+        *) fail "the updated build's read failed with ${refused}, not as refused (-25293 or -25308): KeychainKeyStore would misread it" ;;
+    esac
     echo "ok: as D32 says, the updated build needs the user's OK for the old build's Keychain item (${refused})"
     # Control: a build with another certificate can't read it either.
     if "$work/v2b/Update Test.app/Contents/MacOS/probe" read "$probe_service" >/dev/null; then
