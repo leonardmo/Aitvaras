@@ -171,6 +171,9 @@ jobs:
           password=$(uuidgen)
           printf '%s' "$p12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
           security create-keychain -p "$password" "$keychain"
+          # Named at once, so the cleanup step removes it even if a check
+          # below fails.
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
           security set-keychain-settings -lut 7200 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           # Not extractable (-x) and usable by codesign only (-T): build
@@ -204,7 +207,6 @@ jobs:
             exit 1
           fi
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
-          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
 
       - name: Build (Release)
         if: env.READY == 'true'
@@ -254,7 +256,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TEAM: ${{ vars.MAC_TEAM_ID }}
-          IDENTITY: ${{ steps.certificate.outputs.identity }}
+          PINNED: ${{ vars.MAC_SIGNING_CERT_SHA1 }}
           AITVARAS_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
@@ -267,7 +269,8 @@ jobs:
           if [ "$MODE" = developer-id ]; then
             scripts/mac-sign-check.sh "$app" "$TEAM"
           else
-            scripts/mac-sign-check.sh "$app" --self-signed "$IDENTITY" apps/macos/App/SelfSigned.entitlements
+            # Against the pinned certificate, not the one the .p12 holds.
+            scripts/mac-sign-check.sh "$app" --self-signed "$PINNED" apps/macos/App/SelfSigned.entitlements
           fi
           plist="$app/Contents/Info.plist"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION" ]

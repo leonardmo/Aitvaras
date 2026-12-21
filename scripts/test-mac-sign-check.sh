@@ -146,7 +146,9 @@ grep -q '✓ 5 signed items' <<< "$out" || { echo "$out" >&2; fail "not every it
 ok "a self-signed release of one certificate passes (5 items)"
 lowercase=$(tr 'A-F' 'a-f' <<< "$cert_a")
 "$check" "$app" --self-signed "$lowercase" "$self_ents" >/dev/null 2>&1 || fail "a lowercase SHA-1 was refused"
-ok "the certificate's SHA-1 is matched in either case"
+colons=$(sed 's/../&:/g; s/:$//' <<< "$lowercase")
+"$check" "$app" --self-signed "$colons" "$self_ents" >/dev/null 2>&1 || fail "a SHA-1 with colons was refused"
+ok "the certificate's SHA-1 is matched in either case, with or without colons"
 expect_fail "another expected certificate is refused" "expected $cert_b" "$app" --self-signed "$cert_b" "$self_ents"
 
 self_release
@@ -282,6 +284,31 @@ grep -q 'AITVARAS_SIGN_IDENTITY="Aitvaras Release"' <<< "$selfsigned" \
     && grep -q 'CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO' <<< "$selfsigned" \
     || fail "a self-signed build of make app-mac isn't signed like a self-signed release"
 ok "a self-signed build of make app-mac uses the self-signed entitlements, not get-task-allow"
+hash=$(make -s -n -C "$root" app-mac MAC_SIGN="$cert_a" 2>/dev/null)
+grep -q 'AITVARAS_ENTITLEMENTS' <<< "$hash" && fail "an identity given by its SHA-1 turns library validation off"
+ok "only \"Aitvaras Release\" by name gets the self-signed entitlements"
+# The default identity, with a stand-in security(1) listing what's in the
+# Keychain: the Developer ID is used on its own, the self-signed
+# certificate never is.
+mkdir -p "$work/keychain-stub"
+cat > "$work/keychain-stub/security" <<'EOF2'
+#!/usr/bin/env bash
+case " $* " in
+    *" -v "*) [ -n "${STUB_DEVELOPER_ID:-}" ] && printf '  1) %s "%s"\n     1 valid identities found\n' "$(printf 'D%.0s' {1..40})" "$STUB_DEVELOPER_ID" ;;
+    *) printf '  1) %s "Aitvaras Release" (CSSMERR_TP_NOT_TRUSTED)\n     1 identities found\n' "$(printf 'A%.0s' {1..40})" ;;
+esac
+exit 0
+EOF2
+chmod +x "$work/keychain-stub/security"
+default=$(PATH="$work/keychain-stub:$PATH" make -s -n -C "$root" app-mac 2>/dev/null)
+grep -q AITVARAS_SIGN_IDENTITY <<< "$default" && fail "make app-mac signs with the self-signed certificate on its own"
+ok "make app-mac doesn't pick the self-signed certificate on its own"
+default=$(PATH="$work/keychain-stub:$PATH" STUB_DEVELOPER_ID="Developer ID Application: Example Person ($team)" \
+    make -s -n -C "$root" app-mac 2>/dev/null)
+grep -q "AITVARAS_SIGN_IDENTITY=\"Developer ID Application: Example Person ($team)\"" <<< "$default" \
+    || fail "make app-mac doesn't pick the Developer ID on its own"
+grep -q AITVARAS_ENTITLEMENTS <<< "$default" && fail "the default Developer ID build turns library validation off"
+ok "make app-mac picks the Developer ID on its own, library validation on"
 adhoc=$(make -s -n -C "$root" app-mac MAC_SIGN=- 2>/dev/null)
 grep -q AITVARAS_SIGN_IDENTITY <<< "$adhoc" && fail "MAC_SIGN=- still signs with an identity"
 ok "MAC_SIGN=- builds ad-hoc"

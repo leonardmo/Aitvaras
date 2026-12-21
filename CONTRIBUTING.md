@@ -96,25 +96,30 @@ no Ed25519):
 ```sh
 OPENSSL=$(scripts/update-key.sh openssl)
 umask 077
-# The update key. Skip these three lines if UPDATE_SIGNING_KEY already exists.
-"$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
-gh secret set UPDATE_SIGNING_KEY < update-key.pem
-gh variable set AITVARASD_UPDATE_PUBLIC_KEY --body "$(scripts/update-key.sh public < update-key.pem)"
-# The code-signing certificate: ten years, code signing only. Never make a
-# second one: skip the rest if MAC_SIGNING_CERT_SHA1 already exists
-# (gh variable list), or every Mac loses its Keychain items and permissions.
-"$OPENSSL" req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
-  -keyout signing.key -out signing.crt -subj "/CN=Aitvaras Release" \
-  -addext "basicConstraints=critical,CA:false" \
-  -addext "keyUsage=critical,digitalSignature" \
-  -addext "extendedKeyUsage=critical,codeSigning"
-read -rs "P12_PASSWORD?.p12 password: "; echo; export P12_PASSWORD   # zsh; in bash: read -rsp
-"$OPENSSL" pkcs12 -export -legacy -inkey signing.key -in signing.crt \
-  -name "Aitvaras Release" -out signing.p12 -passout env:P12_PASSWORD
-base64 -i signing.p12 | gh secret set MAC_SIGNING_P12
-printf '%s' "$P12_PASSWORD" | gh secret set MAC_SIGNING_P12_PASSWORD
-gh variable set MAC_SIGNING_CERT_SHA1 --body \
-  "$("$OPENSSL" x509 -in signing.crt -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
+# Each part runs only once: a second update key would leave every installed
+# copy unable to update, a second certificate would cost every Mac its
+# Keychain items and permissions. The checks skip a part that exists.
+if ! gh secret list --json name -q '.[].name' | grep -qx UPDATE_SIGNING_KEY; then
+  # The update key.
+  "$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
+  gh secret set UPDATE_SIGNING_KEY < update-key.pem
+  gh variable set AITVARASD_UPDATE_PUBLIC_KEY --body "$(scripts/update-key.sh public < update-key.pem)"
+fi
+if ! gh variable get MAC_SIGNING_CERT_SHA1 >/dev/null 2>&1; then
+  # The code-signing certificate: ten years, code signing only.
+  "$OPENSSL" req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
+    -keyout signing.key -out signing.crt -subj "/CN=Aitvaras Release" \
+    -addext "basicConstraints=critical,CA:false" \
+    -addext "keyUsage=critical,digitalSignature" \
+    -addext "extendedKeyUsage=critical,codeSigning"
+  read -rs "P12_PASSWORD?.p12 password: "; echo; export P12_PASSWORD   # zsh; in bash: read -rsp
+  "$OPENSSL" pkcs12 -export -legacy -inkey signing.key -in signing.crt \
+    -name "Aitvaras Release" -out signing.p12 -passout env:P12_PASSWORD
+  base64 -i signing.p12 | gh secret set MAC_SIGNING_P12
+  printf '%s' "$P12_PASSWORD" | gh secret set MAC_SIGNING_P12_PASSWORD
+  gh variable set MAC_SIGNING_CERT_SHA1 --body \
+    "$("$OPENSSL" x509 -in signing.crt -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
+fi
 ```
 
 Then keep `update-key.pem`, `signing.p12` and its password on offline
@@ -199,7 +204,10 @@ once. After that they follow the team, also across a renewed certificate.
 5. **Offline backup:** `developer-id.p12` and its password; the `.p8` needs
    none (revoke it and make a new one). Revoke a Developer ID certificate
    only if its key leaked: Apple may then refuse to open copies signed with
-   it. Once the Developer ID works, delete the self-signed secrets.
+   it. Once the Developer ID works, delete the self-signed setup, all three
+   parts (`gh secret delete MAC_SIGNING_P12`, `gh secret delete
+   MAC_SIGNING_P12_PASSWORD`, `gh variable delete MAC_SIGNING_CERT_SHA1`):
+   a part left behind fails every release as an incomplete setup.
 
 Local builds then use the Developer ID on their own when it's in the
 Keychain, with library validation on.

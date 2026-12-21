@@ -131,7 +131,7 @@ mac-snapshots-accept: ## Make a CI run's Mac screenshots the references (RUN=<ru
 # items (scripts/test-mac-sign-check.sh).
 MAC_SIGN ?= $(shell security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: .*\)"$$/\1/p' | head -n 1)
 MAC_SIGNING := $(if $(filter-out -,$(MAC_SIGN)),AITVARAS_SIGN_IDENTITY="$(MAC_SIGN)" AITVARAS_SIGN_FLAGS=--timestamp CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
-	$(if $(findstring Developer ID Application:,$(MAC_SIGN)),,AITVARAS_ENTITLEMENTS=App/SelfSigned.entitlements))
+	$(if $(subst Aitvaras Release,,$(MAC_SIGN)),,AITVARAS_ENTITLEMENTS=App/SelfSigned.entitlements))
 
 app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode (Developer ID if in the Keychain, else ad-hoc)
 	cd $(MAC_DIR) && xcodegen generate --quiet

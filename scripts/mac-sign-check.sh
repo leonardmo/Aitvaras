@@ -52,7 +52,7 @@ keys() { { grep -o '<key>[^<]*</key>' || true; } | sed 's/<key>//; s/<\/key>//' 
 if [ "$2" = --self-signed ]; then
     [ $# -eq 4 ] || usage
     mode=self-signed
-    certificate=$(printf '%s' "$3" | tr 'a-f' 'A-F')
+    certificate=$(printf '%s' "$3" | tr -d ': ' | tr 'a-f' 'A-F')
     printf '%s' "$certificate" | grep -Eq '^[0-9A-F]{40}$' \
         || { echo "not a certificate SHA-1: $3" >&2; exit 2; }
     [ -f "$4" ] || { echo "no entitlements file: $4" >&2; exit 2; }

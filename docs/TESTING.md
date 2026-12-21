@@ -263,7 +263,8 @@ cargo-deny`) to run exactly what CI runs.
   certificate with the self-signed entitlements passes; nested code of the
   other certificate, `allow-dyld-environment-variables` or `get-task-allow`
   next to the library-validation entitlement, other entitlements, no
-  timestamp, ad-hoc code and an entitlements file holding more fail.
+  timestamp, ad-hoc code, a requirement that doesn't name the certificate
+  and an entitlements file holding more fail.
   Developer ID (a stand-in `codesign`, since a real signature needs the
   account): a release of one team passes; another team, any code-injection
   entitlement including library validation, a missing timestamp or
