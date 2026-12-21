@@ -7,6 +7,8 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-21
+
 The first build of the rewrite (M1): a Rust core with a native Mac app
 ("Aitvaras Next") and the `aitvarasd` server. The frozen Swift app is no
 longer released, and nothing is imported from it. Install it with
@@ -38,7 +40,8 @@ longer released, and nothing is imported from it. Install it with
   from any of them.
 - **Updates:** one-button signed updates on the Mac through Sparkle, from
   self-signed releases on GitHub; a database backup before the Mac app
-  migrates.
+  migrates. After each update macOS asks once for the Mac password so the
+  new version can open the keys the old one saved.
 - CI on every PR, a recorded `review-pr` run per PR, shared agent rules
   (`AGENTS.md`), git hooks and `make` entry points.
 
