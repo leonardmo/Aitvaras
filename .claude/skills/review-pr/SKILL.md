@@ -59,33 +59,42 @@ developers, and tests that don't weaken what one of the areas above checks.
 
 ## Which model reviews
 
-| | Standard | Critical |
-|---|---|---|
-| **What it must be** | the provider's current main model for coding, one tier below its most capable one | the most capable model of the provider |
-| **Claude Code** | `opus`, effort `high` | `fable`, effort `high` |
-| **Every other agent** (Codex, ChatGPT, others) | the current one your model list recommends for coding in general; not an older generation of the top model, and not the small, affordable tier for easier tasks. Without a clear match, take the most capable | the one your model list describes as the most capable |
+Both levels run on the same model: the provider's current **main model for
+coding**, one tier below its most capable one, at effort `high`. The levels
+differ in process (what is reviewed, attack tests, the `security` label), not
+in model.
+
+| | Model |
+|---|---|
+| **Claude Code** | `opus`, effort `high` |
+| **Every other agent** (Codex, ChatGPT, others) | the current one your model list recommends for coding in general, at `high` effort; not the top model, not an older generation of it, and not the small, affordable tier for easier tasks |
 
 Always the newest of its kind. Use only your own provider's models: never ask
 for another provider's model, and never start another provider's CLI to get one.
-Each provider's most capable model counts fully for a critical review.
+
+**The most capable model** (`fable` in Claude Code, the one your model list
+describes as the most capable elsewhere) reviews only when the maintainer asks
+for it on a PR: `review-pr <n> top` (or `review-pr <n> fable` in Claude Code),
+at either level. Never pick it yourself; a review the maintainer didn't ask it
+for never waits for it.
 
 - **Claude Code:** this skill runs as a subagent of its own (set in the
-  frontmatter above), on the standard model. It starts the `reviewer` on the
-  model from the table. It doesn't see the session that called it, so anything
-  it needs goes into the arguments. "You" below is that subagent.
+  frontmatter above), on the main coding model. It starts the `reviewer` on the
+  model above. It doesn't see the session that called it, so anything it needs
+  goes into the arguments. "You" below is that subagent.
 - **Every other agent:** ignore `context`, `agent`, `model` and `effort` in the
   frontmatter; they are Claude Code settings. "You" below is your own session.
-  Start a critical reviewer at `high` effort or more if you can set it; a
-  standard one keeps your session's effort.
+  Start the reviewer at `high` effort or more if you can set it.
 - **Your tool can't choose a subagent's model:** it inherits yours. Say so in the
-  report. It only counts if your session's model is at least what the table asks
-  for at that level; otherwise stop and ask the user to switch the session's
-  model and call the skill again.
-- **The level's model isn't available** (limit reached, not in the plan): a more
-  capable one may take over, never a weaker one. Otherwise report only
-  `Review pending: <level>, <why>`, without a `Review level` or `Reviewed up to`
-  line, and leave the PR's lines as they are; the PR waits. Only the maintainer can allow a weaker
-  model, for one PR, and the report and the PR then say so.
+  report. It only counts if your session's model is at least the main coding
+  model (the top model counts too); otherwise stop and ask the user to switch
+  the session's model and call the skill again.
+- **The model isn't available** (limit reached, not in the plan): report only
+  `Review pending: <level>, <model>, <why>`, without a `Review level` or
+  `Reviewed up to` line, and leave the PR's lines as they are; the PR waits.
+  Don't switch to the top model on your own, and don't fall back from a top
+  model the maintainer asked for. Only the maintainer can allow another model,
+  for one PR, and the report and the PR then say so.
 
 Never drop or downgrade a reviewer finding silently, above all when you run on
 a weaker model than the reviewer or your session wrote the change: list it in
@@ -122,6 +131,9 @@ behavior, `privacy-auditor` without the files it is for).
   (`git worktree add ../Aitvaras-review-<n> origin/main`, then
   `gh pr checkout <n>` there), never into someone's working copy.
 - `review-pr <n> critical`: the same, at the critical level without deciding it.
+- `review-pr <n> top` (`fable` in Claude Code), alone or after `critical`: the
+  same, with the reviewer on the most capable model. Only when the maintainer
+  asked for it.
 - No argument: the current branch, `git diff origin/main...HEAD`.
 - Follow-up round: the same command again. `since <sha>` in the arguments is only
   a hint; the PR's `Review level` line decides what is left to review.
@@ -154,8 +166,8 @@ measurably makes reviewers miss the bug it hides.
 
 Start the `reviewer` agent (a second whole-diff reviewer too) on the level's
 model from "Which model reviews" and wait for its report. In Claude Code, always
-pass both: `model: opus` or `model: fable`, and `effort: high`. Give it only
-this:
+pass both: `model: opus` (`model: fable` only when the maintainer asked for the
+top model) and `effort: high`. Give it only this:
 
 - the target: the worktree path, the command from step 0 that shows what to
   review, and in a follow-up round its number;
@@ -178,8 +190,8 @@ this:
 - "Start your report with your own exact model, and with the level you would give
   this diff by 'Two levels' in `.claude/skills/review-pr/SKILL.md`."
 
-If the reviewer ran on a weaker model than the table asks for, its review doesn't
-count and the PR waits, as for a missing model.
+If the reviewer ran on a weaker model than the main coding model, its review
+doesn't count and the PR waits, as for a missing model.
 
 ## 2. Test-adequacy check (you, while the reviewer runs)
 
