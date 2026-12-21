@@ -161,7 +161,7 @@ async fn a_restart_drops_connections_and_version_checks() {
 }
 
 #[tokio::test]
-async fn restart_ends_version_checks_without_an_offline_moment() {
+async fn restart_ends_version_checks_and_keeps_a_listener_reachable() {
     let net = MemoryNetwork::new();
     let (a, rx) = net.join(id());
     let (b, _rx_b) = net.join(id());

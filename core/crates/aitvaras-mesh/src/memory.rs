@@ -132,7 +132,9 @@ impl MemoryNetwork {
     /// connections and version checks end, so the next call opens a new
     /// connection and checks versions again. Unlike `set_online` off and
     /// on, a device that listens is never offline meanwhile; one that only
-    /// connects out can't be reached until it connects again.
+    /// connects out can't be reached until it connects again. Keep it that
+    /// way: a call in an offline instant starts the back-off, and tests
+    /// that restart a peer would fail now and then.
     pub fn restart(&self, id: DeviceId) {
         self.drop_links(&id);
     }

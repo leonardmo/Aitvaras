@@ -1335,7 +1335,11 @@ async fn projects_with_the_same_name_get_their_own_default_folder() {
 
 /// Polls `done` (no deliveries to wait on) for up to 10 seconds.
 async fn eventually(what: &str, done: impl Fn() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    eventually_within(Duration::from_secs(10), what, done).await;
+}
+
+async fn eventually_within(limit: Duration, what: &str, done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + limit;
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "{what}");
         tokio::time::sleep(Duration::from_millis(2)).await;
@@ -2523,7 +2527,9 @@ mod conversations {
         let waiting = queued(call(&mac, a, request, None).await);
         assert_eq!(status(&mac, a, waiting), Some(Status::Queued));
         net.set_online(device(1), true);
-        eventually("retry", || {
+        // Past the mesh's back-off after the failed delivery (10 s), then
+        // the next delivery round (every 3 s).
+        eventually_within(Duration::from_secs(20), "retry", || {
             status(&server, b, waiting) == Some(Status::Delivered)
         })
         .await;
