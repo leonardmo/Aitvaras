@@ -1368,6 +1368,45 @@ async fn a_block_shows_the_reviewers_reason_on_both_cards() {
     let card = cards.cards()[0].clone();
     assert_eq!(card.blocked.as_deref(), Some(reason.as_str()));
     assert!(!card.can_allow_for_project);
+    // S1: the card names its chat, so the chat shows it, not only Activity.
+    assert_eq!(card.chat.as_deref(), Some(chat.as_str()));
+    core.shutdown().await;
+}
+
+/// S4: a running turn tells when the agent last said anything, so a
+/// silent one can show it; a turn that waits on the user sends no time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_turn_says_since_when_it_is_quiet_unless_it_waits_on_you() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Run the tests")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _t = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.quiet_since_ms.is_some())
+        })
+        .await;
+
+    agent.request("r1", "Bash");
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().live.is_some_and(|l| {
+                l.state == aitvaras_viewmodels::ChatState::NeedsYou && l.quiet_since_ms.is_none()
+            })
+        })
+        .await;
     core.shutdown().await;
 }
 

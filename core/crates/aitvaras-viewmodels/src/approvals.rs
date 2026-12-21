@@ -39,6 +39,11 @@ pub struct ApprovalCardView {
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub blocked: Option<String>,
     pub created_ms: u64,
+    /// The chat whose agent asked, where one did: the card shows in that
+    /// chat too, not only on the Activity page (S1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub chat: Option<String>,
 }
 
 /// Warnings as the user reads them.
@@ -63,6 +68,7 @@ impl ApprovalCardView {
             can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
             blocked: card.blocked.clone(),
             created_ms: card.created_ms,
+            chat: card.provenance.chat.map(|chat| chat.to_string()),
         }
     }
 }

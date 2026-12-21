@@ -403,6 +403,12 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub sessions: Vec<BackendSessionView>,
+    /// A running turn that waits on nothing: when the agent last said
+    /// anything (Unix ms). Silent for long, the composer counts from it
+    /// (S4). Older peers send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub quiet_since_ms: Option<u64>,
 }
 
 /// A pending switch's catch-up (#282).
@@ -1206,6 +1212,9 @@ impl Screen for TranscriptScreen {
                 reviewing: ToolReviewView::from_live(&live),
                 handover: None,
                 sessions: Vec::new(),
+                quiet_since_ms: (status == ChatStatus::Running && live.open_requests.is_empty())
+                    .then_some(live.last_event_ms)
+                    .flatten(),
             };
             let mut next_live = next_live;
             if let Some(record) = record.as_ref().filter(|_| !self.mirror) {

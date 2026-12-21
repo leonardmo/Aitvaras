@@ -128,6 +128,9 @@ pub struct Live {
     pub added_context_bytes: u64,
     pub compact_queued: bool,
     pub compacting: bool,
+    /// When the agent last said anything (any event) in this process, or
+    /// the running turn started: a turn silent for long shows it (S4).
+    pub last_event_ms: Option<u64>,
 }
 
 /// A request the agent waits on.
@@ -2121,6 +2124,7 @@ impl ChatService {
                 continue;
             };
             let Some(event) = event else { break };
+            lock(&session.live).last_event_ms = Some(self.store.now_ms());
             if let AgentEvent::Exited { failure: f } = &event {
                 failure = *f;
             }
@@ -3167,6 +3171,7 @@ impl ChatService {
             return Err(error);
         }
         session.allow_tool_calls(&audit.input);
+        lock(&session.live).last_event_ms = Some(self.store.now_ms());
         lock(&session.overlaps).seen.clear();
         state.private_thinking = false;
         state.edit_turn = Some(audit);

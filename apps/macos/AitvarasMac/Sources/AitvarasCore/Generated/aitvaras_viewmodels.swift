@@ -4412,6 +4412,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      */
     public var blocked: String?
     public var createdMs: UInt64
+    /**
+     * The chat whose agent asked, where one did: the card shows in that
+     * chat too, not only on the Activity page (S1).
+     */
+    public var chat: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4436,7 +4441,11 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
-         */blocked: String? = nil, createdMs: UInt64) {
+         */blocked: String? = nil, createdMs: UInt64, 
+        /**
+         * The chat whose agent asked, where one did: the card shows in that
+         * chat too, not only on the Activity page (S1).
+         */chat: String? = nil) {
         self.id = id
         self.title = title
         self.summary = summary
@@ -4447,6 +4456,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.conversation = conversation
         self.blocked = blocked
         self.createdMs = createdMs
+        self.chat = chat
     }
 
     
@@ -4474,7 +4484,8 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
                 conversation: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
-                createdMs: FfiConverterUInt64.read(from: &buf)
+                createdMs: FfiConverterUInt64.read(from: &buf), 
+                chat: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -4489,6 +4500,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.conversation, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
+        FfiConverterOptionString.write(value.chat, into: &buf)
     }
 }
 
@@ -10040,6 +10052,12 @@ public struct TranscriptLive: Equatable, Hashable {
      * menu's dot.
      */
     public var sessions: [BackendSessionView]
+    /**
+     * A running turn that waits on nothing: when the agent last said
+     * anything (Unix ms). Silent for long, the composer counts from it
+     * (S4). Older peers send none.
+     */
+    public var quietSinceMs: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10073,7 +10091,12 @@ public struct TranscriptLive: Equatable, Hashable {
         /**
          * The chat's other agents that kept a session here, for the Model
          * menu's dot.
-         */sessions: [BackendSessionView] = []) {
+         */sessions: [BackendSessionView] = [], 
+        /**
+         * A running turn that waits on nothing: when the agent last said
+         * anything (Unix ms). Silent for long, the composer counts from it
+         * (S4). Older peers send none.
+         */quietSinceMs: UInt64? = nil) {
         self.state = state
         self.context = context
         self.queue = queue
@@ -10086,6 +10109,7 @@ public struct TranscriptLive: Equatable, Hashable {
         self.reviewing = reviewing
         self.handover = handover
         self.sessions = sessions
+        self.quietSinceMs = quietSinceMs
     }
 
     
@@ -10115,7 +10139,8 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
                 reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf), 
                 handover: FfiConverterOptionTypeHandoverView.read(from: &buf), 
-                sessions: FfiConverterSequenceTypeBackendSessionView.read(from: &buf)
+                sessions: FfiConverterSequenceTypeBackendSessionView.read(from: &buf), 
+                quietSinceMs: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
@@ -10132,6 +10157,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterSequenceTypeToolReviewView.write(value.reviewing, into: &buf)
         FfiConverterOptionTypeHandoverView.write(value.handover, into: &buf)
         FfiConverterSequenceTypeBackendSessionView.write(value.sessions, into: &buf)
+        FfiConverterOptionUInt64.write(value.quietSinceMs, into: &buf)
     }
 }
 

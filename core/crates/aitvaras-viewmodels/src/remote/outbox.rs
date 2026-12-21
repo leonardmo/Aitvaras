@@ -260,6 +260,7 @@ impl MergeState {
             reviewing: Vec::new(),
             handover: None,
             sessions: Vec::new(),
+            quiet_since_ms: None,
         });
         live.queue.extend(self.kept.iter().cloned());
         live
@@ -374,6 +375,7 @@ mod tests {
             reviewing: Vec::new(),
             handover: None,
             sessions: Vec::new(),
+            quiet_since_ms: None,
         }
     }
 
