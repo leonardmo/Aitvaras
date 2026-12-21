@@ -2053,7 +2053,12 @@ impl ChatService {
     async fn detach(&self, session: &Session) {
         lock(&session.hook_token).take();
         let events = lock(&session.events).take();
-        if let Some(events) = events {
+        // From the session's own event task (a turn's end that starts the
+        // next one): aborting it would stop the caller. It ends by itself
+        // once the agent is no longer the session's (`events`).
+        if let Some(events) = events
+            && tokio::task::try_id() != Some(events.id())
+        {
             events.abort();
             let _ = events.await;
         }
@@ -2220,14 +2225,17 @@ impl ChatService {
                     origin: TurnOrigin::Autonomous(_)
                 }
             );
+            let ended_turn = matches!(event, AgentEvent::TurnEnded { .. });
             let flush = self.handle(&session, &agent, mode, event).await;
-            if native
+            if (native || ended_turn)
                 && session
                     .agent()
                     .is_none_or(|current| !Arc::ptr_eq(&current, &agent))
             {
-                // A rejected native start retired this process. Its trailing
-                // events must not finish a turn on the replacement process.
+                // A rejected native start retired this process, or the end
+                // of its turn did (Full access ran out before the next one).
+                // Its trailing events must not finish a turn on the
+                // replacement process.
                 return;
             }
             if flush {
@@ -2445,9 +2453,26 @@ impl ChatService {
             } => {
                 let _sending = session.sending.lock().await;
                 let record = self.record(chat).await.ok();
-                if record.as_ref().is_none_or(|r| {
-                    r.archived || r.automation_paused || r.status == ChatStatus::Moving
-                }) {
+                // Full access ran out between turns: the CLI's own turn
+                // doesn't run outside the sandbox either.
+                let ended = record.as_ref().is_some_and(|r| {
+                    r.full_access_ended(self.store.now_ms()) && !r.status.is_active()
+                });
+                if ended {
+                    if let Ok(Some(mode)) = self
+                        .store
+                        .write(move |ctx| chats::end_full_access(ctx, chat))
+                        .await
+                    {
+                        session.set_tool_mode(mode);
+                    }
+                    self.store.announce(Change::Chat(chat));
+                }
+                if ended
+                    || record.as_ref().is_none_or(|r| {
+                        r.archived || r.automation_paused || r.status == ChatStatus::Moving
+                    })
+                {
                     // Background activity can be reported inside an explicit
                     // Continue. Leave that user-initiated turn in control.
                     if !record.is_some_and(|r| r.status.is_active()) {

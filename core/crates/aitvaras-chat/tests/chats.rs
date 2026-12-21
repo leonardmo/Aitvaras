@@ -2411,3 +2411,126 @@ async fn ended_full_access_never_starts_a_turn() {
     s.service.end_full_access_sweep().await;
     assert_eq!(s.chat(chat).mode, Mode::Ask);
 }
+
+/// A chat with a turn running outside the sandbox, in Full access since
+/// just before it.
+async fn running_outside(fake: &Arc<FakeLauncher>, s: &Setup) -> (ChatId, Arc<common::FakeAgent>) {
+    use aitvaras_model::Mode;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.service.send(chat, "outside").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let outside = fake.latest();
+    assert!(!fake.modes.lock().unwrap()[1].sandboxed());
+    s.wait_until("the message", |_| (outside.sent().len() == 1).then_some(()))
+        .await;
+    (chat, outside)
+}
+
+/// Review of #379: Full access runs out during a turn with `/compact` and
+/// a message queued. Ending it stops the agent from inside its own event
+/// task, which must not stop what was queued.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_compact_and_message_run_sandboxed_after_full_access_ran_out() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.send(chat, "/compact").await.unwrap();
+    s.service.send(chat, "next").await.unwrap();
+    s.clock.advance_ms(61 * 60_000);
+    outside.end_turn();
+
+    s.wait_until("the sandboxed relaunch", |_| {
+        (fake.launched() == 3).then_some(())
+    })
+    .await;
+    let mode = fake.modes.lock().unwrap()[2];
+    assert_eq!(mode.mode, Mode::Ask);
+    assert!(mode.sandboxed());
+    assert!(outside.shut_down.load(Ordering::SeqCst));
+    let inside = fake.latest();
+    s.wait_until("the compact command", |_| {
+        (inside.sent() == ["/compact"]).then_some(())
+    })
+    .await;
+    inside.end_turn();
+    s.wait_until("the queued message", |_| {
+        (inside.sent() == ["/compact", "next"]).then_some(())
+    })
+    .await;
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert!(!s.service.live(chat).compact_queued);
+}
+
+/// Review of #379: a turn the CLI starts itself (a background task
+/// finished) after Full access ran out doesn't run outside the sandbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clis_own_turn_doesnt_run_in_ended_full_access() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.clock.advance_ms(61 * 60_000);
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+    outside.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+
+    s.wait_until("the agent outside ends", |_| {
+        outside.shut_down.load(Ordering::SeqCst).then_some(())
+    })
+    .await;
+    assert_ne!(s.chat(chat).status, ChatStatus::Running);
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).full_access_until_ms, None);
+    assert_eq!(fake.launched(), 2, "nothing starts in its place");
+}
+
+/// The sweep ends the agent outside the sandbox in an idle chat, and
+/// leaves a running turn alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sweep_ends_an_idle_agent_outside_and_spares_a_running_turn() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.clock.advance_ms(61 * 60_000);
+    s.service.end_full_access_sweep().await;
+    assert_eq!(s.chat(chat).mode, Mode::FullAccess, "the turn keeps it");
+    assert!(!outside.shut_down.load(Ordering::SeqCst));
+
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+    // The sweep skips a chat whose turn is still being put away, and comes
+    // again.
+    for _ in 0..200 {
+        s.service.end_full_access_sweep().await;
+        if s.chat(chat).mode == Mode::Ask {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the agent outside the sandbox ended"
+    );
+}
