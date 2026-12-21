@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update mac-snapshots-accept app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -137,6 +137,17 @@ app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-xcode/build.log | sort -u | head -40; \
 		     echo "Full log: $(MAC_DIR)/.build-xcode/build.log"; exit 1; }
 	@echo 'Run it isolated: AITVARAS_STATE_DIR=$$(mktemp -d) open "$(MAC_DIR)/.build-xcode/Build/Products/Debug/Aitvaras Next.app"'
+
+# What docs/INSTALL.md installs until releases are published. A local build
+# has no update key, so it doesn't update itself: rebuild to update.
+release-mac: bindings ## Release build of the new Mac app into apps/macos/.build-release (to install, docs/INSTALL.md)
+	cd $(MAC_DIR) && xcodegen generate --quiet
+	@mkdir -p $(MAC_DIR)/.build-release; xcodebuild $(MAC_FLAGS) -configuration Release \
+		-derivedDataPath $(MAC_DIR)/.build-release $(MAC_SIGNING) build > $(MAC_DIR)/.build-release/build.log 2>&1 \
+		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-release/build.log \
+		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-release/build.log | sort -u | head -40; \
+		     echo "Full log: $(MAC_DIR)/.build-release/build.log"; exit 1; }
+	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'
 
 test-mac-signing: ## Tests the release signing scripts (mac-sign.sh, mac-sign-check.sh)
 	scripts/test-mac-sign-check.sh

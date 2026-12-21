@@ -10,6 +10,7 @@ frozen Swift app's docs are in git history at `d89a81e`.
 | [DECISIONS.md](DECISIONS.md) | Source of truth: numbered decisions, short. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Core, apps, peers, repository layout. |
 | [ROADMAP.md](ROADMAP.md) | Milestones and their scope. |
+| [INSTALL.md](INSTALL.md) | Installing the new Mac app and `aitvarasd` on a server, pairing, sign-ins, updates. |
 | [TESTING.md](TESTING.md) | Test layers, CI gates, weekly suites, time budget. |
 | [IDEAS.md](IDEAS.md) | Kept ideas that aren't scheduled. |
 | [CARRY-OVER.md](CARRY-OVER.md) | Every useful item from the Swift app's issues, per feature, to tick off while building. |

@@ -30,7 +30,7 @@ set -uo pipefail
 
 # Build output, relative to a worktree root. All of it is gitignored.
 BUILD_DIRS=(core/target .build .build-xcode .build-e2e .swiftpm
-    apps/macos/.build-xcode apps/macos/.build-rust apps/macos/AitvarasMac/.build
+    apps/macos/.build-xcode apps/macos/.build-release apps/macos/.build-rust apps/macos/AitvarasMac/.build
     design/node_modules)
 
 cmd=report; dry=; quiet=; idle_hours=24; merged_hours=2; target=
