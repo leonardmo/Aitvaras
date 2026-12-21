@@ -21,7 +21,8 @@
 pub mod escape;
 #[cfg(target_os = "linux")]
 pub mod linux;
-#[cfg(unix)]
+// Only the server's setup check uses it; Android's libc lacks part of it.
+#[cfg(all(unix, not(target_os = "android")))]
 pub mod locked;
 pub mod placeholder;
 mod policy;
