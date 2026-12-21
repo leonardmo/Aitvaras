@@ -63,7 +63,10 @@ the feed signed with the update key.
 
 Until there is an Apple Developer ID, releases are **self-signed**: one
 stable self-signed certificate signs every release, so an update keeps the
-app's Keychain items and permissions. The hardened runtime stays on; only
+permissions macOS gave the app. Keychain items don't carry over: macOS ties
+them to the exact build when the app has no Apple team, so after each update
+it asks once for the login password ("Always Allow") before the new version
+may read the app's one Keychain item. The app says why before macOS asks. The hardened runtime stays on; only
 library validation is off, through `apps/macos/App/SelfSigned.entitlements`
 alone, because a certificate without an Apple team can't pass it for the
 app's own Sparkle framework. The first download isn't notarized: macOS
@@ -87,7 +90,7 @@ sign exist, and fails if a way is only partly set up:
 | `AITVARASD_UPDATE_PUBLIC_KEY` | variable | Its public key (base64), built into the apps. |
 | `MAC_SIGNING_P12` | secret | Self-signed: the code-signing certificate and its key, a `.p12` in base64. |
 | `MAC_SIGNING_P12_PASSWORD` | secret | Self-signed: the `.p12`'s password. |
-| `MAC_SIGNING_CERT_SHA1` | variable | Self-signed: the certificate's SHA-1. The release fails if the `.p12` holds another one, since a new certificate costs every installed copy its Keychain items and permissions. |
+| `MAC_SIGNING_CERT_SHA1` | variable | Self-signed: the certificate's SHA-1. The release fails if the `.p12` holds another one, since a new certificate costs every installed copy its permissions. |
 
 Once, by the maintainer, on a trusted Mac, in an empty folder that isn't
 synced anywhere (`brew install openssl@3` first: macOS's own LibreSSL has
@@ -97,8 +100,8 @@ no Ed25519):
 OPENSSL=$(scripts/update-key.sh openssl)
 umask 077
 # Each part runs only once: a second update key would leave every installed
-# copy unable to update, a second certificate would cost every Mac its
-# Keychain items and permissions. The checks skip a part that exists.
+# copy unable to update, a second certificate would cost every Mac the
+# permissions macOS gave the app. The checks skip a part that exists.
 if ! gh secret list --json name -q '.[].name' | grep -qx UPDATE_SIGNING_KEY; then
   # The update key.
   "$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
@@ -125,7 +128,7 @@ fi
 Then keep `update-key.pem`, `signing.p12` and its password on offline
 backup media, and delete the folder. Losing the update key means no
 installed copy can update anymore; losing the certificate means every Mac
-asks for its permissions and Keychain items again after the next update.
+asks for its permissions again after the next update.
 
 Local builds are ad-hoc. To sign them like releases (D32), open
 `signing.p12` in Keychain Access to import it into the login keychain,
@@ -153,8 +156,9 @@ keeps library validation on, and notarizes and staples the app:
 | `NOTARY_API_ISSUER_ID` | secret | Its issuer id. |
 
 Switching changes the app's signing identity: the update to the first
-Developer ID release asks for every permission and Keychain item again,
-once. After that they follow the team, also across a renewed certificate.
+Developer ID release asks for every permission and the Keychain item again,
+once. After that they follow the team, also across a renewed certificate,
+and updates no longer ask for the login password.
 
 1. **Enroll** in the Apple Developer Program as an individual (an Apple
    Account with two-factor authentication, yearly fee). The team id is

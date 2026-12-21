@@ -179,8 +179,14 @@ struct AddDevicePage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("Add device")
             if let problem = session.devicesProblem {
-                Label(problem, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(AitvarasTokens.Color.State.failed)
+                HStack(alignment: .firstTextBaseline) {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(AitvarasTokens.Color.State.failed)
+                    if session.canRetryDeviceKey {
+                        Spacer()
+                        Button("Try Again") { Task { await session.continueWithDeviceKey() } }
+                    }
+                }
             }
             OwnStateBox(state: session.group.state, stopWaiting: session.stopWaiting)
             SettingsGroup(title: "Pair a device or server") { PasteLink(session: session) }
@@ -316,5 +322,42 @@ enum PairingCode {
     static func left(until expiresMs: UInt64, now: Date) -> String {
         let seconds = max(0, Int((Double(expiresMs) / 1000 - now.timeIntervalSince1970).rounded(.up)))
         return "\(seconds / 60):\(String(format: "%02d", seconds % 60)) left"
+    }
+}
+
+/// Before macOS asks for the login password for the device key, or after
+/// reading it failed (D32: a self-signed build asks once after each update).
+struct DeviceKeyDialog: View {
+    let notice: DeviceKeyNotice
+    let proceed: () -> Void
+    let later: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
+            switch notice {
+            case .macOSWillAsk:
+                Text("macOS will ask for your login password").font(.headline)
+                Text("""
+                    Aitvaras needs this Mac's device key from your Keychain. Until Aitvaras is signed with \
+                    a Developer ID, macOS asks once after each update before the new version may use it.
+                    """)
+                Text("Enter your login password and choose Always Allow. Aitvaras never sees the password.")
+            case .failed(let message):
+                Text("Your other devices are unreachable").font(.headline)
+                Text(message)
+                Text("Aitvaras didn't replace anything in your Keychain. Everything on this Mac keeps working.")
+            }
+            HStack {
+                Spacer()
+                Button("Later", action: later)
+                    .keyboardShortcut(.cancelAction)
+                Button(notice == .macOSWillAsk ? "Continue" : "Try Again", action: proceed)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(AitvarasTokens.Space.xl)
+        .frame(width: 420)
+        .interactiveDismissDisabled()
     }
 }

@@ -1040,17 +1040,23 @@ background process, or a job that runs on a schedule or a trigger.
     systemd. The `.deb` (package manager in charge) and the Docker image
     (pull) show "update available" with the command instead.
   - **Mac:** Sparkle. Every release is signed with one stable identity, so
-    permissions and Keychain access survive updates: a self-signed
+    the permissions macOS gave the app survive updates: a self-signed
     certificate until there is a Developer ID, then the Developer ID with
-    notarization. The hardened runtime is always on. Self-signed builds turn
+    notarization. Keychain items survive only with the Developer ID: macOS
+    ties an item made by an app without an Apple team to the exact build
+    that made it, so after each self-signed update it asks for the login
+    password once per item ("Always Allow"). The app keeps everything in
+    one Keychain item, explains the question before macOS asks, and when
+    the read is refused or cancelled shows Try Again instead of making a
+    new device key. The hardened runtime is always on. Self-signed builds turn
     off library validation and nothing else, through one entitlements file,
     because a certificate without an Apple team can't pass it for the app's
     own Sparkle framework (so a library planted inside the installed app
     would load); Developer ID builds keep it on. The release
     workflow checks that every nested piece is signed with the one identity
     and carries no other entitlement that weakens the runtime. Switching to
-    the Developer ID changes the signing identity once, so Keychain items
-    and permissions are asked for again at that update. The certificate is
+    the Developer ID changes the signing identity once, so permissions and
+    the Keychain item are asked for again at that update, and never after. The certificate is
     a release-workflow secret with an offline backup; local builds use the
     Developer ID when it's in the Keychain, the self-signed certificate
     only when asked for, and are ad-hoc otherwise. The feed is a
