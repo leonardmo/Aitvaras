@@ -15,9 +15,12 @@
 import AitvarasUpdates
 import AppKit
 
+// A run the test script had to stop still shows how far it got.
+setvbuf(stdout, nil, _IOLBF, 0)
+
 let arguments = CommandLine.arguments
 guard arguments.count >= 3, let bundle = Bundle(path: arguments[1]) else {
-    FileHandle.standardError.write(Data("usage: aitvaras-update-harness <app> <feed> [check|install [version]|background]\n".utf8))
+    FileHandle.standardError.write(Data("usage: aitvaras-update-harness <app> <feed> [check|install [version]|background|quit|quit-off]\n".utf8))
     exit(64)
 }
 let mode = arguments.count < 4 ? "install" : arguments[3]
@@ -38,6 +41,9 @@ MainActor.assumeIsolated {
             exit(0)
         case .ready:
             updater.setAutomatic(false)
+        case .available where mode == "quit-off" && approvedOnce:
+            // Sparkle cancels the staged update once this callback returns.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(1) }
         case .available, .upToDate:
             exit(1)
         case .unsupported, .failed:
