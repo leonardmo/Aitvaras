@@ -69,7 +69,7 @@ impl PeerHost for Info {
 /// calls back to `FAKE_PORT`, then signs in once `DONE` exists.
 const FAKE_LOGIN: &str = r#"#!/bin/sh
 echo "https://claude.invalid/oauth/authorize?paste"
-"$BROWSER" "https://claude.invalid/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${FAKE_PORT}%2Fcallback&state=st4te"
+"$BROWSER" "https://claude.invalid/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${FAKE_PORT}%2Fcallback&state=${FAKE_STATE}"
 while [ ! -f "$DONE" ]; do sleep 0.05; done
 exit 0
 "#;
@@ -79,6 +79,7 @@ struct FakeRunner {
     script: PathBuf,
     port: u16,
     done: PathBuf,
+    state: String,
 }
 
 #[async_trait]
@@ -92,6 +93,7 @@ impl LoginRunner for FakeRunner {
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("FAKE_PORT".into(), self.port.to_string()),
                 ("DONE".into(), self.done.to_string_lossy().into()),
+                ("FAKE_STATE".into(), self.state.clone()),
             ],
             scratch,
         })
@@ -767,6 +769,15 @@ async fn another_paired_device_cant_inject_patches_into_the_macs_screens() {
 }
 
 fn fake_login(dir: &Path, cli_port: u16) -> (Arc<dyn LoginRunner>, PathBuf) {
+    fake_login_with_state(dir, cli_port, "st4te")
+}
+
+/// Like `fake_login`, with the OAuth state its link carries.
+fn fake_login_with_state(
+    dir: &Path,
+    cli_port: u16,
+    state: &str,
+) -> (Arc<dyn LoginRunner>, PathBuf) {
     let script = dir.join("fake-login");
     std::fs::write(&script, FAKE_LOGIN).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -776,6 +787,7 @@ fn fake_login(dir: &Path, cli_port: u16) -> (Arc<dyn LoginRunner>, PathBuf) {
             script,
             port: cli_port,
             done: done.clone(),
+            state: state.to_owned(),
         }),
         done,
     )
@@ -854,7 +866,11 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     let scratch = tempfile::tempdir().unwrap();
     let done = scratch.path().join("done");
     let (port, cli) = cli_port(done.clone()).await;
-    let (runner, _) = fake_login(scratch.path(), port);
+    // Fresh, 128-bit random values: a short fixed word like "c0de" turns up
+    // by chance in the hex of the run's random keys and signatures.
+    let code = format!("code-{}", random_hex());
+    let state = format!("state-{}", random_hex());
+    let (runner, _) = fake_login_with_state(scratch.path(), port, &state);
     let (server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
 
@@ -917,7 +933,7 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
         .core
         .on(&device(1).to_hex())
         .unwrap()
-        .paste_login_code(&request.login, "c0de")
+        .paste_login_code(&request.login, &code)
         .await;
     assert!(
         from_other
@@ -929,12 +945,16 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     // The Mac relays the browser's callback (its own port here, because
     // both ends share one machine in this test).
     let mac_port = relay_login(&remote, &request.login).await.unwrap();
-    let wrong = browser(mac_port, "/callback?code=c0de&state=WRONG").await;
+    let callback = format!("/callback?code={code}&state={state}");
+    let wrong = browser(mac_port, &format!("/callback?code={code}&state=WRONG")).await;
     assert!(wrong.starts_with("HTTP/1.1 400"), "{wrong}");
-    let page = browser(mac_port, "/callback?code=c0de&state=st4te").await;
+    let page = browser(mac_port, &callback).await;
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     let seen = cli.await.unwrap();
-    assert!(seen.starts_with("GET /callback?code=c0de&state=st4te HTTP/1.1"));
+    assert!(
+        seen.starts_with(&format!("GET {callback} HTTP/1.1")),
+        "{seen}"
+    );
 
     wait_on(&mut rx, || {
         stage(&details.lock().unwrap()) == Some(LoginStage::SignedIn)
@@ -950,28 +970,68 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     .await;
 
     // A replayed callback is refused.
-    let replay = remote
-        .core_replay(&request.login, "/callback?code=c0de&state=st4te")
-        .await;
+    let replay = remote.core_replay(&request.login, &callback).await;
     assert!(replay.is_err());
 
     // Nothing kept the code, the state or the link: not the screen, not
-    // the activity log, not the database file.
+    // the activity log, not either device's database. A copy cut short
+    // counts too, so each value's start (its word and 8 random digits) is
+    // looked for as well.
+    let words = [
+        code.as_str(),
+        state.as_str(),
+        &code[.."code-".len() + 8],
+        &state[.."state-".len() + 8],
+    ];
     let shown = format!("{:?}", details.lock().unwrap());
-    assert!(
-        !shown.contains("c0de") && !shown.contains("st4te"),
-        "{shown}"
-    );
-    for word in ["c0de", "st4te", "redirect_uri"] {
-        let hits = server.core.search_activity(word.into(), 10).await.unwrap();
-        assert!(hits.hits.is_empty(), "{word} in the log");
+    for word in words {
+        assert!(!shown.contains(word), "{word} on the screen: {shown}");
+    }
+    for word in words.into_iter().chain(["redirect_uri"]) {
+        for (name, core) in [("server", &server.core), ("mac", &mac.core)] {
+            let hits = core.search_activity(word.into(), 10).await.unwrap();
+            assert!(hits.hits.is_empty(), "{word} in the {name}'s log");
+        }
     }
     drop(server.core);
-    let db = std::fs::read(server.dir.path().join("core.sqlite")).unwrap();
-    let wal = std::fs::read(server.dir.path().join("core.sqlite-wal")).unwrap_or_default();
-    for word in [&b"c0de"[..], b"st4te"] {
-        assert!(!db.windows(word.len()).any(|w| w == word));
-        assert!(!wal.windows(word.len()).any(|w| w == word));
+    for dir in [server.dir.path(), mac.dir.path()] {
+        for file in ["core.sqlite", "core.sqlite-wal"] {
+            let path = dir.join(file);
+            // The database must be there; its WAL may have been checkpointed away.
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(_) if file.ends_with("-wal") => Vec::new(),
+                Err(error) => panic!("{}: {error}", path.display()),
+            };
+            for word in words {
+                assert_absent(&path, &bytes, word);
+            }
+        }
+    }
+}
+
+/// 32 random hex digits (128 bits) from the OS.
+fn random_hex() -> String {
+    let mut bytes = [0u8; 16];
+    std::io::Read::read_exact(
+        &mut std::fs::File::open("/dev/urandom").unwrap(),
+        &mut bytes,
+    )
+    .unwrap();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Fails with the word, the file, the offset and the bytes around it.
+fn assert_absent(file: &Path, bytes: &[u8], word: &str) {
+    let word = word.as_bytes();
+    if let Some(at) = bytes.windows(word.len()).position(|w| w == word) {
+        let around = &bytes[at.saturating_sub(96)..(at + word.len() + 96).min(bytes.len())];
+        panic!(
+            "{:?} is in {} at offset {at}: {:?}",
+            String::from_utf8_lossy(word),
+            file.display(),
+            String::from_utf8_lossy(around)
+        );
     }
 }
 
