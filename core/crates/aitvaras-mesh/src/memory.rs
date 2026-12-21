@@ -128,6 +128,14 @@ impl MemoryNetwork {
         }
     }
 
+    /// Like a device that restarted between two calls (an update): its
+    /// connections and version checks end, so the next call opens a new
+    /// connection and checks versions again. Unlike `set_online` off and
+    /// on, no call can find it offline meanwhile.
+    pub fn restart(&self, id: DeviceId) {
+        self.drop_links(&id);
+    }
+
     /// Makes a device one that only connects out (a phone, a Mac with a
     /// server, D9): others reach it only over a connection it opened.
     pub fn set_listening(&self, id: DeviceId, listens: bool) {

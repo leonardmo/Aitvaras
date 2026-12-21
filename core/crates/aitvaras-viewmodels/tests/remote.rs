@@ -672,9 +672,12 @@ async fn devices_on_another_major_version_say_which_one_needs_the_update() {
         .await;
 
         // The server "updates" to another major version and drops the link.
+        // A restart without an offline moment: with one, the Mac's own
+        // check could find it offline then, and calls would rightly fail
+        // with "offline" for the back-off (D9) instead of saying which side
+        // needs the update.
         *switch.lock().unwrap() = Some(theirs);
-        net.set_online(device(1), false);
-        net.set_online(device(1), true);
+        net.restart(device(1));
         let remote = mac.core.on(&device(1).to_hex()).unwrap();
         let error = remote.list_folder(None, false).await.unwrap_err();
         let CoreError::Unreachable { message } = &error else {
