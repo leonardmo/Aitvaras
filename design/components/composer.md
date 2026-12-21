@@ -98,19 +98,20 @@ Device, Model and Mode open the same panel, always above their chip. The chips
 themselves are plain chips. The **panel** is glass: `surface.glass` over a blur
 of what is behind it, no lines inside, `space.s` of padding.
 
-A **row** (`layout.rowHeight`, taller only with a second line) has a small icon,
-the name, at most one quieter line under it and a checkmark when chosen. The
-chosen row has `surface.selection`. Color is kept for meaning: only a risky
-choice has one. Arrow keys and Return work in the one-column panels.
+A **row** is one line (`control.heightMd`): a small icon, the name and a
+checkmark when chosen. What more there is to say (what a mode does, which agents
+a device has, a model's description) is the row's tooltip, not a second line.
+Rows are `space.xxs` apart, so two fills never touch, and `radius.sm`, concentric
+with the panel's corners. The chosen row has `surface.selection`. Color is kept
+for meaning: only a risky choice has one. One-column panels have no heading (the
+chip says what they are); arrow keys and Return work in them.
 
-- **Device:** this Mac and the paired ones, each with the agents that answered on
-  it; offline ones greyed. In a git project also the Own worktree switch.
-- **Model:** columns for agent, model and effort. A model has the CLI's own
-  description, an effort level its bars. An agent (later each account) that
+- **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
+- **Model:** columns for agent, model and effort. An effort level has its bars, the default one says so. An agent (later each account) that
   already has a session in this chat has a small dot (6 pt, secondary text color)
-  after its name; the one the chat runs on has none. The line under the name says
+  after its name; the one the chat runs on has none. Its tooltip says
   what switching does: "Has a session, 12 new" or "Starts fresh, 212 messages".
-- **Mode:** each with one line saying what it does; Full access in the risk
+- **Mode:** Full access in the risk
   color, and while it runs its minutes and Add an Hour.
 
 The **context pill** and the **usage capsule** open upward on the same surface.

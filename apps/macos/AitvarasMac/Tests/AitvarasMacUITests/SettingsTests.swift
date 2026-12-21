@@ -190,6 +190,29 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(session.selection, .newChat(project: nil))
     }
 
+    /// Memory, Activity and Settings are toggles: the open one, pressed
+    /// again, leads back to the chats.
+    func testPressingAnOpenPageAgainLeadsBackToTheChats() {
+        session.select(.newChat(project: "p"))
+        for page: SidebarSelection in [.memory, .activity, .settings] {
+            session.toggle(page)
+            XCTAssertEqual(session.selection, page)
+            session.toggle(page)
+            XCTAssertEqual(session.selection, .newChat(project: "p"), "\(page)")
+        }
+        // From page to page, then back: still the chat, not the page before.
+        session.toggle(.memory)
+        session.toggle(.settings)
+        session.select(.devices)
+        session.toggle(.settings)
+        XCTAssertEqual(session.selection, .newChat(project: "p"))
+        // A chat that is gone gives a new chat.
+        session.select(.chat("gone"))
+        session.toggle(.activity)
+        session.toggle(.activity)
+        XCTAssertEqual(session.selection, .newChat(project: nil))
+    }
+
     func testEveryPageRenders() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),

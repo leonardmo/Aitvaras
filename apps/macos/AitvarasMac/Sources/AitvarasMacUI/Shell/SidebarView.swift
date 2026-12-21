@@ -61,7 +61,7 @@ struct SidebarView: View {
             select: {
                 // The open bar shows the settings pages next.
                 if $0 != .settings { appearance.endPeek() }
-                session.select($0)
+                session.toggle($0)
             },
             openMatch: { appearance.endPeek(); session.openMatch($0, seq: $1) },
             createProject: { session.createProject(named: $0) },

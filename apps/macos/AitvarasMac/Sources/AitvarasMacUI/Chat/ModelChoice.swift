@@ -209,11 +209,11 @@ struct ModelColumns: View {
         agent == choice.agent ? list.first { $0.id == choice.model } : nil
     }
 
-    static let columnWidth: CGFloat = 150
+    static let columnWidth: CGFloat = 140
     static let effortWidth: CGFloat = 116
 
     var body: some View {
-        HStack(alignment: .top, spacing: AitvarasTokens.Space.xs) {
+        HStack(alignment: .top, spacing: AitvarasTokens.Space.s) {
             column("Agent") {
                 ForEach(agents, id: \.self) { item in
                     let session = switching[item]
@@ -250,13 +250,16 @@ struct ModelColumns: View {
                 column("Effort", width: Self.effortWidth) {
                     let shown = choice.shownEffort(in: list)
                     ForEach(Array(picked.efforts.enumerated()), id: \.element) { index, effort in
-                        PickerRow(
-                            title: effort.capitalized, detail: effort == picked.defaultEffort ? "Default" : nil,
-                            selected: effort == shown
-                        ) {
+                        PickerRow(title: effort.capitalized, selected: effort == shown) {
                             choose(ModelChoice(agent: choice.agent, model: choice.model, effort: effort), true)
                         } icon: {
                             EffortBars(level: index + 1, of: picked.efforts.count, selected: effort == shown)
+                        } extra: {
+                            if effort == picked.defaultEffort {
+                                Text("Default")
+                                    .font(.aitvaras(.caption))
+                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            }
                         }
                     }
                 }
@@ -266,20 +269,19 @@ struct ModelColumns: View {
 
     private func modelRow(_ model: ChatModel) -> some View {
         PickerRow(
-            title: model.name, detail: model.shortDescription,
+            title: model.name, detail: model.description,
             selected: agent == choice.agent && choice.model == model.id
         ) {
             let base = choice.agent == agent ? choice : ModelChoice(agent: agent, model: "", effort: "")
             choose(base.with(model: model), model.efforts.isEmpty)
             browsing = nil
         } icon: { EmptyView() }
-            .help(model.description)
     }
 
     private func column(
         _ title: String, width: CGFloat = Self.columnWidth, @ViewBuilder rows: () -> some View
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: PickerMetrics.gap) {
             PickerTitle(text: title)
             rows()
         }
@@ -288,14 +290,6 @@ struct ModelColumns: View {
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
-    }
-}
-
-extension ChatModel {
-    /// The CLI's description without the name some of them start it with
-    /// ("Opus 5 \u{B7} Most capable for complex work").
-    var shortDescription: String {
-        (description.components(separatedBy: " \u{B7} ").last ?? "").trimmingCharacters(in: .whitespaces)
     }
 }
 

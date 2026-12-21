@@ -30,6 +30,8 @@ public final class AppSession {
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
     /// What was open when Settings came up.
     private var beforeSettings: SidebarSelection = .newChat(project: nil)
+    /// The chat, copy or new chat that was open last.
+    private var lastChat: SidebarSelection = .newChat(project: nil)
     /// The selected chat's transcript, while a chat is selected.
     public private(set) var openChat: OpenChat?
     /// The unsent message. It lives here, not in the composer, which makes
@@ -446,12 +448,25 @@ public final class AppSession {
     /// Back from Settings to what was open before, or to a new chat when
     /// that is gone.
     func leaveSettings() {
-        let gone = switch beforeSettings {
+        select(isGone(beforeSettings) ? .newChat(project: nil) : beforeSettings)
+    }
+
+    /// The sidebar's Memory, Activity and Settings buttons are toggles:
+    /// pressing the open one again leads back to the chats, to the one that
+    /// was open last, or to a new chat when that is gone.
+    func toggle(_ page: SidebarSelection) {
+        let open = page.isSettings ? selection.isSettings : selection == page
+        guard open, !page.isChat else { return select(page) }
+        select(isGone(lastChat) ? .newChat(project: nil) : lastChat)
+    }
+
+    /// A chat that was deleted or whose device is no longer paired.
+    private func isGone(_ selection: SidebarSelection) -> Bool {
+        switch selection {
         case .chat(let id, let place): summary(of: id, on: place) == nil
         case .mirror(let id): mirror(id) == nil
         case .newChat, .activity, .memory, .devices, .settings: false
         }
-        select(gone ? .newChat(project: nil) : beforeSettings)
     }
 
     public func select(_ selection: SidebarSelection) {
@@ -459,6 +474,7 @@ public final class AppSession {
         find.close()
         if selection.isSettings, !self.selection.isSettings { beforeSettings = self.selection }
         self.selection = selection
+        if selection.isChat { lastChat = selection }
         attachmentPreview = nil
         let previous = openChat
         openChat = nil
@@ -1414,6 +1430,14 @@ public enum SidebarSelection: Hashable, Sendable {
 
     /// Settings, whose pages take the sidebar's place.
     var isSettings: Bool { self == .settings || self == .devices }
+
+    /// A chat, a copy or a new chat: what the sidebar's list leads to.
+    var isChat: Bool {
+        switch self {
+        case .chat, .mirror, .newChat: true
+        case .activity, .memory, .devices, .settings: false
+        }
+    }
 }
 
 /// A chat row and the device that runs it.

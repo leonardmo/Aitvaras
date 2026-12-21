@@ -70,10 +70,13 @@ private struct PopoverBlur: NSViewRepresentable {
 
 enum PickerMetrics {
     static let inset = AitvarasTokens.Space.s
-    /// Concentric with the panel's corners inside its padding.
-    static let rowRadius = AitvarasTokens.Radius.lg - inset
+    /// Concentric with the system popover's corners (about 14 pt) inside
+    /// the padding.
+    static let rowRadius = AitvarasTokens.Radius.sm
+    /// Between two rows, so two fills never touch.
+    static let gap = AitvarasTokens.Space.xxs
     static let mark = AitvarasTokens.Icon.frameMd
-    static let minWidth = AitvarasTokens.Layout.sidebarWidthMin
+    static let minWidth: CGFloat = 168
     /// The usage and context figures.
     static let width: CGFloat = 232
 }
@@ -104,16 +107,17 @@ struct PickerTitle: View {
         Text(text)
             .font(.aitvaras(.caption, weight: .medium))
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            .padding(.horizontal, AitvarasTokens.Space.s)
+            .padding(.horizontal, AitvarasTokens.Space.sm)
             .padding(.vertical, AitvarasTokens.Space.xxs)
             .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// One choice: its icon, what it's called, a quieter line under it, and the
-/// checkmark of the chosen one.
+/// One choice on one line: its icon, what it's called, and the checkmark of
+/// the chosen one. What more there is to say is its tooltip.
 struct PickerRow<Icon: View, Extra: View>: View {
     let title: String
+    /// The tooltip, also read by VoiceOver.
     var detail: String?
     var selected = false
     var risk = false
@@ -132,34 +136,25 @@ struct PickerRow<Icon: View, Extra: View>: View {
         Button(action: action) {
             HStack(spacing: AitvarasTokens.Space.s) {
                 icon
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: AitvarasTokens.Space.s) {
-                        Text(title).foregroundStyle(
-                            risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
-                        extra
-                    }
-                    if let detail, !detail.isEmpty {
-                        Text(detail)
-                            .font(.aitvaras(.caption))
-                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                    }
-                }
-                .lineLimit(1)
-                Spacer(minLength: 0)
+                Text(title)
+                    .foregroundStyle(risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
+                    .lineLimit(1)
+                extra
+                Spacer(minLength: AitvarasTokens.Space.sm)
                 Image(systemName: "checkmark")
                     .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
                     .opacity(selected ? 1 : 0)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, AitvarasTokens.Space.s)
-            .padding(.vertical, AitvarasTokens.Space.xxs)
-            .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+            .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Control.heightMd, alignment: .leading)
             .background(fill, in: .rect(cornerRadius: radius, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.45)
         .onHover { hovering = $0 }
+        .help(detail ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([title, detail].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -188,6 +183,7 @@ struct PickerOption: Identifiable {
     let id: String
     let symbol: String
     let title: String
+    /// Its tooltip.
     let detail: String
     var selected = false
     var risk = false
@@ -204,8 +200,7 @@ struct PickerList: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PickerTitle(text: title)
+        VStack(alignment: .leading, spacing: PickerMetrics.gap) {
             ForEach(options) { option in
                 PickerRow(
                     title: option.title, detail: option.detail, selected: option.selected, risk: option.risk,

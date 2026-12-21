@@ -82,7 +82,16 @@ final class Appearance {
     /// Replaced in tests.
     @ObservationIgnored lazy var pointerOnBar: () -> Bool = { [weak self] in
         guard let view = self?.barView, let window = view.window else { return false }
-        return view.bounds.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        // Where the pointer is on the screen, which is also right outside
+        // the window and while another app is in front; the window's own
+        // idea of it can stop there.
+        let screen = NSEvent.mouseLocation
+        let inBar = view.bounds.contains(view.convert(window.convertPoint(fromScreen: screen), from: nil))
+        guard inBar else { return false }
+        // Not when another window lies over the bar there. A popover or
+        // menu of this window counts as the bar.
+        let top = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+        return top == window.windowNumber || NSApp.windows.contains { $0.windowNumber == top && $0.parent != nil }
     }
 
     @ObservationIgnored private let defaults: UserDefaults

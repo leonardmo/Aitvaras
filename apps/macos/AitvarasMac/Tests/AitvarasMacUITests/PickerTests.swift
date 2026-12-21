@@ -20,16 +20,4 @@ final class PickerTests: XCTestCase {
         XCTAssertNil(PickerList.next(from: nil, by: 1, in: [option("a", enabled: false)]))
         XCTAssertNil(PickerList.next(from: nil, by: 1, in: []))
     }
-
-    func testAModelsDescriptionLosesTheRepeatedName() {
-        func short(_ description: String) -> String {
-            ChatModel(
-                id: "m", name: "M", description: description, efforts: [], defaultEffort: nil, isDefault: false,
-                more: false
-            ).shortDescription
-        }
-        XCTAssertEqual(short("Large 5 \u{B7} Best for hard work"), "Best for hard work")
-        XCTAssertEqual(short("Best for hard work"), "Best for hard work")
-        XCTAssertEqual(short(""), "")
-    }
 }
