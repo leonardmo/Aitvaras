@@ -1,0 +1,298 @@
+//! The Agents group of a device's page (#344; agents.md, "Account
+//! profiles"): the agents set up there, their accounts and sign-ins.
+//!
+//! Adding, renaming and removing an account are changes on the device that
+//! has it, so they pass its policy as [`ACCOUNTS_TOOL`] and are logged.
+//! Agents never get the tool. Each account signs in through the CLI's own
+//! sign-in, in a CLI home of its own (D13).
+
+use std::sync::Arc;
+
+use aitvaras_agents::login::LoginCli;
+use aitvaras_chat::{Backend, agent_name, agent_title};
+use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_store::accounts::{self, Account};
+use aitvaras_store::{Store, StoreError};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::chats::{ChatAgent, ChatModel};
+use crate::error::CoreError;
+use crate::logins::{CliRow, LoginRow, Logins, SignInCli, SignInState};
+
+/// The policy tool that adds, renames and removes accounts.
+pub const ACCOUNTS_TOOL: &str = "agent.accounts";
+
+/// An agent the user picked, with the account when the device has several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentPick {
+    pub agent: ChatAgent,
+    /// The account's id ([`AgentAccount::id`]); `None` for the first one.
+    pub account: Option<String>,
+}
+
+impl From<ChatAgent> for AgentPick {
+    fn from(agent: ChatAgent) -> Self {
+        AgentPick {
+            agent,
+            account: None,
+        }
+    }
+}
+
+impl AgentPick {
+    pub fn new(agent: ChatAgent, account: Option<String>) -> Self {
+        AgentPick { agent, account }
+    }
+
+    pub(crate) fn backend(&self) -> Result<Backend, CoreError> {
+        let Some(account) = &self.account else {
+            return Ok(self.agent.kind().into());
+        };
+        Backend::parse(account)
+            .filter(|backend| backend.kind == self.agent.kind())
+            .ok_or_else(|| CoreError::not_found("account"))
+    }
+}
+
+/// One account of an agent on a device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccount {
+    pub id: String,
+    pub agent: ChatAgent,
+    /// "Claude Code", or "Claude Code (Work)" for a named one.
+    pub title: String,
+    /// The user's name for it; empty when they gave none.
+    pub name: String,
+    pub state: SignInState,
+    /// The CLI's version, once read.
+    pub version: Option<String>,
+    /// The models it offers, once read.
+    pub models: Vec<ChatModel>,
+}
+
+/// This device's own agents.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct AgentsView {
+    pub accounts: Vec<AgentAccount>,
+    /// Every CLI, installed or not, for Add Agent….
+    pub clis: Vec<CliRow>,
+    /// Sign-ins in progress or just ended.
+    pub logins: Vec<LoginRow>,
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
+pub trait AgentsListener: Send + Sync {
+    /// The whole view: it is small and changes rarely.
+    fn on_agents(&self, agents: AgentsView);
+}
+
+/// "Claude Code (Work)": how chats and lists call a backend.
+pub(crate) fn title(conn: &rusqlite::Connection, backend: &Backend) -> Result<String, StoreError> {
+    let title = agent_title(backend.kind);
+    let name = accounts::get(conn, &backend.name())?
+        .map(|account| account.name)
+        .unwrap_or_default();
+    Ok(if name.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} ({name})")
+    })
+}
+
+pub(crate) fn load(
+    conn: &rusqlite::Connection,
+    logins: &Logins,
+) -> Result<Vec<AgentAccount>, StoreError> {
+    let mut rows = Vec::new();
+    for account in accounts::active(conn)? {
+        let Some(backend) = Backend::parse(&account.id) else {
+            continue;
+        };
+        let read = aitvaras_store::agent_models::get(conn, &account.id)?;
+        let models: Vec<aitvaras_agents::ModelInfo> = read
+            .as_ref()
+            .and_then(|read| serde_json::from_str(&read.models).ok())
+            .unwrap_or_default();
+        rows.push(AgentAccount {
+            agent: ChatAgent::of(backend.kind),
+            title: title(conn, &backend)?,
+            name: account.name,
+            state: logins.account_state(&account.id),
+            version: read
+                .map(|read| read.version)
+                .filter(|version| !version.is_empty()),
+            models: models.into_iter().map(ChatModel::from).collect(),
+            id: account.id,
+        });
+    }
+    Ok(rows)
+}
+
+/// What the tool does, as it is stored in the log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase")]
+pub(crate) enum Change {
+    Add {
+        agent: ChatAgent,
+        name: String,
+    },
+    Rename {
+        account: String,
+        name: String,
+        /// Only for the log.
+        title: String,
+    },
+    Remove {
+        account: String,
+        title: String,
+    },
+}
+
+#[derive(Debug)]
+pub struct AccountsTool {
+    store: Store,
+    logins: Arc<Logins>,
+    definition: ToolDefinition,
+}
+
+impl AccountsTool {
+    pub fn new(store: Store, logins: Arc<Logins>) -> Arc<Self> {
+        Arc::new(AccountsTool {
+            store,
+            logins,
+            definition: ToolDefinition {
+                name: ACCOUNTS_TOOL.to_owned(),
+                title: "Change this device's agents".to_owned(),
+                description: "Adds, renames or removes an agent's account on this device. \
+                              Removing signs it out; its chats stay readable."
+                    .to_owned(),
+                risk: Risk::ReversibleWrite,
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "do": {"enum": ["add", "rename", "remove"]},
+                        "agent": {"type": "string"},
+                        "account": {"type": "string"},
+                        "name": {"type": "string"}
+                    },
+                    "required": ["do"]
+                }),
+                annotations: None,
+                always_asks: false,
+            },
+        })
+    }
+}
+
+fn failed(error: StoreError) -> ToolError {
+    ToolError::Failed(match error {
+        StoreError::Refused(why) => format!("This can't be done: {why}."),
+        StoreError::NotFound(_) => "This account isn't here any more.".to_owned(),
+        other => other.to_string(),
+    })
+}
+
+#[async_trait]
+impl Tool for AccountsTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, input: &serde_json::Value) -> String {
+        match serde_json::from_value::<Change>(input.clone()) {
+            Ok(Change::Add { agent, name }) if name.trim().is_empty() => {
+                format!("Add {}", agent_title(agent.kind()))
+            }
+            Ok(Change::Add { agent, name }) => {
+                format!("Add {} ({})", agent_title(agent.kind()), name.trim())
+            }
+            Ok(Change::Rename { title, name, .. }) => format!("Rename {title} to {}", name.trim()),
+            Ok(Change::Remove { title, .. }) => format!("Remove {title} and sign it out"),
+            Err(_) => "Change this device's agents".to_owned(),
+        }
+    }
+
+    async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let change: Change =
+            serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(e.to_string()))?;
+        let mut detail = None;
+        let summary = match change {
+            Change::Add { agent, name } => {
+                let kind = agent.kind();
+                if !self.logins.installed(login_cli(agent)) {
+                    return Err(ToolError::Failed(format!(
+                        "{} isn't installed on this device.",
+                        agent_title(kind)
+                    )));
+                }
+                let own: String = uuid::Uuid::new_v4()
+                    .simple()
+                    .to_string()
+                    .chars()
+                    .take(12)
+                    .collect();
+                self.store
+                    .write(move |ctx| accounts::add(ctx, agent_name(kind), &name, &own))
+                    .await
+                    .map_err(failed)?;
+                format!("Added {}", agent_title(kind))
+            }
+            Change::Rename { account, name, .. } => {
+                self.store
+                    .write(move |ctx| accounts::rename(ctx, &account, &name))
+                    .await
+                    .map_err(failed)?;
+                "Renamed the account".to_owned()
+            }
+            Change::Remove { account, title } => {
+                // Out of use first, so nothing starts on it any more.
+                let id = account.clone();
+                self.store
+                    .write(move |ctx| accounts::remove(ctx, &id))
+                    .await
+                    .map_err(failed)?;
+                if !self.logins.sign_out(&account).await {
+                    detail = Some(format!(
+                        "{title} couldn't be signed out. Its sign-in stays in the CLI's folder \
+                         on this device, unused."
+                    ));
+                }
+                format!("Removed {title}")
+            }
+        };
+        // The new list, and its sign-in state.
+        let logins = Arc::clone(&self.logins);
+        tokio::spawn(async move { logins.refresh(true).await });
+        Ok(ToolOutput { summary, detail })
+    }
+}
+
+pub(crate) fn login_cli(agent: ChatAgent) -> LoginCli {
+    match agent {
+        ChatAgent::ClaudeCode => LoginCli::ClaudeCode,
+        ChatAgent::Codex => LoginCli::Codex,
+    }
+}
+
+pub(crate) fn sign_in_cli(backend: &Backend) -> SignInCli {
+    match ChatAgent::of(backend.kind) {
+        ChatAgent::ClaudeCode => SignInCli::ClaudeCode,
+        ChatAgent::Codex => SignInCli::Codex,
+    }
+}
+
+/// The account a sign-in is for: in use, and of `cli`.
+pub(crate) fn for_sign_in(
+    conn: &rusqlite::Connection,
+    cli: SignInCli,
+    id: &str,
+) -> Result<Option<Account>, StoreError> {
+    Ok(accounts::get(conn, id)?
+        .filter(|account| !account.removed)
+        .filter(|account| Backend::parse(&account.id).is_some_and(|b| sign_in_cli(&b) == cli)))
+}

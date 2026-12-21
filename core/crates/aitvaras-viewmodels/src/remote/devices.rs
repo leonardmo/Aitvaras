@@ -6,6 +6,7 @@
 use aitvaras_peer::{StatusReport, UpdateStatus};
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::AgentAccount;
 use crate::logins::{CliRow, LoginRow};
 use crate::usage::AgentUsage;
 
@@ -148,6 +149,10 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub usage: Vec<AgentUsage>,
+    /// The agents set up there and their accounts.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub accounts: Vec<AgentAccount>,
 }
 
 impl DeviceDetails {
@@ -156,6 +161,7 @@ impl DeviceDetails {
         clis: Vec<CliRow>,
         logins: Vec<LoginRow>,
         usage: Vec<AgentUsage>,
+        accounts: Vec<AgentAccount>,
     ) -> Self {
         DeviceDetails {
             name: report.name.clone(),
@@ -174,6 +180,7 @@ impl DeviceDetails {
             clis,
             logins,
             usage,
+            accounts,
         }
     }
 }

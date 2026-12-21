@@ -338,6 +338,8 @@ pub fn search(query: &str) -> Vec<SettingsSearchHit> {
 #[serde(rename_all = "camelCase")]
 pub struct NewChatDefaultsView {
     pub agent: String,
+    /// The account, when it isn't the agent's first one (#344).
+    pub account: Option<String>,
     /// Empty: the agent's own default.
     pub model: String,
     /// Empty: the agent's own default.

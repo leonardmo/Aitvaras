@@ -35,6 +35,7 @@ use aitvaras_tools::{Gateway, MemorySecrets};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::accounts::{AgentPick, AgentsListener, AgentsView};
 use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRequest};
 use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
@@ -46,7 +47,9 @@ use crate::error::CoreError;
 use crate::folders::{
     self, CREATE_FOLDER_TOOL, CreateFolderTool, FolderListing, SET_FOLDER_TOOL, SetFolderTool,
 };
-use crate::logins::{InstalledLogins, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli};
+use crate::logins::{
+    InstalledLogins, LOGIN_TOOL, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli,
+};
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
 use crate::memory::{
     MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemoryScopeInput, MemoryScreen,
@@ -278,8 +281,34 @@ pub struct Core {
 /// and at the slowest. The other one also says it at once when it can.
 /// How often the CLIs' model lists are checked again (#282).
 const MODEL_REFRESH: Duration = Duration::from_secs(5 * 60);
+/// How long asking for a sign-in waits for its approval card.
+const LOGIN_CARD_WAIT: Duration = Duration::from_secs(5);
 const ASK_FIRST: Duration = Duration::from_secs(5);
 const ASK_SLOWEST: Duration = Duration::from_secs(60);
+
+/// The first start with accounts (#344): agents used before stay when
+/// their CLI is installed.
+async fn settle_agents(store: &Store, logins: &Logins) -> Result<(), CoreError> {
+    let reader = store.clone();
+    let waiting =
+        tokio::task::spawn_blocking(move || reader.read(aitvaras_store::accounts::unchecked))
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "cancelled".into(),
+            })??;
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    let installed: Vec<&'static str> = [ChatAgent::ClaudeCode, ChatAgent::Codex]
+        .into_iter()
+        .filter(|agent| logins.installed(crate::accounts::login_cli(*agent)))
+        .map(|agent| aitvaras_chat::agent_name(agent.kind()))
+        .collect();
+    store
+        .write(move |ctx| aitvaras_store::accounts::settle(ctx, &installed))
+        .await?;
+    Ok(())
+}
 
 pub(crate) struct MeshLink {
     /// What this device calls itself and the agent CLIs it has, once its
@@ -396,8 +425,13 @@ impl Core {
         let runner = config
             .logins
             .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
-        let logins = Logins::new(runner, scratch, config.login_window);
+        let logins = Logins::new(store.clone(), runner, scratch, config.login_window);
         tools.register(LoginTool::new(logins.clone()));
+        tools.register(crate::accounts::AccountsTool::new(
+            store.clone(),
+            logins.clone(),
+        ));
+        settle_agents(&store, &logins).await?;
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
         tools.register(crate::mirrors::ChatTool::continuing());
@@ -481,25 +515,49 @@ impl Core {
         // starts the CLI when its version changed or it has no list yet.
         {
             let chats = Arc::downgrade(&chats);
+            let store = store.clone();
+            let mut changes = store.subscribe();
+            #[cfg(test)]
+            let recording = config.recording_profile.is_some();
             tokio::spawn(async move {
                 loop {
                     let Some(service) = chats.upgrade() else {
                         return;
                     };
-                    for kind in [
-                        aitvaras_agents::AgentKind::Claude,
-                        aitvaras_agents::AgentKind::Codex,
-                    ] {
-                        #[cfg(test)]
-                        if config.recording_profile.is_some()
-                            && kind != aitvaras_agents::AgentKind::Codex
-                        {
-                            continue;
+                    let mut backends: Vec<aitvaras_chat::Backend> = Vec::new();
+                    let reader = store.clone();
+                    if installed_agents {
+                        let known = tokio::task::spawn_blocking(move || {
+                            reader.read(aitvaras_store::accounts::active)
+                        })
+                        .await;
+                        if let Ok(Ok(known)) = known {
+                            backends.extend(
+                                known
+                                    .iter()
+                                    .filter_map(|known| aitvaras_chat::Backend::parse(&known.id)),
+                            );
                         }
-                        let _ = service.refresh_models(kind, false).await;
+                    } else {
+                        // A launcher the app brings itself needs no setup.
+                        backends.extend([
+                            aitvaras_agents::AgentKind::Claude.into(),
+                            aitvaras_agents::AgentKind::Codex.into(),
+                        ]);
+                    }
+                    #[cfg(test)]
+                    if recording {
+                        backends = vec![aitvaras_agents::AgentKind::Codex.into()];
+                    }
+                    for backend in backends {
+                        let _ = service.refresh_models(backend, false).await;
                     }
                     drop(service);
-                    tokio::time::sleep(MODEL_REFRESH).await;
+                    // Sooner when an account was added or signed in.
+                    tokio::select! {
+                        () = tokio::time::sleep(MODEL_REFRESH) => {}
+                        () = crate::remote::host::agents_changed(&mut changes) => {}
+                    }
                 }
             });
         }
@@ -1534,6 +1592,237 @@ impl Core {
             .await
     }
 
+    /// Asks for a login: a `confirmable` call, so a card waits here; the
+    /// CLI starts once a paired device approves it.
+    pub(crate) async fn ask_login(
+        &self,
+        owner: String,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<LoginRequest, CoreError> {
+        let store = self.store.clone();
+        let reader = store.clone();
+        let wanted = account.clone();
+        let account = match wanted {
+            None => None,
+            Some(id) => Some(
+                tokio::task::spawn_blocking(move || {
+                    reader.read(|conn| crate::accounts::for_sign_in(conn, cli, &id))
+                })
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "cancelled".into(),
+                })??
+                .ok_or_else(|| CoreError::not_found("account"))?,
+            ),
+        };
+        let invocation = InvocationId::new(store.ids().as_ref());
+        let login = invocation.to_string();
+        self.logins
+            .request(cli, account.clone(), owner.clone(), login.clone())?;
+        let call = ToolCall {
+            tool: LOGIN_TOOL.to_owned(),
+            input: serde_json::json!({
+                "cli": cli,
+                "login": login,
+                "account": account.map(|account| account.id),
+            }),
+            project: None,
+            provenance: Provenance {
+                input: Some(format!(
+                    "request from device {}",
+                    owner.chars().take(12).collect::<String>()
+                )),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            // The executing peer picks the mode: a sign-in always asks.
+            mode: Mode::Ask,
+        };
+        let mut changes = store.subscribe();
+        let engine = self.engine.clone();
+        let logins = self.logins.clone();
+        let id = login.clone();
+        let task = tokio::spawn(async move {
+            let result = engine.invoke(invocation, call).await;
+            match &result {
+                Ok(aitvaras_policy::CallResult::Succeeded(_)) => {}
+                Ok(other) => logins.declined(&id, other.message_for_agent()),
+                Err(e) => logins.declined(&id, e.to_string()),
+            }
+            result
+        });
+        let deadline = tokio::time::Instant::now() + LOGIN_CARD_WAIT;
+        loop {
+            let reader = store.clone();
+            let card = tokio::task::spawn_blocking(move || {
+                reader.read(|conn| aitvaras_store::approvals::by_invocation(conn, invocation))
+            })
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "cancelled".into(),
+            })??;
+            if let Some(card) = card {
+                return Ok(LoginRequest {
+                    login,
+                    card: card.id.to_string(),
+                });
+            }
+            if task.is_finished() {
+                return Err(CoreError::Invalid {
+                    message: "The sign-in couldn't be asked for.".into(),
+                });
+            }
+            match tokio::time::timeout_at(deadline, changes.recv()).await {
+                Ok(Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                _ => {
+                    return Err(CoreError::Invalid {
+                        message: "The sign-in couldn't be asked for.".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Signs an account of this device in, for the user at this device:
+    /// asking is their click on the executing device, so it answers its own
+    /// card. The link still opens only on another click.
+    pub async fn start_login(
+        self: &Arc<Self>,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<String, CoreError> {
+        let request = self
+            .ask_login(self.store.device_hex(), cli, account)
+            .await?;
+        self.approve(&request.card, false).await?;
+        Ok(request.login)
+    }
+
+    /// Types the code the provider's page showed into this device's login.
+    pub async fn paste_login_code(&self, login: &str, code: &str) -> Result<(), CoreError> {
+        self.logins
+            .paste(login, &self.store.device_hex(), code)
+            .await
+    }
+
+    pub async fn cancel_login(&self, login: &str) -> Result<(), CoreError> {
+        self.logins.cancel(login, &self.store.device_hex()).await
+    }
+
+    /// This device's agents, their accounts and its own sign-ins.
+    pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Subscription {
+        let (store, logins) = (self.store.clone(), self.logins.clone());
+        let owner = self.store.device_hex();
+        Subscription::from_task(self.runtime.spawn(async move {
+            let mut changed = logins.watch();
+            let mut stored = store.subscribe();
+            let refresh = logins.clone();
+            // Ends with this task: it waits in the same select.
+            let checking = async move {
+                loop {
+                    refresh.refresh(false).await;
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+            };
+            tokio::pin!(checking);
+            let mut last: Option<AgentsView> = None;
+            loop {
+                let (reader, states) = (store.clone(), logins.clone());
+                let accounts = tokio::task::spawn_blocking(move || {
+                    reader.read(|conn| crate::accounts::load(conn, &states))
+                })
+                .await
+                .ok()
+                .and_then(Result::ok);
+                if let Some(accounts) = accounts {
+                    let view = AgentsView {
+                        accounts,
+                        clis: logins.clis(),
+                        logins: logins.rows_for(&owner),
+                    };
+                    if last.as_ref() != Some(&view) {
+                        listener.on_agents(view.clone());
+                        last = Some(view);
+                    }
+                }
+                tokio::select! {
+                    r = changed.changed() => if r.is_err() { return },
+                    () = crate::remote::host::agents_changed(&mut stored) => {}
+                    () = &mut checking => {}
+                }
+            }
+        }))
+    }
+
+    /// Adds an account of `agent` on this device; the first one is the
+    /// agent itself. `requested_by`: the device that asked, if another.
+    pub async fn add_agent(
+        &self,
+        agent: ChatAgent,
+        name: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let change = crate::accounts::Change::Add {
+            agent,
+            name: name.to_owned(),
+        };
+        self.change_accounts(change, requested_by).await
+    }
+
+    pub async fn rename_agent(
+        &self,
+        account: &str,
+        name: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let change = crate::accounts::Change::Rename {
+            title: self.account_title(account).await?,
+            account: account.to_owned(),
+            name: name.to_owned(),
+        };
+        self.change_accounts(change, requested_by).await
+    }
+
+    /// Takes an account out of use and signs it out. Its chats stay
+    /// readable. Refused while a turn runs on it.
+    pub async fn remove_agent(
+        &self,
+        account: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let change = crate::accounts::Change::Remove {
+            title: self.account_title(account).await?,
+            account: account.to_owned(),
+        };
+        self.change_accounts(change, requested_by).await
+    }
+
+    async fn account_title(&self, account: &str) -> Result<String, CoreError> {
+        let backend = aitvaras_chat::Backend::parse(account)
+            .ok_or_else(|| CoreError::not_found("account"))?;
+        let store = self.store.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            store.read(|conn| crate::accounts::title(conn, &backend))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "cancelled".into(),
+        })??)
+    }
+
+    async fn change_accounts(
+        &self,
+        change: crate::accounts::Change,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let input = serde_json::to_value(change).map_err(|error| CoreError::Invalid {
+            message: error.to_string(),
+        })?;
+        self.user_call(crate::accounts::ACCOUNTS_TOOL, input, None, requested_by)
+            .await
+    }
+
     /// Runs a tool the user asked for, here or from another device
     /// (`requested_by`), through this device's policy: logged, and asking
     /// only if its risk needs it in Auto.
@@ -2082,18 +2371,38 @@ impl Core {
         })??;
         // The setting may name an alias; the chip knows only concrete ids.
         let mut model = defaults.model;
-        if let Ok(kind) = aitvaras_chat::parse_agent(&defaults.agent)
+        if let Ok(backend) = aitvaras_chat::parse_backend(&defaults.agent)
             && let Some(info) = self
                 .chats
-                .agent_models(kind)
+                .agent_models(backend)
                 .await?
                 .into_iter()
                 .find(|info| info.is(&model))
         {
             model = info.id;
         }
+        // Only agents set up here, once any is: else the first of them.
+        let store = self.store.clone();
+        let set_up =
+            tokio::task::spawn_blocking(move || store.read(aitvaras_store::accounts::active))
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "cancelled".into(),
+                })??;
+        let mut backend = defaults.agent;
+        if let Some(first) = set_up.first()
+            && !set_up.iter().any(|account| account.id == backend)
+        {
+            backend = first.id.clone();
+            model = String::new();
+        }
+        let agent = aitvaras_chat::Backend::parse(&backend).map_or_else(
+            || backend.clone(),
+            |b| aitvaras_chat::agent_name(b.kind).into(),
+        );
         Ok(crate::settings::NewChatDefaultsView {
-            agent: defaults.agent,
+            account: (backend != agent).then_some(backend),
+            agent,
             model,
             effort: defaults.effort,
             mode: defaults.mode.into(),
@@ -2355,7 +2664,7 @@ impl Core {
     pub async fn start_chat_with(
         &self,
         project: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         text: &str,
         mode: Option<ChatMode>,
         worktree: bool,
@@ -2367,7 +2676,7 @@ impl Core {
             .chats
             .start_chat_with(
                 project_id(project)?,
-                agent.kind(),
+                agent.into().backend()?,
                 text,
                 aitvaras_chat::StartOptions {
                     mode: mode.map(Into::into),
@@ -2629,13 +2938,13 @@ impl Core {
     pub async fn set_chat_agent(
         &self,
         chat: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         model: &str,
         effort: &str,
     ) -> Result<(), CoreError> {
         Ok(self
             .chats
-            .set_agent(chat_id(chat)?, agent.kind(), model, effort)
+            .set_agent(chat_id(chat)?, agent.into().backend()?, model, effort)
             .await?)
     }
 
@@ -3510,13 +3819,14 @@ impl RemoteDevice {
     pub async fn start_chat_with(
         &self,
         project: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         text: &str,
         mode: Option<ChatMode>,
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<String, CoreError> {
-        let action = if model.is_none() && effort.is_none() {
+        let AgentPick { agent, account } = agent.into();
+        let action = if model.is_none() && effort.is_none() && account.is_none() {
             // What an older device understands.
             match mode {
                 Some(mode) => Action::StartChatInMode {
@@ -3539,6 +3849,7 @@ impl RemoteDevice {
                 mode,
                 model,
                 effort,
+                account,
             }
         };
         match self.act(action).await? {
@@ -3578,11 +3889,13 @@ impl RemoteDevice {
     pub async fn set_chat_agent(
         &self,
         chat: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         model: &str,
         effort: &str,
     ) -> Result<(), CoreError> {
+        let AgentPick { agent, account } = agent.into();
         self.done(Action::SetChatAgent {
+            account,
             chat: chat.to_owned(),
             agent,
             model: model.to_owned(),
@@ -3886,11 +4199,39 @@ impl RemoteDevice {
     }
 
     /// Asks the device to sign `cli` in; an approval card waits there.
-    pub async fn start_login(&self, cli: SignInCli) -> Result<LoginRequest, CoreError> {
-        match self.act(Action::StartLogin { cli }).await? {
+    pub async fn start_login(
+        &self,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<LoginRequest, CoreError> {
+        match self.act(Action::StartLogin { cli, account }).await? {
             Reply::LoginRequested { login, card } => Ok(LoginRequest { login, card }),
             _ => Err(unexpected()),
         }
+    }
+
+    /// Adds an account of `agent` there ([`Core::add_agent`]).
+    pub async fn add_agent(&self, agent: ChatAgent, name: &str) -> Result<(), CoreError> {
+        self.done(Action::AddAgent {
+            agent,
+            name: name.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn rename_agent(&self, account: &str, name: &str) -> Result<(), CoreError> {
+        self.done(Action::RenameAgent {
+            account: account.to_owned(),
+            name: name.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn remove_agent(&self, account: &str) -> Result<(), CoreError> {
+        self.done(Action::RemoveAgent {
+            account: account.to_owned(),
+        })
+        .await
     }
 
     /// Listens on this device's `localhost:<port>` for the login's browser

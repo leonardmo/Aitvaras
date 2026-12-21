@@ -363,6 +363,11 @@ uint64_t uniffi_aitvaras_ffi_fn_constructor_aitvarascore_open(RustBuffer options
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_accept_git_state(uint64_t ptr, RustBuffer chat_id
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ADD_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ADD_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_add_agent(uint64_t ptr, RustBuffer agent, RustBuffer name
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ADD_MCP_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ADD_MCP_SERVER
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_add_mcp_server(uint64_t ptr, RustBuffer input
@@ -411,6 +416,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(uint64_t ptr,
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_PAIR
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(uint64_t ptr, RustBuffer card_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CANCEL_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CANCEL_LOGIN
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_login(uint64_t ptr, RustBuffer login
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CANCEL_MESSAGE
@@ -588,6 +598,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_open_pull_request(uint64_t p
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_pair(uint64_t ptr, RustBuffer link
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PASTE_LOGIN_CODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PASTE_LOGIN_CODE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_paste_login_code(uint64_t ptr, RustBuffer login, RustBuffer code
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PREVIEW_MOVE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PREVIEW_MOVE
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_preview_move(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer folder
@@ -623,6 +638,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_refresh_agent_models(uint64_
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_remember_chat_choice(uint64_t ptr, RustBuffer project_id, RustBuffer setting_id, RustBuffer value
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_REMOVE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_REMOVE_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_agent(uint64_t ptr, RustBuffer account
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_REMOVE_CHAT_WORKTREE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_REMOVE_CHAT_WORKTREE
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_chat_worktree(uint64_t ptr, RustBuffer chat_id, int8_t confirmed
@@ -631,6 +651,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_chat_worktree(uint64_
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_REMOVE_GRANT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_REMOVE_GRANT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_grant(uint64_t ptr, RustBuffer grant_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_RENAME_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_RENAME_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_agent(uint64_t ptr, RustBuffer account, RustBuffer name
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_RENAME_CHAT
@@ -690,7 +715,7 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(uint64_t p
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_AGENT
-uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_agent(uint64_t ptr, RustBuffer chat_id, RustBuffer agent, RustBuffer model, RustBuffer effort
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_agent(uint64_t ptr, RustBuffer chat_id, RustBuffer agent, RustBuffer model, RustBuffer effort, RustBuffer account
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_ARCHIVED
@@ -775,7 +800,12 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat_in_mode(uint64_t 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_CHAT_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_CHAT_WITH
-uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat_with(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, int8_t worktree, RustBuffer attachments, RustBuffer model, RustBuffer effort
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat_with(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, int8_t worktree, RustBuffer attachments, RustBuffer model, RustBuffer effort, RustBuffer account
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_LOGIN
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_login(uint64_t ptr, RustBuffer cli, RustBuffer account
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_STOP_CHAT
@@ -791,6 +821,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_waiting(uint64_t ptr
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_ACTIVITY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_ACTIVITY
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_activity(uint64_t ptr, RustBuffer window, uint64_t listener, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_AGENTS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_AGENTS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_agents(uint64_t ptr, uint64_t listener, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_APPROVALS
@@ -1024,6 +1059,11 @@ uint64_t uniffi_aitvaras_ffi_fn_clone_remotecore(uint64_t handle, RustCallStatus
 void uniffi_aitvaras_ffi_fn_free_remotecore(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_add_agent(uint64_t ptr, RustBuffer agent, RustBuffer name
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_AGENT_MODELS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_AGENT_MODELS
 RustBuffer uniffi_aitvaras_ffi_fn_method_remotecore_agent_models(uint64_t ptr, RustBuffer agent, RustCallStatus *_Nonnull out_status
@@ -1129,6 +1169,16 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_preview_move(uint64_t ptr, Rus
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_relay_login(uint64_t ptr, RustBuffer login, uint16_t port
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_REMOVE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_REMOVE_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_remove_agent(uint64_t ptr, RustBuffer account
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_RENAME_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_RENAME_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_rename_agent(uint64_t ptr, RustBuffer account, RustBuffer name
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_RENAME_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_RENAME_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(uint64_t ptr, RustBuffer chat_id, RustBuffer title
@@ -1151,7 +1201,7 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(uint64_t ptr
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_AGENT
-uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_agent(uint64_t ptr, RustBuffer chat_id, RustBuffer agent, RustBuffer model, RustBuffer effort
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_agent(uint64_t ptr, RustBuffer chat_id, RustBuffer agent, RustBuffer model, RustBuffer effort, RustBuffer account
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_ARCHIVED
@@ -1191,12 +1241,12 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_in_mode(uint64_t pt
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_WITH
-uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, RustBuffer model, RustBuffer effort
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, RustBuffer model, RustBuffer effort, RustBuffer account
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_LOGIN
-uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_login(uint64_t ptr, RustBuffer cli
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_login(uint64_t ptr, RustBuffer cli, RustBuffer account
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_STOP_CHAT
@@ -1568,6 +1618,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_accept_git_state(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_agent(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_MCP_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_MCP_SERVER
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server(void
@@ -1625,6 +1681,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_PAIR
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CANCEL_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CANCEL_LOGIN
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login(void
     
 );
 #endif
@@ -1838,6 +1900,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_pair(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PASTE_LOGIN_CODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PASTE_LOGIN_CODE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_paste_login_code(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PREVIEW_MOVE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PREVIEW_MOVE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move(void
@@ -1880,6 +1948,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice(v
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_REMOVE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_REMOVE_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_agent(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_REMOVE_CHAT_WORKTREE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_REMOVE_CHAT_WORKTREE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_chat_worktree(void
@@ -1889,6 +1963,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_chat_worktree(v
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_REMOVE_GRANT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_REMOVE_GRANT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_grant(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_RENAME_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_RENAME_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent(void
     
 );
 #endif
@@ -2066,6 +2146,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_with(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_START_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_START_LOGIN
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_login(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat(void
@@ -2081,6 +2167,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_ACTIVITY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_ACTIVITY
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_AGENTS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_AGENTS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_agents(void
     
 );
 #endif
@@ -2246,6 +2338,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_projectdeletionlistener_confirm(voi
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_add_agent(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_AGENT_MODELS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_AGENT_MODELS
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models(void
@@ -2369,6 +2467,18 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_preview_move(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_RELAY_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_RELAY_LOGIN
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_relay_login(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_REMOVE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_REMOVE_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_remove_agent(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_RENAME_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_RENAME_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_rename_agent(void
     
 );
 #endif

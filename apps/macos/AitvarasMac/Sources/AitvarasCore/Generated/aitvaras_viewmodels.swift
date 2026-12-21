@@ -845,6 +845,212 @@ public func FfiConverterTypeActivityListener_lift(_ handle: UInt64) throws -> Ac
 
 
 
+public protocol AgentsListener: AnyObject, Sendable {
+    
+    /**
+     * The whole view: it is small and changes rarely.
+     */
+    func onAgents(agents: AgentsView) 
+    
+}
+open class AgentsListenerImpl: AgentsListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_agentslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_agentslistener(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The whole view: it is small and changes rarely.
+     */
+open func onAgents(agents: AgentsView)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_agentslistener_on_agents(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeAgentsView_lower(agents),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceAgentsListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceAgentsListener = UniffiVTableCallbackInterfaceAgentsListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeAgentsListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface AgentsListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeAgentsListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface AgentsListener: handle missing in uniffiClone")
+            }
+        },
+        onAgents: { (
+            uniffiHandle: UInt64,
+            agents: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let agents = agents
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeAgentsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onAgents(
+                     agents: try FfiConverterTypeAgentsView_lift(agents)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceAgentsListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceAgentsListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitAgentsListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_agentslistener(UniffiCallbackInterfaceAgentsListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentsListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<AgentsListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = AgentsListener
+
+    public static func lift(_ handle: UInt64) throws -> AgentsListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return AgentsListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: AgentsListener) -> UInt64 {
+         if let rustImpl = value as? AgentsListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentsListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AgentsListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentsListener_lift(_ handle: UInt64) throws -> AgentsListener {
+    return try FfiConverterTypeAgentsListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAgentsListener_lower(_ value: AgentsListener) -> UInt64 {
+    return FfiConverterTypeAgentsListener.lower(value)
+}
+
+
+
+
+
+
 /**
  * The app's half: starts installing `version`, which the user approved.
  * Returns why it can't, or `None` once installing has started (it then
@@ -4320,17 +4526,126 @@ public func FfiConverterTypeActivityStep_lift(_ buf: RustBuffer) throws -> Activ
 
 
 /**
+ * One account of an agent on a device.
+ */
+public struct AgentAccount: Equatable, Hashable {
+    public var id: String
+    public var agent: ChatAgent
+    /**
+     * "Claude Code", or "Claude Code (Work)" for a named one.
+     */
+    public var title: String
+    /**
+     * The user's name for it; empty when they gave none.
+     */
+    public var name: String
+    public var state: SignInState
+    /**
+     * The CLI's version, once read.
+     */
+    public var version: String?
+    /**
+     * The models it offers, once read.
+     */
+    public var models: [ChatModel]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, agent: ChatAgent, 
+        /**
+         * "Claude Code", or "Claude Code (Work)" for a named one.
+         */title: String, 
+        /**
+         * The user's name for it; empty when they gave none.
+         */name: String, state: SignInState, 
+        /**
+         * The CLI's version, once read.
+         */version: String?, 
+        /**
+         * The models it offers, once read.
+         */models: [ChatModel]) {
+        self.id = id
+        self.agent = agent
+        self.title = title
+        self.name = name
+        self.state = state
+        self.version = version
+        self.models = models
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AgentAccount: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentAccount: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentAccount {
+        return
+            try AgentAccount(
+                id: FfiConverterString.read(from: &buf), 
+                agent: FfiConverterTypeChatAgent.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                state: FfiConverterTypeSignInState.read(from: &buf), 
+                version: FfiConverterOptionString.read(from: &buf), 
+                models: FfiConverterSequenceTypeChatModel.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AgentAccount, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeSignInState.write(value.state, into: &buf)
+        FfiConverterOptionString.write(value.version, into: &buf)
+        FfiConverterSequenceTypeChatModel.write(value.models, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentAccount_lift(_ buf: RustBuffer) throws -> AgentAccount {
+    return try FfiConverterTypeAgentAccount.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAgentAccount_lower(_ value: AgentAccount) -> RustBuffer {
+    return FfiConverterTypeAgentAccount.lower(value)
+}
+
+
+/**
  * One agent's limits. Agents that reported none are left out.
  */
 public struct AgentUsage: Equatable, Hashable {
     public var agent: ChatAgent
+    /**
+     * The account they are for; `None` for the agent's first one.
+     */
+    public var account: String?
     public var fiveHour: UsageWindow?
     public var weekly: UsageWindow?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(agent: ChatAgent, fiveHour: UsageWindow?, weekly: UsageWindow?) {
+    public init(agent: ChatAgent, 
+        /**
+         * The account they are for; `None` for the agent's first one.
+         */account: String? = nil, fiveHour: UsageWindow?, weekly: UsageWindow?) {
         self.agent = agent
+        self.account = account
         self.fiveHour = fiveHour
         self.weekly = weekly
     }
@@ -4352,6 +4667,7 @@ public struct FfiConverterTypeAgentUsage: FfiConverterRustBuffer {
         return
             try AgentUsage(
                 agent: FfiConverterTypeChatAgent.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf), 
                 fiveHour: FfiConverterOptionTypeUsageWindow.read(from: &buf), 
                 weekly: FfiConverterOptionTypeUsageWindow.read(from: &buf)
         )
@@ -4359,6 +4675,7 @@ public struct FfiConverterTypeAgentUsage: FfiConverterRustBuffer {
 
     public static func write(_ value: AgentUsage, into buf: inout [UInt8]) {
         FfiConverterTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
         FfiConverterOptionTypeUsageWindow.write(value.fiveHour, into: &buf)
         FfiConverterOptionTypeUsageWindow.write(value.weekly, into: &buf)
     }
@@ -4377,6 +4694,79 @@ public func FfiConverterTypeAgentUsage_lift(_ buf: RustBuffer) throws -> AgentUs
 #endif
 @Sendable public func FfiConverterTypeAgentUsage_lower(_ value: AgentUsage) -> RustBuffer {
     return FfiConverterTypeAgentUsage.lower(value)
+}
+
+
+/**
+ * This device's own agents.
+ */
+public struct AgentsView: Equatable, Hashable {
+    public var accounts: [AgentAccount]
+    /**
+     * Every CLI, installed or not, for Add Agent….
+     */
+    public var clis: [CliRow]
+    /**
+     * Sign-ins in progress or just ended.
+     */
+    public var logins: [LoginRow]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(accounts: [AgentAccount], 
+        /**
+         * Every CLI, installed or not, for Add Agent….
+         */clis: [CliRow], 
+        /**
+         * Sign-ins in progress or just ended.
+         */logins: [LoginRow]) {
+        self.accounts = accounts
+        self.clis = clis
+        self.logins = logins
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AgentsView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentsView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentsView {
+        return
+            try AgentsView(
+                accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf), 
+                clis: FfiConverterSequenceTypeCliRow.read(from: &buf), 
+                logins: FfiConverterSequenceTypeLoginRow.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AgentsView, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeAgentAccount.write(value.accounts, into: &buf)
+        FfiConverterSequenceTypeCliRow.write(value.clis, into: &buf)
+        FfiConverterSequenceTypeLoginRow.write(value.logins, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentsView_lift(_ buf: RustBuffer) throws -> AgentsView {
+    return try FfiConverterTypeAgentsView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAgentsView_lower(_ value: AgentsView) -> RustBuffer {
+    return FfiConverterTypeAgentsView.lower(value)
 }
 
 
@@ -5223,6 +5613,10 @@ public struct ChatSummary: Equatable, Hashable {
      * `None` from an older peer, or for an agent this version doesn't know.
      */
     public var agent: ChatAgent?
+    /**
+     * The account, when it isn't the agent's first one (#344).
+     */
+    public var account: String?
     public var state: ChatState
     /**
      * Bold title: something happened since the user last looked.
@@ -5271,7 +5665,10 @@ public struct ChatSummary: Equatable, Hashable {
          */agentTitle: String, 
         /**
          * `None` from an older peer, or for an agent this version doesn't know.
-         */agent: ChatAgent? = nil, state: ChatState, 
+         */agent: ChatAgent? = nil, 
+        /**
+         * The account, when it isn't the agent's first one (#344).
+         */account: String? = nil, state: ChatState, 
         /**
          * Bold title: something happened since the user last looked.
          */unseen: Bool, updatedMs: UInt64, mode: ChatMode, 
@@ -5307,6 +5704,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.archived = archived
         self.agentTitle = agentTitle
         self.agent = agent
+        self.account = account
         self.state = state
         self.unseen = unseen
         self.updatedMs = updatedMs
@@ -5343,6 +5741,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 archived: FfiConverterBool.read(from: &buf), 
                 agentTitle: FfiConverterString.read(from: &buf), 
                 agent: FfiConverterOptionTypeChatAgent.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf), 
                 state: FfiConverterTypeChatState.read(from: &buf), 
                 unseen: FfiConverterBool.read(from: &buf), 
                 updatedMs: FfiConverterUInt64.read(from: &buf), 
@@ -5365,6 +5764,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterBool.write(value.archived, into: &buf)
         FfiConverterString.write(value.agentTitle, into: &buf)
         FfiConverterOptionTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterBool.write(value.unseen, into: &buf)
         FfiConverterUInt64.write(value.updatedMs, into: &buf)
@@ -5610,6 +6010,10 @@ public struct DeviceDetails: Equatable, Hashable {
      * Its agents' usage limits. An older peer sends none.
      */
     public var usage: [AgentUsage]
+    /**
+     * The agents set up there and their accounts.
+     */
+    public var accounts: [AgentAccount]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5622,7 +6026,10 @@ public struct DeviceDetails: Equatable, Hashable {
          */logins: [LoginRow], 
         /**
          * Its agents' usage limits. An older peer sends none.
-         */usage: [AgentUsage] = []) {
+         */usage: [AgentUsage] = [], 
+        /**
+         * The agents set up there and their accounts.
+         */accounts: [AgentAccount] = []) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
@@ -5630,6 +6037,7 @@ public struct DeviceDetails: Equatable, Hashable {
         self.clis = clis
         self.logins = logins
         self.usage = usage
+        self.accounts = accounts
     }
 
     
@@ -5654,7 +6062,8 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 tools: FfiConverterSequenceTypeToolRow.read(from: &buf), 
                 clis: FfiConverterSequenceTypeCliRow.read(from: &buf), 
                 logins: FfiConverterSequenceTypeLoginRow.read(from: &buf), 
-                usage: FfiConverterSequenceTypeAgentUsage.read(from: &buf)
+                usage: FfiConverterSequenceTypeAgentUsage.read(from: &buf), 
+                accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf)
         )
     }
 
@@ -5666,6 +6075,7 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterSequenceTypeCliRow.write(value.clis, into: &buf)
         FfiConverterSequenceTypeLoginRow.write(value.logins, into: &buf)
         FfiConverterSequenceTypeAgentUsage.write(value.usage, into: &buf)
+        FfiConverterSequenceTypeAgentAccount.write(value.accounts, into: &buf)
     }
 }
 
@@ -6514,6 +6924,11 @@ public func FfiConverterTypeLoginRequest_lift(_ buf: RustBuffer) throws -> Login
 public struct LoginRow: Equatable, Hashable {
     public var id: String
     public var cli: SignInCli
+    /**
+     * The account it signs in; `None` for a CLI without accounts, or
+     * its first one asked for by name of the CLI only.
+     */
+    public var account: String?
     public var title: String
     public var stage: LoginStage
     /**
@@ -6555,7 +6970,11 @@ public struct LoginRow: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, cli: SignInCli, title: String, stage: LoginStage, 
+    public init(id: String, cli: SignInCli, 
+        /**
+         * The account it signs in; `None` for a CLI without accounts, or
+         * its first one asked for by name of the CLI only.
+         */account: String? = nil, title: String, stage: LoginStage, 
         /**
          * The provider's sign-in page.
          */link: String?, 
@@ -6585,6 +7004,7 @@ public struct LoginRow: Equatable, Hashable {
          */expiresMs: UInt64) {
         self.id = id
         self.cli = cli
+        self.account = account
         self.title = title
         self.stage = stage
         self.link = link
@@ -6616,6 +7036,7 @@ public struct FfiConverterTypeLoginRow: FfiConverterRustBuffer {
             try LoginRow(
                 id: FfiConverterString.read(from: &buf), 
                 cli: FfiConverterTypeSignInCli.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 stage: FfiConverterTypeLoginStage.read(from: &buf), 
                 link: FfiConverterOptionString.read(from: &buf), 
@@ -6633,6 +7054,7 @@ public struct FfiConverterTypeLoginRow: FfiConverterRustBuffer {
     public static func write(_ value: LoginRow, into buf: inout [UInt8]) {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterTypeSignInCli.write(value.cli, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterTypeLoginStage.write(value.stage, into: &buf)
         FfiConverterOptionString.write(value.link, into: &buf)
@@ -8330,6 +8752,10 @@ public func FfiConverterTypeMovePreview_lift(_ buf: RustBuffer) throws -> MovePr
 public struct NewChatDefaultsView: Equatable, Hashable {
     public var agent: String
     /**
+     * The account, when it isn't the agent's first one (#344).
+     */
+    public var account: String?
+    /**
      * Empty: the agent's own default.
      */
     public var model: String
@@ -8343,12 +8769,16 @@ public struct NewChatDefaultsView: Equatable, Hashable {
     // declare one manually.
     public init(agent: String, 
         /**
+         * The account, when it isn't the agent's first one (#344).
+         */account: String?, 
+        /**
          * Empty: the agent's own default.
          */model: String, 
         /**
          * Empty: the agent's own default.
          */effort: String, mode: ChatMode) {
         self.agent = agent
+        self.account = account
         self.model = model
         self.effort = effort
         self.mode = mode
@@ -8371,6 +8801,7 @@ public struct FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer {
         return
             try NewChatDefaultsView(
                 agent: FfiConverterString.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf), 
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
                 mode: FfiConverterTypeChatMode.read(from: &buf)
@@ -8379,6 +8810,7 @@ public struct FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer {
 
     public static func write(_ value: NewChatDefaultsView, into buf: inout [UInt8]) {
         FfiConverterString.write(value.agent, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
         FfiConverterString.write(value.model, into: &buf)
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterTypeChatMode.write(value.mode, into: &buf)
@@ -18552,6 +18984,31 @@ fileprivate struct FfiConverterSequenceTypeActivityStep: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeAgentAccount: FfiConverterRustBuffer {
+    typealias SwiftType = [AgentAccount]
+
+    public static func write(_ value: [AgentAccount], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAgentAccount.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AgentAccount] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AgentAccount]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAgentAccount.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeAgentUsage: FfiConverterRustBuffer {
     typealias SwiftType = [AgentUsage]
 
@@ -18694,6 +19151,31 @@ fileprivate struct FfiConverterSequenceTypeChatLink: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeChatLink.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatModel]
+
+    public static func write(_ value: [ChatModel], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatModel.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatModel] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatModel]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatModel.read(from: &buf))
         }
         return seq
     }
@@ -19939,6 +20421,9 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents() != 22875) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_activitylistener_on_patches() != 37325) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -19992,6 +20477,7 @@ private let initializationResult: InitializationResult = {
     }
 
     uniffiCallbackInitActivityListener()
+    uniffiCallbackInitAgentsListener()
     uniffiCallbackInitAppInstaller()
     uniffiCallbackInitApprovalsListener()
     uniffiCallbackInitChatsListener()

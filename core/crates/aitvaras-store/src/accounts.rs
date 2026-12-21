@@ -4,6 +4,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::chats::ChatStatus;
 use crate::{Change, StoreError, WriteCtx};
 
 /// The longest account name, in characters.
@@ -170,6 +171,18 @@ pub fn rename(ctx: &mut WriteCtx<'_>, id: &str, name: &str) -> Result<(), StoreE
 /// Takes the account out of use. Its row stays, so its chats keep their
 /// name and nobody gets its id.
 pub fn remove(ctx: &mut WriteCtx<'_>, id: &str) -> Result<(), StoreError> {
+    let mut chats = ctx
+        .conn()
+        .prepare("SELECT status FROM chats WHERE ran = ?1")?;
+    let running = chats
+        .query_map([id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|status| ChatStatus::parse(status).is_ok_and(ChatStatus::is_active));
+    drop(chats);
+    if running {
+        return Err(StoreError::Refused("a chat is running on this account"));
+    }
     let changed = ctx.conn().execute(
         "UPDATE agent_accounts SET state = 'removed' WHERE id = ?1 AND state = 'active'",
         [id],

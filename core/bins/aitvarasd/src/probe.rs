@@ -97,7 +97,7 @@ pub fn sign_ins() -> Vec<(&'static str, Option<&'static str>)> {
     LoginCli::ALL
         .iter()
         .map(|cli| {
-            let state = runtime.block_on(logins.check(*cli));
+            let state = runtime.block_on(logins.check(*cli, None));
             let word = match state {
                 SignInState::SignedIn => Some("signed in"),
                 SignInState::SignedOut => {

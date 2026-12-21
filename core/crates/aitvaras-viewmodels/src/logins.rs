@@ -16,7 +16,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aitvaras_agents::login::{self, Callback, LoginCli, LoginCommand, LoginEvent, LoginPrompt};
 use aitvaras_agents::probe::{self, SetupState};
+use aitvaras_chat::Backend;
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_store::accounts::Account;
+use aitvaras_store::{Change, Store};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -112,6 +115,11 @@ impl LoginStage {
 pub struct LoginRow {
     pub id: String,
     pub cli: SignInCli,
+    /// The account it signs in; `None` for a CLI without accounts, or
+    /// its first one asked for by name of the CLI only.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub account: Option<String>,
     pub title: String,
     pub stage: LoginStage,
     /// The provider's sign-in page.
@@ -137,10 +145,21 @@ pub struct LoginRow {
 /// How a peer runs and checks CLI logins.
 #[async_trait]
 pub trait LoginRunner: Send + Sync + std::fmt::Debug {
-    /// The login command, or `None` when the CLI isn't installed.
-    fn command(&self, cli: LoginCli, scratch: PathBuf) -> Option<LoginCommand>;
-    /// Whether the CLI is installed and signed in.
-    async fn check(&self, cli: LoginCli) -> SignInState;
+    /// Whether the CLI is installed.
+    fn installed(&self, cli: LoginCli) -> bool;
+    /// The login command for one of the CLI's accounts
+    /// ([`aitvaras_chat::Backend::account`]; `None`: the first one), or
+    /// `None` when the CLI isn't installed.
+    fn command(
+        &self,
+        cli: LoginCli,
+        account: Option<&str>,
+        scratch: PathBuf,
+    ) -> Option<LoginCommand>;
+    /// Whether the CLI is installed and that account signed in.
+    async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState;
+    /// Runs the CLI's own sign-out for the account. Whether it worked.
+    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> bool;
 }
 
 /// The CLIs installed on this machine.
@@ -171,28 +190,72 @@ impl InstalledLogins {
             .map(|(_, v)| v.as_str());
         login::locate(cli, path, self.home.as_deref())
     }
+
+    /// The environment for one account. `None` when it can't have its own
+    /// home: never the first account's instead.
+    fn env(&self, cli: LoginCli, account: Option<&str>) -> Option<Vec<(String, String)>> {
+        let Some(account) = account else {
+            return Some(login::login_env(&self.parent_env));
+        };
+        let kind = cli.agent()?;
+        let home = aitvaras_agents::launch::account_home(self.home.as_deref()?, kind, account)?;
+        login::account_env(&self.parent_env, kind, &home).ok()
+    }
 }
 
 #[async_trait]
 impl LoginRunner for InstalledLogins {
-    fn command(&self, cli: LoginCli, scratch: PathBuf) -> Option<LoginCommand> {
+    fn installed(&self, cli: LoginCli) -> bool {
+        self.program(cli).is_some()
+    }
+
+    fn command(
+        &self,
+        cli: LoginCli,
+        account: Option<&str>,
+        scratch: PathBuf,
+    ) -> Option<LoginCommand> {
         Some(LoginCommand {
             cli,
             program: self.program(cli)?,
             args: cli.login_args().iter().map(|s| (*s).to_owned()).collect(),
-            env: login::login_env(&self.parent_env),
+            env: self.env(cli, account)?,
             scratch,
         })
     }
 
-    async fn check(&self, cli: LoginCli) -> SignInState {
+    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> bool {
+        let (Some(program), Some(args), Some(env)) =
+            (self.program(cli), cli.logout_args(), self.env(cli, account))
+        else {
+            return false;
+        };
+        let status = tokio::process::Command::new(program)
+            .args(args)
+            .env_clear()
+            .envs(env)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .status();
+        matches!(
+            tokio::time::timeout(Duration::from_secs(15), status).await,
+            Ok(Ok(status)) if status.success()
+        )
+    }
+
+    async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState {
         let Some(program) = self.program(cli) else {
             return SignInState::Missing;
+        };
+        let Some(env) = self.env(cli, account) else {
+            return SignInState::Unknown;
         };
         let output = tokio::process::Command::new(program)
             .args(cli.status_args())
             .env_clear()
-            .envs(login::login_env(&self.parent_env))
+            .envs(env)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -248,6 +311,8 @@ struct Entry {
 }
 
 struct Inner {
+    /// Per account id, as last checked.
+    accounts: HashMap<String, SignInState>,
     entries: HashMap<String, Entry>,
     order: Vec<String>,
     clis: Vec<CliRow>,
@@ -256,6 +321,7 @@ struct Inner {
 
 /// Every CLI login on this peer.
 pub struct Logins {
+    store: Store,
     inner: Mutex<Inner>,
     changed: watch::Sender<u64>,
     runner: Arc<dyn LoginRunner>,
@@ -283,7 +349,12 @@ fn invalid(message: &str) -> CoreError {
 
 impl Logins {
     /// `scratch` holds each login's private browser hand-off folder.
-    pub fn new(runner: Arc<dyn LoginRunner>, scratch: PathBuf, window: Duration) -> Arc<Self> {
+    pub fn new(
+        store: Store,
+        runner: Arc<dyn LoginRunner>,
+        scratch: PathBuf,
+        window: Duration,
+    ) -> Arc<Self> {
         let clis = SignInCli::ALL
             .iter()
             .map(|cli| CliRow {
@@ -293,7 +364,9 @@ impl Logins {
             })
             .collect();
         Arc::new(Logins {
+            store,
             inner: Mutex::new(Inner {
+                accounts: HashMap::new(),
                 entries: HashMap::new(),
                 order: Vec::new(),
                 clis,
@@ -346,6 +419,28 @@ impl Logins {
             .collect()
     }
 
+    /// An account's sign-in state, as last checked.
+    pub(crate) fn account_state(&self, id: &str) -> SignInState {
+        self.lock()
+            .accounts
+            .get(id)
+            .copied()
+            .unwrap_or(SignInState::Unknown)
+    }
+
+    pub(crate) fn installed(&self, cli: LoginCli) -> bool {
+        self.runner.installed(cli)
+    }
+
+    /// Signs the account `id` out with its CLI's own command.
+    pub(crate) async fn sign_out(&self, id: &str) -> bool {
+        let Some(backend) = Backend::parse(id) else {
+            return false;
+        };
+        let cli = crate::accounts::sign_in_cli(&backend).login();
+        self.runner.sign_out(cli, backend.account()).await
+    }
+
     pub fn clis(&self) -> Vec<CliRow> {
         self.lock().clis.clone()
     }
@@ -365,9 +460,27 @@ impl Logins {
         }
         let mut states = Vec::new();
         for cli in SignInCli::ALL {
-            states.push((cli, self.runner.check(cli.login()).await));
+            states.push((cli, self.runner.check(cli.login(), None).await));
+        }
+        let store = self.store.clone();
+        let known =
+            tokio::task::spawn_blocking(move || store.read(aitvaras_store::accounts::active))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+        let mut accounts = HashMap::new();
+        for backend in known.iter().filter_map(|known| Backend::parse(&known.id)) {
+            let cli = crate::accounts::sign_in_cli(&backend);
+            let state = match backend.account() {
+                // Just checked, with its CLI.
+                None => states.iter().find(|(c, _)| *c == cli).map(|(_, s)| *s),
+                own => Some(self.runner.check(cli.login(), own).await),
+            };
+            accounts.insert(backend.name(), state.unwrap_or(SignInState::Unknown));
         }
         let mut inner = self.lock();
+        inner.accounts = accounts;
         for (cli, state) in states {
             if let Some(row) = inner.clis.iter_mut().find(|r| r.cli == cli) {
                 row.state = state;
@@ -379,7 +492,13 @@ impl Logins {
 
     /// Records a request from `owner`; the login starts when its card is
     /// approved ([`LoginTool`]).
-    pub fn request(&self, cli: SignInCli, owner: String, id: String) -> Result<(), CoreError> {
+    pub fn request(
+        &self,
+        cli: SignInCli,
+        account: Option<Account>,
+        owner: String,
+        id: String,
+    ) -> Result<(), CoreError> {
         let mut inner = self.lock();
         let open = inner
             .entries
@@ -398,7 +517,13 @@ impl Logins {
                 row: LoginRow {
                     id: id.clone(),
                     cli,
-                    title: cli.login().title().to_owned(),
+                    title: match &account {
+                        Some(account) if !account.name.is_empty() => {
+                            format!("{} ({})", cli.login().title(), account.name)
+                        }
+                        _ => cli.login().title().to_owned(),
+                    },
+                    account: account.map(|account| account.id),
                     stage: LoginStage::Approval,
                     link: None,
                     link_host: None,
@@ -451,7 +576,8 @@ impl Logins {
 
     /// Runs the CLI's login: called by [`LoginTool`] once approved.
     async fn begin(self: &Arc<Self>, id: &str) -> Result<String, String> {
-        let (cli, deadline) = {
+        let login = id;
+        let (cli, account, deadline) = {
             let mut inner = self.lock();
             let entry = inner
                 .entries
@@ -466,11 +592,35 @@ impl Logins {
                 return Err("This sign-in request expired.".into());
             }
             entry.row.stage = LoginStage::Starting;
-            (entry.cli, entry.deadline)
+            (entry.cli, entry.row.account.clone(), entry.deadline)
         };
         self.bump();
         let scratch = self.scratch.join(format!("login-{id}"));
-        let Some(command) = self.runner.command(cli, scratch) else {
+        // The card may have waited: the account can be gone by now.
+        let store = self.store.clone();
+        let own = match account {
+            None => None,
+            Some(id) => {
+                let sign_in = SignInCli::ALL.into_iter().find(|c| c.login() == cli);
+                let known = tokio::task::spawn_blocking(move || {
+                    store.read(|conn| match sign_in {
+                        Some(cli) => crate::accounts::for_sign_in(conn, cli, &id),
+                        None => Ok(None),
+                    })
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten();
+                let Some(account) = known else {
+                    let message = "This account isn't here any more.".to_owned();
+                    self.end(login, LoginStage::Failed, Some(message.clone()));
+                    return Err(message);
+                };
+                Backend::parse(&account.id).and_then(|b| b.account().map(str::to_owned))
+            }
+        };
+        let Some(command) = self.runner.command(cli, own.as_deref(), scratch) else {
             let message = format!("{} isn't installed on this device.", cli.title());
             self.end(id, LoginStage::Failed, Some(message.clone()));
             return Err(message);
@@ -527,8 +677,13 @@ impl Logins {
             }
         };
         drop(session);
+        let signed_in = outcome.0 == LoginStage::SignedIn;
         self.end(&id, outcome.0, outcome.1);
         self.refresh(true).await;
+        if signed_in {
+            // Its models can be read now.
+            self.store.announce(Change::Agents);
+        }
     }
 
     fn show(&self, id: &str, prompt: &LoginPrompt) {
@@ -753,19 +908,28 @@ mod tests {
             ("claude", r#"{"loggedIn":true,"authMethod":"api_key"}"#, 0),
             ("gh", "", 1),
         ]);
-        assert_eq!(logins.check(LoginCli::Codex).await, SignInState::ApiKey);
         assert_eq!(
-            logins.check(LoginCli::ClaudeCode).await,
+            logins.check(LoginCli::Codex, None).await,
             SignInState::ApiKey
         );
-        assert_eq!(logins.check(LoginCli::GitHub).await, SignInState::SignedOut);
+        assert_eq!(
+            logins.check(LoginCli::ClaudeCode, None).await,
+            SignInState::ApiKey
+        );
+        assert_eq!(
+            logins.check(LoginCli::GitHub, None).await,
+            SignInState::SignedOut
+        );
     }
 
     /// `codex login status` answers on stderr (seen live).
     #[tokio::test]
     async fn a_status_on_stderr_counts() {
         let (_dir, logins) = fake_clis(&[("codex", "Logged in using ChatGPT' >&2; printf '", 0)]);
-        assert_eq!(logins.check(LoginCli::Codex).await, SignInState::SignedIn);
+        assert_eq!(
+            logins.check(LoginCli::Codex, None).await,
+            SignInState::SignedIn
+        );
     }
 
     /// A warning on stderr doesn't spoil Claude's JSON.
@@ -777,7 +941,7 @@ mod tests {
             0,
         )]);
         assert_eq!(
-            logins.check(LoginCli::ClaudeCode).await,
+            logins.check(LoginCli::ClaudeCode, None).await,
             SignInState::SignedIn
         );
     }
@@ -790,11 +954,17 @@ mod tests {
             ("gh", "", 0),
         ]);
         assert_eq!(
-            logins.check(LoginCli::ClaudeCode).await,
+            logins.check(LoginCli::ClaudeCode, None).await,
             SignInState::SignedOut
         );
-        assert_eq!(logins.check(LoginCli::Codex).await, SignInState::SignedIn);
-        assert_eq!(logins.check(LoginCli::GitHub).await, SignInState::SignedIn);
+        assert_eq!(
+            logins.check(LoginCli::Codex, None).await,
+            SignInState::SignedIn
+        );
+        assert_eq!(
+            logins.check(LoginCli::GitHub, None).await,
+            SignInState::SignedIn
+        );
     }
 
     fn cb() -> Callback {

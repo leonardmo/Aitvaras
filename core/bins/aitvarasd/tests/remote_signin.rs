@@ -284,7 +284,7 @@ async fn the_mac_signs_claude_code_in_on_the_server_without_typing_there() {
     let (ctx, mut crx) = tokio::sync::mpsc::unbounded_channel();
     let _cards = remote.subscribe_approvals(Arc::new(Feed(cards.clone(), ctx)));
     let request = remote
-        .start_login(SignInCli::ClaudeCode)
+        .start_login(SignInCli::ClaudeCode, None)
         .await
         .expect("start");
     until(&mut crx, || {

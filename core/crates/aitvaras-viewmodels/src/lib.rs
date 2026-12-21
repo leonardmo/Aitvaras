@@ -18,7 +18,8 @@
 //! The patch types are applied in order; after each batch the app's copy
 //! equals the screen's state (property-tested in `tests/`).
 
-pub mod activity;
+pub mod accounts;
+mod activity;
 mod app_database;
 pub mod app_update;
 pub mod approvals;
@@ -58,6 +59,7 @@ pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
     QuestionAnswer, RemoteDevice,
 };
+pub use accounts::{ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView};
 pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
     WindowRequest,

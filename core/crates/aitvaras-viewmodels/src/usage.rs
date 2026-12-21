@@ -37,22 +37,40 @@ impl From<LimitWindow> for UsageWindow {
 }
 
 /// One agent's limits. Agents that reported none are left out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsage {
     pub agent: ChatAgent,
+    /// The account they are for; `None` for the agent's first one.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub account: Option<String>,
     pub five_hour: Option<UsageWindow>,
     pub weekly: Option<UsageWindow>,
 }
 
 pub(crate) fn load(conn: &Connection) -> Result<Vec<AgentUsage>, StoreError> {
     let mut all = Vec::new();
-    for agent in [ChatAgent::ClaudeCode, ChatAgent::Codex] {
-        let limits = usage::limits(conn, aitvaras_chat::agent_name(agent.kind()))?;
+    let first = [ChatAgent::ClaudeCode, ChatAgent::Codex]
+        .into_iter()
+        .map(|agent| (agent, None));
+    let others = aitvaras_store::accounts::active(conn)?
+        .into_iter()
+        .filter_map(|account| {
+            let backend = aitvaras_chat::Backend::parse(&account.id)?;
+            backend.account()?;
+            Some((ChatAgent::of(backend.kind), Some(account.id)))
+        });
+    for (agent, account) in first.chain(others) {
+        let name = account
+            .as_deref()
+            .unwrap_or(aitvaras_chat::agent_name(agent.kind()));
+        let limits = usage::limits(conn, name)?;
         if !limits.is_empty() {
             all.push(AgentUsage {
                 agent,
+                account,
                 five_hour: limits.five_hour.map(Into::into),
                 weekly: limits.weekly.map(Into::into),
             });

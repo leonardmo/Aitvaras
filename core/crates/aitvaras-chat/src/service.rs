@@ -1770,10 +1770,14 @@ impl ChatService {
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
             let model = Some(record.running_model());
             let instructions = self.project_instructions(session.project).await;
+            // Removed while its agent stayed up between turns: that one
+            // ends, and starting again below says why it can't.
+            let usable = self.check_account(&session.backend).await.is_ok();
             if session.agent().is_some()
                 && (*lock(&session.launched) != Some(wanted)
                     || *lock(&session.launched_model) != model
                     || *lock(&session.launched_instructions) != instructions
+                    || !usable
                     || new_title_grant)
             {
                 self.detach(&session).await;
