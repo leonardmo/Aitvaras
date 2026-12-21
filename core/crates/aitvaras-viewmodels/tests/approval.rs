@@ -1957,3 +1957,211 @@ async fn stop_waiting_on_a_device_that_belongs_keeps_it_in() {
     // Nothing waits any more: a second time is refused.
     assert!(phone.core.stop_waiting().await.is_err());
 }
+
+// "May use this device" (D35): being let in gives sync and chat copies;
+// using a device takes that device's own yes.
+
+const NOT_ALLOWED: &str = "notAllowed";
+
+/// What `from` gets for `message` from `to`: the kind of the error, if any.
+async fn answer(from: &Peer, to: &Peer, message: serde_json::Value) -> Result<(), String> {
+    match from.client(to).app(message).await {
+        Ok(reply) => match reply.pointer("/error/kind") {
+            Some(kind) => Err(kind.as_str().unwrap_or_default().to_owned()),
+            None => Ok(()),
+        },
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+async fn may(user: &Peer, used: &Peer) -> bool {
+    let id = user.id();
+    used.core
+        .store()
+        .read(|conn| aitvaras_store::access::may_use(conn, &id))
+        .unwrap()
+}
+
+/// Every message of the wire format's own examples, and those that run
+/// something without being an action.
+fn requests() -> Vec<serde_json::Value> {
+    let known = include_str!("snapshots/wire_format__remote_messages.snap");
+    let json = known.splitn(3, "---").nth(2).unwrap();
+    let mut all: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
+    let id = uuid::Uuid::new_v4();
+    let general = aitvaras_model::ProjectId::GENERAL;
+    for screen in ["projects", "chats", "approvals", "settings"] {
+        all.push(serde_json::json!({"type": "subscribe", "sub": 9, "screen": {"type": screen}}));
+    }
+    for action in [
+        serde_json::json!({"type": "approve", "card": id, "forProject": false}),
+        serde_json::json!({"type": "sendMessage", "chat": id, "text": "Hi"}),
+        serde_json::json!({"type": "createProjectFolder", "project": id}),
+        serde_json::json!({"type": "cancelLogin", "login": id}),
+    ] {
+        all.push(serde_json::json!({"type": "action", "action": action}));
+    }
+    all.push(serde_json::json!({"type": "workerOptions", "project": general}));
+    all.push(serde_json::json!({"type": "projectPresence", "project": general}));
+    all.push(serde_json::json!({"type": "chatAddress", "project": general, "chat": id}));
+    all
+}
+
+/// The attack a paired but hacked device would try: everything, one by one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_wasnt_allowed_can_run_nothing() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    assert!(!may(&mac, &server).await && !may(&server, &mac).await);
+    let passes = [
+        "unsubscribe",
+        "keep",
+        "batch",
+        "ended",
+        "opsChanged",
+        "mirrorHeads",
+        "mirrorRows",
+        "mirrorsChanged",
+        "mirrorOwnerOnline",
+    ];
+    let mut refused = 0;
+    for message in requests() {
+        let kind = message["type"].as_str().unwrap().to_owned();
+        let own_page = message.pointer("/screen/type") == Some(&"device".into());
+        let switch = message.pointer("/action/type") == Some(&"setAccess".into());
+        let got = answer(&mac, &server, message.clone()).await;
+        if passes.contains(&kind.as_str()) || own_page || switch {
+            assert_ne!(got, Err(NOT_ALLOWED.into()), "{message}");
+        } else {
+            assert_eq!(got, Err(NOT_ALLOWED.into()), "{message}");
+            refused += 1;
+        }
+    }
+    assert!(refused > 25, "only {refused} were tried");
+    // The two requests outside the app's messages.
+    let client = mac.client(&server);
+    assert!(client.start_update().await.is_err());
+    let card = uuid::Uuid::new_v4();
+    let error = client.decide(card, true).await.unwrap_err().to_string();
+    assert!(error.contains("isn't allowed"), "{error}");
+    // Sync and status go on, and say so.
+    assert_eq!(client.status().await.unwrap().may_use, Some(false));
+    client.sync(mac.core.store()).await.unwrap();
+
+    // With the yes, the same requests are answered.
+    server
+        .core
+        .set_device_access(&mac.id(), true, None)
+        .await
+        .unwrap();
+    for message in requests() {
+        let got = answer(&mac, &server, message.clone()).await;
+        assert_ne!(got, Err(NOT_ALLOWED.into()), "{message}");
+    }
+    assert_eq!(client.status().await.unwrap().may_use, Some(true));
+    // That was one direction only.
+    assert!(!may(&server, &mac).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_only_screen_can_allow_itself() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let on = |who: &Peer, used: &Peer| who.core.on(&used.id()).unwrap();
+    // The server has no screen, so it can't, for itself or others.
+    let set = serde_json::json!({"type": "action", "action": {
+        "type": "setAccess", "device": server.id(), "allowed": true,
+    }});
+    assert!(answer(&server, &mac, set).await.is_err());
+    assert!(!may(&server, &mac).await);
+
+    on(&mac, &server).set_access(&mac.id(), true).await.unwrap();
+    assert!(may(&mac, &server).await);
+
+    // A phone joins. It is let in, but may not use the server, and can't
+    // allow itself now that the Mac could say no.
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let_in(&mac.core, &phone.core).await;
+    eventually(async || {
+        server.catch_up().await;
+        server.accepts(&phone)
+    })
+    .await;
+    let refused = on(&phone, &server).set_access(&phone.id(), true).await;
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("another of your devices")
+    );
+    assert!(!may(&phone, &server).await);
+    on(&mac, &server)
+        .set_access(&phone.id(), true)
+        .await
+        .unwrap();
+    assert!(may(&phone, &server).await);
+
+    // Off is immediate, and in the server's log with who asked.
+    on(&mac, &server)
+        .set_access(&phone.id(), false)
+        .await
+        .unwrap();
+    let chats = serde_json::json!({"type": "subscribe", "sub": 1, "screen": {"type": "chats"}});
+    assert_eq!(
+        answer(&phone, &server, chats).await,
+        Err(NOT_ALLOWED.into())
+    );
+    let log = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, 100))
+        .unwrap();
+    let changes = log
+        .iter()
+        .filter(|e| e.tool == aitvaras_viewmodels::ACCESS_TOOL)
+        .count();
+    assert_eq!(changes, 4, "the refused one too");
+    for made_up in ["", "nobody", &"ab".repeat(32), &server.id()] {
+        assert!(on(&mac, &server).set_access(made_up, true).await.is_err());
+    }
+}
+
+/// A removed device's yes goes with it: neither its old key nor the new
+/// one it comes back with may use anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_comes_back_without_its_access() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    server
+        .core
+        .set_device_access(&phone.id(), true, None)
+        .await
+        .unwrap();
+    assert!(may(&phone, &server).await);
+    let old = phone.id();
+    mac.core.unpair(&old).await.unwrap();
+    eventually(async || {
+        server.catch_up().await;
+        !server.accepts(&phone)
+    })
+    .await;
+    let old_may = |id: String| {
+        server
+            .core
+            .store()
+            .read(move |conn| aitvaras_store::access::may_use(conn, &id))
+            .unwrap()
+    };
+    assert!(!old_may(old.clone()));
+    phone.core.pair(&server.link()).await.unwrap();
+    assert_ne!(phone.id(), old, "a new key");
+    let_in(&mac.core, &phone.core).await;
+    eventually(async || {
+        server.catch_up().await;
+        server.accepts(&phone)
+    })
+    .await;
+    assert!(!may(&phone, &server).await);
+    assert!(!old_may(old));
+}

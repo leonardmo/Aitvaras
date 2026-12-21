@@ -20,4 +20,4 @@ pub use protocol::{
     Compatibility, JoinInfo, PROTOCOL, ProtocolError, ProtocolVersion, StatusReport, ToolModel,
     ToolProbe, UpdateStatus, compatibility,
 };
-pub use server::{AppHandler, JoinHandler, PeerHost, PeerServer, UPDATE_TOOL};
+pub use server::{AppHandler, JoinHandler, NOT_ALLOWED, PeerHost, PeerServer, UPDATE_TOOL};

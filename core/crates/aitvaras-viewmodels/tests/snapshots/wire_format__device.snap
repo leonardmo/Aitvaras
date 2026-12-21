@@ -66,6 +66,15 @@ expression: device
           "version": "1.2.3",
           "models": []
         }
+      ],
+      "mayUse": true,
+      "access": [
+        {
+          "device": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "name": "Laptop",
+          "allowed": false,
+          "canAllow": true
+        }
       ]
     }
   }

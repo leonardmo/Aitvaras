@@ -120,6 +120,7 @@ impl RemoteClient {
                 app_version: None,
                 newer: false,
                 syncs_through: None,
+                may_use: None,
             })
             .collect();
         Arc::new(RemoteClient {
@@ -276,6 +277,7 @@ impl RemoteClient {
                     app_version: None,
                     newer: false,
                     syncs_through: None,
+                    may_use: None,
                 });
             }
         });
@@ -477,6 +479,11 @@ impl RemoteClient {
         })
     }
 
+    /// Tells `device` to look here again: something about it changed.
+    pub(crate) async fn hint(&self, device: DeviceId) {
+        let _ = super::host::send(&self.mesh, device, &AppMessage::OpsChanged).await;
+    }
+
     /// Runs an action on `device`.
     pub(crate) async fn act(&self, device: DeviceId, action: Action) -> Result<Reply, CoreError> {
         match self.call(device, &AppMessage::Action { action }).await? {
@@ -614,6 +621,15 @@ impl RemoteClient {
         }
         if let Ok(report) = &report {
             self.remember_report(device, report);
+            let (hex, may_use) = (device.to_hex(), report.may_use);
+            self.devices
+                .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
+                    Some(row) if row.may_use != may_use => {
+                        row.may_use = may_use;
+                        true
+                    }
+                    _ => false,
+                });
         }
         if let Ok(report) = report
             && !report.name.trim().is_empty()

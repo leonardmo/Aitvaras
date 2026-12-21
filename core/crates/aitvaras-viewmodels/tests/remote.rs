@@ -263,6 +263,7 @@ async fn pair(
     let link = server.mesh.open_pairing().encode();
     let id = mac.core.pair(&link).await.unwrap();
     assert_eq!(id, device(1).to_hex());
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     (server, mac, net)
 }
 
@@ -944,6 +945,7 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
         .await
         .unwrap();
     approving::let_in(&mac.core, &other.core).await;
+    approving::may_use_each_other(&[&server.core, &other.core]).await;
     let from_other = other
         .core
         .on(&device(1).to_hex())
@@ -1154,6 +1156,7 @@ async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
         .await
         .unwrap();
     approving::let_in(&mac.core, &other.core).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &other.core]).await;
 
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let details = Arc::new(Mutex::new(None::<DeviceDetails>));
@@ -1878,6 +1881,7 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
     let mac = peer(&net, 2, false, None, window).await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
 
     eventually("the server's models reach the Mac", || {
@@ -1982,6 +1986,7 @@ async fn an_older_device_still_starts_chats_without_a_model() {
     let mac = peer(&net, 2, false, None, window).await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let start = |mode, model: Option<&str>| {
         let (remote, model) = (remote.clone(), model.map(str::to_owned));

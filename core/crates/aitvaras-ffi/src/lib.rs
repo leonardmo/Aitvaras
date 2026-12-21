@@ -16,17 +16,17 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentPick, AgentSource, AgentsListener, AppDatabase,
-    AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent, ChatMatches, ChatMode,
-    ChatModel, ChatSearch, ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore,
-    DeviceListener, DeviceSecrets, DevicesListener, FolderListing, GatewayHelper, GroupListener,
-    HandoverChoice, LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow,
-    MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot,
-    MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput,
-    NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow, ProjectStorage,
-    ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, ReturnedMessage, SignInCli,
-    Subscription, TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
-    WorktreeRemovalResult,
+    AccessRow, ActivityListener, ActivitySearch, AgentPick, AgentSource, AgentsListener,
+    AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
+    ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, Core, CoreConfig, CoreError,
+    DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener, FolderListing,
+    GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
+    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
+    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
+    NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
+    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
+    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -628,6 +628,20 @@ impl AitvarasCore {
                 .await
         })
         .await
+    }
+
+    /// The other devices and whether they may use this one (D35).
+    pub async fn device_access(&self) -> Result<Vec<AccessRow>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.device_access().await }).await
+    }
+
+    /// Lets `device` use this one, or no longer. Ask for the system's user
+    /// check first.
+    pub async fn set_device_access(&self, device: String, allowed: bool) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_device_access(&device, allowed, None).await })
+            .await
     }
 
     /// This device's agents, their accounts and its own sign-ins.
@@ -1749,6 +1763,14 @@ impl RemoteCore {
     pub async fn create_project_folder(&self, project_id: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.create_project_folder(&project_id).await })
+            .await
+    }
+
+    /// Lets `device` use that device, or no longer (D35). Ask for the
+    /// system's user check first.
+    pub async fn set_access(&self, device: String, allowed: bool) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.set_access(&device, allowed).await })
             .await
     }
 

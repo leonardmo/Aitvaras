@@ -151,6 +151,14 @@ Decisions: D1, D5, D7, D8, D9, D11.
     (one address).
   - **Port:** random on first start, kept, and changeable in settings.
 
+- **May use this device (D35).** Each device's page lists the other devices
+  with a switch, Always or Never, and Never is the default after pairing.
+  Without it a device syncs and shows the read-only chat copies, but can't
+  run, change or answer anything there. The composer's device menu shows a
+  device that doesn't allow this one greyed out, "Not allowed", with
+  **Allow…**, which opens the switch. When only another device can say yes,
+  the switch says so.
+
 ## Capabilities and the mesh
 
 - **Each device publishes its capability list**, with the OS-level permission

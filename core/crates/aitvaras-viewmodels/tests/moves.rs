@@ -361,6 +361,7 @@ async fn pair_with(timeout: Duration) -> (Peer, Peer, MemoryNetwork, String) {
     let mac = peer(&net, 2, "Mac", timeout).await;
     let link = server.mesh.inner.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let project = mac.core.create_project("Site").await.unwrap().id;
     let p: aitvaras_model::ProjectId = project.parse().unwrap();
     eventually(|| {
@@ -1385,6 +1386,7 @@ async fn unpairing_a_gone_source_recovers_a_ready_git_move_and_unblocks_the_proj
         .await
         .unwrap();
     approving::let_in(&mac.core, &other.core).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &other.core]).await;
     let p = project.parse::<aitvaras_model::ProjectId>().unwrap();
     eventually(|| {
         other

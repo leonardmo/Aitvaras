@@ -300,9 +300,9 @@ fn remote_messages_as_json() {
         Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
-        AgentAccount, AgentUsage, ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink,
-        DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch, FolderEntry, FolderListing, LoginRow,
-        LoginStage, SignInCli, SignInState, ToolRow, UsageWindow,
+        AccessRow, AgentAccount, AgentUsage, ChatMode, CliRow, CoreError, DeviceDetails,
+        DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch, FolderEntry, FolderListing,
+        LoginRow, LoginStage, SignInCli, SignInState, ToolRow, UsageWindow,
     };
 
     let messages = vec![
@@ -387,6 +387,12 @@ fn remote_messages_as_json() {
             action: Action::RenameAgent {
                 account: "codex@ab12".into(),
                 name: "Office".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::SetAccess {
+                device: "cd".repeat(32),
+                allowed: true,
             },
         },
         AppMessage::Action {
@@ -558,10 +564,18 @@ fn remote_messages_as_json() {
             newer: false,
             has_screen: Some(false),
             syncs_through: None,
+            may_use: Some(true),
         }],
     }];
     let device = vec![DevicePatch::Reset {
         details: DeviceDetails {
+            may_use: true,
+            access: vec![AccessRow {
+                device: "cd".repeat(32),
+                name: "Laptop".into(),
+                allowed: false,
+                can_allow: true,
+            }],
             accounts: vec![AgentAccount {
                 id: "codex@ab12".into(),
                 agent: ChatAgent::Codex,

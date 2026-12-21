@@ -13,7 +13,8 @@ expression: devices
         "link": "online",
         "appVersion": "1.0.0",
         "newer": false,
-        "syncsThrough": null
+        "syncsThrough": null,
+        "mayUse": true
       }
     ]
   }

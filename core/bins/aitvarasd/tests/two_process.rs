@@ -247,6 +247,16 @@ impl Peer {
             .await
             .expect("join");
         assert!(reply.accepts && reply.grouped, "{reply:?}");
+        // Paired isn't enough to use it (D35). As the only device with a
+        // screen, this one may switch it on for itself.
+        assert!(server.start_update().await.is_err());
+        let allow = serde_json::json!({"type": "action", "action": {
+            "type": "setAccess",
+            "device": self.mesh.local_id().to_hex(),
+            "allowed": true,
+        }});
+        let reply = server.app(allow).await.expect("allow");
+        assert_eq!(reply["type"], "done", "{reply}");
     }
 
     /// Asks the server to be let in: until the user says yes on `approver`,

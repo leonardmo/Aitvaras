@@ -225,6 +225,12 @@ impl AppHandler for AppRouter {
     ) -> Result<serde_json::Value, String> {
         let message: AppMessage =
             serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
+        if !crate::access::allows(&message)
+            && !crate::access::may_use(self.client.store(), from).await
+        {
+            let error = crate::access::not_allowed();
+            return serde_json::to_value(Reply::Failed { error }).map_err(|e| e.to_string());
+        }
         let reply = match message {
             m @ (AppMessage::WorkerOptions { .. }
             | AppMessage::OfferWorker { .. }

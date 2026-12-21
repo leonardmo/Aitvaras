@@ -6,6 +6,7 @@
 use aitvaras_peer::{StatusReport, UpdateStatus};
 use serde::{Deserialize, Serialize};
 
+use crate::access::AccessRow;
 use crate::accounts::AgentAccount;
 use crate::logins::{CliRow, LoginRow};
 use crate::usage::AgentUsage;
@@ -43,6 +44,10 @@ pub struct DeviceRow {
     /// This device can't reach it, but both sync with the server of this
     /// name.
     pub syncs_through: Option<String>,
+    /// It lets this device use it (D35); `None` until it said.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub may_use: Option<bool>,
 }
 
 /// What a device is called that never said its name.
@@ -153,6 +158,15 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub accounts: Vec<AgentAccount>,
+    /// Whether the device looking may use this one. Without it the page
+    /// says only what this device is and who may use it (D35).
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub may_use: bool,
+    /// The other devices and whether they may use this one.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub access: Vec<AccessRow>,
 }
 
 impl DeviceDetails {
@@ -181,6 +195,8 @@ impl DeviceDetails {
             logins,
             usage,
             accounts,
+            may_use: false,
+            access: Vec::new(),
         }
     }
 }
@@ -214,6 +230,7 @@ mod tests {
             app_version: None,
             newer: false,
             syncs_through: None,
+            may_use: None,
         }
     }
 

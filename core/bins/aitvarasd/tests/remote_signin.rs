@@ -257,6 +257,8 @@ async fn the_mac_signs_claude_code_in_on_the_server_without_typing_there() {
     let core = mac(dir.path()).await;
     let device = core.pair(&env.pairing_link()).await.expect("pair");
     let remote = core.on(&device).expect("remote");
+    let me = core.device_id().expect("id");
+    remote.set_access(&me, true).await.expect("allow");
 
     // The server's own page, through the screen protocol.
     let details = Arc::new(Mutex::new(None::<DeviceDetails>));

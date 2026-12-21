@@ -564,6 +564,11 @@ pub enum Action {
     RemoveAgent {
         account: String,
     },
+    /// Lets `device` use the device that gets this, or no longer (D35).
+    SetAccess {
+        device: String,
+        allowed: bool,
+    },
     LoginCallback {
         login: String,
         target: String,

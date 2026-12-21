@@ -644,6 +644,7 @@ impl WriteCtx<'_> {
         let role = accepted(self.conn(), old)?.and_then(|d| d.role);
         self.conn().execute("DELETE FROM accepted_devices", [])?;
         self.conn().execute("DELETE FROM device_proofs", [])?;
+        self.conn().execute("DELETE FROM device_access", [])?;
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;
         self.set_meta(TO_TELL, None)?;

@@ -208,6 +208,10 @@ pub struct StatusReport {
     /// Agent CLIs found on this peer, and how to install missing ones.
     pub tools: Vec<ToolProbe>,
     pub update: UpdateStatus,
+    /// Whether the asking device may use this peer (D35); filled in by the
+    /// peer server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_use: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

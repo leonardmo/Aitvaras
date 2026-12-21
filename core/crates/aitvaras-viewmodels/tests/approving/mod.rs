@@ -86,16 +86,35 @@ pub async fn let_in_by_any(others: &[&Arc<Core>], new: &Arc<Core>) {
 }
 
 /// `core` accepts a device that has no core of its own here (a stand-in
-/// for a hacked or older one), as if the user approved it.
+/// for a hacked or older one), as if the user approved it and let it use
+/// this device.
 pub async fn accept(core: &Arc<Core>, trust: &TrustStore, id: DeviceId) {
     let hex = id.to_hex();
     core.store()
         .write(move |ctx| ctx.accept_device(&hex, None, "", false))
         .await
         .unwrap();
+    core.set_device_access(&id.to_hex(), true, None)
+        .await
+        .unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while !trust.is_pinned(&id) {
         assert!(tokio::time::Instant::now() < deadline, "never trusted");
         tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Lets all these devices use each other (D35), as the user would on each
+/// one's page, once each knows the others.
+pub async fn may_use_each_other(devices: &[&Arc<Core>]) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    for used in devices {
+        for user in devices.iter().filter(|user| !Arc::ptr_eq(user, used)) {
+            let id = user.device_id().unwrap();
+            while let Err(error) = used.set_device_access(&id, true, None).await {
+                assert!(tokio::time::Instant::now() < deadline, "{error}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
     }
 }

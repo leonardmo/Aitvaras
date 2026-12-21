@@ -299,6 +299,7 @@ impl ScreenHost {
                 self.info.clone(),
                 self.logins.clone(),
                 core.store().clone(),
+                self.mesh.local_id().to_hex(),
                 from.to_hex(),
                 forward,
             ))),
@@ -539,6 +540,11 @@ impl ScreenHost {
                 core.rename_agent(&account, &name, Some(&from)).await?;
                 Reply::Done
             }
+            Action::SetAccess { device, allowed } => {
+                core.set_device_access(&device, allowed, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::RemoveAgent { account } => {
                 core.remove_agent(&account, Some(&from)).await?;
                 Reply::Done
@@ -655,6 +661,7 @@ async fn device_screen(
     info: Arc<dyn PeerHost>,
     logins: Arc<Logins>,
     store: Store,
+    me: String,
     viewer: String,
     forward: Arc<Forward>,
 ) {
@@ -673,8 +680,9 @@ async fn device_screen(
     }));
     let mut last: Option<DeviceDetails> = None;
     loop {
-        let (report, usage, accounts) = {
+        let (report, usage, accounts, may_use, access) = {
             let (info, store, logins) = (info.clone(), store.clone(), logins.clone());
+            let (me, viewer) = (me.clone(), viewer.clone());
             tokio::task::spawn_blocking(move || {
                 (
                     info.status(),
@@ -682,18 +690,30 @@ async fn device_screen(
                     store
                         .read(|conn| crate::accounts::load(conn, &logins))
                         .unwrap_or_default(),
+                    store
+                        .read(|conn| aitvaras_store::access::may_use(conn, &viewer))
+                        .unwrap_or(false),
+                    store
+                        .read(|conn| crate::access::rows(conn, &me, Some(&viewer)))
+                        .unwrap_or_default(),
                 )
             })
             .await
             .unwrap_or_default()
         };
-        let details = DeviceDetails::new(
-            &report,
-            logins.clis(),
-            logins.rows_for(&viewer),
-            usage,
-            accounts,
-        );
+        let mut details = if may_use {
+            DeviceDetails::new(
+                &report,
+                logins.clis(),
+                logins.rows_for(&viewer),
+                usage,
+                accounts,
+            )
+        } else {
+            DeviceDetails::new(&report, Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        };
+        details.may_use = may_use;
+        details.access = access;
         if last.as_ref() != Some(&details) {
             forward.push(vec![DevicePatch::Reset {
                 details: details.clone(),
@@ -722,7 +742,8 @@ pub(crate) async fn agents_changed(changes: &mut broadcast::Receiver<Change>) {
 async fn usage_changed(changes: &mut broadcast::Receiver<Change>) {
     loop {
         match changes.recv().await {
-            Ok(Change::Usage | Change::Agents) | Err(broadcast::error::RecvError::Lagged(_)) => {
+            Ok(Change::Usage | Change::Agents | Change::Devices)
+            | Err(broadcast::error::RecvError::Lagged(_)) => {
                 return;
             }
             Ok(_) => {}

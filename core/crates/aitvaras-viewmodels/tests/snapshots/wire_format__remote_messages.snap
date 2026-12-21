@@ -133,6 +133,14 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "setAccess",
+      "device": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "allowed": true
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "removeAgent",
       "account": "codex@ab12"
     }

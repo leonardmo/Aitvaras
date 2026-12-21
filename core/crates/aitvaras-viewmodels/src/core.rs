@@ -427,6 +427,7 @@ impl Core {
             .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
         let logins = Logins::new(store.clone(), runner, scratch, config.login_window);
         tools.register(LoginTool::new(logins.clone()));
+        tools.register(crate::access::AccessTool::new(store.clone()));
         tools.register(crate::accounts::AccountsTool::new(
             store.clone(),
             logins.clone(),
@@ -1753,6 +1754,63 @@ impl Core {
                 }
             }
         }))
+    }
+
+    /// Lets one of the user's devices use this one, or no longer (D35).
+    /// The app asks for the system's user check first. `requested_by`: the
+    /// device where the user did it, if another.
+    pub async fn set_device_access(
+        &self,
+        device: &str,
+        allowed: bool,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
+        let mesh = self.mesh_link()?;
+        let hex = id.to_hex();
+        let store = self.store.clone();
+        let name =
+            tokio::task::spawn_blocking(move || store.read(|conn| accepted::accepted(conn, &hex)))
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "cancelled".into(),
+                })??
+                .map(|device| device.name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| crate::remote::devices::UNNAMED.to_owned());
+        let input = serde_json::to_value(crate::access::Input {
+            device: id.to_hex(),
+            name,
+            allowed,
+            me: mesh.network.local_id().to_hex(),
+            by: requested_by.map(DeviceId::to_hex),
+        })
+        .map_err(|error| CoreError::Invalid {
+            message: error.to_string(),
+        })?;
+        self.user_call(crate::access::ACCESS_TOOL, input, None, requested_by)
+            .await?;
+        if !allowed && let Some(host) = &mesh.host {
+            // What it watches here ends now, not at its next request.
+            host.forget(&id);
+        }
+        // It asks for its status again and learns it.
+        let client = mesh.client.clone();
+        self.runtime.spawn(async move { client.hint(id).await });
+        Ok(())
+    }
+
+    /// The other devices and whether they may use this one.
+    pub async fn device_access(&self) -> Result<Vec<crate::AccessRow>, CoreError> {
+        let me = self.mesh_link()?.network.local_id().to_hex();
+        let store = self.store.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            store.read(|conn| crate::access::rows(conn, &me, None))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "cancelled".into(),
+        })??)
     }
 
     /// Adds an account of `agent` on this device; the first one is the
@@ -4208,6 +4266,15 @@ impl RemoteDevice {
             Reply::LoginRequested { login, card } => Ok(LoginRequest { login, card }),
             _ => Err(unexpected()),
         }
+    }
+
+    /// Lets `device` use that one, or no longer ([`Core::set_device_access`]).
+    pub async fn set_access(&self, device: &str, allowed: bool) -> Result<(), CoreError> {
+        self.done(Action::SetAccess {
+            device: device.to_owned(),
+            allowed,
+        })
+        .await
     }
 
     /// Adds an account of `agent` there ([`Core::add_agent`]).

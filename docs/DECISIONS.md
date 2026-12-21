@@ -1117,3 +1117,26 @@ background process, or a job that runs on a schedule or a trigger.
 - M1 includes project collaboration and the search index it uses. The search
   interface and the cross-project dispatcher remain separate work.
 → [features/chat.md](features/chat.md), [features/agents.md](features/agents.md)
+
+### D35: Using another device takes its own yes ✅
+- Being let in (D9) gives a device sync and read-only chat copies. To **use**
+  another one (run chats there, move chats to it, answer its approvals, browse
+  its folders, sign its agents in, update it, change its settings) the user
+  switches on **May use this device** for it, on the used device's page. The
+  default is Never. A device nobody may use is a client: it controls others
+  and can't be used itself.
+- **Who can switch it on:** the user at the device itself, or on another
+  device with a screen, after Touch ID or the password there. A device can do
+  it for itself only while no other device has a screen, the same rule as
+  letting one in (D9), so a hacked device can't help itself. A server never
+  can. Any device with a screen can switch it off.
+- **The used device decides.** It keeps the list in its own database, never in
+  the synced log, and checks it for every request. What a device without the
+  yes still gets is a short list in one place in the code; everything else,
+  also what is added later, is refused. Changes pass the policy and are
+  logged (D14).
+- Switching it off ends what that device watches there at once. Turns it
+  started go on; Stop is on the used device.
+- Devices paired before this rule may still use each other. One that comes
+  back with a new key has to be allowed again.
+→ [features/devices-and-sync.md](features/devices-and-sync.md)

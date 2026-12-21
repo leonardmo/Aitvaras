@@ -16,6 +16,7 @@ use aitvaras_mesh::DeviceId as MeshDeviceId;
 use aitvaras_model::{ApprovalScope, CardId, CardState, InvocationId, Mode, Provenance, Trigger};
 use aitvaras_policy::{DecisionError, Engine, ToolCall};
 use aitvaras_store::Store;
+use aitvaras_store::access;
 use aitvaras_store::approvals;
 use aitvaras_store::devices::{self, Standing};
 use aitvaras_store::replication::{clock_off_devices, ops_missing, version_vector};
@@ -30,6 +31,10 @@ use crate::protocol::{
 /// The tool an update request runs through the policy. Registered by the
 /// peer that can update itself (`aitvarasd`).
 pub const UPDATE_TOOL: &str = "device.update";
+
+/// The answer to a device that is paired but may not use this one.
+pub const NOT_ALLOWED: &str = "This device isn't allowed to use that one. Allow it on that \
+                               device's page in Settings.";
 
 /// Ops per sync batch before the size budget.
 const BATCH_OPS: usize = 256;
@@ -140,7 +145,11 @@ impl PeerServer {
             }),
             Request::SyncPull { vector } => self.pull(&vector).await,
             Request::SyncPush { ops } => self.push(ops).await,
-            Request::Status => self.status().await.map(Response::Status),
+            Request::Status => self.status(from).await.map(Response::Status),
+            // Both run something here, or let it run (D35).
+            Request::StartUpdate | Request::Decide { .. } if !self.may_use(from).await => {
+                Err(ProtocolError::Remote(NOT_ALLOWED.into()))
+            }
             Request::StartUpdate => self.start_update(from).await,
             Request::Decide { card, approve } => self.decide(from, CardId(card), approve).await,
             Request::Join(info) => match &self.join {
@@ -165,7 +174,15 @@ impl PeerServer {
         result.unwrap_or_else(|e| error(&e.to_string()))
     }
 
-    async fn status(&self) -> Result<StatusReport, ProtocolError> {
+    /// Whether the user lets `from` use this device; unreadable is a no.
+    async fn may_use(&self, from: MeshDeviceId) -> bool {
+        let (store, id) = (self.store.clone(), from.to_hex());
+        blocking(move || store.read(|conn| access::may_use(conn, &id)))
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn status(&self, from: MeshDeviceId) -> Result<StatusReport, ProtocolError> {
         self.store.retry_sync_quarantine().await?;
         let store = self.store.clone();
         let host = self.host.clone();
@@ -175,6 +192,7 @@ impl PeerServer {
         report.app_version = self.host.app_version();
         report.os = Some(crate::protocol::os_name().to_owned());
         report.sync_device = Some(self.store.device_hex());
+        report.may_use = Some(self.may_use(from).await);
         report.clock_off_devices = authors
             .into_iter()
             .map(|device| format!("{:032x}", device.0))

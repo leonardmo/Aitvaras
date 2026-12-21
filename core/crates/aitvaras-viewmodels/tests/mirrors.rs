@@ -322,6 +322,7 @@ async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
         .unwrap();
     approving::let_in(&mac.core, &phone.core).await;
     eventually(|| knows(&phone)).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &phone.core]).await;
     (server, mac, phone, net, project)
 }
 
@@ -1693,6 +1694,7 @@ async fn devices_follow_a_move_the_old_owner_signed_while_it_is_offline() {
         .await
         .unwrap();
     approving::let_in_by_any(&[&mac.core, &phone.core], &laptop.core).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &phone.core, &laptop.core]).await;
     mac.core
         .pair(&laptop.mesh.open_pairing().encode())
         .await
@@ -1995,6 +1997,7 @@ async fn a_forged_move_claim_is_refused() {
         .await
         .unwrap();
     approving::let_in(&mac.core, &laptop.core).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &phone.core, &laptop.core]).await;
     laptop
         .core
         .pair(&server.mesh.open_pairing().encode())
@@ -2703,6 +2706,7 @@ async fn stop_during_an_attachment_transfer_keeps_the_message_queued() {
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let file = mac
         .core
         .stage_attachment_data("notes.txt", b"original".to_vec())
@@ -2739,6 +2743,7 @@ async fn tampering_refuses_the_send_and_logs_the_failed_transfer_on_both_devices
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let chat = server
         .chat(&ProjectId::GENERAL.to_string(), "Remote", vec![])
         .await;
@@ -2769,6 +2774,7 @@ async fn an_old_owner_rejects_an_attachment_without_blocking_another_chats_outbo
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let project = ProjectId::GENERAL.to_string();
     let first = server.chat(&project, "Attachment", vec![]).await;
     let second = server.chat(&project, "Text", vec![]).await;
