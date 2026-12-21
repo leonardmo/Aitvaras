@@ -539,6 +539,14 @@ impl Core {
         &self.logins
     }
 
+    /// Whether each CLI on this device is installed and signed in, for this
+    /// device's own app: the rows a paired device is shown for it, from the
+    /// same check, run at most every half minute.
+    pub async fn sign_in_states(&self) -> Vec<crate::logins::CliRow> {
+        self.logins.refresh(false).await;
+        self.logins.clis()
+    }
+
     pub(crate) fn chats(&self) -> &Arc<ChatService> {
         &self.chats
     }

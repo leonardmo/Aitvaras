@@ -174,6 +174,8 @@ struct ModelChip: View {
     var reachable = true
     /// A new chat on another device: no model picked leaves it to that one.
     var leavesToDevice = false
+    /// The picker opened: time to check the agents again.
+    var opened: () -> Void = {}
     let choose: (ModelChoice) -> Void
 
     private var current: [ChatModel] { models[choice.agent] ?? [] }
@@ -195,6 +197,7 @@ struct ModelChip: View {
                 choose(picked)
                 if done { close() }
             }
+            .onAppear(perform: opened)
         }
         .help(help)
         .accessibilityLabel(choice.title(in: current, unnamed: unnamed))

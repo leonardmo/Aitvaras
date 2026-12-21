@@ -567,6 +567,24 @@ public final class AppSession {
         }
     }
 
+    /// Whether each CLI on this Mac is installed and signed in, as the core
+    /// last checked.
+    public private(set) var signIn: [CliRow] = []
+
+    /// The same rows for `place`: a paired device reports its own.
+    func signIn(on place: Place) -> [CliRow] {
+        switch place {
+        case .mac: signIn
+        case .device(let id): device(id)?.details?.clis ?? []
+        }
+    }
+
+    /// Asks the core to check this Mac's CLIs (it does at most every half
+    /// minute). A failed call keeps the last rows.
+    func refreshSignIn() async {
+        if let rows = try? await core.signInStates() { signIn = rows }
+    }
+
     /// Shows the lists the core has, then asks it to read them again where
     /// a CLI changed since.
     func loadAgentModels() async {

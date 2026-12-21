@@ -119,8 +119,9 @@ chip says what they are); arrow keys and Return work in them.
   chat every other agent (later each account) says after its name what
   switching to it does: "12 new" or "Up to date" when it has a session here,
   "Fresh" when it starts one; the tooltip has it in full ("Starts fresh, 212
-  messages"). An agent its device reported as "Not installed" or "Signed out"
-  says that in place of its usage. A model's context size ("200k", "1M")
+  messages"). An agent that is "Not installed" or "Signed out" on the
+  chat's device says that in place of its usage; every device, this one
+  included, reports it through the core's one check. A model's context size ("200k", "1M")
   stands at the end of its row once a turn on it reported one; the CLIs don't
   list it.
 - **Mode:** Full access in the risk

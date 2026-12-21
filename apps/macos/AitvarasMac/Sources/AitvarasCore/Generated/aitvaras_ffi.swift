@@ -1175,6 +1175,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func shutdown() async 
     
     /**
+     * Whether each CLI on this device is installed and signed in: what a
+     * paired device is shown for it.
+     */
+    func signInStates() async throws  -> [CliRow]
+    
+    /**
      * Stages a copy of a file for the message being written. Refused,
      * with the limit in the message, when it can't go.
      */
@@ -2741,6 +2747,26 @@ open func shutdown()async   {
             liftFunc: { $0 },
             errorHandler: nil
             
+        )
+}
+    
+    /**
+     * Whether each CLI on this device is installed and signed in: what a
+     * paired device is shown for it.
+     */
+open func signInStates()async throws  -> [CliRow]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_in_states(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeCliRow.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
         )
 }
     
@@ -6064,6 +6090,31 @@ fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCliRow: FfiConverterRustBuffer {
+    typealias SwiftType = [CliRow]
+
+    public static func write(_ value: [CliRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCliRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CliRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CliRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCliRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMemoryChangeRow: FfiConverterRustBuffer {
     typealias SwiftType = [MemoryChangeRow]
 
@@ -6511,6 +6562,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 6135) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_states() != 21143) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment() != 42517) {

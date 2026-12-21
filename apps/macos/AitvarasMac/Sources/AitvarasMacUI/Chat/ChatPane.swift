@@ -882,7 +882,8 @@ struct Composer: View {
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all,
             usage: usageReadings(ChatAgent.all, on: runOn), problems: agentProblems(on: runOn),
-            sizes: contextSizes(ChatAgent.all, on: runOn), leavesToDevice: runOn != .mac
+            sizes: contextSizes(ChatAgent.all, on: runOn), leavesToDevice: runOn != .mac,
+            opened: { checkAgents(on: runOn) }
         ) { choice in
             agent = choice.agent
             agentPicked = true
@@ -954,12 +955,10 @@ struct Composer: View {
         })
     }
 
-    /// Agents a paired device reported as not installed or signed out. This
-    /// Mac doesn't check its own CLIs' sign-in yet.
+    /// Agents the chat's device reported as not installed or signed out.
     private func agentProblems(on place: Place) -> [ChatAgent: String] {
-        guard let id = place.deviceId, let clis = session.device(id)?.details?.clis else { return [:] }
         var out: [ChatAgent: String] = [:]
-        for row in clis {
+        for row in session.signIn(on: place) {
             let agent: ChatAgent? = switch row.cli {
             case .claudeCode: .claudeCode
             case .codex: .codex
@@ -997,7 +996,8 @@ struct Composer: View {
                         sessions: live?.sessions ?? [], handover: live?.handover),
                     usage: usageReadings(agents, on: chat.place), problems: agentProblems(on: chat.place),
                     sizes: contextSizes(agents, on: chat.place),
-                    pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place)
+                    pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
+                    opened: { checkAgents(on: chat.place) }
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
@@ -1009,6 +1009,13 @@ struct Composer: View {
     }
 
     /// Another device's lists as its last status report has them.
+    /// The model picker opened. Only then, not when the composer appears:
+    /// the sign-in check runs the CLIs.
+    private func checkAgents(on place: Place) {
+        refreshModels(on: place)
+        if place == .mac { Task { await session.refreshSignIn() } }
+    }
+
     private func refreshModels(on place: Place) {
         if let id = place.deviceId { session.device(id)?.refreshModels() }
     }
