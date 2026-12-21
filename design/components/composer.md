@@ -108,7 +108,9 @@ for meaning: only a risky choice has one. One-column panels have no heading (the
 chip says what they are); arrow keys and Return work in them.
 
 - **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
-- **Model:** columns for agent, model and effort. An effort level has its bars, the default one says so. An agent (later each account) that
+- **Model:** columns for agent, model and effort. An agent row has an arrow
+  instead of a checkmark, and the column beside it is named after it ("Claude Code
+  models"): the agent is the category, its models are what is chosen. An effort level has its bars, the default one says so. An agent (later each account) that
   already has a session in this chat has a small dot (6 pt, secondary text color)
   after its name; the one the chat runs on has none. Its tooltip says
   what switching does: "Has a session, 12 new" or "Starts fresh, 212 messages".

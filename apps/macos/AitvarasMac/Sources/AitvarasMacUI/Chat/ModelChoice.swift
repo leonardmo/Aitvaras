@@ -217,7 +217,7 @@ struct ModelColumns: View {
             column("Agent") {
                 ForEach(agents, id: \.self) { item in
                     let session = switching[item]
-                    PickerRow(title: item.title, detail: session?.summary, selected: item == agent) {
+                    PickerRow(title: item.title, detail: session?.summary, selected: item == agent, opens: true) {
                         browsing = item
                     } icon: {
                         PickerMark(symbol: item.symbol, selected: item == agent)
@@ -230,7 +230,8 @@ struct ModelColumns: View {
                     }
                 }
             }
-            column("Model") {
+            // Named after the agent on its left, whose models these are.
+            column("\(agent.title) models") {
                 if leavesToDevice || list.isEmpty {
                     PickerRow(
                         title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,

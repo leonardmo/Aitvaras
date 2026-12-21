@@ -125,6 +125,9 @@ struct PickerRow<Icon: View, Extra: View>: View {
     var risk = false
     /// Reached with the arrow keys.
     var highlighted = false
+    /// It opens what is beside it (an agent its models): an arrow instead of
+    /// the checkmark.
+    var opens = false
     let action: () -> Void
     @ViewBuilder let icon: Icon
     /// Beside the title.
@@ -143,9 +146,10 @@ struct PickerRow<Icon: View, Extra: View>: View {
                     .lineLimit(1)
                 extra
                 Spacer(minLength: AitvarasTokens.Space.sm)
-                Image(systemName: "checkmark")
+                Image(systemName: opens ? "chevron.right" : "checkmark")
                     .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
-                    .opacity(selected ? 1 : 0)
+                    .foregroundStyle(opens ? AitvarasTokens.Color.Text.secondary : AitvarasTokens.Color.Text.primary)
+                    .opacity(opens || selected ? 1 : 0)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, AitvarasTokens.Space.sm)
@@ -173,11 +177,12 @@ struct PickerRow<Icon: View, Extra: View>: View {
 extension PickerRow where Extra == EmptyView {
     init(
         title: String, detail: String? = nil, selected: Bool = false, risk: Bool = false,
-        highlighted: Bool = false, action: @escaping () -> Void, @ViewBuilder icon: () -> Icon
+        highlighted: Bool = false, opens: Bool = false, action: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
     ) {
         self.init(
             title: title, detail: detail, selected: selected, risk: risk, highlighted: highlighted,
-            action: action, icon: icon) { EmptyView() }
+            opens: opens, action: action, icon: icon) { EmptyView() }
     }
 }
 
