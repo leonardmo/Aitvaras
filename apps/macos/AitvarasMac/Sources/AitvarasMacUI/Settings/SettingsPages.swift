@@ -97,6 +97,7 @@ struct ThisMacPage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("This Mac")
             OwnStateBox(state: session.group.state, stopWaiting: session.stopWaiting)
+            UpdateSection(updates: session.updates)
             RegistryGroups(model: session.settings, rows: session.settings.rows(on: .device))
             ActivityRetention(session: session, highlighted: session.settings.highlighted == SettingIds.activityClear)
         }

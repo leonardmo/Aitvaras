@@ -360,6 +360,12 @@ pub struct FakeLauncher {
     pub model_reads: std::sync::atomic::AtomicUsize,
     /// The model and effort each chat launch got.
     pub chat_models: Mutex<Vec<(String, String)>>,
+    /// The agent each launch started.
+    pub kinds: Mutex<Vec<AgentKind>>,
+    /// Launching these agents fails as if their CLI weren't installed.
+    pub missing: Mutex<Vec<AgentKind>>,
+    /// Agents launched from now on never acknowledge a message.
+    pub no_ack: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLauncher {
@@ -418,15 +424,23 @@ impl Launcher for FakeLauncher {
 
     async fn launch(
         &self,
-        _kind: AgentKind,
+        kind: AgentKind,
         cwd: &Path,
         start: SessionStart,
         mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
+        if self.missing.lock().unwrap().contains(&kind) {
+            return Err(LaunchError::NotInstalled(kind));
+        }
+        self.kinds.lock().unwrap().push(kind);
         self.cwds.lock().unwrap().push(cwd.to_path_buf());
         self.starts.lock().unwrap().push(start);
         self.modes.lock().unwrap().push(mode);
         let agent = FakeAgent::new();
+        agent.no_ack.store(
+            self.no_ack.load(std::sync::atomic::Ordering::SeqCst),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
     }
@@ -521,6 +535,11 @@ impl GatedLauncher {
     pub fn open(&self) {
         self.gate.add_permits(1_000);
     }
+
+    /// Lets the next `n` launches through.
+    pub fn allow(&self, n: usize) {
+        self.gate.add_permits(n);
+    }
 }
 
 #[async_trait]
@@ -535,6 +554,17 @@ impl Launcher for GatedLauncher {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         self.gate.acquire().await.unwrap().forget();
         self.inner.launch(kind, cwd, start, mode).await
+    }
+
+    async fn cli_version(&self, kind: AgentKind) -> Option<String> {
+        self.inner.cli_version(kind).await
+    }
+
+    async fn models(
+        &self,
+        kind: AgentKind,
+    ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
+        self.inner.models(kind).await
     }
 }
 

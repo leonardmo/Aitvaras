@@ -1,0 +1,284 @@
+//! A chat's backends for switching the agent (#282): the pending switch,
+//! parked sessions with their watermarks, held messages and windows.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_store::StoreError;
+use aitvaras_store::backends;
+use aitvaras_store::chats::{self, ChatStatus, NewChat};
+use common::{Peer, open};
+
+fn new_chat(peer: &Peer) -> ChatId {
+    let id = ChatId::new(peer.ids.as_ref());
+    peer.store
+        .write_blocking(move |ctx| {
+            chats::create(
+                ctx,
+                &NewChat {
+                    id,
+                    project: ProjectId::GENERAL,
+                    agent: "claude".into(),
+                    title: "Hello".into(),
+                    mode: None,
+                    user_started: true,
+                    model: "opus-x".into(),
+                    effort: "high".into(),
+                },
+            )
+        })
+        .unwrap();
+    peer.store
+        .write_blocking(move |ctx| {
+            chats::set_session(ctx, id, "native-1")?;
+            chats::write_rows(ctx, id, &[(1, "a".into()), (2, "b".into())]).map(|_| ())
+        })
+        .unwrap();
+    id
+}
+
+#[test]
+fn a_pick_waits_for_the_next_turn_and_keeps_the_running_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    let record = peer.store.read(|c| chats::get(c, chat)).unwrap().unwrap();
+    assert_eq!(record.ran, "claude");
+    assert!(!record.switch_pending());
+
+    peer.store
+        .write_blocking(move |ctx| backends::pick(ctx, chat, "codex", "gpt-x", "low"))
+        .unwrap();
+    let record = peer.store.read(|c| chats::get(c, chat)).unwrap().unwrap();
+    assert!(record.switch_pending());
+    assert_eq!(record.running_agent(), "claude");
+    assert_eq!(record.running_model(), ("opus-x".into(), "high".into()));
+    assert_eq!(
+        (record.model.as_str(), record.effort.as_str()),
+        ("gpt-x", "low")
+    );
+    assert_eq!(
+        record.session.as_deref(),
+        Some("native-1"),
+        "still Claude's"
+    );
+
+    // Picking Claude again cancels the switch.
+    peer.store
+        .write_blocking(move |ctx| backends::pick(ctx, chat, "claude", "opus-x", "high"))
+        .unwrap();
+    assert!(
+        !peer
+            .store
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .switch_pending()
+    );
+}
+
+#[test]
+fn applying_parks_the_old_session_and_unparks_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| backends::pick(ctx, chat, "codex", "gpt-x", ""))
+        .unwrap();
+    let applied = peer
+        .store
+        .write_blocking(move |ctx| backends::apply(ctx, chat, 0, Some("catch up")))
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied.from, "claude");
+    assert_eq!(applied.session, None, "Codex never ran here");
+    let record = peer.store.read(|c| chats::get(c, chat)).unwrap().unwrap();
+    assert_eq!((record.ran.as_str(), record.session), ("codex", None));
+    let parked = peer.store.read(|c| backends::parked(c, chat)).unwrap();
+    assert_eq!(parked.len(), 1);
+    assert_eq!(
+        (
+            parked[0].backend.as_str(),
+            parked[0].session.as_deref(),
+            parked[0].seen
+        ),
+        ("claude", Some("native-1"), 2)
+    );
+    // No switch pending: nothing to apply.
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| backends::apply(ctx, chat, 0, None))
+            .unwrap(),
+        None
+    );
+
+    // Switching back before Codex's catch-up was acknowledged parks Codex
+    // where it started: it never got those rows.
+    peer.store
+        .write_blocking(move |ctx| {
+            chats::set_session(ctx, chat, "native-2")?;
+            chats::write_rows(ctx, chat, &[(3, "c".into())]).map(|_| ())?;
+            backends::pick(ctx, chat, "claude", "opus-x", "")
+        })
+        .unwrap();
+    let applied = peer
+        .store
+        .write_blocking(move |ctx| backends::apply(ctx, chat, 2, None))
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied.session.as_deref(), Some("native-1"));
+    let codex = peer
+        .store
+        .read(|c| backends::parked_one(c, chat, "codex"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (codex.session.as_deref(), codex.seen),
+        (Some("native-2"), 0)
+    );
+}
+
+#[test]
+fn only_the_acknowledged_catch_up_is_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| {
+            backends::pick(ctx, chat, "codex", "gpt-x", "")?;
+            backends::apply(ctx, chat, 0, Some("first")).map(|_| ())
+        })
+        .unwrap();
+    peer.store
+        .write_blocking(move |ctx| backends::acknowledged(ctx, chat, "other"))
+        .unwrap();
+    let catch_up = |peer: &Peer| {
+        peer.store
+            .read(|c| aitvaras_store::moves::catch_up(c, chat))
+            .unwrap()
+    };
+    assert_eq!(catch_up(&peer).as_deref(), Some("first"));
+    peer.store
+        .write_blocking(move |ctx| backends::acknowledged(ctx, chat, "first"))
+        .unwrap();
+    assert_eq!(catch_up(&peer), None);
+}
+
+#[test]
+fn a_held_message_makes_the_chat_wait_even_across_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| backends::hold(ctx, chat, "{}"))
+        .unwrap();
+    assert!(matches!(
+        peer.store
+            .write_blocking(move |ctx| backends::hold(ctx, chat, "{}")),
+        Err(StoreError::Refused(_))
+    ));
+    let status = |peer: &Peer| {
+        peer.store
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    assert_eq!(status(&peer), ChatStatus::NeedsYou);
+    // Startup stops waiting chats, but not one that waits for this card.
+    peer.store.write_blocking(chats::stop_all_active).unwrap();
+    assert_eq!(status(&peer), ChatStatus::NeedsYou);
+
+    let wait = peer
+        .store
+        .write_blocking(move |ctx| backends::release(ctx, chat))
+        .unwrap();
+    assert_eq!(wait.as_deref(), Some("{}"));
+    assert_eq!(status(&peer), ChatStatus::Idle);
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| backends::release(ctx, chat))
+            .unwrap(),
+        None,
+        "a second answer finds nothing"
+    );
+    // A running chat can't hold one.
+    peer.store
+        .write_blocking(move |ctx| chats::set_status(ctx, chat, ChatStatus::Running, None))
+        .unwrap();
+    assert!(
+        peer.store
+            .write_blocking(move |ctx| backends::hold(ctx, chat, "{}"))
+            .is_err()
+    );
+}
+
+#[test]
+fn windows_are_remembered_per_agent_and_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    peer.store
+        .write_blocking(|ctx| {
+            backends::save_window(ctx, "codex", "gpt-x", 272_000)?;
+            backends::save_window(ctx, "codex", "", 1)?;
+            backends::save_window(ctx, "claude", "gpt-x", 0)
+        })
+        .unwrap();
+    let window = |agent: &str, model: &str| {
+        peer.store
+            .read(|c| backends::window(c, agent, model))
+            .unwrap()
+    };
+    assert_eq!(window("codex", "gpt-x"), Some(272_000));
+    assert_eq!(window("claude", "gpt-x"), None);
+    assert_eq!(window("codex", ""), None);
+}
+
+#[test]
+fn a_backend_without_a_session_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| {
+            ctx.conn()
+                .execute("UPDATE chats SET session = NULL", [])
+                .map_err(StoreError::from)?;
+            backends::pick(ctx, chat, "codex", "gpt-x", "")?;
+            backends::apply(ctx, chat, 0, None).map(|_| ())
+        })
+        .unwrap();
+    let claude = peer
+        .store
+        .read(|c| backends::parked_one(c, chat, "claude"))
+        .unwrap()
+        .unwrap();
+    assert_eq!((claude.session, claude.seen), (None, 0));
+}
+
+#[test]
+fn startup_stops_a_summary_turn_waiting_for_an_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    let other = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| {
+            backends::hold(ctx, chat, r#"{"queued":null,"summarizing_from":4}"#)?;
+            backends::hold(ctx, other, r#"{"summarizing_from":4,"summary":"done"}"#)
+        })
+        .unwrap();
+    let stopped = peer.store.write_blocking(chats::stop_all_active).unwrap();
+    assert_eq!(stopped, vec![chat]);
+    let status = |id| {
+        peer.store
+            .read(|c| chats::get(c, id))
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    assert_eq!(status(chat), ChatStatus::Stopped);
+    assert_eq!(status(other), ChatStatus::NeedsYou);
+}

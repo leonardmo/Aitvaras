@@ -53,6 +53,7 @@ dependencies = [
  "async-trait",
  "image",
  "rmcp",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

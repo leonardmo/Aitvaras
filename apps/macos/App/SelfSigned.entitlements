@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Only for builds signed with the self-signed release certificate
+  (mac-release.yml without a Developer ID, `make app-mac` with the
+  "Aitvaras Release" certificate). A certificate without an Apple team
+  can't pass library validation, so the app couldn't load its own Sparkle
+  framework. The rest of the hardened runtime stays on (no DYLD_ variables,
+  no debugger, no unsigned executable memory). This must stay the only
+  entitlement here, and this file the only place it appears
+  (scripts/mac-sign-check.sh, make rules). It goes away with Developer ID
+  signing (D32).
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

@@ -24,6 +24,7 @@ mod bridge;
 mod edit_audit;
 mod gateway;
 pub mod git;
+pub mod handover;
 mod launcher;
 mod review;
 mod service;
@@ -35,9 +36,11 @@ pub use bridge::{agent_name, agent_title, summarize};
 pub use gateway::{ChatGateway, ChatLaunch, Helper};
 pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launched, Launcher};
 pub use service::{
-    BRANCH_PREFIX, COMMIT_TOOL, CONTINUE_TEXT, Changes, ChatError, ChatService, DISCARD_TOOL,
-    Disagreement, FLAGGED, Live, MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL,
-    PUSH_TOOL, Reviewing, RunningChat, Sent, Sibling, StartOptions, ToolReview, TurnContext,
-    WorktreeRemoval, model_state, ordered_files, parse_agent, pin_choice, pin_default, short_id,
+    BRANCH_PREFIX, BackendSession, COMMIT_TOOL, CONTINUE_TEXT, Changes, ChatError, ChatService,
+    DISCARD_TOOL, Disagreement, FLAGGED, HandoverAnswer, HandoverCard, HandoverState, Live,
+    MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, Returned, Reviewing,
+    RunningChat, Sent, Sibling, StartOptions, ToolReview, TurnContext, WorktreeRemoval,
+    backend_sessions, handover_state, model_state, ordered_files, parse_agent, pin_choice,
+    pin_default, short_id,
 };
 pub use title::placeholder_title;

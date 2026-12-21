@@ -21,6 +21,8 @@ public final class AppSession {
     public let settings: SettingsModel
     /// The Memory page (#224).
     public let memory: MemoryModel
+    /// This Mac's updates (#148).
+    public let updates: UpdatesModel
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
@@ -102,6 +104,10 @@ public final class AppSession {
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
         memory = MemoryModel(core: core)
+        updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
+        settings.applyUpdates = { [updates] check, keep in
+            updates.apply(checkAutomatically: check, keepVersion: keep)
+        }
 
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
@@ -551,9 +557,12 @@ public final class AppSession {
 
     /// Changes the open chat's model and effort; they apply from its next
     /// turn.
+    /// The agent, model and effort from the chat's next turn; another
+    /// agent there catches up on what it missed (#282).
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
         do {
-            try await chat.target.setModel(chat: chat.id, model: choice.model, effort: choice.effort)
+            try await chat.target.setAgent(
+                chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort)
         } catch {
             lastError = Self.describe(error)
         }
@@ -763,6 +772,25 @@ public final class AppSession {
         }
     }
 
+    /// Answers the over-budget handover card (#282). Cancel takes the
+    /// waiting message out of the queue and puts it back into the editor,
+    /// with its attachments where the chat runs on this Mac.
+    public func answerHandover(_ choice: HandoverChoice) async {
+        guard let chat = openChat else { return }
+        let live = chat.transcript.state.live
+        let waiting = live.handover?.card?.queued.flatMap { id in live.queue.first { $0.id == id }?.text }
+        do {
+            let returned = try await chat.target.answerHandover(chat: chat.id, choice: choice)
+            guard choice == .cancel, let text = returned?.text ?? waiting else { return }
+            draft = draft.isEmpty ? text : text + "\n" + draft
+            for attachment in returned?.attachments ?? [] {
+                staged.append(StagedAttachment(name: attachment.name, state: .ready(attachment)))
+            }
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     /// Sets the folder a project's agents work in on this Mac.
     public func setFolder(_ folder: URL?, for project: String) {
         perform { try await $0.setProjectFolder(projectId: project, folder: folder?.path) }
@@ -917,7 +945,8 @@ public final class AppSession {
             },
             forgetMemory: { [weak self] row in self?.memory.trash(row) },
             editMemory: { [weak self] row in self?.openMemoryEditor(row) },
-            openMemory: { [weak self] in self?.select(.memory) })
+            openMemory: { [weak self] in self?.select(.memory) },
+            openFile: target.isMac ? { NSWorkspace.shared.open(URL(fileURLWithPath: $0)) } : nil)
     }
 
     // MARK: Other devices (#146)
@@ -1216,6 +1245,13 @@ public final class AppSession {
 
     public func seedDemo(entries: UInt32) {
         perform { try await $0.seedDemo(entries: entries) }
+    }
+
+    /// This Mac's update section, checking the feed again.
+    func showOwnUpdate() {
+        settings.location = .thisMac
+        select(.settings)
+        updates.check()
     }
 
     func clearActivity(days: UInt32, listener: ActivityClearListener) async throws -> UInt64? {

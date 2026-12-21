@@ -31,6 +31,9 @@ struct DeviceSection: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
+            if device.row.link == .updateNeeded {
+                VersionMismatch(name: device.name, theirsIsNewer: device.row.newer, updateThisMac: session.showOwnUpdate)
+            }
             if device.isOnline, let details = device.details {
                 UpdateLine(update: details.update)
                 ForEach(details.clis, id: \.cli) { cli in
@@ -70,6 +73,25 @@ private struct LinkBadge: View {
         Text(row.status)
             .font(.system(size: AitvarasTokens.Text.footnote, weight: .medium))
             .foregroundStyle(color)
+    }
+}
+
+/// Another major version: nothing syncs until one side is updated (D9).
+private struct VersionMismatch: View {
+    let name: String
+    let theirsIsNewer: Bool
+    let updateThisMac: () -> Void
+
+    var body: some View {
+        if theirsIsNewer {
+            HStack {
+                Label("\(name) runs a newer version. Update this Mac to sync with it.", systemImage: "arrow.down.circle")
+                Spacer()
+                Button("Update This Mac…", action: updateThisMac)
+            }
+        } else {
+            Label("\(name) runs an older version and syncs nothing until it's updated there.", systemImage: "exclamationmark.triangle")
+        }
     }
 }
 

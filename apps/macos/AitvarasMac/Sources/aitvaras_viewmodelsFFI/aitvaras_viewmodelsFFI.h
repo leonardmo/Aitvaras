@@ -250,6 +250,13 @@ typedef void (*UniffiCallbackInterfaceActivityListenerMethod0)(uint64_t, RustBuf
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_APP_INSTALLER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_APP_INSTALLER_METHOD0
+typedef void (*UniffiCallbackInterfaceAppInstallerMethod0)(uint64_t, RustBuffer, RustBuffer* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_APPROVALS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_APPROVALS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceApprovalsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -362,6 +369,15 @@ typedef struct UniffiVTableCallbackInterfaceActivityListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceActivityListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceActivityListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_APP_INSTALLER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_APP_INSTALLER
+typedef struct UniffiVTableCallbackInterfaceAppInstaller {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceAppInstallerMethod0 _Nonnull install;
+} UniffiVTableCallbackInterfaceAppInstaller;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_APPROVALS_LISTENER
@@ -509,6 +525,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_activitylistener(const U
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_ACTIVITYLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_ACTIVITYLISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_activitylistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_APPINSTALLER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_APPINSTALLER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_appinstaller(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_APPINSTALLER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_APPINSTALLER
+void uniffi_aitvaras_viewmodels_fn_free_appinstaller(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_APPINSTALLER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_APPINSTALLER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_appinstaller(const UniffiVTableCallbackInterfaceAppInstaller* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_APPINSTALLER_INSTALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_APPINSTALLER_INSTALL
+RustBuffer uniffi_aitvaras_viewmodels_fn_method_appinstaller_install(uint64_t ptr, RustBuffer version, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_APPROVALSLISTENER
@@ -1059,6 +1095,12 @@ void ffi_aitvaras_viewmodels_rust_future_complete_void(uint64_t handle, RustCall
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_ACTIVITYLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_ACTIVITYLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_activitylistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_APPINSTALLER_INSTALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_APPINSTALLER_INSTALL
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_appinstaller_install(void
     
 );
 #endif

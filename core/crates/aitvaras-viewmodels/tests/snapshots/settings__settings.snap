@@ -150,6 +150,34 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "device.updates.check",
+    "name": "Check for updates automatically",
+    "hint": "Once a day. Updates install only when you choose to.",
+    "page": "device",
+    "group": "Updates",
+    "scope": "thisDevice",
+    "sensitivity": "normal",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "true",
+    "isDefault": true
+  },
+  {
+    "id": "device.updates.keepVersion",
+    "name": "Keep this version",
+    "hint": "No checks and no updates on this device until you turn it off.",
+    "page": "device",
+    "group": "Updates",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "false",
+    "isDefault": true
+  },
+  {
     "id": "device.activity.clear",
     "name": "Clear entries older than",
     "hint": "Removes them from this device's activity log and search for good.",

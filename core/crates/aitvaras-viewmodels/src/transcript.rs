@@ -292,6 +292,14 @@ pub enum TranscriptItem {
     },
     /// A compact line: stopped, compacted, a setup problem.
     Marker { text: String, tone: MarkerTone },
+    /// The catch-up handover that went to a new agent (#282): "Caught up
+    /// on N messages", the exact text sent (shown on Show) and the
+    /// transcript file it names.
+    CaughtUp {
+        text: String,
+        handover: String,
+        file: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +392,82 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub reviewing: Vec<ToolReviewView>,
+    /// A switch to another agent waits for the next message (#282): what
+    /// it will catch up on, and the over-budget card while a message
+    /// waits for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub handover: Option<HandoverView>,
+    /// The chat's other agents that kept a session here, for the Model
+    /// menu's dot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub sessions: Vec<BackendSessionView>,
+}
+
+/// A pending switch's catch-up (#282).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct HandoverView {
+    pub from: crate::ChatAgent,
+    pub to: crate::ChatAgent,
+    /// Messages the new agent hasn't seen.
+    pub messages: u64,
+    /// Estimated tokens of the whole handover (UTF-8 bytes ÷ 4).
+    pub tokens: u64,
+    /// What the new model takes at once, in tokens.
+    pub budget: u64,
+    pub over_budget: bool,
+    /// "Send everything" fits the new model's known window.
+    pub everything: bool,
+    /// While a message waits for the user's choice.
+    pub card: Option<HandoverCardView>,
+}
+
+/// The over-budget card (#282).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct HandoverCardView {
+    /// The queued message that waits for the answer.
+    pub queued: Option<String>,
+    /// Why "Summarize" is greyed, when it is.
+    pub summarize_blocked: Option<String>,
+    /// The old agent writes the summary now.
+    pub summarizing: bool,
+    /// Why the last summary didn't arrive.
+    pub failed: Option<String>,
+}
+
+/// Another agent with a session in the chat (#282).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct BackendSessionView {
+    pub agent: crate::ChatAgent,
+    /// Messages since it last ran.
+    pub new_messages: u64,
+}
+
+impl HandoverView {
+    fn from(state: aitvaras_chat::HandoverState) -> Self {
+        Self {
+            from: crate::ChatAgent::of(state.from),
+            to: crate::ChatAgent::of(state.to),
+            messages: state.messages,
+            tokens: state.tokens,
+            budget: state.budget,
+            over_budget: state.over_budget,
+            everything: state.everything,
+            card: state.card.map(|card| HandoverCardView {
+                queued: card.queued.map(|id| id.to_string()),
+                summarize_blocked: card.summarize_blocked,
+                summarizing: card.summarizing,
+                failed: card.failed,
+            }),
+        }
+    }
 }
 
 /// One call through Aitvaras's tools in the Auto reviewer's hands (D33).
@@ -550,7 +634,13 @@ pub(crate) struct TranscriptScreen {
     pub(crate) stream_after: u64,
     /// The window's turns, for their activity panels.
     pub(crate) turns: Turns,
+    /// The switch's state as last read, and what it was read for: the
+    /// chat's revision, agents and status. It reads the whole transcript.
+    pub(crate) switch: Option<(SwitchKey, Option<HandoverView>, Vec<BackendSessionView>)>,
 }
+
+/// What the switch's state depends on.
+pub(crate) type SwitchKey = (u64, String, String, ChatStatus);
 
 /// A row whose view can change independently, and the view as the app has it.
 type Card = (Row, TranscriptItem);
@@ -749,6 +839,16 @@ impl Context<'_> {
                     },
                 }
             }
+            Row::Marker(Marker::CaughtUp {
+                count,
+                how,
+                text,
+                file,
+            }) => TranscriptItem::CaughtUp {
+                text: caught_up(*count, how),
+                handover: text.clone(),
+                file: file.clone(),
+            },
             Row::Marker(marker) => {
                 let (text, tone) = describe(marker);
                 TranscriptItem::Marker { text, tone }
@@ -837,8 +937,21 @@ fn head(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
+/// "Caught up on 14 messages", and how the handover was made.
+fn caught_up(count: u64, how: &aitvaras_agents::transcript::Handover) -> String {
+    use aitvaras_agents::transcript::Handover;
+    let messages = if count == 1 { "message" } else { "messages" };
+    let line = format!("Caught up on {count} {messages}");
+    match how {
+        Handover::Full => line,
+        Handover::Shortened => format!("{line} · Shortened"),
+        Handover::Summarized(by) => format!("{line} · Summarized by {by}"),
+    }
+}
+
 fn describe(marker: &Marker) -> (String, MarkerTone) {
     match marker {
+        Marker::CaughtUp { count, how, .. } => (caught_up(*count, how), MarkerTone::Info),
         Marker::Autonomous(reason) => {
             let why = match reason {
                 WakeReason::Conversation => "a project message",
@@ -1091,7 +1204,34 @@ impl Screen for TranscriptScreen {
                 stop,
                 next_wakeup_ms,
                 reviewing: ToolReviewView::from_live(&live),
+                handover: None,
+                sessions: Vec::new(),
             };
+            let mut next_live = next_live;
+            if let Some(record) = record.as_ref().filter(|_| !self.mirror) {
+                let key = (
+                    record.rev,
+                    record.agent.clone(),
+                    record.ran.clone(),
+                    record.status,
+                );
+                if self.switch.as_ref().is_none_or(|(k, _, _)| *k != key) {
+                    let handover =
+                        aitvaras_chat::handover_state(conn, record)?.map(HandoverView::from);
+                    let sessions = aitvaras_chat::backend_sessions(conn, record)?
+                        .into_iter()
+                        .map(|session| BackendSessionView {
+                            agent: crate::ChatAgent::of(session.agent),
+                            new_messages: session.new_messages,
+                        })
+                        .collect();
+                    self.switch = Some((key, handover, sessions));
+                }
+                if let Some((_, handover, sessions)) = &self.switch {
+                    next_live.handover = handover.clone();
+                    next_live.sessions = sessions.clone();
+                }
+            }
             let stream = if !live.streaming.is_empty() && fresh_text && !held_back {
                 if live.streaming_after != self.stream_after {
                     self.stream.restart();

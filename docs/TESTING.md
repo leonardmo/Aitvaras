@@ -197,6 +197,18 @@ cargo-deny`) to run exactly what CI runs.
   `aitvaras-store/tests/backup.rs`; what the Mac app does with that, and
   that a second copy of it is refused, in `aitvaras-viewmodels`
   (`app_database.rs`) and the Mac app's `LaunchTests`.
+- **Readable answers and attachments** (#203): Markdown blocks in
+  `aitvaras-viewmodels/tests/markdown.rs` (every block kind, nested lists,
+  broken Markdown, unknown math, a huge code block) and the Mac app's
+  `MarkdownLayoutTests` (each block kind drawn at its measured height,
+  scrolling with long mixed answers); attachments in
+  `aitvaras-chat/tests/attachments.rs` (scaling per provider, limits),
+  the Mac app's `AttachmentConversionTests` (HEIC) and
+  `aitvaras-viewmodels/tests/mirrors.rs` (a server chat, a mirror opening
+  one). `aitvaras-chat/tests/live_attachments.rs` (ignored; run it with
+  `cargo test -p aitvaras-chat --test live_attachments -- --ignored`)
+  pastes a large screenshot into real Claude Code and Codex chats on the
+  cheapest models and checks they see it.
 - **Moving chats** (#162) runs in three places:
   - `aitvaras-viewmodels/tests/moves.rs` (in-memory mesh): every storage
     mode, a dropped connection or lost reply at each handover step
@@ -231,6 +243,42 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Mac updates** (D32): `make test-mac-update` (`scripts/test-mac-update.sh`)
+  makes throwaway update keys and certificates in a temporary keychain,
+  builds a small probe app that keeps a Keychain item, and updates it with
+  the app's real updater (`AitvarasUpdates`, through the
+  `aitvaras-update-harness` product) from a loopback feed. It checks that a
+  good update keeps the Keychain item and the designated requirement, and
+  that each attack installs nothing: a tampered archive, an archive or
+  feed signed by another key, a feed edited after signing, an unsigned or
+  plain feed, garbage, a feed for another app, a downgrade, the same
+  version replayed, a feed that offers another version than the one
+  approved, and a build without a key. Update pressed while a scheduled
+  check runs still installs. A valid update signed with
+  another certificate still installs; the test pins that known limit.
+  `make test-mac-signing` (`scripts/test-mac-sign-check.sh`) tests the
+  release signing in both ways. `mac-sign.sh` signs every nested piece
+  with the hardened runtime and drops nested entitlements. Self-signed,
+  with real `codesign` and two throwaway certificates: a release of one
+  certificate with the self-signed entitlements passes; nested code of the
+  other certificate, `allow-dyld-environment-variables` or `get-task-allow`
+  next to the library-validation entitlement, other entitlements, no
+  timestamp, ad-hoc code, a requirement that doesn't name the certificate
+  and an entitlements file holding more fail.
+  Developer ID (a stand-in `codesign`, since a real signature needs the
+  account): a release of one team passes; another team, any code-injection
+  entitlement including library validation, a missing timestamp or
+  hardened runtime, a development certificate and a requirement without
+  the team or Apple's anchor fail. It also checks how `make app-mac` signs
+  with each identity. Notarization needs the Apple account and is checked
+  only when a release runs.
+  `UpdateTests` covers the gate (only the approved version, nothing while
+  pinned, the answer that cancels a staged update, skipped versions
+  forgotten before each check), the required Info.plist guards and
+  the core's approval card; `aitvaras-viewmodels/tests/app_update.rs` the
+  card, the activity log and an installer that refuses.
+  The live check: `AITVARAS_TEST_UPDATE_FEED=<feed URL>` in a Debug build
+  turns updates on in an isolated profile and doesn't relaunch.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

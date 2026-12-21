@@ -12,6 +12,10 @@
 # - migrations that already exist on the base are unchanged and keep their
 #   order (new migrations are appended), in the Swift app's Database.swift
 #   and in the Rust store's migration files;
+# - the new Mac app turns off no protection against code injection (D32):
+#   no entitlement for library validation, DYLD_ variables or unprotected
+#   executable memory in apps/ (mac-release.yml checks the signed build too,
+#   scripts/mac-sign-check.sh);
 # - GitHub Actions workflows: no privileged trigger outside the vetted list,
 #   no PR code in a privileged workflow, no script injection
 #   (scripts/check-workflows.sh).
@@ -57,6 +61,21 @@ scan "email sending capability (D18: no mail sending)" \
     'MFMailComposeViewController|\.composeEmail([^a-z0-9_]|$)|outgoing message|smtplib|nodemailer|SwiftSMTP|smtps?://|(^|[^a-z0-9_])lettre([^a-z0-9_]|$)|async-smtp|mail-send' \
     "${ALL_CODE_PATHS[@]}"
 
+scan "entitlement that allows code injection (D32)" \
+    'com\.apple\.security\.cs\.(allow-dyld-environment-variables|allow-unsigned-executable-memory|disable-executable-page-protection)' \
+    apps
+# Library validation goes off only for self-signed builds, only through
+# their one entitlements file, and that file holds nothing else.
+SELF_SIGNED_ENTITLEMENTS=apps/macos/App/SelfSigned.entitlements
+scan "library validation off outside $SELF_SIGNED_ENTITLEMENTS (D32)" \
+    'com\.apple\.security\.cs\.disable-library-validation' \
+    apps ":(exclude)$SELF_SIGNED_ENTITLEMENTS"
+if [[ -f $SELF_SIGNED_ENTITLEMENTS ]] \
+    && [[ $(grep -o '<key>[^<]*</key>' "$SELF_SIGNED_ENTITLEMENTS") != '<key>com.apple.security.cs.disable-library-validation</key>' ]]; then
+    echo "✗ $SELF_SIGNED_ENTITLEMENTS may hold only com.apple.security.cs.disable-library-validation" >&2
+    FAILED=1
+fi
+
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.
 MIGRATIONS=Sources/AitvarasStore/Database.swift
@@ -97,7 +116,10 @@ fi
 # are new files appended to the list.
 RUST_MIGRATIONS=core/crates/aitvaras-store/migrations
 RUST_MIGRATION_LIST=core/crates/aitvaras-store/src/migrate.rs
-migration_names() { grep -oE '"[0-9]{4}_[A-Za-z0-9_]+"' || true; }
+# Only the MIGRATIONS list: code after it may name a migration too.
+migration_names() {
+    sed -n '/MIGRATIONS: &\[/,/^\];/p' | grep -oE '"[0-9]{4}_[A-Za-z0-9_]+"' || true
+}
 if git rev-parse --verify -q "$BASE^{commit}" > /dev/null && FORK=$(git merge-base "$BASE" HEAD) \
     && git cat-file -e "$FORK:$RUST_MIGRATION_LIST" 2> /dev/null; then
     OLD_LIST=$(git show "$FORK:$RUST_MIGRATION_LIST" | migration_names)

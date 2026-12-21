@@ -16,16 +16,16 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
-    ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, Core,
-    CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DevicesListener,
-    FolderListing, GatewayHelper, GroupListener, LoginRequest, McpServerInput, McpServersListener,
-    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
-    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
-    NewMemoryInput, OpenError, PairingOffer, ProjectMirrors, ProjectRow, ProjectStorage,
-    ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription,
-    TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
-    WorktreeRemovalResult,
+    ActivityListener, ActivitySearch, AgentSource, AppDatabase, AppInstaller, ApprovalsListener,
+    AttachmentView, ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch,
+    ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
+    DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest,
+    McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
+    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
+    MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer, ProjectMirrors,
+    ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
+    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -60,6 +60,12 @@ uniffi::setup_scaffolding!();
 /// Presents the local approval card for a retention request.
 #[uniffi::export(with_foreign)]
 pub trait ActivityClearListener: Send + Sync {
+    fn confirm(&self, card_id: String, summary: String);
+}
+
+/// Presents the local approval card for updating this device's app.
+#[uniffi::export(with_foreign)]
+pub trait AppUpdateListener: Send + Sync {
     fn confirm(&self, card_id: String, summary: String);
 }
 
@@ -591,6 +597,32 @@ impl AitvarasCore {
             .await
     }
 
+    /// Answers the over-budget handover card (#282); Cancel returns the
+    /// waiting message for the editor.
+    pub async fn answer_handover(
+        &self,
+        chat_id: String,
+        choice: HandoverChoice,
+    ) -> Result<Option<ReturnedMessage>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.answer_handover(&chat_id, choice).await })
+            .await
+    }
+
+    /// Switches the chat to another agent from its next turn, with a
+    /// catch-up handover (#282).
+    pub async fn set_chat_agent(
+        &self,
+        chat_id: String,
+        agent: ChatAgent,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_chat_agent(&chat_id, agent, &model, &effort).await })
+            .await
+    }
+
     /// The models an agent offers on this device, as last read.
     pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
         let core = self.core.clone();
@@ -1043,6 +1075,26 @@ impl AitvarasCore {
         .await
     }
 
+    /// The Update button (D32): a card for `running` → `offered`, then
+    /// `installer` installs that version. `false` when the user says no.
+    pub async fn update_app(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        installer: Arc<dyn AppInstaller>,
+        listener: Arc<dyn AppUpdateListener>,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.update_app(app, running, offered, installer, move |card, summary| {
+                listener.confirm(card, summary);
+            })
+            .await
+        })
+        .await
+    }
+
     pub async fn search_chats(&self, request: ChatSearch) -> Result<Vec<ChatMatches>, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.search_chats(request).await })
@@ -1349,6 +1401,23 @@ impl RemoteCore {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_model(&chat_id, &model, &effort).await })
             .await
+    }
+
+    /// Switches a chat there to another agent from its next turn (#282).
+    pub async fn set_chat_agent(
+        &self,
+        chat_id: String,
+        agent: ChatAgent,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move {
+            client
+                .set_chat_agent(&chat_id, agent, &model, &effort)
+                .await
+        })
+        .await
     }
 
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {

@@ -35,7 +35,9 @@ pub struct DeviceRow {
     pub has_screen: Option<bool>,
     pub link: DeviceLink,
     pub app_version: Option<String>,
-    /// It runs a newer compatible version ("update available" here).
+    /// It runs a newer version: a compatible one ("update available"
+    /// here) or, with [`DeviceLink::UpdateNeeded`], a newer major one, so
+    /// this device is the one to update (D9).
     pub newer: bool,
     /// This device can't reach it, but both sync with the server of this
     /// name.

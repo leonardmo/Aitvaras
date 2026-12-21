@@ -175,7 +175,7 @@ struct StopRow: View {
                             }
                         }
                         .fixedSize()
-                        .help("Switch this chat to another agent from now on; it gets a summary of the conversation")
+                        .help("Switch this chat to another agent; it catches up on what it missed")
                     }
                     if let server {
                         Button("Move to \(session.name(of: server))") { moveTo(server) }
@@ -269,5 +269,102 @@ struct AutomationPauseRow: View {
             Button("Resume", action: resume)
                 .buttonStyle(.aitvaras(.plain, size: .sm))
         }
+    }
+}
+
+/// A switch to another agent waits for the next message (#282;
+/// composer.md, "Catch-up"): one quiet line, no buttons.
+struct CatchUpLine: View {
+    let handover: HandoverView
+
+    var body: some View {
+        Text(Self.text(handover))
+            .font(.system(size: AitvarasTokens.Text.footnote))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(Self.text(handover))
+    }
+
+    /// "Codex catches up on 212 messages (about 80k tokens) with your
+    /// next message, more than it takes at once".
+    static func text(_ handover: HandoverView) -> String {
+        let messages = handover.messages == 1 ? "1 message" : "\(handover.messages) messages"
+        let line = "\(handover.to.title) catches up on \(messages) (about \(tokens(handover.tokens)) tokens) "
+            + "with your next message"
+        return handover.overBudget ? line + ", more than it takes at once" : line
+    }
+
+    /// "80k", "900".
+    static func tokens(_ count: UInt64) -> String {
+        count >= 1000 ? "\((count + 500) / 1000)k" : "\(count)"
+    }
+}
+
+/// The handover is over the new agent's budget: the message waits for the
+/// user's choice (transcript-and-cards.md, "Catch-up over budget").
+struct HandoverCard: View {
+    let handover: HandoverView
+    let card: HandoverCardView
+    let answer: (HandoverChoice) -> Void
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
+                Image(systemName: "arrow.triangle.swap")
+                    .foregroundStyle(AitvarasTokens.Color.State.needsYou)
+                    .accessibilityHidden(true)
+                Text(Self.title(handover))
+                    .foregroundStyle(AitvarasTokens.Color.Text.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if card.summarizing {
+                Label("\(handover.from.title) is writing the summary…", systemImage: "ellipsis")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            } else if let failed = card.failed {
+                Text("The summary didn't arrive: \(failed)")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Spacer(minLength: 0)
+                Button("Cancel") { act(.cancel) }
+                    .buttonStyle(.aitvaras(.plain, size: .sm))
+                    .help("The message goes back into the editor")
+                Button("Shorten") { act(.shorten) }
+                    .buttonStyle(.aitvaras(.secondary, size: .sm))
+                    .help("The first message and the newest ones, within the budget")
+                if handover.everything {
+                    Button("Send everything") { act(.everything) }
+                        .buttonStyle(.aitvaras(.secondary, size: .sm))
+                        .help("All of it; it fits the model's window")
+                }
+                Button("Summarize with \(handover.from.title)") { act(.summarize) }
+                    .buttonStyle(.aitvaras(.primary, size: .sm))
+                    .disabled(card.summarizeBlocked != nil)
+                    .help(card.summarizeBlocked ?? "\(handover.from.title) writes a handover first")
+            }
+            .disabled(busy || card.summarizing)
+        }
+        .font(.system(size: AitvarasTokens.Text.footnote))
+        .padding(.vertical, AitvarasTokens.Space.s)
+        .overlay(alignment: .top) { DashedLine() }
+        .overlay(alignment: .bottom) { DashedLine() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Catch-up over budget")
+    }
+
+    /// "Codex hasn't seen 212 messages (about 80k tokens), more than the
+    /// 50k it takes at once."
+    static func title(_ handover: HandoverView) -> String {
+        let messages = handover.messages == 1 ? "1 message" : "\(handover.messages) messages"
+        return "\(handover.to.title) hasn't seen \(messages) (about \(CatchUpLine.tokens(handover.tokens)) tokens), "
+            + "more than the \(CatchUpLine.tokens(handover.budget)) it takes at once."
+    }
+
+    private func act(_ choice: HandoverChoice) {
+        busy = true
+        answer(choice)
+        busy = false
     }
 }

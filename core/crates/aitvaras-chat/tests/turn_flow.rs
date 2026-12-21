@@ -628,10 +628,13 @@ async fn continue_with_another_agent_carries_the_catch_up() {
     assert_eq!(wait_sent(&codex, 1).await, [CONTINUE_TEXT]);
     assert_eq!(fake.starts.lock().unwrap()[1], SessionStart::New);
     let catch_up = codex.catch_ups()[0].clone().unwrap();
-    assert!(catch_up.contains("continues with Codex"), "{catch_up}");
-    assert!(catch_up.contains("User: plan the garden"), "{catch_up}");
     assert!(
-        catch_up.contains("Agent: Start with the beds by the fence."),
+        catch_up.contains("switched from Claude Code to Codex"),
+        "{catch_up}"
+    );
+    assert!(catch_up.contains("User:\nplan the garden"), "{catch_up}");
+    assert!(
+        catch_up.contains("Agent:\nStart with the beds by the fence."),
         "{catch_up}"
     );
     let record = s.chat(chat);

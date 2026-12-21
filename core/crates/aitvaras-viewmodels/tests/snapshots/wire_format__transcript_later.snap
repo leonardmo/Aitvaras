@@ -233,6 +233,27 @@ expression: later
             "startedMs": 1796086800000
           }
         }
+      ],
+      "handover": {
+        "from": "claudeCode",
+        "to": "codex",
+        "messages": 212,
+        "tokens": 80000,
+        "budget": 50000,
+        "overBudget": true,
+        "everything": true,
+        "card": {
+          "queued": "00000000-0000-0000-0000-000000000009",
+          "summarizeBlocked": null,
+          "summarizing": false,
+          "failed": null
+        }
+      },
+      "sessions": [
+        {
+          "agent": "claudeCode",
+          "newMessages": 12
+        }
       ]
     }
   },

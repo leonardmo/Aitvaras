@@ -17,10 +17,14 @@ let package = Package(
     platforms: [.macOS("27.0")],
     products: [
         .library(name: "AitvarasMacUI", targets: ["AitvarasMacUI"]),
+        // Only for scripts/test-mac-update.sh; not part of the app.
+        .executable(name: "aitvaras-update-harness", targets: ["AitvarasUpdateHarness"]),
     ],
     dependencies: [
         // LaTeX math drawn natively with CoreText, no WebView (#203).
         .package(url: "https://github.com/mgriebling/SwiftMath.git", from: "1.8.0"),
+        // Signed one-button updates from GitHub Releases (D32, #148).
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.11.0"),
     ],
     targets: [
         // C headers of the generated bindings, one module each.
@@ -42,9 +46,16 @@ let package = Package(
         // Screens: sidebar, approval cards, the activity list.
         .target(
             name: "AitvarasMacUI",
-            dependencies: ["AitvarasCore", "AitvarasTokens", .product(name: "SwiftMath", package: "SwiftMath")]),
+            dependencies: [
+                "AitvarasCore", "AitvarasTokens", .product(name: "SwiftMath", package: "SwiftMath"),
+                "AitvarasUpdates",
+            ]),
+        // One-button signed updates through Sparkle (D32, #148), apart
+        // from the core so the update tests run it on its own.
+        .target(name: "AitvarasUpdates", dependencies: [.product(name: "Sparkle", package: "Sparkle")]),
+        .executableTarget(name: "AitvarasUpdateHarness", dependencies: ["AitvarasUpdates"]),
         .testTarget(
-            name: "AitvarasMacUITests", dependencies: ["AitvarasMacUI", "AitvarasCore", "AitvarasTokens"],
+            name: "AitvarasMacUITests", dependencies: ["AitvarasMacUI", "AitvarasCore", "AitvarasTokens", "AitvarasUpdates"],
             // Reference screenshots, read from the source folder.
             exclude: ["Snapshots"]),
     ]

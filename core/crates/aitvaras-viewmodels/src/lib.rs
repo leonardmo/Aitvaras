@@ -20,6 +20,7 @@
 
 pub mod activity;
 mod app_database;
+pub mod app_update;
 pub mod approvals;
 pub mod changes;
 pub mod chats;
@@ -64,6 +65,7 @@ pub use activity::{
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
+pub use app_update::AppInstaller;
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
@@ -103,14 +105,17 @@ pub use remote::join::{GroupState, WaitingDevice};
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
-    AttachmentKind, AttachmentView, ContextGauge, MarkerTone, QuestionOptionView, QuestionView,
-    ReviewStage, ReviewingView, StreamChange, Streaming, ToolReviewView, ToolRowState,
-    TranscriptItem, TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
+    AttachmentKind, AttachmentView, BackendSessionView, ContextGauge, HandoverCardView,
+    HandoverView, MarkerTone, QuestionOptionView, QuestionView, ReviewStage, ReviewingView,
+    StreamChange, Streaming, ToolReviewView, ToolRowState, TranscriptItem, TranscriptListener,
+    TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
 };
-pub use turn_flow::{QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
+pub use turn_flow::{
+    HandoverChoice, QueuedMessage, ReturnedMessage, StopActions, TurnAction, UsageLimitOptions,
+};
 pub use usage::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
 
 #[cfg(feature = "ffi")]

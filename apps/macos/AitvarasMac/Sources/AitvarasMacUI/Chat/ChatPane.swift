@@ -559,6 +559,16 @@ struct Composer: View {
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false)
             }
+            if let handover = live?.handover {
+                if let card = handover.card {
+                    HandoverCard(handover: handover, card: card) { choice in
+                        // Cancel gives the message back to the editor.
+                        Task { await session.answerHandover(choice) }
+                    }
+                } else {
+                    CatchUpLine(handover: handover)
+                }
+            }
             if !session.staged.isEmpty {
                 AttachmentTiles(
                     tiles: session.staged.map(AttachmentTileModel.init),
@@ -833,13 +843,22 @@ struct Composer: View {
     }
 
     /// The open chat's model, where its CLI's list on the device that runs
-    /// it offers a choice or the model is gone from it.
+    /// it offers a choice, the model is gone from it, or another agent
+    /// runs there (#282).
     private func openChoice(_ chat: OpenChat) -> (choice: ModelChoice, models: [ChatModel])? {
         guard let summary = openSummary, let agent = summary.agent else { return nil }
         let models = session.agentModels(on: chat.place)[agent] ?? []
         let choice = ModelChoice(agent: agent, model: summary.model, effort: summary.effort)
         let offersChoice = models.count > 1 || models.contains { $0.efforts.count > 1 }
+            || openAgents(chat).count > 1
         return offersChoice || choice.isRetired(in: models) ? (choice, models) : nil
+    }
+
+    /// The agents the open chat can run on: those whose CLI answered on
+    /// its device, and the one it has.
+    private func openAgents(_ chat: OpenChat) -> [ChatAgent] {
+        let lists = session.agentModels(on: chat.place)
+        return ChatAgent.all.filter { lists[$0] != nil || $0 == openSummary?.agent }
     }
 
     /// The open chat's model is gone from its CLI's list and another can be
@@ -861,8 +880,12 @@ struct Composer: View {
     private func openModelChip(_ chat: OpenChat) -> some View {
         Group {
             if let open = openChoice(chat) {
+                let agents = openAgents(chat)
                 ModelChip(
-                    choice: open.choice, models: session.agentModels(on: chat.place), agents: [open.choice.agent],
+                    choice: open.choice, models: session.agentModels(on: chat.place), agents: agents,
+                    switching: AgentSwitch.of(
+                        agents, running: live?.handover?.from ?? open.choice.agent,
+                        sessions: live?.sessions ?? [], handover: live?.handover),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place)
                 ) { choice in
                     if isWorking { pendingModel = chat.id }

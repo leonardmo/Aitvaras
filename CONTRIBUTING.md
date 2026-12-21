@@ -52,6 +52,166 @@ The `Release` workflow builds the app and attaches a zip to a GitHub
 Release. It signs and notarizes when the signing secrets are configured;
 otherwise the build is ad-hoc signed.
 
+### Mac updates
+
+The new Mac app ("Aitvaras Next") updates itself from GitHub Releases
+through Sparkle (D32). The `Mac release` workflow builds it on the same tag,
+signs it and everything in it, checks every nested piece
+(`scripts/mac-sign-check.sh`), and uploads
+`Aitvaras-Next-<version>-macos-arm64.zip` and `aitvaras-mac-appcast.xml`,
+the feed signed with the update key.
+
+Until there is an Apple Developer ID, releases are **self-signed**: one
+stable self-signed certificate signs every release, so an update keeps the
+app's Keychain items and permissions. The hardened runtime stays on; only
+library validation is off, through `apps/macos/App/SelfSigned.entitlements`
+alone, because a certificate without an Apple team can't pass it for the
+app's own Sparkle framework. The first download isn't notarized: macOS
+refuses to open it until it's allowed once in System Settings → Privacy &
+Security → Open Anyway. When the Developer ID secrets exist, the workflow
+signs with them instead (below).
+
+Library validation off means macOS would load a library inside the app
+that isn't signed with the release certificate. Replacing one breaks the
+bundle's seal, so `codesign --verify` and the release check catch it, but
+macOS doesn't check the whole bundle on every launch: anyone who can write
+to the installed app could add code to it. That is the price of signing
+without a Developer ID, and why it ends with one.
+
+The workflow does nothing until the update key and one complete way to
+sign exist, and fails if a way is only partly set up:
+
+| Name | Kind | What |
+|---|---|---|
+| `UPDATE_SIGNING_KEY` | secret | The Ed25519 update key (PEM), shared with the server's release. |
+| `AITVARASD_UPDATE_PUBLIC_KEY` | variable | Its public key (base64), built into the apps. |
+| `MAC_SIGNING_P12` | secret | Self-signed: the code-signing certificate and its key, a `.p12` in base64. |
+| `MAC_SIGNING_P12_PASSWORD` | secret | Self-signed: the `.p12`'s password. |
+| `MAC_SIGNING_CERT_SHA1` | variable | Self-signed: the certificate's SHA-1. The release fails if the `.p12` holds another one, since a new certificate costs every installed copy its Keychain items and permissions. |
+
+Once, by the maintainer, on a trusted Mac, in an empty folder that isn't
+synced anywhere (`brew install openssl@3` first: macOS's own LibreSSL has
+no Ed25519):
+
+```sh
+OPENSSL=$(scripts/update-key.sh openssl)
+umask 077
+# Each part runs only once: a second update key would leave every installed
+# copy unable to update, a second certificate would cost every Mac its
+# Keychain items and permissions. The checks skip a part that exists.
+if ! gh secret list --json name -q '.[].name' | grep -qx UPDATE_SIGNING_KEY; then
+  # The update key.
+  "$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
+  gh secret set UPDATE_SIGNING_KEY < update-key.pem
+  gh variable set AITVARASD_UPDATE_PUBLIC_KEY --body "$(scripts/update-key.sh public < update-key.pem)"
+fi
+if ! gh variable get MAC_SIGNING_CERT_SHA1 >/dev/null 2>&1; then
+  # The code-signing certificate: ten years, code signing only.
+  "$OPENSSL" req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
+    -keyout signing.key -out signing.crt -subj "/CN=Aitvaras Release" \
+    -addext "basicConstraints=critical,CA:false" \
+    -addext "keyUsage=critical,digitalSignature" \
+    -addext "extendedKeyUsage=critical,codeSigning"
+  read -rs "P12_PASSWORD?.p12 password: "; echo; export P12_PASSWORD   # zsh; in bash: read -rsp
+  "$OPENSSL" pkcs12 -export -legacy -inkey signing.key -in signing.crt \
+    -name "Aitvaras Release" -out signing.p12 -passout env:P12_PASSWORD
+  base64 -i signing.p12 | gh secret set MAC_SIGNING_P12
+  printf '%s' "$P12_PASSWORD" | gh secret set MAC_SIGNING_P12_PASSWORD
+  gh variable set MAC_SIGNING_CERT_SHA1 --body \
+    "$("$OPENSSL" x509 -in signing.crt -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
+fi
+```
+
+Then keep `update-key.pem`, `signing.p12` and its password on offline
+backup media, and delete the folder. Losing the update key means no
+installed copy can update anymore; losing the certificate means every Mac
+asks for its permissions and Keychain items again after the next update.
+
+Local builds are ad-hoc. To sign them like releases (D32), open
+`signing.p12` in Keychain Access to import it into the login keychain,
+without giving any app access to the key: macOS then asks before every
+signing. Answer **Allow**, never **Always Allow**, so nothing else running
+as you (a build script, a dependency, an agent's command) can sign as the
+release without you seeing it. Then build with
+`make app-mac MAC_SIGN="Aitvaras Release"`: the self-signed entitlements,
+no `get-task-allow` even in Debug. It's opt-in, because such a build runs
+with library validation off as the release, so anything that can write to
+its build folder could add code to it.
+
+#### Later: Developer ID
+
+When all of these exist, the workflow signs with the Developer ID instead,
+keeps library validation on, and notarizes and staples the app:
+
+| Name | Kind | What |
+|---|---|---|
+| `MAC_DEVELOPER_ID_P12` | secret | The Developer ID Application certificate, its key and Apple's intermediate, a `.p12` in base64. |
+| `MAC_DEVELOPER_ID_P12_PASSWORD` | secret | The `.p12`'s password. |
+| `MAC_TEAM_ID` | variable | The Apple team id (10 characters). Every piece of the app must be signed by this team. |
+| `NOTARY_API_KEY` | secret | The App Store Connect API key (`AuthKey_<id>.p8`) that `notarytool` uses. |
+| `NOTARY_API_KEY_ID` | secret | Its key id. |
+| `NOTARY_API_ISSUER_ID` | secret | Its issuer id. |
+
+Switching changes the app's signing identity: the update to the first
+Developer ID release asks for every permission and Keychain item again,
+once. After that they follow the team, also across a renewed certificate.
+
+1. **Enroll** in the Apple Developer Program as an individual (an Apple
+   Account with two-factor authentication, yearly fee). The team id is
+   under Membership details.
+2. **Certificate request**, in an empty, unsynced folder, so the key
+   exists as a file for the `.p12` and the backup:
+
+   ```sh
+   OPENSSL=$(scripts/update-key.sh openssl)
+   umask 077
+   "$OPENSSL" req -new -newkey rsa:2048 -nodes -keyout developer-id.key \
+     -out developer-id.csr -subj "/CN=Aitvaras Release"
+   ```
+
+3. **Developer ID Application certificate:** on developer.apple.com,
+   Certificates, IDs & Profiles → Certificates → + → "Developer ID
+   Application", profile type "G2 Sub-CA", upload `developer-id.csr`, and
+   download `developerID_application.cer` into the folder. Only the
+   Account Holder can create it. Then:
+
+   ```sh
+   curl -fsSLO https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+   "$OPENSSL" x509 -inform der -in developerID_application.cer -out developer-id.crt
+   "$OPENSSL" x509 -inform der -in DeveloperIDG2CA.cer -out developer-id-ca.crt
+   "$OPENSSL" x509 -noout -subject -in developer-id.crt   # OU = the team id
+   read -rs "P12_PASSWORD?.p12 password: "; echo; export P12_PASSWORD   # zsh; in bash: read -rsp
+   "$OPENSSL" pkcs12 -export -legacy -inkey developer-id.key -in developer-id.crt \
+     -certfile developer-id-ca.crt -name "Aitvaras Developer ID" \
+     -out developer-id.p12 -passout env:P12_PASSWORD
+   base64 -i developer-id.p12 | gh secret set MAC_DEVELOPER_ID_P12
+   printf '%s' "$P12_PASSWORD" | gh secret set MAC_DEVELOPER_ID_P12_PASSWORD
+   gh variable set MAC_TEAM_ID --body "<team id>"
+   ```
+
+4. **Notarization key:** in App Store Connect, Users and Access →
+   Integrations → App Store Connect API → Team Keys (the Account Holder
+   requests access once), generate a key with the **Developer** role, the
+   least that notarization accepts. Download `AuthKey_<key id>.p8` (Apple
+   offers it only once) and note the issuer id shown above the keys:
+
+   ```sh
+   gh secret set NOTARY_API_KEY < AuthKey_<key id>.p8
+   printf '%s' "<key id>" | gh secret set NOTARY_API_KEY_ID
+   printf '%s' "<issuer id>" | gh secret set NOTARY_API_ISSUER_ID
+   ```
+
+5. **Offline backup:** `developer-id.p12` and its password; the `.p8` needs
+   none (revoke it and make a new one). Revoke a Developer ID certificate
+   only if its key leaked: Apple may then refuse to open copies signed with
+   it. Once the Developer ID works, delete the self-signed setup, all three
+   parts (`gh secret delete MAC_SIGNING_P12`, `gh secret delete
+   MAC_SIGNING_P12_PASSWORD`, `gh variable delete MAC_SIGNING_CERT_SHA1`):
+   a part left behind fails every release as an incomplete setup.
+
+Local builds then use the Developer ID on their own when it's in the
+Keychain, with library validation on.
+
 ## Repository settings
 
 Branch rules, merge options, security features and labels are kept as code

@@ -37,6 +37,15 @@ struct ComposerSection: View {
                           models: Self.models, agents: [.codex]) { _ in }
             }
         }
+        sample("Switching the agent: the catch-up line, the card over budget, Summarize greyed and running") {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
+                CatchUpLine(handover: Self.handover(card: nil))
+                Self.card(blocked: nil, summarizing: false)
+                Self.card(blocked: "Claude Code is at its usage limit", summarizing: false)
+                Self.card(blocked: nil, summarizing: true)
+            }
+            .frame(width: 600)
+        }
         sample("The row with room, less room and little room") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
                 row.frame(width: 640)
@@ -59,6 +68,18 @@ struct ComposerSection: View {
                 AitvarasTokens.Color.Surface.card,
                 in: .rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
         }
+    }
+
+    private static func card(blocked: String?, summarizing: Bool) -> HandoverCard {
+        let card = HandoverCardView(
+            queued: nil, summarizeBlocked: blocked, summarizing: summarizing, failed: nil)
+        return HandoverCard(handover: handover(card: card), card: card) { _ in }
+    }
+
+    private static func handover(card: HandoverCardView?) -> HandoverView {
+        HandoverView(
+            from: .claudeCode, to: .codex, messages: 212, tokens: 80_000, budget: 50_000, overBudget: true,
+            everything: true, card: card)
     }
 
     private var row: some View {

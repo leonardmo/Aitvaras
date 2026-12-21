@@ -106,6 +106,77 @@ final class MarkdownLayoutTests: XCTestCase {
         // The fallback has a height: never a gap.
         let parts = markdownParts(layout("$$\n\\notacommand{x}\n$$"))
         XCTAssertGreaterThan(parts[0].height(width: 400), 10)
+        // And it's the source, in mono.
+        let source = MarkdownPart.mathSource(tex)
+        XCTAssertEqual(source.string, tex)
+        let font = source.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        XCTAssertTrue(font?.isFixedPitch ?? false, "source in mono")
+    }
+
+    /// Each block kind on its own is a part of its own kind and draws at
+    /// the height it was measured at: paragraph, heading, list, quote,
+    /// table, code, display math and a picture.
+    func testEachBlockKindAloneDrawsAtItsMeasuredHeight() throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 400, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("chart-\(UUID().uuidString).png")
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let picture = MdBlock(
+            quote: 0, depth: 0, marker: nil,
+            kind: .image(alt: "chart", source: .file(path: url.path, width: 800, height: 400), link: nil))
+
+        let cases: [(String, Markdown, String)] = [
+            ("paragraph", parseMarkdown(text: "Plain **bold** and `code` with [a link](https://example.org)."), "text"),
+            ("heading", parseMarkdown(text: "# Build report"), "text"),
+            ("list", parseMarkdown(text: "1. one\n   - nested\n2. two"), "text"),
+            ("quote", parseMarkdown(text: "> quoted\n> > nested"), "text"),
+            ("table", parseMarkdown(text: "| a | b |\n|---|---|\n| `x` | y |"), "table"),
+            ("code", parseMarkdown(text: "```rust\nfn main() {}\n```"), "code"),
+            ("math", parseMarkdown(text: "$$\n\\frac{a}{b}\n$$"), "math"),
+            ("picture", Markdown(text: "![chart](chart.png)", blocks: [picture]), "image"),
+        ]
+        for (name, markdown, kind) in cases {
+            let row = TranscriptLayouts.layout(.assistant(answer: markdown, commentary: false), actions: TranscriptActions())
+            let parts = markdownParts(row)
+            XCTAssertFalse(parts.isEmpty, name)
+            for part in parts {
+                let partKind = switch part.content {
+                case .text: "text"
+                case .code: "code"
+                case .math: "math"
+                case .table: "table"
+                case .image: "image"
+                case .rule: "rule"
+                }
+                XCTAssertEqual(partKind, kind, name)
+            }
+            for width in [320.0, 760] as [CGFloat] {
+                let view = TranscriptRowView()
+                view.frame = NSRect(x: 0, y: 0, width: width, height: row.height(width: width))
+                view.show(row)
+                view.layoutSubtreeIfNeeded()
+                let content = row.contentWidth(in: width)
+                let partViews = view.subviews.compactMap { $0 as? MarkdownPartView }
+                XCTAssertEqual(partViews.count, parts.count, name)
+                for partView in partViews {
+                    XCTAssertGreaterThan(partView.frame.height, 0, "\(name) at \(width)")
+                    XCTAssertEqual(partView.frame.height, partView.part.height(width: content), "\(name) at \(width)")
+                    XCTAssertLessThanOrEqual(partView.frame.maxY, view.frame.height, "\(name) at \(width)")
+                }
+            }
+        }
+
+        // A heading is larger than body text; list items carry markers;
+        // quotes their depth.
+        let heading = markdownParts(layout("# Build report"))[0]
+        guard case .text(let headingText) = heading.content else { return XCTFail("heading") }
+        let headingFont = try XCTUnwrap(headingText.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        XCTAssertGreaterThan(headingFont.pointSize, RowStyle.bodyFont.pointSize)
+        XCTAssertEqual(markdownParts(layout("1. one\n   - nested\n2. two")).filter { $0.marker != nil }.count, 3)
+        XCTAssertEqual(markdownParts(layout("> quoted\n> > nested")).map(\.quote), [1, 2])
     }
 
     func testInlineMathIsAnAttachmentOrItsSource() {

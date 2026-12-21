@@ -31,6 +31,9 @@ public final class SettingsModel {
     @ObservationIgnored private let core: AitvarasCore
     /// Says what went wrong (the session's error banner).
     @ObservationIgnored var report: @MainActor (Error) -> Void = { _ in }
+    /// The update settings (check automatically, keep this version), sent
+    /// to the updater whenever the core's values arrive.
+    @ObservationIgnored var applyUpdates: @MainActor (Bool, Bool) -> Void = { _, _ in }
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let appearance: Appearance
@@ -181,6 +184,10 @@ public final class SettingsModel {
         if let animate = row(SettingIds.alwaysAnimate).flatMap({ SettingJSON.bool($0.valueJson) }) {
             Motion.alwaysAnimate = animate
         }
+        // Until the core's values arrive: no checks, nothing kept.
+        let check = row(SettingIds.updatesCheck).flatMap { SettingJSON.bool($0.valueJson) } ?? false
+        let keep = row(SettingIds.updatesKeepVersion).flatMap { SettingJSON.bool($0.valueJson) } ?? false
+        applyUpdates(check, keep)
     }
 
     private static let carriedKey = "settings.carriedOverToCore"
@@ -229,6 +236,8 @@ enum SettingIds {
     static let alwaysAnimate = "appearance.alwaysAnimate"
     static let chatTextSize = "appearance.chatTextSize"
     static let activityClear = "device.activity.clear"
+    static let updatesCheck = "device.updates.check"
+    static let updatesKeepVersion = "device.updates.keepVersion"
 }
 
 /// Setting values are JSON; these read and write the few shapes there are.
