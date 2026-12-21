@@ -60,6 +60,9 @@ targets:
         # Never installs on its own (D32); checks follow the setting.
         SUAllowsAutomaticUpdates: false
         SUEnableAutomaticChecks: false
+        # Quits like ⌘Q on SIGTERM (QuitSignal), so make install-mac can
+        # quit it without an Apple event.
+        AitvarasQuitsOnSIGTERM: true
     settings:
       base:
         # Runs next to the frozen app with its own identity and data.

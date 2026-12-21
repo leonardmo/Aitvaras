@@ -269,7 +269,9 @@ cargo-deny`) to run exactly what CI runs.
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same
   version replayed, a feed that offers another version than the one
-  approved, and a build without a key. Update pressed while a scheduled
+  approved, and a build without a key. A local build (1.0.0.7, as
+  `scripts/mac-version.sh` numbers them) refuses the release it builds on
+  and an older one, and takes the next. Update pressed while a scheduled
   check runs still installs. A valid update signed with
   another certificate still installs; the test pins that known limit.
   `make test-mac-signing` (`scripts/test-mac-sign-check.sh`) tests the
@@ -288,6 +290,25 @@ cargo-deny`) to run exactly what CI runs.
   the team or Apple's anchor fail. It also checks how `make app-mac` signs
   with each identity. Notarization needs the Apple account and is checked
   only when a release runs.
+  `make test-install-mac` (`scripts/test-install-mac.sh`) tests
+  `make install-mac` with throwaway certificates, keychain files made by
+  its own setup (never on the search list), a fixture app, a throwaway
+  install folder and a throwaway git repository with a local origin;
+  expect types the terminal password. Setup makes a locked keychain whose
+  key only codesign may use, and refuses another certificate and an
+  existing keychain. Versions: the tag's on a tag, X.Y.Z.N after it, the
+  highest release tag, no pre-release tags, none without a tag, and with
+  the update key only a tag that is on origin as it is locally;
+  `make release-mac` refuses the key without a tag and takes no version
+  from outside. A good install quits the running copy (SIGTERM), installs
+  it signed and checked, asks for the password once and locks the
+  keychain. Each attack installs nothing and leaves the keychain locked:
+  another certificate in the keychain (refused before the password), a
+  wrong password, a check that fails after signing, a run stopped while
+  signing, the update key with a tag only made locally or no tag, a build
+  whose version or update key isn't the derived one, another update key
+  or certificate than the installed copy's, and an older version (unless
+  `ALLOW_OLDER=1`).
   `UpdateTests` covers the gate (only the approved version, nothing while
   pinned, the answer that cancels a staged update, skipped versions
   forgotten before each check), the required Info.plist guards and

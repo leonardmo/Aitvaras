@@ -96,9 +96,11 @@ print("Update Test")
 EOF
 swiftc -O -o "$work/src/probe" "$work/src/main.swift" 2>/dev/null
 bundle_id=app.aitvaras.updatetest
-# make_app <out.app> <version> <codesign identity> [public key]
+# make_app <out.app> <version> <codesign identity> [public key] [build version]
+# The build version (CFBundleVersion, what Sparkle compares) is the version
+# unless given: a local build (make install-mac) is X.Y.Z.N.
 make_app() {
-    local app=$1 version=$2 identity=$3 key=${4-$public}
+    local app=$1 version=$2 identity=$3 key=${4-$public} build=${5:-$2}
     mkdir -p "$app/Contents/MacOS"
     cp "$work/src/probe" "$app/Contents/MacOS/probe"
     mkdir -p "$app/Contents/Resources"; printf "%s" "$version" > "$app/Contents/Resources/version.txt"
@@ -111,7 +113,7 @@ make_app() {
 <key>CFBundleName</key><string>Update Test</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>$version</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>SUFeedURL</key><string>https://updates.invalid/appcast.xml</string>
 <key>SUPublicEDKey</key><string>$key</string>
@@ -130,6 +132,9 @@ make_app "$work/v1/Update Test.app" 1.0.0 "$cert_a"
 make_app "$work/v2/Update Test.app" 1.1.0 "$cert_a"
 make_app "$work/v2b/Update Test.app" 1.1.0 "$cert_b"
 make_app "$work/old/Update Test.app" 0.9.0 "$cert_a"
+# Seven commits after the 1.0.0 release (scripts/mac-version.sh).
+make_app "$work/local/Update Test.app" 1.0.0 "$cert_a" "$public" 1.0.0.7
+printf local > "$work/local/Update Test.app/Contents/Resources/version.txt"
 
 www="$work/www"
 mkdir -p "$www"
@@ -193,6 +198,7 @@ for _ in $(seq 50); do curl -fs "$base/good.xml" >/dev/null && break; sleep 0.1;
 
 installed_version() { cat "$1/Contents/Resources/version.txt"; }
 # run_case <name> <feed> <expected exit> <expected version after> [harness mode...]
+# BASE=<dir> starts from another app than 1.0.0 (its version.txt: "local").
 run_case() {
     local name=$1 feed=$2 want_exit=$3 want_version=$4
     shift 4
@@ -202,11 +208,12 @@ run_case() {
     rm -rf "$dir"; mkdir -p "$dir"
     sparkle_reset
     app="$dir/Update Test.app"
-    ditto "$work/v1/Update Test.app" "$app"
-    local status=0
+    ditto "${BASE:-$work/v1}/Update Test.app" "$app"
+    local before status=0
+    before=$(installed_version "$app")
     run_for 120 "$harness" "$app" "$base/$feed.xml" "${mode[@]}" > "$dir/log" 2>&1 || status=$?
     # A good install finishes in Sparkle's own process after the harness.
-    if [ "$want_version" != 1.0.0 ]; then
+    if [ "$want_version" != "$before" ]; then
         for _ in $(seq 100); do [ "$(installed_version "$app")" = "$want_version" ] && break; sleep 0.2; done
     else
         sleep 2
@@ -255,6 +262,11 @@ run_case approved-another-version good 1 1.0.0 install 1.0.5
 sed -n '/^state: installing/,$p' "$work/case-approved-another-version/log" \
     | grep -q 'state: available("1.1.0")' \
     || fail "approved-another-version: the newer offer isn't shown"
+
+say "A local build (1.0.0.7) takes the next release, not the one it builds on"
+BASE="$work/local" run_case local-build-refuses-its-release same 1 local
+BASE="$work/local" run_case local-build-refuses-an-older-release old 1 local
+BASE="$work/local" run_case local-build-takes-the-next-release good 0 1.1.0
 
 say "Update pressed while a scheduled check runs"
 run_case during-background-check good 0 1.1.0 background
