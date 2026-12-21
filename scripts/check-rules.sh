@@ -94,7 +94,7 @@ KEYCHAIN_TEST_PATHS=(
     'core/crates/*/tests/**' 'core/bins/*/tests/**'
 )
 scan "a test reaching the user's Keychain items (use a test keychain file or a stub)" \
-    'generic-password|internet-password|list-keychains.*[[:space:]]-s([[:space:]]|$)|login-keychain|login\.keychain|default-keychain|add-trusted-cert|generate_keys|SecItem(Add|CopyMatching|Update|Delete)|SecKeychain(Item|Add|Find|CopyDefault)|(set|get|delete)_(generic|internet)_password|keyring::|SystemKeychain' \
+    'generic-password|internet-password|list-keychains.*[[:space:]]-s([[:space:]]|$)|login-keychain|login\.keychain|default-keychain|add-trusted-cert|generate_keys|SecItem(Add|CopyMatching|Update|Delete)|SecKeychain|SecPKCS12Import|security_framework|(set|get|add|find|delete)_(generic|internet)_password|keyring::|SystemKeychain' \
     "${KEYCHAIN_TEST_PATHS[@]}"
 
 # matching <regex> <path>...: sets HITS to the matching lines, or fails the
@@ -116,21 +116,17 @@ refuse() {
     FAILED=1
 }
 
-# A KeychainKeyStore in a test gets a test backend (SystemKeychain is
-# refused above).
-matching 'KeychainKeyStore(\.init)?\(|KeychainKeyStore[[:space:]]*=[[:space:]]*\.init\(' \
-    apps/macos/AitvarasMac/Tests
-refuse "a test using KeychainKeyStore without a test backend" \
-    "$(grep -vE 'backend:[[:space:]]*[A-Za-z_]' <<< "$HITS" || true)"
-
-# In test scripts each line holds at most one security call, and it names
-# the script's own "$keychain"; only reading the search list goes without.
+# In test scripts each line holds at most one security call, called by
+# name, and it names the script's own "$keychain" outside a comment; only
+# reading the search list goes without. A KeychainKeyStore has no default
+# backend, so a test has to pass one, and SystemKeychain is refused above.
 # Sparkle's sign_update reads its key from a file, never the Keychain.
 matching '(^|[^[:alnum:]_.-])(security|sign_update)([^[:alnum:]_.-]|$)' 'scripts/test-*.sh'
+HITS_VAR=$(grep -E '\$\{?security([^[:alnum:]_]|$)|security=' <<< "$HITS" || true)
 refuse "a security or sign_update call in a test script that may reach the user's Keychain" \
     "$(awk '
-        { line = $0; sub(/^[^:]+:[0-9]+:/, "", line) }
-        line ~ /^[[:space:]]*#/ { next }
+        { line = $0; sub(/^[^:]+:[0-9]+:/, "", line); sub(/[[:space:]]#.*$/, "", line) }
+        line ~ /^[[:space:]]*(#|$)/ { next }
         {
             calls = 0; rest = line
             while (match(rest, /(^|[^[:alnum:]_.-])security[[:space:]]/)) {
@@ -144,6 +140,7 @@ refuse "a security or sign_update call in a test script that may reach the user'
             if (calls == 1 && line ~ /security list-keychains/ && line ~ /[[:space:]]-s([[:space:]]|$)/) ok = 0
             if (!ok) print
         }' <<< "$HITS")"
+refuse "security run through a variable in a test script (call it by name)" "$HITS_VAR"
 
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.

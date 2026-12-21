@@ -250,10 +250,15 @@ cargo-deny`) to run exactly what CI runs.
   `aitvaras-update-harness` product) from a loopback feed. It never touches
   the login keychain or brings up a macOS prompt. `make rules` refuses a
   `security` call in a test script that doesn't name the script's own
-  keychain, Keychain item calls in test scripts, fixtures, the Swift and
-  Mac package tests and the core's `tests/` folders, and a `KeychainKeyStore`
-  without a stub backend in the Mac tests (Rust unit tests in `src/` and
-  the frozen app's `KeychainStore` aren't scanned). That an updated
+  keychain, and the usual Keychain APIs (`security` item commands,
+  `SecItem*`, `SecKeychain*`, `security-framework`, `SystemKeychain`) in
+  test scripts, fixtures, the Swift and Mac package tests and the core's
+  `tests/` folders; `scripts/rules-regression.sh` tests these checks in CI.
+  A text scan can be got around, so this catches slips, not intent. It
+  doesn't see Rust unit tests in `src/`, the frozen app's `KeychainStore`,
+  or the core's login-keychain store for MCP secrets, which a Mac test
+  could reach by saving an MCP secret through the real core.
+  `KeychainKeyStore` has no default backend, so every test passes a stub. That an updated
   self-signed build's quiet read is refused (-25293), not "not found", was
   checked by hand on macOS for #364; it needs the login keychain, so no
   test repeats it, and the app's handling of allowed, refused and cancelled
