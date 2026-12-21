@@ -53,7 +53,7 @@ public final class KeychainKeyStore: DeviceKeyStore, KeyAccessCheck, @unchecked 
 
     public init(
         service: String = "app.aitvaras.next.device", account: String,
-        backend: KeychainBackend = SystemKeychain()
+        backend: KeychainBackend
     ) {
         self.service = service
         self.account = account

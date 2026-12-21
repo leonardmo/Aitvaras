@@ -44,7 +44,7 @@ Use `make` targets so every agent runs the same thing:
 | `make test` | `swift test --no-parallel` on the AitvarasKit package, as in CI. Works without Xcode. |
 | `make app` | `xcodegen generate` plus a Debug app build into `.build-xcode`. |
 | `make privacy` | Privacy and secret sweep over tracked files, including the private denylist. |
-| `make rules` | The hard rules a script can check: no cloud LLM endpoints, no email sending, no edits to migrations already on `main` (Swift and Rust). |
+| `make rules` | The hard rules a script can check: no cloud LLM endpoints, no email sending, no edits to migrations already on `main` (Swift and Rust), no test that reaches the user's Keychain items. |
 | `make core` | The Rust workspace of the rewrite: fmt, clippy, tests, cargo-deny (as the CI "Core (Rust)" job). |
 | `make bindings` | Builds the core as an arm64 static library for the new Mac app and regenerates its Swift bindings (commit them). |
 | `make bindings-check` | Fails if the checked-in Swift bindings differ from the core. |

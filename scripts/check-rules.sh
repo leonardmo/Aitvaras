@@ -18,7 +18,10 @@
 #   scripts/mac-sign-check.sh);
 # - GitHub Actions workflows: no privileged trigger outside the vetted list,
 #   no PR code in a privileged workflow, no script injection
-#   (scripts/check-workflows.sh).
+#   (scripts/check-workflows.sh);
+# - tests never reach the user's Keychain items: test scripts name their own
+#   keychain file, app tests use a stub (scripts/rules-regression.sh
+#   tests this).
 #
 # The other hard rules (autonomy policy, memory discipline, GRDB UUIDs) need
 # judgment and stay with the reviewer agent. If a check is wrong, fix the
@@ -46,9 +49,14 @@ FAILED=0
 scan() {
     local label=$1 regex=$2 hits
     shift 2
-    if hits=$(git grep --untracked -nIiE "$regex" -- "$@"); then
+    local status=0
+    hits=$(git grep --untracked -nIiE "$regex" -- "$@") || status=$?
+    if [[ $status -eq 0 ]]; then
         echo "✗ $label:" >&2
         sed 's/^/    /' <<< "$hits" >&2
+        FAILED=1
+    elif [[ $status -ne 1 ]]; then
+        echo "✗ $label: git grep failed ($status)" >&2
         FAILED=1
     fi
 }
@@ -75,6 +83,72 @@ if [[ -f $SELF_SIGNED_ENTITLEMENTS ]] \
     echo "✗ $SELF_SIGNED_ENTITLEMENTS may hold only com.apple.security.cs.disable-library-validation" >&2
     FAILED=1
 fi
+
+# Tests never reach the user's Keychain items or bring up a macOS prompt:
+# test scripts use a keychain file of their own (signing only), app tests a
+# stubbed Keychain. Only these paths are scanned: Rust unit tests inside
+# src/, the frozen app's KeychainStore and the core's login-keychain MCP
+# secrets (aitvaras-ffi) are not. scripts/rules-regression.sh tests these checks.
+KEYCHAIN_TEST_PATHS=(
+    'scripts/test-*.sh' 'scripts/fixtures/**' Tests apps/macos/AitvarasMac/Tests
+    'core/crates/*/tests/**' 'core/bins/*/tests/**'
+)
+scan "a test reaching the user's Keychain items (use a test keychain file or a stub)" \
+    'generic-password|internet-password|list-keychains.*[[:space:]]-s([[:space:]]|$)|login-keychain|login\.keychain|default-keychain|add-trusted-cert|generate_keys|SecItem(Add|CopyMatching|Update|Delete)|SecKeychain|SecPKCS12Import|security_framework|(set|get|add|find|delete)_(generic|internet)_password|keyring::|SystemKeychain' \
+    "${KEYCHAIN_TEST_PATHS[@]}"
+
+# matching <regex> <path>...: sets HITS to the matching lines, or fails the
+# run when git grep itself fails.
+matching() {
+    local regex=$1 status=0
+    shift
+    HITS=$(git grep --untracked -nIE "$regex" -- "$@") || status=$?
+    if [[ $status -gt 1 ]]; then
+        echo "✗ git grep failed ($status) for: $regex" >&2
+        FAILED=1
+    fi
+}
+# refuse <label> <lines>: reports the lines, if any.
+refuse() {
+    [[ -z "$2" ]] && return
+    echo "✗ $1:" >&2
+    sed 's/^/    /' <<< "$2" >&2
+    FAILED=1
+}
+
+# In test scripts each line holds at most one security call, called by
+# name, and that command names the script's own "$keychain" outside a
+# comment; only
+# reading the search list goes without. A KeychainKeyStore has no default
+# backend, so a test has to pass one, and SystemKeychain is refused above.
+# Sparkle's sign_update and generate_appcast read their key from a file,
+# never the Keychain.
+matching '(^|[^[:alnum:]_.-])(security|sign_update|generate_appcast)([^[:alnum:]_.-]|$)' 'scripts/test-*.sh'
+HITS_VAR=$(grep -E '\$\{?security([^[:alnum:]_]|$)|security=' <<< "$HITS" || true)
+CALLS=$(awk '
+        { line = $0; sub(/^[^:]+:[0-9]+:/, "", line); sub(/[[:space:]]#.*$/, "", line) }
+        line ~ /^[[:space:]]*(#|$)/ { next }
+        {
+            # A call is security by name, quoted or not.
+            call = "(^|[^[:alnum:]_.-])(security|\"security\"|\x27security\x27)[[:space:]]"
+            calls = 0; rest = line
+            while (match(rest, call)) { calls++; rest = substr(rest, RSTART + RLENGTH) }
+            ok = 1
+            if (calls > 1) ok = 0
+            # The keychain must be named by the call itself, not by another
+            # command on the same line.
+            n = split(line, cmds, /;|&&|\|\||\|/)
+            for (i = 1; i <= n; i++) {
+                if (cmds[i] ~ /sign_update|generate_appcast/ && cmds[i] !~ /--ed-key-file/) ok = 0
+                if (cmds[i] !~ call) continue
+                if (index(cmds[i], "\"$keychain\"") == 0 \
+                    && cmds[i] !~ /\$\(security list-keychains -d user\)/) ok = 0
+                if (cmds[i] ~ /security list-keychains/ && cmds[i] ~ /[[:space:]]-s([[:space:]]|$)/) ok = 0
+            }
+            if (!ok) print
+        }' <<< "$HITS") || { echo "✗ the test-script Keychain check failed to run" >&2; FAILED=1; }
+refuse "a security or sign_update call in a test script that may reach the user's Keychain" "$CALLS"
+refuse "security run through a variable in a test script (call it by name)" "$HITS_VAR"
 
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.

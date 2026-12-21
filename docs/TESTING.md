@@ -244,17 +244,27 @@ cargo-deny`) to run exactly what CI runs.
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
 - **Mac updates** (D32): `make test-mac-update` (`scripts/test-mac-update.sh`)
-  makes throwaway update keys and certificates in a temporary keychain,
-  builds a small probe app that keeps a Keychain item, and updates it with
-  the app's real updater (`AitvarasUpdates`, through the
-  `aitvaras-update-harness` product) from a loopback feed. It checks that a
-  good update keeps the designated requirement, that the new self-signed
-  build is refused the old build's Keychain item until the user allows it
-  (D32). The probe keeps one item in the login keychain under a name made
-  for the run, deleted at the end, because a keychain made for the test
-  doesn't tie items to the build. It reads with questions off and never
-  unlocks a keychain, so a refusal shows, and it says so when the login
-  keychain can't take the item. It also checks
+  makes throwaway update keys and certificates in a keychain file of its
+  own (never on the search list), builds a small test app, and updates it
+  with the app's real updater (`AitvarasUpdates`, through the
+  `aitvaras-update-harness` product) from a loopback feed. It never touches
+  the login keychain or brings up a macOS prompt. `make rules` refuses a
+  `security` call in a test script that doesn't name the script's own
+  keychain, and the usual Keychain APIs (`security` item commands,
+  `SecItem*`, `SecKeychain*`, `security-framework`, `SystemKeychain`) in
+  test scripts, fixtures, the Swift and Mac package tests and the core's
+  `tests/` folders; `scripts/rules-regression.sh` tests these checks in CI.
+  A text scan can be got around, so this catches slips, not intent. It
+  doesn't see Rust unit tests in `src/`, the frozen app's `KeychainStore`,
+  or the core's login-keychain store for MCP secrets, which a Mac test
+  could reach by saving an MCP secret through the real core.
+  `KeychainKeyStore` has no default backend, so every test passes a stub. That an updated
+  self-signed build's quiet read is refused (-25293), not "not found", was
+  checked by hand on macOS for #364; it needs the login keychain, so no
+  test repeats it, and the app's handling of allowed, refused and cancelled
+  reads is tested with a stub (`KeychainKeyStoreTests`,
+  `DeviceKeyAccessTests`). It checks that a good update keeps the
+  designated requirement and the user's keychain search list, and
   that each attack installs nothing: a tampered archive, an archive or
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same

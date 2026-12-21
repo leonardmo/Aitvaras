@@ -59,7 +59,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
     /// test run never writes to the Keychain.
     private func connectDevices(_ session: AppSession, directory: URL) async {
         let keys: DeviceKeyStore = AppSession.agentsAllowed
-            ? KeychainKeyStore(account: directory.path)
+            ? KeychainKeyStore(account: directory.path, backend: SystemKeychain())
             : MemoryKeyStore()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         await session.connectDevices(

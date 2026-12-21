@@ -76,7 +76,13 @@ stable self-signed certificate signs every release, so an update keeps the
 permissions macOS gave the app. Keychain items don't carry over: macOS ties
 them to the exact build when the app has no Apple team, so after each update
 it asks once for the login password ("Always Allow") before the new version
-may read the app's one Keychain item. The app says why before macOS asks. The hardened runtime stays on; only
+may read the app's one Keychain item. The app says why before macOS asks.
+No test can check that prompt without touching the login keychain, so
+after the first self-signed update, and after each new major macOS
+version, check by hand that the app explains the question first and that
+your paired devices still list this Mac afterwards. If macOS ever answered
+"not found" instead of refusing, the app would make a new device key and
+the other devices would lose this Mac. The hardened runtime stays on; only
 library validation is off, through `apps/macos/App/SelfSigned.entitlements`
 alone, because a certificate without an Apple team can't pass it for the
 app's own Sparkle framework. The first download isn't notarized: macOS
