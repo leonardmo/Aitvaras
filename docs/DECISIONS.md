@@ -1080,9 +1080,10 @@ background process, or a job that runs on a schedule or a trigger.
   (`vX.Y.Z-beta.N` on its own Sparkle channel) comes only with testers,
   and a beta becomes the release after a week with no new bug.
 - **Upgrades from v0.1.0 on:** until v0.1.0 was installed nothing needed an
-  upgrade path. From then on every release updates cleanly from the one
-  before it: database and file format changes migrate the existing data,
-  and nothing a user has is dropped or made unreadable by an update.
+  upgrade path. From then on every release updates cleanly from every
+  release since v0.1.0, since a pinned device can skip several: database
+  and file format changes migrate the existing data step by step, and
+  nothing a user has is dropped or made unreadable by an update.
 - Release signing is security-relevant (AGENTS.md).
 
 ### D34: Project chats work together ✅

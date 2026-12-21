@@ -55,10 +55,11 @@ platform, taken from the tag. Below 1.0.0, raise the minor version
 use the app. Tags are release versions only (`vX.Y.Z`): there are no alpha
 or beta tags until there is a beta channel. Which devices work together
 depends on the protocol version (D9), not on these numbers. From v0.1.0 on,
-every release must update cleanly from the one before it.
+every release must update cleanly from every release since v0.1.0: a
+pinned device can skip several.
 
 A tag runs the `Mac release` and `Server release` workflows below; the
-first one to finish creates the GitHub Release. The frozen Swift app is no
+first one to upload creates the GitHub Release. The frozen Swift app is no
 longer released.
 
 ### Mac updates

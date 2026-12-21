@@ -369,12 +369,10 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # release.yml creates the release with its notes; wait for it
-          # rather than race it, and create it only if it never appears.
-          for _ in $(seq 200); do
-            gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 && break
-            sleep 30
-          done
+          # This workflow and server-release.yml each create the release if
+          # it doesn't exist yet. If both try at once, one create fails and
+          # the release the other made is there, so look again.
           gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+            || gh release create "$TAG" --repo "$REPOSITORY" --verify-tag --title "$TAG" --generate-notes \
+            || gh release view "$TAG" --repo "$REPOSITORY" >/dev/null
           gh release upload "$TAG" --repo "$REPOSITORY" --clobber dist/*.zip dist/aitvaras-mac-appcast.xml
