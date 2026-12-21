@@ -56,7 +56,9 @@ for agent in $agents; do
             --test live_gateway -- --ignored --nocapture --exact "$test" > "$log" 2>&1 &&
             grep -q '^test result: ok\. 1 passed' "$log"; then
             echo "$agent $i/$runs: passed"
-        elif why="$(grep -oE '\\"(usage_limit|signed_out)\\"' "$log" | head -1 | tr -d '\\"')" && [[ -n "$why" ]]; then
+        elif why="$(grep -oE '\\"(usage_limit|signed_out)\\"' "$log" | head -1 | tr -d '\\"')" &&
+            # A launch refused before the turn says so in its notice instead.
+            { [[ -n "$why" ]] || { grep -q "the agent CLI is signed out" "$log" && why=signed_out; }; }; then
             # Says nothing about the tools, and more runs would end the same.
             echo "$agent: couldn't run ($why)"
             blocked=1
