@@ -974,23 +974,38 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     assert!(replay.is_err());
 
     // Nothing kept the code, the state or the link: not the screen, not
-    // the activity log, not the database file.
+    // the activity log, not either device's database. A copy cut short
+    // counts too, so each value's start (its word and 8 random digits) is
+    // looked for as well.
+    let words = [
+        code.as_str(),
+        state.as_str(),
+        &code[.."code-".len() + 8],
+        &state[.."state-".len() + 8],
+    ];
     let shown = format!("{:?}", details.lock().unwrap());
-    assert!(!shown.contains(&code) && !shown.contains(&state), "{shown}");
-    for word in [code.as_str(), state.as_str(), "redirect_uri"] {
-        let hits = server.core.search_activity(word.into(), 10).await.unwrap();
-        assert!(hits.hits.is_empty(), "{word} in the log");
+    for word in words {
+        assert!(!shown.contains(word), "{word} on the screen: {shown}");
+    }
+    for word in words.into_iter().chain(["redirect_uri"]) {
+        for (name, core) in [("server", &server.core), ("mac", &mac.core)] {
+            let hits = core.search_activity(word.into(), 10).await.unwrap();
+            assert!(hits.hits.is_empty(), "{word} in the {name}'s log");
+        }
     }
     drop(server.core);
-    for file in ["core.sqlite", "core.sqlite-wal"] {
-        // The database must be there; its WAL may have been checkpointed away.
-        let bytes = match std::fs::read(server.dir.path().join(file)) {
-            Ok(bytes) => bytes,
-            Err(_) if file.ends_with("-wal") => Vec::new(),
-            Err(error) => panic!("{file}: {error}"),
-        };
-        for word in [&code, &state] {
-            assert_absent(file, &bytes, word);
+    for dir in [server.dir.path(), mac.dir.path()] {
+        for file in ["core.sqlite", "core.sqlite-wal"] {
+            let path = dir.join(file);
+            // The database must be there; its WAL may have been checkpointed away.
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(_) if file.ends_with("-wal") => Vec::new(),
+                Err(error) => panic!("{}: {error}", path.display()),
+            };
+            for word in words {
+                assert_absent(&path, &bytes, word);
+            }
         }
     }
 }
@@ -1007,13 +1022,14 @@ fn random_hex() -> String {
 }
 
 /// Fails with the word, the file, the offset and the bytes around it.
-fn assert_absent(file: &str, bytes: &[u8], word: &str) {
+fn assert_absent(file: &Path, bytes: &[u8], word: &str) {
     let word = word.as_bytes();
     if let Some(at) = bytes.windows(word.len()).position(|w| w == word) {
         let around = &bytes[at.saturating_sub(96)..(at + word.len() + 96).min(bytes.len())];
         panic!(
-            "{:?} is in {file} at offset {at}: {:?}",
+            "{:?} is in {} at offset {at}: {:?}",
             String::from_utf8_lossy(word),
+            file.display(),
             String::from_utf8_lossy(around)
         );
     }
