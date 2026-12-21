@@ -120,6 +120,7 @@ impl Op {
                 EntityKind::ToolMark,
                 field::SETTING | field::SETTING_PROJECT | field::SETTING_VALUE,
             ) => Change::Settings,
+            (EntityKind::ToolMark, field::LINK_ON) => Change::Projects,
             (kind, _) => kind.change(),
         }
     }
@@ -154,6 +155,8 @@ pub(crate) mod field {
     pub const SETTING: &str = "setting";
     pub const SETTING_PROJECT: &str = "settingProject";
     pub const SETTING_VALUE: &str = "settingValue";
+    /// Whether one project may read another ([`crate::links`]).
+    pub const LINK_ON: &str = "projectLink";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that

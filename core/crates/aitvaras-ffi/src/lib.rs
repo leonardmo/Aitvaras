@@ -954,6 +954,21 @@ impl AitvarasCore {
             .await
     }
 
+    /// Lets chats of a project read the files of `reads`, or no longer.
+    pub async fn set_project_link(
+        &self,
+        project_id: String,
+        reads: String,
+        linked: bool,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_project_link(&project_id, &reads, linked, None)
+                .await
+        })
+        .await
+    }
+
     /// Sets what every agent in the project is told (replicated).
     pub async fn set_project_instructions(
         &self,

@@ -37,6 +37,10 @@ pub struct ProjectRow {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub instructions: String,
+    /// The projects whose files its chats may read, besides its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub links: Vec<crate::ProjectLink>,
 }
 
 /// A project as the project page creates it: everything at once, so a
@@ -177,6 +181,7 @@ impl From<&Project> for ProjectRow {
             runs_on: Some(NewChatsRunOn::ThisDevice),
             mirrors: Some(ProjectMirrors::AllDevices),
             instructions: String::new(),
+            links: Vec::new(),
         }
     }
 }
@@ -238,6 +243,7 @@ impl Screen for ProjectsScreen {
                         runs_on: Some(settings.runs_on.into()),
                         mirrors: Some(settings.mirrors.into()),
                         instructions: settings.instructions,
+                        links: crate::links::of(conn, project.id)?,
                         ..ProjectRow::from(project)
                     })
                 })

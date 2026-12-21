@@ -25,6 +25,7 @@ aitvaras-tools = { path = "crates/aitvaras-tools", version = "0.1.0" }
 aitvaras-viewmodels = { path = "crates/aitvaras-viewmodels", version = "0.1.0" }
 async-trait = "0.1"
 base64 = "0.23"
+ignore = "0.4"
 insta = { version = "1", features = ["json"] }
 proptest = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }

@@ -1189,6 +1189,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setProjectInstructions(projectId: String, instructions: String) async throws 
     
     /**
+     * Lets chats of a project read the files of `reads`, or no longer.
+     */
+    func setProjectLink(projectId: String, reads: String, linked: Bool) async throws 
+    
+    /**
      * Sets which devices keep mirrors of the project's chats (replicated).
      */
     func setProjectMirrors(projectId: String, mirrors: ProjectMirrors) async throws 
@@ -2863,6 +2868,25 @@ open func setProjectInstructions(projectId: String, instructions: String)async t
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_instructions(
                         self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(instructions)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Lets chats of a project read the files of `reads`, or no longer.
+     */
+open func setProjectLink(projectId: String, reads: String, linked: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_link(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(reads),FfiConverterBool.lower(linked)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6926,6 +6950,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_instructions() != 21939) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_link() != 37422) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_mirrors() != 62898) {

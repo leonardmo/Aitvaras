@@ -95,11 +95,13 @@ Decisions: D2, D11, D22.
 
 ## Linked projects
 
-Planned for M1.1. A chat can use another project's files without copying
-them, so there is one version to maintain.
+A chat can use another project's files without copying them, so there is
+one version to maintain (#225).
 
-- **Table of contents.** Each device indexes the projects whose folders it
-  has: files and headings, kept on the device.
+- **Table of contents.** The other project's files and the headings of its
+  notes, read from its folder on this device each time, so it is never out
+  of date and nothing of it is stored or synced. Hidden files, links and
+  what `.gitignore` excludes are left out, and can't be read either.
 - **Finding a match.** An agent can ask whether another project fits its
   task. The search runs on the device and tells the agent only the matching
   projects' names.
@@ -109,12 +111,16 @@ them, so there is one version to maintain.
 - **The link.** Once allowed, chats in the first project can read the second
   one's files and table of contents, but not change them, and not its
   memories or chats. It works in that direction only and stays until the user
-  removes it on the project page. Links can be added there too.
+  removes it on the project page. Links can be added there too. An agent can
+  ask only for its own project, and not again in a chat after a no. The
+  link is about Aitvaras's own tools: which folders an agent's shell can
+  open is up to the sandbox ([agents.md](agents.md)).
 - **Where:** the linked project's folder has to be on the device the chat
   runs on. Reading it from another device comes later.
 - **A new chat there.** An agent can propose to continue work in the other
-  project. The card shows the full first message before it's sent.
-- **Local-only projects** are a project setting that comes with local models:
+  project. The card shows the full first message before it's sent. The chat
+  starts with that project's defaults for new chats and gets no link back.
+- **Local-only projects** (planned) are a project setting that comes with local models:
   their chats run on local models only. Other projects' chats can't find
   them or ask for them, and aren't told they exist. Only another local-only
   project can.

@@ -442,6 +442,7 @@ impl Core {
             logins.clone(),
         ));
         settle_agents(&store, &logins).await?;
+        tools.register(crate::links::LinkTool::new(store.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
         tools.register(crate::mirrors::ChatTool::continuing());
@@ -618,6 +619,9 @@ impl Core {
             gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
+                gateway.add_tool(Arc::new(tool));
+            }
+            for tool in crate::links::LinkedTool::all(&core.store) {
                 gateway.add_tool(Arc::new(tool));
             }
             for tool in MemoryTool::all(&core.store) {
@@ -2065,6 +2069,9 @@ impl Core {
             crate::proposals::UserDecision::new(id, revision, approve, credentials, device)?;
         crate::proposals::decide(&self.store, &self.engine, self.mcp_secrets.clone(), choice)
             .await?;
+        if approve {
+            self.start_approved_chats(id).await?;
+        }
         if approve && let Some(gateway) = self.gateway.clone() {
             let core = self.clone();
             let id = id.to_owned();
@@ -2085,6 +2092,35 @@ impl Core {
                     }
                 }
             });
+        }
+        Ok(())
+    }
+
+    /// Starts the chats of a proposal the user just approved, each with the
+    /// message its card showed and its project's defaults for new chats.
+    /// Only the decision that approved it gets here, so none starts twice.
+    async fn start_approved_chats(&self, id: &str) -> Result<(), CoreError> {
+        use aitvaras_store::proposals::ChangeRequest;
+        for request in self.load_proposal(id).await?.requests {
+            let ChangeRequest::StartChat { project, message } = request else {
+                continue;
+            };
+            let project = project.to_string();
+            let defaults = self.new_chat_defaults(&project).await?;
+            let account = defaults.account.unwrap_or(defaults.agent);
+            let backend = aitvaras_chat::Backend::parse(&account)
+                .ok_or_else(|| CoreError::not_found("agent"))?;
+            self.chats
+                .start_chat_with(
+                    project_id(&project)?,
+                    backend,
+                    &message,
+                    aitvaras_chat::StartOptions::default(),
+                )
+                .await
+                .map_err(|error| CoreError::Invalid {
+                    message: format!("Approved, but the new chat didn't start: {error}"),
+                })?;
         }
         Ok(())
     }
@@ -3298,6 +3334,21 @@ impl Core {
             .ok_or_else(|| CoreError::Invalid {
                 message: "No free folder name is left.".into(),
             })
+    }
+
+    /// Lets chats of `project` read the files of `reads`, or no longer: the
+    /// project page's "Linked projects". Every device follows.
+    pub async fn set_project_link(
+        &self,
+        project: &str,
+        reads: &str,
+        linked: bool,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let (project, reads) = (project_id(project)?, project_id(reads)?);
+        let input = serde_json::json!({"project": project, "reads": reads, "linked": linked});
+        self.user_call(crate::links::LINK_TOOL, input, Some(project), requested_by)
+            .await
     }
 
     /// Renames a project on every device. Its folders keep their names.

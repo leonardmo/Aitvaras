@@ -40,6 +40,7 @@ pub mod devices;
 mod error;
 pub mod find;
 pub mod history;
+pub mod links;
 pub mod mcp;
 pub mod memory;
 mod migrate;

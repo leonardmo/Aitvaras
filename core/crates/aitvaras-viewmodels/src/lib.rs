@@ -31,6 +31,7 @@ pub mod demo;
 mod diff;
 mod error;
 pub mod folders;
+pub mod links;
 pub mod logins;
 pub mod markdown;
 pub mod mcp_servers;
@@ -83,6 +84,7 @@ pub use chats::{
 pub use demo::DemoAction;
 pub use error::CoreError;
 pub use folders::{FolderEntry, FolderListing};
+pub use links::ProjectLink;
 pub use logins::{CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,

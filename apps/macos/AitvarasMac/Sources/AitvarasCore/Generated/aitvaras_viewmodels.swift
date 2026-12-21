@@ -9323,6 +9323,63 @@ public func FfiConverterTypePairingOffer_lift(_ buf: RustBuffer) throws -> Pairi
 }
 
 
+/**
+ * A project another one's chats may read.
+ */
+public struct ProjectLink: Equatable, Hashable {
+    public var id: String
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProjectLink: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectLink: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectLink {
+        return
+            try ProjectLink(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProjectLink, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectLink_lift(_ buf: RustBuffer) throws -> ProjectLink {
+    return try FfiConverterTypeProjectLink.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectLink_lower(_ value: ProjectLink) -> RustBuffer {
+    return FfiConverterTypeProjectLink.lower(value)
+}
+
+
 public struct ProjectRow: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -9354,6 +9411,10 @@ public struct ProjectRow: Equatable, Hashable {
      * What the user tells every agent in the project; empty for nothing.
      */
     public var instructions: String
+    /**
+     * The projects whose files its chats may read, besides its own.
+     */
+    public var links: [ProjectLink]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9378,7 +9439,10 @@ public struct ProjectRow: Equatable, Hashable {
          */mirrors: ProjectMirrors?, 
         /**
          * What the user tells every agent in the project; empty for nothing.
-         */instructions: String = "") {
+         */instructions: String = "", 
+        /**
+         * The projects whose files its chats may read, besides its own.
+         */links: [ProjectLink] = []) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
@@ -9388,6 +9452,7 @@ public struct ProjectRow: Equatable, Hashable {
         self.runsOn = runsOn
         self.mirrors = mirrors
         self.instructions = instructions
+        self.links = links
     }
 
     
@@ -9414,7 +9479,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 storage: FfiConverterOptionTypeProjectStorage.read(from: &buf), 
                 runsOn: FfiConverterOptionTypeNewChatsRunOn.read(from: &buf), 
                 mirrors: FfiConverterOptionTypeProjectMirrors.read(from: &buf), 
-                instructions: FfiConverterString.read(from: &buf)
+                instructions: FfiConverterString.read(from: &buf), 
+                links: FfiConverterSequenceTypeProjectLink.read(from: &buf)
         )
     }
 
@@ -9428,6 +9494,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterOptionTypeNewChatsRunOn.write(value.runsOn, into: &buf)
         FfiConverterOptionTypeProjectMirrors.write(value.mirrors, into: &buf)
         FfiConverterString.write(value.instructions, into: &buf)
+        FfiConverterSequenceTypeProjectLink.write(value.links, into: &buf)
     }
 }
 
@@ -20032,6 +20099,31 @@ fileprivate struct FfiConverterSequenceTypeMirroredChat: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMirroredChat.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProjectLink: FfiConverterRustBuffer {
+    typealias SwiftType = [ProjectLink]
+
+    public static func write(_ value: [ProjectLink], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProjectLink.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProjectLink] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProjectLink]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProjectLink.read(from: &buf))
         }
         return seq
     }
