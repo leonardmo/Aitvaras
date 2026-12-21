@@ -124,8 +124,7 @@ refuse() {
 # Sparkle's sign_update reads its key from a file, never the Keychain.
 matching '(^|[^[:alnum:]_.-])(security|sign_update)([^[:alnum:]_.-]|$)' 'scripts/test-*.sh'
 HITS_VAR=$(grep -E '\$\{?security([^[:alnum:]_]|$)|security=' <<< "$HITS" || true)
-refuse "a security or sign_update call in a test script that may reach the user's Keychain" \
-    "$(awk '
+CALLS=$(awk '
         { line = $0; sub(/^[^:]+:[0-9]+:/, "", line); sub(/[[:space:]]#.*$/, "", line) }
         line ~ /^[[:space:]]*(#|$)/ { next }
         {
@@ -146,7 +145,8 @@ refuse "a security or sign_update call in a test script that may reach the user'
                 if (cmds[i] ~ /security list-keychains/ && cmds[i] ~ /[[:space:]]-s([[:space:]]|$)/) ok = 0
             }
             if (!ok) print
-        }' <<< "$HITS")"
+        }' <<< "$HITS") || { echo "✗ the test-script Keychain check failed to run" >&2; FAILED=1; }
+refuse "a security or sign_update call in a test script that may reach the user's Keychain" "$CALLS"
 refuse "security run through a variable in a test script (call it by name)" "$HITS_VAR"
 
 # Migrations: every block registered on the base must be byte-identical

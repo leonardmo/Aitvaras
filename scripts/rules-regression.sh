@@ -59,6 +59,7 @@ expect fail "the keychain only in a comment" scripts/test-zz.sh <<< 'security un
 expect fail "the keychain named only by another command" scripts/test-zz.sh <<< 'security import a.p12 -P test || rm -f "$keychain"'
 expect fail "a quoted security call" scripts/test-zz.sh <<< '"security" import a.p12 -P test'
 expect pass "the search-list check as the update test does it" scripts/test-zz.sh <<< '[ "$(security list-keychains -d user)" = "$search_list" ] || fail "the keychain search list changed"'
+expect fail "a single-quoted security call" scripts/test-zz.sh <<< "'security' import a.p12 -P test"
 expect fail "security through a variable" scripts/test-zz.sh <<< 'security=$(command -v security); "$security" unlock-keychain -p pw'
 expect fail "security-framework's search in a core test" core/crates/aitvaras-ffi/tests/zz.rs <<< 'use security_framework::item::ItemSearchOptions;'
 expect fail "find_generic_password in a core test" core/crates/aitvaras-ffi/tests/zz.rs <<< 'fn t() { k.find_generic_password("a", "b").unwrap(); }'
