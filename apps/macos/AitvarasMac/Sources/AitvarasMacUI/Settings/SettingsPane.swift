@@ -17,7 +17,6 @@ struct SettingsPane: View {
             HStack(spacing: 0) {
                 SettingsSidebar(session: session, query: $query)
                     .frame(width: 220)
-                AitvarasTokens.Color.Line.separator.frame(width: 1)
                 ScrollView {
                     page
                         .frame(maxWidth: AitvarasTokens.Layout.settingsWidth, alignment: .leading)

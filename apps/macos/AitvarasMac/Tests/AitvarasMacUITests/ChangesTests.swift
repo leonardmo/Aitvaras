@@ -145,6 +145,10 @@ final class ChangesTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: changes.folder), "removed once asked")
+        // The folder goes first; the session hears of it a moment later.
+        for _ in 0..<50 where session.keptWorktrees[chat] != nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
         XCTAssertNil(session.keptWorktrees[chat])
         let branches = try gitOutput("branch", "--list", changes.branch ?? "-", in: repo.path)
         XCTAssertFalse(branches.isEmpty, "the branch stays")

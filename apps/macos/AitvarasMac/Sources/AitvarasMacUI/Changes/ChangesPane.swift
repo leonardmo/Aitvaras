@@ -34,12 +34,13 @@ struct ChangesPane: View {
             } else {
                 HStack(spacing: 0) {
                     fileList
-                    AitvarasTokens.Color.Line.separator.frame(width: 1)
                     DiffView(path: model.selected, rows: model.diff)
+                        .background(AitvarasTokens.Color.Surface.card)
+                        .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
+                        .padding([.top, .trailing], AitvarasTokens.Space.md)
                 }
             }
             if model.hasBar {
-                AitvarasTokens.Color.Line.separator.frame(height: 1)
                 ChangesBar(model: model, session: session)
             }
         }

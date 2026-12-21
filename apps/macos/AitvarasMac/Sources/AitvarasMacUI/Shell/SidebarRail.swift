@@ -9,6 +9,7 @@ struct SidebarRail: View {
     let hasNotice: Bool
     let actions: SidebarActions
     let appearance: Appearance
+    @Environment(\.nestedRadius) private var radius
 
     var body: some View {
         VStack(spacing: AitvarasTokens.Space.xs) {
@@ -16,11 +17,7 @@ struct SidebarRail: View {
                 actions.select(.newChat(project: nil))
             }
             icon("magnifyingglass", "Search chats (⇧⌘F)", action: actions.search)
-            // Only for a sidebar the user hid: one the window folded has no
-            // room to come back to.
-            if !appearance.sidebarShown {
-                icon("sidebar.left", "Show sidebar (⌃⌘S)") { appearance.toggleSidebar(folded: true) }
-            }
+            icon("sidebar.left", "Show sidebar (⌃⌘S)") { appearance.toggleSidebar(folded: true) }
             Spacer()
             icon("book", "Memory", on: selection == .memory) { actions.select(.memory) }
             icon("waveform.path.ecg", waiting > 0 ? "Activity: \(waiting) waiting" : "Activity",
@@ -28,7 +25,7 @@ struct SidebarRail: View {
             icon("slider.horizontal.3", "Settings (⌘,)", count: hasNotice ? 1 : 0, dot: true,
                  on: selection == .settings) { actions.select(.settings) }
         }
-        .padding(.vertical, AitvarasTokens.Space.xs)
+        .padding(.vertical, AitvarasTokens.Space.sm)
         .frame(maxWidth: .infinity)
     }
 
@@ -43,7 +40,7 @@ struct SidebarRail: View {
         }
         .buttonStyle(.aitvaras(.plain, shape: .icon))
         .background(
-            on ? AitvarasTokens.Color.Surface.selection : .clear, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
+            on ? AitvarasTokens.Color.Surface.selection : .clear, in: .rect(cornerRadius: radius, style: .continuous))
         .overlay(alignment: .topTrailing) {
             if dot && count > 0 {
                 Circle()

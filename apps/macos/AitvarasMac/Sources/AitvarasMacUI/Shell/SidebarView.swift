@@ -236,8 +236,8 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             }
         }
         .padding(.horizontal, AitvarasTokens.Space.sm)
-        .padding(.vertical, listOnly ? AitvarasTokens.Space.xs : 0)
-        .padding(.bottom, listOnly ? 0 : AitvarasTokens.Space.sm)
+        .padding(.top, listOnly ? AitvarasTokens.Space.sm : 0)
+        .padding(.bottom, AitvarasTokens.Space.sm)
         .onChange(of: naming || renaming != nil || choosingGlyph != nil) { _, busy in
             if listOnly { appearance.holdFloating(busy) }
         }

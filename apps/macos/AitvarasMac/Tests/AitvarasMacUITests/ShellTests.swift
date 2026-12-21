@@ -85,43 +85,66 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(window.contentView?.frame.size, NSWindow.minimumSize)
     }
 
-    /// The sidebar button opens a sidebar the window folded over the
-    /// content; one the user hid comes back beside it.
-    func testTheSidebarButtonPeeksOnlyWhenTheWindowFoldedIt() {
+    /// The sidebar button always brings the full sidebar back, whoever
+    /// folded it: hidden by hand, by a narrow window, or by hand and then
+    /// narrowed. The window grows when there's no room.
+    func testTheSidebarButtonAlwaysBringsTheSidebarBack() {
+        let needed = AitvarasTokens.Layout.sidebarWidth + AitvarasTokens.Layout.contentMinWidth
+        for (hidden, start) in [(true, 1100.0), (false, 740.0), (true, 740.0)] {
+            let appearance = Appearance(defaults: defaults) { _ in }
+            appearance.sidebarShown = !hidden
+            var width = start
+            appearance.growWindow = { width = max(width, $0); return true }
+            XCTAssertTrue(appearance.folds(windowWidth: width))
+            appearance.toggleSidebar(folded: true)
+            XCTAssertFalse(appearance.folds(windowWidth: width), "hidden \(hidden) at \(start)")
+            XCTAssertEqual(width, max(start, needed))
+            XCTAssertFalse(appearance.peeking)
+            appearance.toggleSidebar(folded: false)
+            XCTAssertTrue(appearance.folds(windowWidth: 5000))
+        }
+        // A window that can't grow opens the bar instead.
         let appearance = Appearance(defaults: defaults) { _ in }
+        appearance.growWindow = { _ in false }
         appearance.toggleSidebar(folded: true)
         XCTAssertTrue(appearance.peeking)
-        XCTAssertTrue(appearance.sidebarShown)
-        appearance.toggleSidebar(folded: true)
-        XCTAssertFalse(appearance.peeking)
-        appearance.toggleSidebar(folded: false)
-        XCTAssertFalse(appearance.sidebarShown)
-        appearance.toggleSidebar(folded: true)
-        XCTAssertTrue(appearance.sidebarShown)
-        XCTAssertFalse(appearance.peeking)
-        // The pointer on the folded bar opens it at once.
-        appearance.hoverFloating(true)
-        XCTAssertTrue(appearance.peeking)
+        appearance.endPeek()
     }
 
-    /// Leaving the open bar closes it after a beat, but not while a name is
-    /// typed in it; then it closes when that is done.
-    func testTheOpenBarStaysWhileANameIsTyped() async throws {
+    /// The real window grows to fit the sidebar.
+    func testTheSidebarButtonGrowsTheWindow() throws {
         let appearance = Appearance(defaults: defaults) { _ in }
-        appearance.hoverFloating(true)
+        let window = NSWindow.shell(title: "Test", content: WindowShell(appearance: appearance) {
+            Color.clear
+        } rail: { Color.clear } list: { Color.clear } content: { Color.clear })
+        defer { window.close() }
+        window.orderFront(nil)
+        window.setContentSize(NSWindow.minimumSize)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let width = { window.contentView?.frame.width ?? 0 }
+        XCTAssertTrue(appearance.folds(windowWidth: width()))
+        try XCTSkipIf((window.screen?.visibleFrame.width ?? 0) < 1000, "needs a display with room")
+        appearance.toggleSidebar(folded: true)
+        XCTAssertFalse(appearance.folds(windowWidth: width()))
+    }
+
+    /// The bar opens at once and closes when the pointer is elsewhere, also
+    /// when no exit event came; not while a name is typed in it.
+    func testTheOpenBarFollowsThePointer() async throws {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        var inside = true
+        appearance.pointerOnBar = { inside }
+        appearance.hoverFloating()
+        XCTAssertTrue(appearance.peeking)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(appearance.peeking)
         appearance.holdFloating(true)
-        appearance.hoverFloating(false)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertTrue(appearance.peeking)
+        inside = false
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(appearance.peeking, "a name is being typed")
         appearance.holdFloating(false)
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(appearance.peeking)
-        // Back within the beat: it stays.
-        appearance.hoverFloating(true)
-        appearance.hoverFloating(false)
-        appearance.hoverFloating(true)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertTrue(appearance.peeking)
     }
 
     func testTheChatTextSizeStepsWithinItsRangeAndIsKept() {

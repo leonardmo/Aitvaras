@@ -23,29 +23,22 @@ struct WindowShell<Sidebar: View, Rail: View, List: View, Content: View>: View {
     var body: some View {
         GeometryReader { window in
             let folded = appearance.folds(windowWidth: window.size.width)
-            HStack(spacing: 0) {
-                if !folded {
-                    sidebar
-                        .frame(width: appearance.sidebarWidth)
-                        .frame(maxHeight: .infinity)
-                        .background { SidebarBackdrop(gradient: appearance.gradient) }
-                        .overlay(alignment: .trailing) { ResizeHandle(appearance: appearance) }
-                        .zIndex(1)
-                }
+            ZStack(alignment: .topLeading) {
+                // Under the folded bar. The open sidebar shows the desktop
+                // through instead.
+                AitvarasTokens.Color.Surface.content
+                    .opacity(folded ? 1 : 0)
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.leading, folded ? Self.foldedInset : 0)
                     .background(AitvarasTokens.Color.Surface.content)
-            }
-            .overlay(alignment: .topLeading) {
-                if folded {
-                    FloatingSidebar(appearance: appearance, rail: rail, list: list)
-                        .padding(.top, PaneHeader<EmptyView>.height)
-                        .padding([.leading, .bottom], AitvarasTokens.Space.sm)
-                        .transition(.opacity)
-                }
+                    .padding(.leading, folded ? Self.foldedInset : appearance.sidebarWidth)
+                MorphingSidebar(appearance: appearance, folded: folded, sidebar: sidebar, rail: rail, list: list)
             }
             .environment(\.sidebarFolded, folded)
+            // Folding moves the sidebar's edge, the content and its header
+            // together. Dragging the sidebar's width isn't animated.
+            .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: folded)
+            .onChange(of: folded) { appearance.endPeek() }
         }
         .ignoresSafeArea()
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
@@ -54,82 +47,111 @@ struct WindowShell<Sidebar: View, Rail: View, List: View, Content: View>: View {
     }
 }
 
-/// The folded sidebar: one glass bar. Open, the same bar grows to the right
-/// and shows the chats beside its icons, which never move.
-private struct FloatingSidebar<Rail: View, List: View>: View {
+/// The sidebar in its three shapes, as one element whose edges move: full
+/// height beside the content, folded into a floating glass bar of icons,
+/// and that bar opened to the right with the chats. Only what is inside
+/// fades; the bar's icons never move.
+private struct MorphingSidebar<Sidebar: View, Rail: View, List: View>: View {
     let appearance: Appearance
+    let folded: Bool
+    let sidebar: Sidebar
     let rail: Rail
     let list: List
     @Environment(\.drawnOffscreen) private var offscreen
 
     /// The chats beside the icons.
     static var listWidth: CGFloat { AitvarasTokens.Layout.sidebarWidthMin }
+
+    /// Closed, the bar is a capsule. It keeps its corners when it opens.
     static var radius: CGFloat { AitvarasTokens.Layout.railWidth / 2 }
 
+    private var open: Bool { folded && appearance.peeking }
+    private var width: CGFloat {
+        folded ? AitvarasTokens.Layout.railWidth + (open ? Self.listWidth : 0) : appearance.sidebarWidth
+    }
+
     var body: some View {
-        let open = appearance.peeking
-        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-        HStack(alignment: .top, spacing: 0) {
-            rail
-                .frame(width: AitvarasTokens.Layout.railWidth)
-                .frame(maxHeight: .infinity)
-            if open {
-                list
-                    .frame(width: Self.listWidth)
-                    .frame(maxHeight: .infinity)
-                    .transition(
-                        Motion.allowsMovement
-                            ? .asymmetric(
-                                insertion: .opacity.combined(with: .offset(x: -AitvarasTokens.Space.md))
-                                    .animation(AitvarasTokens.Spring.glide.delay(0.04)),
-                                removal: .opacity.animation(.easeOut(duration: AitvarasTokens.Duration.fast)))
-                            : .opacity)
-            }
-        }
-        .frame(
-            width: AitvarasTokens.Layout.railWidth + (open ? Self.listWidth : 0), alignment: .leading)
-        .frame(maxHeight: .infinity)
-        .background { tint(shape) }
-        .clipShape(shape)
-        .modifier(Glass(shape: shape, offscreen: offscreen))
-        .tokenShadow(open ? AitvarasTokens.Shadow.popover : AitvarasTokens.Shadow.card)
-        .contentShape(shape)
-        .onHover { appearance.hoverFloating($0) }
-        .animation(
-            Motion.allowsMovement
-                ? AitvarasTokens.Spring.pop
-                : .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.fast),
-            value: open)
-    }
-
-    /// The app's backdrop color, faint, so the bar keeps the sidebar's hue.
-    private func tint(_ shape: RoundedRectangle) -> some View {
-        LinearGradient(gradient: appearance.gradient, startPoint: .topLeading, endPoint: .bottom)
-            .opacity(AitvarasTokens.Color.backdropOpacity.light / 3)
-            .clipShape(shape)
-    }
-
-    private struct Glass: ViewModifier {
-        let shape: RoundedRectangle
-        let offscreen: Bool
-
-        func body(content: Content) -> some View {
-            if offscreen {
-                content
-                    .background(AitvarasTokens.Color.Surface.card, in: shape)
-                    .overlay { shape.strokeBorder(AitvarasTokens.Color.Line.separator, lineWidth: 0.5) }
+        let shape = RoundedRectangle(cornerRadius: folded ? Self.radius : 0, style: .continuous)
+        // Each part keeps its own width, so nothing inside reflows or slides
+        // while the edge passes over it.
+        ZStack(alignment: .topLeading) {
+            if folded {
+                rail
+                    .frame(width: AitvarasTokens.Layout.railWidth)
+                    .transition(.opacity)
+                if open {
+                    list
+                        .frame(width: Self.listWidth)
+                        .padding(.leading, AitvarasTokens.Layout.railWidth)
+                        .transition(.opacity)
+                }
             } else {
-                content
-                    .background(AitvarasTokens.Color.Surface.glass, in: shape)
-                    .glassEffect(.regular, in: shape)
+                sidebar
+                    .frame(width: appearance.sidebarWidth)
+                    .transition(.opacity)
             }
         }
+        // Inset by `space.sm` on every side, so concentric with the bar: the
+        // icons are round.
+        .environment(\.nestedRadius, folded ? Self.radius - AitvarasTokens.Space.sm : AitvarasTokens.Radius.sm)
+        .frame(width: width, alignment: .topLeading)
+        .frame(maxHeight: .infinity)
+        .background {
+            if folded {
+                glass(shape).transition(.opacity)
+            } else {
+                SidebarBackdrop(gradient: appearance.gradient).transition(.opacity)
+            }
+        }
+        .clipShape(shape)
+        .tokenShadow(open ? AitvarasTokens.Shadow.popover : AitvarasTokens.Shadow.card, visible: folded)
+        .overlay(alignment: .trailing) {
+            if !folded { ResizeHandle(appearance: appearance) }
+        }
+        .contentShape(shape)
+        .background { BarView(appearance: appearance) }
+        .onHover { if $0 && folded { appearance.hoverFloating() } }
+        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: open)
+        .padding(.top, folded ? PaneHeader<EmptyView>.height : 0)
+        .padding([.leading, .bottom], folded ? AitvarasTokens.Space.sm : 0)
     }
+
+    /// Liquid Glass with the app's backdrop color, faint, so the bar keeps
+    /// the sidebar's hue.
+    @ViewBuilder private func glass(_ shape: RoundedRectangle) -> some View {
+        let tint = LinearGradient(gradient: appearance.gradient, startPoint: .topLeading, endPoint: .bottom)
+            .opacity(AitvarasTokens.Color.backdropOpacity.light / 3)
+        if offscreen {
+            tint
+                .background(AitvarasTokens.Color.Surface.card)
+                .overlay { shape.strokeBorder(AitvarasTokens.Color.Line.separator, lineWidth: 0.5) }
+        } else {
+            tint
+                .background(AitvarasTokens.Color.Surface.glass)
+                .glassEffect(.regular, in: shape)
+        }
+    }
+}
+
+/// Tells `Appearance` where the bar is and in which window.
+private struct BarView: NSViewRepresentable {
+    let appearance: Appearance
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        appearance.barView = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 extension EnvironmentValues {
     /// The sidebar is a rail (or open over the content from the rail).
     @Entry var sidebarFolded = false
+    /// The radius of rows and icon buttons, set by a container whose own
+    /// corners ask for a concentric one.
+    @Entry var nestedRadius = AitvarasTokens.Radius.sm
 }
 
 /// The backdrop gradient under the sidebar's tint, over the platform's
@@ -206,22 +228,28 @@ struct PaneHeader<Content: View>: View {
     static var windowButtons: CGFloat { 84 }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: AitvarasTokens.Space.sm) {
-                content
-            }
-            // Room for the window buttons, which lie over the content's top
-            // while the sidebar is folded.
-            .padding(
-                .leading,
-                folded
-                    ? Self.windowButtons - AitvarasTokens.Layout.railWidth - 2 * AitvarasTokens.Space.sm
-                    : AitvarasTokens.Space.lg)
-            .padding(.trailing, AitvarasTokens.Space.lg)
-            .frame(maxWidth: .infinity, minHeight: Self.height - 1, maxHeight: Self.height - 1, alignment: .leading)
-            .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
-            AitvarasTokens.Color.Line.separator.frame(height: 1)
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            content
         }
+        // Room for the window buttons, which lie over the content's top
+        // while the sidebar is folded.
+        .padding(
+            .leading,
+            folded
+                ? Self.windowButtons - AitvarasTokens.Layout.railWidth - 2 * AitvarasTokens.Space.sm
+                : AitvarasTokens.Space.lg)
+        .padding(.trailing, AitvarasTokens.Space.lg)
+        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
+        .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
+        // No line: what scrolls under the header fades out.
+        .overlay(alignment: .bottom) {
+            let page = AitvarasTokens.Color.Surface.content
+            LinearGradient(colors: [page, page.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: AitvarasTokens.Space.md)
+                .offset(y: AitvarasTokens.Space.md)
+                .allowsHitTesting(false)
+        }
+        .zIndex(1)
     }
 }
 

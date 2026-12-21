@@ -192,7 +192,7 @@ struct SegmentedControl<Value: Hashable>: View {
 }
 
 extension View {
-    func tokenShadow(_ style: AitvarasTokens.ShadowStyle) -> some View {
-        shadow(color: style.color, radius: style.radius, x: style.x, y: style.y)
+    func tokenShadow(_ style: AitvarasTokens.ShadowStyle, visible: Bool = true) -> some View {
+        shadow(color: visible ? style.color : .clear, radius: style.radius, x: style.x, y: style.y)
     }
 }

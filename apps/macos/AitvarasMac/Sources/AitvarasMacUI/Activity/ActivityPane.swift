@@ -23,7 +23,6 @@ struct ActivityPane: View {
             header
             if !session.allApprovals.isEmpty {
                 ApprovalCardsView(session: session)
-                Divider()
             }
             ZStack(alignment: .bottomTrailing) {
                 ActivityListView(controller: session.activity)
@@ -123,7 +122,6 @@ struct SearchResults: View {
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .padding(AitvarasTokens.Space.md)
             if !results.hits.isEmpty {
-                Divider()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(results.hits, id: \.seq) { hit in

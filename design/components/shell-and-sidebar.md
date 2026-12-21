@@ -10,16 +10,25 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 - **Folded sidebar.** Below `layout.contentMinWidth` (560 pt) of content
   beside the sidebar, or after a manual collapse, the sidebar becomes one
   floating Liquid Glass bar, `layout.railWidth` (44 pt) wide, inset by
-  `space.sm` under the window buttons, with a faint backdrop tint. It holds
-  New chat, search and, when the user hid the sidebar, Show sidebar on top;
-  Memory, Activity and Settings at
+  `space.sm` under the window buttons, with a faint backdrop tint. It is
+  a capsule (22 pt) and keeps those corners when it opens. Its buttons and
+  rows are inset by `space.sm` on every side and concentric with it (14 pt),
+  which makes the icon buttons round. It holds
+  New chat, search and Show sidebar on top; Memory, Activity and Settings at
   the bottom. The content starts beside it; the window buttons sit on the
   content.
-- **Opening it.** The pointer on the bar opens it at once (no delay): the
-  same bar widens to the right with `spring.pop` and the projects and chats
-  slide in beside the icons, which never move. Leaving it closes it after a
-  short beat, but not while a name is typed in it. New project is the last
-  row of its list. Under Reduce Motion it fades instead.
+- **Opening it.** The pointer on the bar opens it at once (no delay): its
+  right edge moves out in one motion with `spring.snappy`, without
+  overshooting, and uncovers the projects and chats beside the icons, which
+  never move. Leaving it closes it after a short beat, but not while a name
+  is typed in it. New project is the last row of its list.
+- **Show sidebar** (also ⌃⌘S) always brings the full sidebar back, whether
+  the user or a narrow window folded it: without room for it, the window
+  grows. Where it can't (full screen), the bar opens instead.
+- **Folding.** Sidebar and bar are one element. Its edges, its corners and
+  the content beside it move together with `spring.snappy`; only what is
+  inside fades. The same when it folds by itself and by hand. Under Reduce
+  Motion nothing moves.
 - One **backdrop gradient** for the whole app, chosen in Settings > Appearance
   (presets `backdrop.*` or custom colors), shown at `color.backdropOpacity`
   behind the translucent sidebar.
