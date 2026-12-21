@@ -170,7 +170,12 @@ private struct CliLine: View {
                     .help("Signed in with an API key. Aitvaras uses it only if you added it (D13); Sign In replaces it with your subscription login.")
                 Button("Sign In", action: signIn)
                     .disabled(busy)
-            case .signedOut, .unknown:
+            case .unknown:
+                // Not checked yet, or the check didn't answer: never shown
+                // as signed out (P3), the next check settles it.
+                Text("Checking…")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            case .signedOut:
                 Button("Sign In", action: signIn)
                     .disabled(busy)
                     .help("Starts \(cli.title)'s own sign-in on the device; you approve it first")

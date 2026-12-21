@@ -225,9 +225,15 @@ fn main() -> ExitCode {
         }
         Command::Probe => {
             let mut all = true;
+            // The same sign-in check the device page shows (P3), so the two
+            // never disagree.
+            let signed_in = probe::sign_ins();
             for tool in probe::probe_here() {
                 if tool.found {
-                    println!("✓ {}", tool.name);
+                    match signed_in.iter().find(|(name, _)| *name == tool.name) {
+                        Some((_, Some(state))) => println!("✓ {} ({state})", tool.name),
+                        _ => println!("✓ {}", tool.name),
+                    }
                 } else {
                     all = false;
                     match &tool.install {
