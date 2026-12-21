@@ -101,8 +101,9 @@ of what is behind it, no lines inside, `space.s` of padding.
 A **row** is one line (`control.heightMd`): a small icon, the name and a
 checkmark when chosen. What more there is to say (what a mode does, which agents
 a device has, a model's description) is the row's tooltip, not a second line.
-Rows are `space.xxs` apart, so two fills never touch, and `radius.sm`, concentric
-with the panel's corners. The chosen row has `surface.selection`. Color is kept
+Rows are `space.xxs` apart, so two fills never touch. Their corners are
+concentric with the panel's: the Mac popover's 20 pt minus the padding gives
+14 pt, a capsule at this height. The chosen row has `surface.selection`. Color is kept
 for meaning: only a risky choice has one. One-column panels have no heading (the
 chip says what they are); arrow keys and Return work in them.
 

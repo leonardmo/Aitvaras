@@ -105,7 +105,7 @@ struct ComposerSection: View {
         content
             .pickerSurface()
             .background { PickerBackdrop() }
-            .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
+            .clipShape(.rect(cornerRadius: PickerMetrics.panelRadius))
             .tokenShadow(AitvarasTokens.Shadow.popover)
     }
 

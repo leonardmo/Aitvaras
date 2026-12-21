@@ -70,9 +70,11 @@ private struct PopoverBlur: NSViewRepresentable {
 
 enum PickerMetrics {
     static let inset = AitvarasTokens.Space.s
-    /// Concentric with the system popover's corners (about 14 pt) inside
-    /// the padding.
-    static let rowRadius = AitvarasTokens.Radius.sm
+    /// The system popover's corner radius, measured: it can't be set or read.
+    static let panelRadius: CGFloat = 20
+    /// Concentric with it inside the padding: 14 pt, which makes a row a
+    /// capsule, like the icons in the folded sidebar's bar.
+    static let rowRadius = panelRadius - inset
     /// Between two rows, so two fills never touch.
     static let gap = AitvarasTokens.Space.xxs
     static let mark = AitvarasTokens.Icon.frameMd
@@ -148,7 +150,8 @@ struct PickerRow<Icon: View, Extra: View>: View {
             }
             .padding(.horizontal, AitvarasTokens.Space.sm)
             .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Control.heightMd, alignment: .leading)
-            .background(fill, in: .rect(cornerRadius: radius, style: .continuous))
+            // Circular, as the popover's own corners are.
+            .background(fill, in: .rect(cornerRadius: radius))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -211,7 +214,7 @@ struct PickerList: View {
                 .overlay {
                     // The chosen row has its own fill; the keys need a sign too.
                     if option.id == highlighted, option.selected {
-                        RoundedRectangle(cornerRadius: PickerMetrics.rowRadius, style: .continuous)
+                        RoundedRectangle(cornerRadius: PickerMetrics.rowRadius)
                             .strokeBorder(AitvarasTokens.Color.Line.focus)
                     }
                 }
