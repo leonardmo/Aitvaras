@@ -64,7 +64,7 @@ struct SidebarView: View {
                 session.toggle($0)
             },
             openMatch: { appearance.endPeek(); session.openMatch($0, seq: $1) },
-            createProject: { session.createProject(named: $0) },
+            newProject: { appearance.endPeek(); session.startNewProject() },
             rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
             archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
             delete: { chat in Task { await session.delete(chat) } },
@@ -238,7 +238,7 @@ struct SidebarNotice: Equatable {
 struct SidebarActions {
     var select: (SidebarSelection) -> Void = { _ in }
     var openMatch: (PlacedChat, UInt64) -> Void = { _, _ in }
-    var createProject: (String) -> Void = { _ in }
+    var newProject: () -> Void = {}
     var rename: (PlacedChat, String) -> Void = { _, _ in }
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
     var delete: (PlacedChat) -> Void = { _ in }
@@ -264,7 +264,6 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     /// Projects showing all their chats.
     @State private var expanded: Set<String> = []
     @State private var expandedArchives: Set<String> = []
-    @State private var naming = false
     /// The chat whose row is a text field.
     @State private var renaming: String?
     /// The chat whose glyph picker is open.
@@ -285,7 +284,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .padding(.horizontal, AitvarasTokens.Space.sm)
         .padding(.top, listOnly ? AitvarasTokens.Space.sm : 0)
         .padding(.bottom, AitvarasTokens.Space.sm)
-        .onChange(of: naming || renaming != nil || choosingGlyph != nil) { _, busy in
+        .onChange(of: renaming != nil || choosingGlyph != nil) { _, busy in
             if listOnly { appearance.holdFloating(busy) }
         }
         .font(.system(size: AitvarasTokens.Text.body))
@@ -331,16 +330,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                         .padding(.leading, 22)
                     ForEach(model.unfiledChats, content: chatRow)
                 }
-                if naming {
-                    InlineName("Project name") {
-                        naming = false
-                        actions.createProject($0)
-                    } cancel: {
-                        naming = false
-                    }
-                } else if listOnly {
-                    quietRow("New project") { naming = true }
-                }
+                if listOnly { quietRow("New project", action: actions.newProject) }
             }
         }
         .scrollIndicators(.never)
@@ -393,7 +383,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             }
         }
         .buttonStyle(SidebarRowStyle(
-            selected: model.selection == .newChat(project: row.id),
+            selected: model.selection == .newChat(project: row.id) || model.selection == .project(row.id),
             trailing: hovering ? 52 : AitvarasTokens.Space.sm))
         .overlay(alignment: .trailing) {
             // Always there for the keyboard and VoiceOver, seen on hover.
@@ -528,7 +518,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 icon(scheme == .dark ? "sun.max" : "moon", "Switch appearance (⇧⌘L)") {
                     appearance.switchMode(from: scheme == .dark)
                 }
-                icon("folder.badge.plus", "New project") { naming = true }
+                icon("folder.badge.plus", "New project", on: model.selection == .newProject, action: actions.newProject)
                 icon("slider.horizontal.3", "Settings (⌘,)", on: model.selection == .settings) {
                     actions.select(.settings)
                 }
@@ -579,192 +569,19 @@ private struct ProjectMenu: View {
     var body: some View {
         Group {
             Button("New Chat", systemImage: "square.and.pencil") { session.select(.newChat(project: project.id)) }
-            Divider()
-            Section("This Mac") {
-                Button("Choose Folder…", systemImage: "folder") { chooseFolder() }
-                if let folder = project.folder {
-                    Button("Show in Finder", systemImage: "magnifyingglass") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
-                    }
-                    Button("Remove Folder", systemImage: "folder.badge.minus") { session.setFolder(nil, for: project.id) }
+            Button("Project Settings…", systemImage: "slider.horizontal.3") { session.select(.project(project.id)) }
+            if let folder = project.folder {
+                Button("Show in Finder", systemImage: "magnifyingglass") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
                 }
             }
-            ForEach(session.devices.filter(\.isOnline), id: \.id) { device in
-                Section(device.name) {
-                    Button("Choose Folder…", systemImage: "folder") { session.pickingFolder = FolderRequest(project: project, device: device) }
-                    if device.folder(for: project.id) == nil {
-                        Button("Use the Default Folder", systemImage: "folder.badge.plus") {
-                            session.createDefaultFolder(for: project.id, on: device)
-                        }
-                    } else {
-                        Button("Remove Folder", systemImage: "folder.badge.minus") {
-                            session.setFolder(nil, for: project.id, on: .device(device.id))
-                        }
-                    }
-                }
-            }
-            if !project.isGeneral {
-                Divider()
-                storageMenu
-                runsOnMenu
-                if storage == .git { worktreesMenu }
-            }
-            mirrorsMenu
             if !project.isGeneral {
                 Divider()
                 Button("Delete Project…", systemImage: "trash", role: .destructive, action: delete)
             }
         }
     }
-
-    private var storage: ProjectStorage { project.storage ?? .linkedFolder }
-
-    /// Where chats' own worktrees go, and the ones no chat uses
-    /// (chat.md, "Git, worktrees, forge"). Those are listed, never removed.
-    private var worktreesMenu: some View {
-        Menu {
-            Button("Choose Folder for Worktrees…") { chooseWorktreeFolder() }
-            Button("Use the Default Folder") { session.setWorktreeFolder(nil, for: project.id) }
-            let unowned = session.unownedWorktrees[project.id] ?? []
-            Section(unowned.isEmpty ? "Every worktree belongs to a chat" : "No chat uses these") {
-                ForEach(unowned, id: \.self) { path in
-                    Button((path as NSString).lastPathComponent) {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                    }
-                    .help("Show \(path) in Finder")
-                }
-            }
-        } label: {
-            Label("Worktrees", systemImage: "arrow.triangle.branch")
-        }
-    }
-
-    private func chooseWorktreeFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        panel.message = "New worktrees of \(project.name)'s chats go into this folder."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        session.setWorktreeFolder(url.path, for: project.id)
-    }
-    private var runsOn: NewChatsRunOn { project.runsOn ?? .thisDevice }
-
-    /// How the project's files reach other devices (projects.md,
-    /// "Storage modes").
-    private var storageMenu: some View {
-        Menu {
-            Toggle("Linked Folder", isOn: binding(storage == .linkedFolder) {
-                session.setStorage(.linkedFolder, for: project.id)
-            })
-            Toggle("Git", isOn: binding(storage == .git) {
-                session.setStorage(.git, for: project.id)
-            })
-            Section("Only on one device") {
-                ForEach(devicePlaces, id: \.self) { place in
-                    if let id = session.deviceId(of: place) {
-                        Toggle(session.name(of: place), isOn: binding(storage == .oneDevice(device: id)) {
-                            session.setStorage(.oneDevice(device: id), for: project.id)
-                        })
-                    }
-                }
-            }
-        } label: {
-            Label("Files", systemImage: "doc.on.doc")
-        }
-    }
-
-    /// Which device new chats start on.
-    private var runsOnMenu: some View {
-        Menu {
-            Toggle("The Device You Start Them On", isOn: binding(runsOn == .thisDevice) {
-                session.setRunsOn(.thisDevice, for: project.id)
-            })
-            ForEach(devicePlaces, id: \.self) { place in
-                if let id = session.deviceId(of: place) {
-                    Toggle(session.name(of: place), isOn: binding(runsOn == .device(device: id)) {
-                        session.setRunsOn(.device(device: id), for: project.id)
-                    })
-                }
-            }
-        } label: {
-            Label("New Chats Run On", systemImage: "desktopcomputer")
-        }
-    }
-
-    private var mirrors: ProjectMirrors { project.mirrors ?? .allDevices }
-
-    /// Which devices keep read-only copies of the project's chats
-    /// (devices-and-sync.md, "Mirrors").
-    private var mirrorsMenu: some View {
-        Menu {
-            Toggle("On All Devices", isOn: binding(mirrors == .allDevices) {
-                session.setMirrors(.allDevices, for: project.id)
-            })
-            Section("Only On") {
-                ForEach(devicePlaces, id: \.self) { place in
-                    if let id = session.deviceId(of: place) {
-                        Toggle(session.name(of: place), isOn: Binding(
-                            get: { selectedDevices?.contains(id) ?? false },
-                            set: { session.setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selectedDevices ?? [], on: $0), for: project.id) }))
-                    }
-                }
-                // Named, but not paired with this Mac (anymore): listed so
-                // it can be taken off.
-                ForEach(otherSelected, id: \.self) { id in
-                    Toggle(session.ownerName(ofDevice: id), isOn: Binding(
-                        get: { true },
-                        set: { session.setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selectedDevices ?? [], on: $0), for: project.id) }))
-                }
-                if let selected = selectedDevices, selected.count < 2 {
-                    Text("Include a device that's always on, like the server, so copies reach the others.")
-                }
-            }
-            Toggle("Off", isOn: binding(mirrors == .off) {
-                session.setMirrors(.off, for: project.id)
-            })
-        } label: {
-            Label("Copies of Chats", systemImage: "square.on.square")
-        }
-        .help("Devices that keep read-only copies, for when the running device is offline")
-    }
-
-    /// The named devices under "Only On", or `nil` for the other settings.
-    private var selectedDevices: [String]? {
-        if case .selected(let devices) = mirrors { devices } else { nil }
-    }
-
-
-    /// Selected devices this Mac isn't paired with.
-    private var otherSelected: [String] {
-        let listed = devicePlaces.compactMap { session.deviceId(of: $0) }
-        return (selectedDevices ?? []).filter { !listed.contains($0) }
-    }
-
-    /// This Mac and every paired device.
-    private var devicePlaces: [Place] {
-        [.mac] + session.devices.map { .device($0.id) }
-    }
-
-    /// A menu checkmark that runs `choose` when picked.
-    private func binding(_ on: Bool, _ choose: @escaping () -> Void) -> Binding<Bool> {
-        Binding(get: { on }, set: { if $0 { choose() } })
-    }
-
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        panel.message = "Agents in \(project.name) work in this folder."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        session.setFolder(url, for: project.id)
-    }
 }
-
 
 enum ProjectHeaderMirrors {
     /// The setting after checking or unchecking `id` under "Only On":
@@ -779,11 +596,4 @@ enum ProjectHeaderMirrors {
         let rest = devices.filter { $0 != id }
         return on ? rest + [id] : rest
     }
-}
-
-/// A folder to pick on a paired device.
-struct FolderRequest: Identifiable {
-    let project: ProjectRow
-    let device: PairedDevice
-    var id: String { "\(device.id)/\(project.id)" }
 }

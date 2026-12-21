@@ -132,9 +132,26 @@ final class ServerPairingTests: XCTestCase {
         try await until("the server online") { session.devices.first?.isOnline == true }
         let server = try XCTUnwrap(session.devices.first)
 
-        // Its own page: the agent CLIs it checked for.
-        try await until("the device page") { server.details != nil }
-        XCTAssertEqual(server.details?.clis.count, 3)
+        // Being let in isn't being allowed (D35): its page has only the
+        // switch, and no chat can go there.
+        try await until("the switch") { server.details?.access.isEmpty == false }
+        let place = Place.device(server.id)
+        XCTAssertTrue(server.isBlocked)
+        XCTAssertEqual(server.details?.clis.count, 0)
+        XCTAssertEqual(session.blockedDevices.map(\.id), [server.id])
+        let refused = await session.startChat(in: nil, on: place, agent: .claudeCode, text: "Not yet")
+        XCTAssertFalse(refused)
+        XCTAssertNotNil(session.lastError)
+        session.lastError = nil
+
+        // The user says yes, with the system's check; then its page is
+        // there: the agent CLIs it checked for.
+        let row = try XCTUnwrap(server.details?.access.first { $0.device == session.deviceId })
+        XCTAssertTrue(row.canAllow, "no other device has a screen")
+        await session.setAccess(row, allowed: true, on: place)
+        XCTAssertNil(session.lastError)
+        try await until("the device page") { server.takesChats && server.details?.clis.count == 3 }
+        XCTAssertEqual(session.blockedDevices.map(\.id), [])
 
         // Projects sync: one made on the Mac shows on the server.
         session.createProject(named: "Garden")

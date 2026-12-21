@@ -29,6 +29,12 @@ public struct RootView: View {
                 MemoryPane(session: session, model: session.memory)
             case .devices, .settings:
                 SettingsPane(session: session)
+            case .newProject:
+                if let draft = session.projectDraft { ProjectPage(session: session, content: .new(draft)) }
+            case .project(let id):
+                if let project = session.projects.rows.first(where: { $0.id == id }) {
+                    ProjectPage(session: session, content: .existing(project))
+                }
             case .chat, .mirror, .newChat:
                 ChatPane(session: session)
             }
@@ -54,13 +60,16 @@ public struct RootView: View {
                 answer: { session.answerProjectDeletion(card, approve: $0) })
         }
         .onChange(of: session.projects.rows.map(\.id)) { _, projects in
-            if case .newChat(let project) = session.selection,
-               let project, !projects.contains(project) {
+            switch session.selection {
+            case .newChat(let project?) where !projects.contains(project),
+                 .project(let project) where !projects.contains(project):
                 session.select(.newChat(project: nil))
+            default: break
             }
         }
+        .sheet(item: $session.addingAgent) { AddAgentSheet(session: session, place: $0.place) }
         .sheet(item: $session.pickingFolder) { request in
-            FolderPicker(session: session, project: request.project, device: request.device) {
+            FolderPicker(session: session, request: request) {
                 session.pickingFolder = nil
             }
         }

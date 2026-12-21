@@ -23,6 +23,9 @@ public final class AppSession {
     public let memory: MemoryModel
     /// This Mac's updates (#148).
     public let updates: UpdatesModel
+    /// This Mac's agents, their accounts and sign-ins (#344); `nil` until
+    /// the core sent them.
+    private(set) var agents: AgentsView?
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
@@ -43,6 +46,10 @@ public final class AppSession {
     var staged: [StagedAttachment] = []
     /// The folder being picked on a paired device.
     var pickingFolder: FolderRequest?
+    /// The project being created, kept while the user looks elsewhere.
+    var projectDraft: ProjectDraft?
+    /// The device Add Agent… is open for.
+    var addingAgent: AddAgentRequest?
     var projectDeletion: ProjectDeletionCard?
     var requestingProjectDeletion = false
     var answeringProjectDeletion = false
@@ -168,6 +175,7 @@ public final class AppSession {
             search.refresh()
             followSelection()
         }))
+        subscriptions.append(core.subscribeAgents(listener: AgentsFeed { [weak self] in self?.agents = $0 }))
         subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
             for case .reset(let agents) in patches { self?.usage = agents }
         }))
@@ -430,7 +438,7 @@ public final class AppSession {
         }
         let general = projects.rows.first { $0.id == project }?.isGeneral ?? false
         let macFolder = projects.rows.first { $0.id == project }?.folder != nil
-        let others = devices.filter { $0.isOnline && $0.folder(for: project) != nil }
+        let others = devices.filter { $0.takesChats && $0.folder(for: project) != nil }
             .map { Place.device($0.id) }
         return Self.places(macHasFolder: macFolder, isGeneral: general, others: others)
     }
@@ -464,6 +472,11 @@ public final class AppSession {
     func toggle(_ page: SidebarSelection) {
         let open = page.isSettings ? selection.isSettings : selection == page
         guard open, !page.isChat else { return select(page) }
+        leavePage()
+    }
+
+    /// Back to the chat that was open last.
+    func leavePage() {
         select(isGone(lastChat) ? .newChat(project: nil) : lastChat)
     }
 
@@ -472,7 +485,8 @@ public final class AppSession {
         switch selection {
         case .chat(let id, let place): summary(of: id, on: place) == nil
         case .mirror(let id): mirror(id) == nil
-        case .newChat, .activity, .memory, .devices, .settings: false
+        case .project(let id): projects.hasLoaded && !projects.rows.contains { $0.id == id }
+        case .newChat, .activity, .memory, .devices, .settings, .newProject: false
         }
     }
 
@@ -533,13 +547,14 @@ public final class AppSession {
     /// Starts a chat with its first message on `place` and shows it.
     public func startChat(
         in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil,
-        worktree: Bool = false, attachments: [String] = [], model: String? = nil, effort: String? = nil
+        worktree: Bool = false, attachments: [String] = [], model: String? = nil, effort: String? = nil,
+        account: String? = nil
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         do {
             let id = try await target.startChat(
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
-                model: model, effort: effort)
+                model: model, effort: effort, account: account)
             select(.chat(id, on: place))
             return true
         } catch {
@@ -549,12 +564,12 @@ public final class AppSession {
     }
 
     /// The limits of the account `agent` uses on `place`, once it reported any.
-    func usage(of agent: ChatAgent, on place: Place) -> AgentUsage? {
+    func usage(of agent: ChatAgent, account: String? = nil, on place: Place) -> AgentUsage? {
         let all = switch place {
         case .mac: usage
         case .device(let id): device(id)?.details?.usage ?? []
         }
-        return all.first { $0.agent == agent }
+        return all.first { $0.agent == agent && $0.account == account }
     }
 
     func projectMode(in project: String?, on place: Place) -> ChatMode? {
@@ -562,19 +577,6 @@ public final class AppSession {
         switch place {
         case .mac: return projects.rows.first { $0.id == id }?.mode
         case .device(let deviceID): return device(deviceID)?.projects.rows.first { $0.id == id }?.mode
-        }
-    }
-
-    /// The agent new chats in the project start with: the project's own,
-    /// else the last one chosen there, else Settings > Chats.
-    func newChatAgent(in project: String?) async -> ChatAgent? {
-        guard let id = project ?? generalProjectId,
-              let defaults = try? await core.newChatDefaults(projectId: id)
-        else { return nil }
-        return switch defaults.agent {
-        case "codex": .codex
-        case "claude": .claudeCode
-        default: nil
         }
     }
 
@@ -602,12 +604,13 @@ public final class AppSession {
 
     /// The model and effort new chats in the project start with, from
     /// this Mac's settings: the project's own, else its last choice.
-    func newChatModel(in project: String?) async -> (agent: ChatAgent, model: String, effort: String)? {
+    func newChatModel(in project: String?) async -> ModelChoice? {
         guard let id = project ?? generalProjectId,
               let defaults = try? await core.newChatDefaults(projectId: id)
         else { return nil }
-        let agent: ChatAgent = defaults.agent == "codex" ? .codex : .claudeCode
-        return (agent, defaults.model, defaults.effort)
+        return ModelChoice(
+            agent: defaults.agent == "codex" ? .codex : .claudeCode, model: defaults.model, effort: defaults.effort,
+            account: defaults.account)
     }
 
     /// Changes the open chat's model and effort; they apply from its next
@@ -617,7 +620,8 @@ public final class AppSession {
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
         do {
             try await chat.target.setAgent(
-                chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort)
+                chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort,
+                account: choice.account)
         } catch {
             lastError = Self.describe(error)
         }
@@ -891,7 +895,7 @@ public final class AppSession {
     /// Where a chat on `place` can move to: this Mac and the online paired
     /// devices, without the one it runs on.
     func moveTargets(from place: Place) -> [Place] {
-        let all: [Place] = [.mac] + devices.filter(\.isOnline).map { .device($0.id) }
+        let all: [Place] = [.mac] + devices.filter(\.takesChats).map { .device($0.id) }
         return all.filter { $0 != place }
     }
 
@@ -959,7 +963,8 @@ public final class AppSession {
             let place = place(ofDevice: device)
             if offered.contains(place) { return place }
         }
-        return offered.first ?? .mac
+        // A device without agents can't run it.
+        return offered.first { accounts(on: $0)?.isEmpty != true } ?? offered.first ?? .mac
     }
 
     private func previewAttachment(seq: UInt64, id: String) {
@@ -1135,7 +1140,7 @@ public final class AppSession {
 
     /// Asks for Touch ID or the password. False says why in `lastError`,
     /// unless the user just closed it.
-    private func confirmed(_ reason: String) async -> Bool {
+    func confirmed(_ reason: String) async -> Bool {
         switch await userCheck.confirm(reason) {
         case .confirmed: return true
         case .cancelled: return false
@@ -1261,13 +1266,19 @@ public final class AppSession {
         }
     }
 
-    /// Asks `device` to sign `cli` in. Its approval card shows on the
-    /// Devices page; nothing runs there until it's approved.
-    public func signIn(_ cli: SignInCli, on device: PairedDevice) {
-        let remote = device.remote
+    /// Signs an account of `cli` in on `place`. On another device its
+    /// approval card shows on its page; nothing runs there until it's
+    /// approved.
+    func signIn(_ cli: SignInCli, account: String? = nil, on place: Place) {
+        let core = core
+        let device = place.deviceId.flatMap(device)
         Task {
             do {
-                device.remember(login: try await remote.startLogin(cli: cli))
+                if let device {
+                    device.remember(login: try await device.remote.startLogin(cli: cli, account: account))
+                } else {
+                    _ = try await core.startLogin(cli: cli, account: account)
+                }
             } catch {
                 lastError = Self.describe(error)
             }
@@ -1278,9 +1289,10 @@ public final class AppSession {
     /// back to `localhost`, this Mac listens on that port first and relays
     /// the callback; when it can't (the port is taken), the card offers the
     /// code instead. Only `https` links open.
-    public func openSignIn(_ login: LoginRow, on device: PairedDevice) async {
+    /// This Mac's own CLIs take the callback themselves.
+    func openSignIn(_ login: LoginRow, on place: Place) async {
         guard let link = login.link, let url = URL(string: link), url.scheme == "https" else { return }
-        if login.relaysCallback, let port = login.callbackPort, !device.relays.relaying.contains(login.id) {
+        if let device = place.deviceId.flatMap(device), login.relaysCallback, let port = login.callbackPort, !device.relays.relaying.contains(login.id) {
             device.markRelaying(login.id)
             do {
                 try await device.remote.relayLogin(login: login.id, port: port)
@@ -1302,11 +1314,15 @@ public final class AppSession {
     }
 
     /// Hands a pasted code to the CLI on the device. Nothing keeps it.
-    public func pasteCode(_ code: String, for login: LoginRow, on device: PairedDevice) async -> Bool {
+    func pasteCode(_ code: String, for login: LoginRow, on place: Place) async -> Bool {
         let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { return false }
         do {
-            try await device.remote.pasteLoginCode(login: login.id, code: code)
+            if let device = place.deviceId.flatMap(device) {
+                try await device.remote.pasteLoginCode(login: login.id, code: code)
+            } else {
+                try await core.pasteLoginCode(login: login.id, code: code)
+            }
             return true
         } catch {
             lastError = Self.describe(error)
@@ -1314,13 +1330,9 @@ public final class AppSession {
         }
     }
 
-    public func cancelSignIn(_ login: LoginRow, on device: PairedDevice) {
-        let remote = device.remote
-        Task {
-            do { try await remote.cancelLogin(login: login.id) } catch {
-                lastError = Self.describe(error)
-            }
-        }
+    func cancelSignIn(_ login: LoginRow, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.cancelLogin(login.id) }
     }
 
     // MARK: Actions
@@ -1391,7 +1403,7 @@ public final class AppSession {
         }
     }
 
-    private func perform(_ action: @escaping @Sendable (AitvarasCore) async throws -> Void) {
+    func perform(_ action: @escaping @Sendable (AitvarasCore) async throws -> Void) {
         let core = core
         Task {
             do {
@@ -1402,7 +1414,7 @@ public final class AppSession {
         }
     }
 
-    private func run(_ target: ChatTarget, _ action: @escaping @Sendable (ChatTarget) async throws -> Void) {
+    func run(_ target: ChatTarget, _ action: @escaping @Sendable (ChatTarget) async throws -> Void) {
         Task {
             do {
                 try await action(target)
@@ -1442,6 +1454,10 @@ public enum SidebarSelection: Hashable, Sendable {
     /// Paired devices, pairing, and each device's page and sign-ins.
     case devices
     case settings
+    /// A project's page (projects.md): its one place for settings.
+    case project(String)
+    /// The same page for a project that doesn't exist yet.
+    case newProject
 
     /// Settings, whose pages take the sidebar's place.
     var isSettings: Bool { self == .settings || self == .devices }
@@ -1450,7 +1466,7 @@ public enum SidebarSelection: Hashable, Sendable {
     var isChat: Bool {
         switch self {
         case .chat, .mirror, .newChat: true
-        case .activity, .memory, .devices, .settings: false
+        case .activity, .memory, .devices, .settings, .project, .newProject: false
         }
     }
 }

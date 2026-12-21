@@ -9,9 +9,10 @@ extension PairedDevice: Identifiable {}
 /// its service user can read. The default is `~/Aitvaras/Projects/<name>`.
 struct FolderPicker: View {
     let session: AppSession
-    let project: ProjectRow
-    let device: PairedDevice
+    let request: FolderRequest
     let done: () -> Void
+
+    private var device: PairedDevice { request.device }
 
     @State private var listing: FolderListing?
     @State private var selected: String?
@@ -23,7 +24,7 @@ struct FolderPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
-                Text("Folder for \(project.name)")
+                Text("Folder for \(request.name)")
                     .font(.aitvaras(.title3, weight: .semibold))
                 Text("On \(device.name)")
                     .font(.aitvaras(.footnote))
@@ -91,18 +92,18 @@ struct FolderPicker: View {
 
             HStack(spacing: AitvarasTokens.Space.sm) {
                 Button("Use Default") {
-                    session.createDefaultFolder(for: project.id, on: device)
+                    request.choose(nil)
                     done()
                 }
                 .buttonStyle(.aitvaras(.plain))
-                .help("~/Aitvaras/Projects/\(project.name), created if missing")
+                .help("~/Aitvaras/Projects/\(request.name), created if missing")
                 Spacer()
                 Button("Cancel") { done() }
                     .buttonStyle(.aitvaras(.secondary))
                     .keyboardShortcut(.cancelAction)
                 Button("Use “\(chosenName)”") {
                     guard let path = selected ?? listing?.path else { return }
-                    session.setFolder(path, for: project.id, on: .device(device.id))
+                    request.choose(path)
                     done()
                 }
                 .buttonStyle(.aitvaras(.primary))
@@ -112,7 +113,7 @@ struct FolderPicker: View {
         }
         .padding(AitvarasTokens.Space.xl)
         .frame(width: 460)
-        .task { open(device.folder(for: project.id)) }
+        .task { open(request.start) }
         .onChange(of: listing?.path) { typed = listing?.path ?? "" }
     }
 

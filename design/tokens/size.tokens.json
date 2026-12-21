@@ -130,6 +130,18 @@
     },
     "settingsWidth": {
       "$value": "680px"
+    },
+    "sheetWidth": {
+      "$value": "380px",
+      "$description": "A small sheet with one question, such as Add Agent."
+    },
+    "numberFieldWidth": {
+      "$value": "84px",
+      "$description": "A field for one number, such as the port."
+    },
+    "instructionsHeight": {
+      "$value": "96px",
+      "$description": "The project page's instructions field."
     }
   },
   "composer": {

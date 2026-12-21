@@ -92,14 +92,50 @@ struct PermissionsPage: View {
 /// Devices > This Mac: its own settings and its activity log.
 struct ThisMacPage: View {
     let session: AppSession
+    @State private var access: [AccessRow] = []
+    @State private var network: NetworkView?
+
+    private var rows: [SettingRow] { session.settings.rows(on: .device) }
+
+    /// What the two lists below depend on: they are read, not sent.
+    private struct Sources: Equatable {
+        let devices: [DeviceRow]
+        let network: [String]
+        let connected: Bool
+    }
+
+    private var sources: Sources {
+        Sources(
+            devices: session.devices.map(\.row),
+            network: rows.filter { $0.control == .addresses || $0.control == .port }.map(\.valueJson),
+            connected: session.deviceId != nil)
+    }
+
+    private func reload() async {
+        access = (try? await session.core.deviceAccess()) ?? []
+        network = (try? await session.core.network()) ?? nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("This Mac")
             OwnStateBox(state: session.group.state, stopWaiting: session.stopWaiting)
             UpdateSection(updates: session.updates)
-            RegistryGroups(model: session.settings, rows: session.settings.rows(on: .device))
+            AgentsGroup(session: session, place: .mac)
+            AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
+            RegistryGroups(model: session.settings, rows: rows)
+            if let network {
+                NetworkGroup(network: network, rows: rows, highlighted: session.settings.highlighted) { id, json in
+                    session.settings.set(id, json)
+                }
+            }
             ActivityRetention(session: session, highlighted: session.settings.highlighted == SettingIds.activityClear)
+        }
+        .task(id: sources) {
+            await reload()
+            // The mesh takes a moment to bind another address or port.
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { await reload() }
         }
     }
 }
@@ -311,6 +347,12 @@ struct DevicePage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle(device.name)
             DeviceSection(session: session, device: device) { unpairing = true }
+            if device.isOnline, let details = device.details {
+                if details.mayUse {
+                    AgentsGroup(session: session, place: .device(device.id))
+                }
+                AccessGroup(session: session, place: .device(device.id), rows: details.access)
+            }
             // Appearance belongs to the screen in front of you (G1).
             let rows = device.settings.rows.filter { $0.control != .action && $0.page != .appearance }
             if !rows.isEmpty {
@@ -319,14 +361,10 @@ struct DevicePage: View {
                         .font(.system(size: AitvarasTokens.Text.footnote))
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
-                RegistryGroups(model: session.settings, rows: rows, disabled: !device.isOnline) { id, json in
-                    Task {
-                        do {
-                            try await device.setSetting(id, json)
-                        } catch {
-                            session.lastError = AppSession.describe(error)
-                        }
-                    }
+                RegistryGroups(model: session.settings, rows: rows, disabled: !device.isOnline, change: change)
+                if let network = device.details?.network {
+                    NetworkGroup(network: network, rows: rows, change: change)
+                        .disabled(!device.isOnline)
                 }
             }
         }
@@ -336,6 +374,16 @@ struct DevicePage: View {
             Button("Unpair", role: .destructive) { session.unpair(device) }
         } message: {
             Text("It can't reach this Mac or your chats until you pair it again.")
+        }
+    }
+
+    private func change(_ id: String, _ json: String?) {
+        Task {
+            do {
+                try await device.setSetting(id, json)
+            } catch {
+                session.lastError = AppSession.describe(error)
+            }
         }
     }
 }

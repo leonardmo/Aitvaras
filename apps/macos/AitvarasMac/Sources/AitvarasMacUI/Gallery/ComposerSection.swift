@@ -52,8 +52,8 @@ struct ComposerSection: View {
                 }))
             }
             Self.panel(ModelColumns(
-                choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"), models: Self.models,
-                agents: ChatAgent.all, switching: [.codex: AgentSwitch(hasSession: true, messages: 12)]) { _, _ in })
+                choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+                options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models), switching: [.codex: AgentSwitch(hasSession: true, messages: 12)]) { _, _ in })
         }
         sample("Switching the agent: the catch-up line, the card over budget, Summarize greyed and running") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
