@@ -1069,6 +1069,20 @@ background process, or a job that runs on a schedule or a trigger.
   - **iOS:** App Store or TestFlight only.
   - **Windows/Linux desktop:** decided in M4.
 - **Mixed versions** follow D9.
+- **Version numbers:** one Semantic Versioning number per release, the
+  same for every platform, taken from the tag (`vX.Y.Z`). Below 1.0.0 a
+  minor version (0.2.0, 0.3.0…) brings new features and a patch version
+  (0.1.1…) only fixes. v0.1.0 is M1. 1.0.0 comes when other people should
+  use it: documented, installable and no longer breaking their data. App
+  versions say nothing about which devices work together; that is the
+  protocol version (D9), counted separately. There are no alpha or beta
+  releases while there is one update channel; a beta channel
+  (`vX.Y.Z-beta.N` on its own Sparkle channel) comes only with testers,
+  and a beta becomes the release after a week with no new bug.
+- **Upgrades from v0.1.0 on:** until v0.1.0 was installed nothing needed an
+  upgrade path. From then on every release updates cleanly from the one
+  before it: database and file format changes migrate the existing data,
+  and nothing a user has is dropped or made unreadable by an update.
 - Release signing is security-relevant (AGENTS.md).
 
 ### D34: Project chats work together ✅
