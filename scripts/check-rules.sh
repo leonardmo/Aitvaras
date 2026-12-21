@@ -121,8 +121,9 @@ refuse() {
 # comment; only
 # reading the search list goes without. A KeychainKeyStore has no default
 # backend, so a test has to pass one, and SystemKeychain is refused above.
-# Sparkle's sign_update reads its key from a file, never the Keychain.
-matching '(^|[^[:alnum:]_.-])(security|sign_update)([^[:alnum:]_.-]|$)' 'scripts/test-*.sh'
+# Sparkle's sign_update and generate_appcast read their key from a file,
+# never the Keychain.
+matching '(^|[^[:alnum:]_.-])(security|sign_update|generate_appcast)([^[:alnum:]_.-]|$)' 'scripts/test-*.sh'
 HITS_VAR=$(grep -E '\$\{?security([^[:alnum:]_]|$)|security=' <<< "$HITS" || true)
 CALLS=$(awk '
         { line = $0; sub(/^[^:]+:[0-9]+:/, "", line); sub(/[[:space:]]#.*$/, "", line) }
@@ -133,12 +134,12 @@ CALLS=$(awk '
             calls = 0; rest = line
             while (match(rest, call)) { calls++; rest = substr(rest, RSTART + RLENGTH) }
             ok = 1
-            if (line ~ /sign_update/ && line !~ /--ed-key-file/) ok = 0
             if (calls > 1) ok = 0
             # The keychain must be named by the call itself, not by another
             # command on the same line.
             n = split(line, cmds, /;|&&|\|\||\|/)
             for (i = 1; i <= n; i++) {
+                if (cmds[i] ~ /sign_update|generate_appcast/ && cmds[i] !~ /--ed-key-file/) ok = 0
                 if (cmds[i] !~ call) continue
                 if (index(cmds[i], "\"$keychain\"") == 0 \
                     && cmds[i] !~ /\$\(security list-keychains -d user\)/) ok = 0

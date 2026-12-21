@@ -49,6 +49,8 @@ expect fail "a second call on a search-list line" scripts/test-zz.sh <<< 'x=$(se
 expect fail "setting the search list" scripts/test-zz.sh <<< 'security list-keychains -d user -s "$keychain"'
 expect fail "trusting a certificate" scripts/test-zz.sh <<< 'security add-trusted-cert -k "$keychain" x.cer'
 expect fail "sign_update without a key file" scripts/test-zz.sh <<< '"$tools/sign_update" "$f"'
+expect fail "a second sign_update without a key file" scripts/test-zz.sh <<< '"$tools/sign_update" --ed-key-file - a; "$tools/sign_update" b'
+expect fail "generate_appcast without a key file" scripts/test-zz.sh <<< '"$tools/generate_appcast" "$www"'
 expect fail "generate_keys" scripts/test-zz.sh <<< '"$tools/generate_keys" -x "$tmp/key"'
 expect fail "SecItemCopyMatching in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'SecItemCopyMatching(q as CFDictionary, &out)'
 expect fail "SystemKeychain in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'let k = KeychainKeyStore(account: "/p", backend: SystemKeychain())'
@@ -66,5 +68,21 @@ expect fail "find_generic_password in a core test" core/crates/aitvaras-ffi/test
 expect fail "SecPKCS12Import in a Swift test" Tests/AitvarasCoreTests/ZZ.swift <<< 'SecPKCS12Import(data as CFData, options as CFDictionary, &items)'
 expect fail "SecKeychainSetSearchList in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'SecKeychainSetSearchList(list as CFArray)'
 expect fail "a fixture using the default keychain" scripts/fixtures/zz.swift <<< 'SecKeychainCopyDefault(&k)'
+
+# An awk that fails on the test-script check must fail the run, not pass it.
+wrap="$tmp/awk-fails"
+mkdir -p "$wrap"
+cat > "$wrap/awk" <<EOF
+#!/bin/sh
+case "\$*" in *"A call is security by name"*) exit 2 ;; esac
+exec $(command -v awk) "\$@"
+EOF
+chmod +x "$wrap/awk"
+if (cd "$tree" && PATH="$wrap:$PATH" scripts/check-rules.sh --base HEAD) > /dev/null 2>&1; then
+    echo "  WRONG an awk failure passed the check" >&2
+    FAILED=1
+else
+    echo "  ok    an awk failure fails the check"
+fi
 
 exit "$FAILED"
