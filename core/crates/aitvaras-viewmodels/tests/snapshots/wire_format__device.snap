@@ -75,7 +75,21 @@ expression: device
           "allowed": false,
           "canAllow": true
         }
-      ]
+      ],
+      "network": {
+        "port": 41234,
+        "addresses": [
+          {
+            "address": "192.0.2.7",
+            "interface": "eth0",
+            "label": "public",
+            "chosen": true
+          }
+        ],
+        "allNetworks": false,
+        "fixedAddress": null,
+        "problem": null
+      }
     }
   }
 ]

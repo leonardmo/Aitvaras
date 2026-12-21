@@ -221,6 +221,8 @@ impl Tool for ConfigurationCall {
                             ValueType::Bool => json!("boolean"),
                             ValueType::Choice(choices) => json!(choices),
                             ValueType::Text { .. } => json!("text"),
+                            ValueType::Addresses => json!("addresses"),
+                            ValueType::Port => json!("port"),
                             ValueType::ColorPair => json!("color pair"),
                             ValueType::Action => json!("action"),
                         },

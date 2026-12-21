@@ -296,6 +296,7 @@ impl ScreenHost {
             }
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
             ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
+                Arc::downgrade(&core),
                 self.info.clone(),
                 self.logins.clone(),
                 core.store().clone(),
@@ -658,6 +659,7 @@ async fn forward_batches(
 
 /// One device's view of this device's page: its own sign-ins only.
 async fn device_screen(
+    here: Weak<Core>,
     info: Arc<dyn PeerHost>,
     logins: Arc<Logins>,
     store: Store,
@@ -714,6 +716,9 @@ async fn device_screen(
         };
         details.may_use = may_use;
         details.access = access;
+        if may_use && let Some(core) = here.upgrade() {
+            details.network = core.network().await.unwrap_or_default();
+        }
         if last.as_ref() != Some(&details) {
             forward.push(vec![DevicePatch::Reset {
                 details: details.clone(),
@@ -742,7 +747,7 @@ pub(crate) async fn agents_changed(changes: &mut broadcast::Receiver<Change>) {
 async fn usage_changed(changes: &mut broadcast::Receiver<Change>) {
     loop {
         match changes.recv().await {
-            Ok(Change::Usage | Change::Agents | Change::Devices)
+            Ok(Change::Usage | Change::Agents | Change::Devices | Change::Settings)
             | Err(broadcast::error::RecvError::Lagged(_)) => {
                 return;
             }

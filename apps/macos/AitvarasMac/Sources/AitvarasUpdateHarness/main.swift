@@ -1,13 +1,15 @@
 // Drives `AppUpdater` against an app bundle and a feed, for the update
 // tests (scripts/test-mac-update.sh). Not shipped.
 //
-//   aitvaras-update-harness <app bundle> <feed URL> [check|install [version]|background]
+//   aitvaras-update-harness <app bundle> <feed URL> [check|install [version]|background|quit|quit-off]
 //
 // `install` approves whatever version the feed offers, as the user would
 // after the card; `install <version>` approves that version instead, as if
 // the card had shown it and the feed changed since. `background` starts a
 // scheduled check and approves the offer it shows while that check still
-// runs. Prints the final state and exits 0 when an update was installed,
+// runs. `quit` is "Update on its own": the offer is downloaded and checked, and
+// installs once this process, its host, ends; `quit-off` turns the setting off
+// before that. Prints the final state and exits 0 when an update was installed,
 // 1 when nothing was installed and 2 on an error.
 
 import AitvarasUpdates
@@ -31,7 +33,11 @@ MainActor.assumeIsolated {
         switch state {
         case .available(let version) where install && !approvedOnce:
             approvedOnce = true
-            updater.install(approved: approved ?? version)
+            updater.install(approved: approved ?? version, atQuit: mode.hasPrefix("quit"))
+        case .ready where mode == "quit":
+            exit(0)
+        case .ready:
+            updater.setAutomatic(false)
         case .available, .upToDate:
             exit(1)
         case .unsupported, .failed:
@@ -42,6 +48,7 @@ MainActor.assumeIsolated {
     }
     updater.onCycleEnd = { installed, error in
         if let error { print("error: \(error)") }
+        if mode.hasPrefix("quit"), error == nil { return }
         // Sparkle's installer runs on in its own process; it finishes once
         // this one, the updater's host, has exited.
         exit(installed ? 0 : (error == nil ? 1 : 2))

@@ -364,7 +364,7 @@ struct SettingControlRow: View {
                 Text((SettingJSON.strings(row.valueJson) ?? []).map { "#\($0)" }.joined(separator: " → "))
                     .font(.system(size: AitvarasTokens.Text.footnote).monospaced())
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            case .action:
+            case .addresses, .port, .action:
                 EmptyView()
             }
         }

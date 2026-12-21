@@ -1665,6 +1665,8 @@ async fn the_servers_settings_refuse_what_isnt_its_own_and_fail_offline() {
         (id::CHATS_MODE, Some("\"fullAccess\"")),
         (id::PROJECT_MODE, Some("\"fullAccess\"")),
         (id::ACTIVITY_CLEAR, Some("1")),
+        // About the screen in front of its user.
+        (id::NOTIFICATIONS, Some("false")),
         ("no.such", Some("1")),
         (id::APPEARANCE_MODE, Some("\"turbo\"")),
         (id::APPEARANCE_MODE, Some("{not json")),

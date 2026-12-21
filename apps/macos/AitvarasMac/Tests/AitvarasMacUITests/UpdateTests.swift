@@ -190,3 +190,20 @@ final class CardCatcher: AppUpdateListener, @unchecked Sendable {
         throw CancellationError()
     }
 }
+
+/// What a notification needs from the window (DS29).
+final class NotificationRuleTests: XCTestCase {
+    func testTheChatOnScreenPostsNothing() {
+        let notifier = MacNotifier(enabled: false)
+        func about(_ chat: String?) -> NotificationRequest {
+            NotificationRequest(id: "1", title: "", body: "", needsYou: true, chat: chat, silent: false)
+        }
+        XCTAssertTrue(notifier.isNews(about("a")))
+        notifier.looking(at: "a")
+        XCTAssertFalse(notifier.isNews(about("a")))
+        XCTAssertTrue(notifier.isNews(about("b")), "another chat's card")
+        XCTAssertTrue(notifier.isNews(about(nil)), "a device's news")
+        notifier.looking(at: nil)
+        XCTAssertTrue(notifier.isNews(about("a")), "the app isn't in front")
+    }
+}

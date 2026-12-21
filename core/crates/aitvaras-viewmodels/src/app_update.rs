@@ -112,6 +112,63 @@ pub(crate) async fn update_app(
     }
 }
 
+/// Has the app install `offered` on the user's standing yes ("Update on its
+/// own"), which the policy checks. The app waits for its own quit.
+pub(crate) async fn update_app_on_its_own(
+    engine: &Engine,
+    ids: &dyn aitvaras_model::IdSource,
+    app: String,
+    running: String,
+    offered: String,
+    installer: Arc<dyn AppInstaller>,
+) -> Result<bool, CoreError> {
+    if !is_newer(&running, &offered) {
+        return Err(CoreError::Invalid {
+            message: format!("{offered} is not a newer version than {running}."),
+        });
+    }
+    let tool = Arc::new(UpdateApp {
+        app,
+        running,
+        offered: offered.clone(),
+        keychain_asks: false,
+        installer,
+        definition: ToolDefinition {
+            name: APP_UPDATE_TOOL.into(),
+            title: "Update this device".into(),
+            description: "Install the newest signed release of the app on this device.".into(),
+            risk: Risk::Confirmable,
+            input_schema: json!({"properties": {"version": {"type": "string"}}}),
+            annotations: None,
+            always_asks: false,
+        },
+    });
+    let call = standing_call(json!({"version": offered}));
+    match engine
+        .invoke_standing_update(InvocationId::new(ids), tool, call)
+        .await?
+    {
+        CallResult::Succeeded(_) => Ok(true),
+        CallResult::Denied { .. } | CallResult::Cancelled => Ok(false),
+        CallResult::Failed(message) => Err(PolicyError::ToolFailed(message).into()),
+    }
+}
+
+/// An update nobody pressed a button for, as the log shows it.
+pub(crate) fn standing_call(input: Value) -> ToolCall {
+    ToolCall {
+        tool: APP_UPDATE_TOOL.into(),
+        input,
+        project: None,
+        provenance: Provenance {
+            input: Some("update on its own".into()),
+            trigger: Trigger::Schedule,
+            ..Provenance::default()
+        },
+        mode: Mode::Auto,
+    }
+}
+
 /// What a Mac app without an Apple team adds to the card (D32): macOS ties
 /// the Keychain item to the build, so the new one needs the user's OK once.
 /// "Allow" covers one read, and the app reads its item at every launch, so

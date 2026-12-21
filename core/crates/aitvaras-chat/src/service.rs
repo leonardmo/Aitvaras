@@ -3076,6 +3076,8 @@ impl ChatService {
             title: format!("{FLAGGED}: {}", flag.summary),
             body: reason,
             kind: aitvaras_model::NotificationKind::Notice,
+            chat: Some(session.chat),
+            silent: false,
         });
     }
 

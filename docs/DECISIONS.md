@@ -1037,7 +1037,8 @@ background process, or a job that runs on a schedule or a trigger.
 - **Per platform:**
   - **Server:** the release archive installs `aitvarasd` into the service
     user's own folder, so it replaces its binary and restarts through
-    systemd. The `.deb` (package manager in charge) and the Docker image
+    systemd. On its own it checks every six hours, installs only while no
+    chat works and restarts at once. The `.deb` (package manager in charge) and the Docker image
     (pull) show "update available" with the command instead.
   - **Mac:** Sparkle. Every release is signed with one stable identity, so
     the permissions macOS gave the app survive updates: a self-signed
@@ -1063,9 +1064,9 @@ background process, or a job that runs on a schedule or a trigger.
     Developer ID when it's in the Keychain, the self-signed certificate
     only when asked for, and are ad-hoc otherwise. The feed is a
     Sparkle appcast signed with the same Ed25519 key, and the app refuses to
-    update unless the feed, the archive and the bundle id all check out. In
-    M1 updates install from the button only; installing on its own comes
-    later (#359).
+    update unless the feed, the archive and the bundle id all check out. Where
+    the user turned "Update on its own" on, Sparkle downloads and checks a
+    new version in the background and installs it when they quit the app.
   - **Android:** outside a store, the app downloads the APK and hands it
     to the system installer; store builds update through the store.
   - **iOS:** App Store or TestFlight only.

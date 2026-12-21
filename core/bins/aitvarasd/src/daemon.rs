@@ -23,11 +23,13 @@ use crate::install;
 use crate::probe;
 use crate::state::{Peers, StateDir};
 use crate::update::{self, Feed, UpdateKey};
-use crate::updater::{RESTART_EXIT_CODE, UpdateTool, Updater};
+use crate::updater::{RESTART_EXIT_CODE, Restart, UpdateTool, Updater};
 
 /// First update check after start, then every [`CHECK_EVERY`].
 const FIRST_CHECK: Duration = Duration::from_secs(60);
-const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often an update that waits for the chats to finish looks again.
+const IDLE_EVERY: Duration = Duration::from_secs(15);
 /// How often pins are compared with the saved file.
 const SAVE_PEERS_EVERY: Duration = Duration::from_secs(1);
 
@@ -169,7 +171,8 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let core = Core::open(config, Arc::new(NoNotifier))
         .await
         .map_err(|e| DaemonError::Core(e.to_string()))?;
-    core.register_tool(UpdateTool::new(updater.clone()));
+    let update_tool = UpdateTool::new(updater.clone());
+    core.register_tool(update_tool.clone());
 
     let identity = core
         .device_identity(secrets, &state.peers_file())
@@ -179,10 +182,21 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let peers = state.load_peers();
     let trust = peers.trust();
     let saved_port = state.saved_port();
-    let port = options.port.or(saved_port).unwrap_or(0);
-    let (mesh, inbox) = start_mesh(identity, trust, options.listen, port).await?;
+    let chosen_port = core
+        .chosen_port()
+        .map_err(|e| DaemonError::Core(e.to_string()))?
+        .filter(|port| options.port.is_none() && is_free(options.listen, *port));
+    let port = options.port.or(chosen_port).or(saved_port).unwrap_or(0);
+    let (mesh, inbox) = start_mesh(
+        identity,
+        trust,
+        options.listen,
+        port,
+        options.port.is_some(),
+    )
+    .await?;
     let bound = mesh.local_addr()?;
-    if options.port.is_none() && saved_port != Some(bound.port()) {
+    if options.port.is_none() && chosen_port.is_none() && saved_port != Some(bound.port()) {
         state.save_port(bound.port())?;
     }
     for (id, addrs) in &peers.addrs {
@@ -232,6 +246,8 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
 
     let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
     let mut check_at = tokio::time::Instant::now() + FIRST_CHECK;
+    let looking = Arc::new(tokio::sync::Mutex::new(()));
+    let mut when_idle: Option<tokio::time::Interval> = None;
     let can_check = options.check_updates && options.key.is_some();
     // Made once: a listener made anew each pass would miss a signal that
     // arrives while a pass is busy saving.
@@ -244,16 +260,26 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
             }
             _ = tokio::time::sleep_until(check_at), if can_check => {
                 check_at = tokio::time::Instant::now() + CHECK_EVERY;
-                let updater = updater.clone();
+                let (updater, core) = (updater.clone(), core.clone());
+                let tool = update_tool.clone();
+                let looking = looking.clone();
                 tokio::spawn(async move {
-                    match updater.check().await {
-                        Ok(Some(r)) => tracing::info!(version = %r.version, "update available"),
-                        Ok(None) => tracing::debug!("up to date"),
-                        Err(e) => tracing::warn!(error = %e, "update check failed"),
+                    // One may still wait for the chats to finish.
+                    if let Ok(_one) = looking.try_lock() {
+                        look_for_update(&updater, &core, tool).await;
                     }
                 });
             }
-            _ = restart_rx.recv() => break Exit::Restart,
+            Some(restart) = restart_rx.recv() => match restart {
+                Restart::Now => break Exit::Restart,
+                Restart::WhenIdle => when_idle = Some(tokio::time::interval(IDLE_EVERY)),
+            },
+            () = tick(&mut when_idle) => {
+                // Unreadable: a later look decides.
+                if core.idle().unwrap_or(false) {
+                    break Exit::Restart;
+                }
+            }
             _ = &mut shutdown => break Exit::Stopped,
         }
     };
@@ -270,11 +296,74 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     Ok(exit)
 }
 
+/// One round of the background check, as the user set it for this device
+/// (D32): nothing, a look at the signed feed, or also the install. The new
+/// version starts once no chat is working.
+pub async fn look_for_update(updater: &Updater, core: &Core, tool: Arc<UpdateTool>) {
+    let wishes = match core.update_wishes() {
+        Ok(wishes) => wishes,
+        Err(e) => {
+            tracing::warn!(error = %e, "can't read the update settings");
+            return;
+        }
+    };
+    if !wishes.check {
+        return;
+    }
+    let found = match updater.check().await {
+        Ok(Some(release)) => release,
+        Ok(None) => {
+            tracing::debug!("up to date");
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "update check failed");
+            return;
+        }
+    };
+    tracing::info!(version = %found.version, "update available");
+    // A package or container is updated outside Aitvaras: its page says how.
+    if !wishes.automatic || !updater.installs_itself() {
+        return;
+    }
+    // Installed only while no chat works, and the restart follows at once:
+    // chats never run with the new version's helper beside the old one.
+    while !core.idle().unwrap_or(false) {
+        tokio::time::sleep(IDLE_EVERY).await;
+    }
+    if let Err(e) = core.update_on_its_own(tool).await {
+        tracing::warn!(error = %e, "the update didn't install");
+    }
+}
+
+/// The next tick, or never while there's nothing to wait for.
+async fn tick(interval: &mut Option<tokio::time::Interval>) {
+    match interval {
+        Some(interval) => {
+            interval.tick().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// Whether the service can listen on `port`: one that's taken must not keep
+/// it from starting.
+fn is_free(listen: Option<std::net::IpAddr>, port: u16) -> bool {
+    match listen {
+        Some(ip) => std::net::UdpSocket::bind((ip, port)).is_ok(),
+        None => {
+            std::net::UdpSocket::bind(("::", port)).is_ok()
+                || std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok()
+        }
+    }
+}
+
 async fn start_mesh(
     identity: DeviceIdentity,
     trust: aitvaras_mesh::TrustStore,
     listen: Option<std::net::IpAddr>,
     port: u16,
+    fixed_port: bool,
 ) -> Result<(QuicMesh, mpsc::Receiver<aitvaras_mesh::Incoming>), MeshError> {
     // Every network by default (D9); IPv4 only where IPv6 is off.
     let v6 = SocketAddr::from(([0u16; 8], port));
@@ -287,7 +376,11 @@ async fn start_mesh(
     };
     // Bind now, but let attach_mesh restore waiting and removed keys
     // before the first handshake. A refusal ends a device's wait.
-    QuicMesh::start(identity, trust, QuicConfig::on_demand(bind)).await
+    let config = QuicConfig {
+        fixed_port,
+        ..QuicConfig::on_demand(bind)
+    };
+    QuicMesh::start(identity, trust, config).await
 }
 
 /// Saves the paired devices when the file holds other ones. The core writes
@@ -549,6 +642,7 @@ mod tests {
             aitvaras_mesh::TrustStore::new(),
             Some(std::net::Ipv4Addr::LOCALHOST.into()),
             0,
+            false,
         )
         .await
         .expect("mesh");
@@ -571,7 +665,7 @@ mod tests {
             .await
             .expect("core");
         let identity = DeviceIdentity::generate().expect("key");
-        let (mesh, _inbox) = start_mesh(identity, aitvaras_mesh::TrustStore::new(), None, 0)
+        let (mesh, _inbox) = start_mesh(identity, aitvaras_mesh::TrustStore::new(), None, 0, false)
             .await
             .expect("mesh");
         let other = DeviceIdentity::generate().expect("key").id();

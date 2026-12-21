@@ -167,6 +167,10 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub access: Vec<AccessRow>,
+    /// How it can be reached. An older peer says nothing.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub network: Option<crate::NetworkView>,
 }
 
 impl DeviceDetails {
@@ -197,6 +201,7 @@ impl DeviceDetails {
             accounts,
             may_use: false,
             access: Vec::new(),
+            network: None,
         }
     }
 }

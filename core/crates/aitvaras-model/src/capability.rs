@@ -24,6 +24,12 @@ pub struct Notification {
     pub title: String,
     pub body: String,
     pub kind: NotificationKind,
+    /// The chat it's about: a device that shows it now stays quiet.
+    #[serde(default)]
+    pub chat: Option<crate::ChatId>,
+    /// The user turned the sound off here.
+    #[serde(default)]
+    pub silent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

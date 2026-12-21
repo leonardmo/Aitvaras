@@ -38,6 +38,8 @@ pub mod memory;
 pub mod metrics;
 pub mod mirrors;
 pub mod moves;
+mod network;
+mod notify;
 pub mod permissions;
 pub mod projects;
 pub mod proposals;
@@ -58,7 +60,7 @@ pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
 pub use crate::core::workers::{WorkerCard, WorkerChoice, WorkerEdit, WorkerState, WorkerTool};
 pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
-    QuestionAnswer, RemoteDevice,
+    QuestionAnswer, RemoteDevice, UpdateWishes,
 };
 pub use access::{ACCESS_TOOL, AccessRow};
 pub use accounts::{ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView};
@@ -96,6 +98,7 @@ pub use memory::{
 pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
+pub use network::{AddressLabel, AddressRow, NetworkView};
 pub use projects::{
     NewChatsRunOn, NewProject, NewProjectFolder, ProjectMirrors, ProjectRow, ProjectStorage,
     ProjectsListener, ProjectsPatch,

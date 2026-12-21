@@ -272,3 +272,51 @@ proptest! {
         });
     }
 }
+
+/// The notification switches hold for everything this device posts; a card
+/// is still there when its notification isn't.
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_follow_the_users_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    let posted = aitvaras_testkit::RecordingNotifier::new();
+    let mut config = aitvaras_viewmodels::CoreConfig::new(dir.path().join("core.sqlite"));
+    config.agents = aitvaras_viewmodels::AgentSource::Disabled;
+    let core = aitvaras_viewmodels::Core::open(config, posted.clone())
+        .await
+        .unwrap();
+    let project = core.create_project("Thesis").await.unwrap();
+    // Posted right after its card is stored, so the count is polled; the
+    // one that must not come gets a moment to.
+    let card = async |count: usize| {
+        core.run_demo(
+            aitvaras_viewmodels::DemoAction::WriteNote,
+            Some(project.id.clone()),
+        )
+        .unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while core
+            .store()
+            .read(aitvaras_store::approvals::pending)
+            .unwrap()
+            .len()
+            < count
+            || posted.posted().len() < count.min(2)
+        {
+            assert!(tokio::time::Instant::now() < deadline, "no card");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    let set = async |setting: &str| {
+        let done = core.set_setting(setting, None, Some("false"), None).await;
+        done.unwrap();
+    };
+    card(1).await;
+    set(id::NOTIFICATIONS_SOUND).await;
+    card(2).await;
+    set(id::NOTIFICATIONS).await;
+    card(3).await;
+    let silent: Vec<bool> = posted.posted().iter().map(|n| n.silent).collect();
+    assert_eq!(silent, [false, true], "and none for the third");
+    core.shutdown().await;
+}

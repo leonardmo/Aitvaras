@@ -977,6 +977,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func device(device: String) throws  -> RemoteCore
     
     /**
+     * The other devices and whether they may use this one (D35).
+     */
+    func deviceAccess() async throws  -> [AccessRow]
+    
+    /**
      * This device's id, once it connects to others. Pairing changes it
      * when this device was removed and comes back.
      */
@@ -1028,6 +1033,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Moves a chat of this device to `device`.
      */
     func moveChat(chatId: String, device: String, options: MoveOptions) async throws  -> MoveStarted
+    
+    /**
+     * Where this device answers its others ("Reachable on", "Port"), once
+     * it connects to them.
+     */
+    func network() async throws  -> NetworkView?
     
     /**
      * What a new chat in the project starts with.
@@ -1155,6 +1166,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * (#282).
      */
     func setChatModel(chatId: String, model: String, effort: String) async throws 
+    
+    /**
+     * Lets `device` use this one, or no longer. Ask for the system's user
+     * check first.
+     */
+    func setDeviceAccess(device: String, allowed: Bool) async throws 
     
     /**
      * Switches a server on or off in one project.
@@ -1339,6 +1356,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * macOS will ask once for its Keychain item after the update.
      */
     func updateApp(app: String, running: String, offered: String, keychainAsks: Bool, installer: AppInstaller, listener: AppUpdateListener) async throws  -> Bool
+    
+    /**
+     * Installs `offered` without a card, where the user turned "Update on
+     * its own" on. Whether installing started.
+     */
+    func updateAppOnItsOwn(app: String, running: String, offered: String, installer: AppInstaller) async throws  -> Bool
     
 }
 /**
@@ -1978,6 +2001,25 @@ open func device(device: String)throws  -> RemoteCore  {
 }
     
     /**
+     * The other devices and whether they may use this one (D35).
+     */
+open func deviceAccess()async throws  -> [AccessRow]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_device_access(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeAccessRow.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * This device's id, once it connects to others. Pairing changes it
      * when this device was removed and comes back.
      */
@@ -2166,6 +2208,26 @@ open func moveChat(chatId: String, device: String, options: MoveOptions)async th
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeMoveStarted_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Where this device answers its others ("Reachable on", "Port"), once
+     * it connects to them.
+     */
+open func network()async throws  -> NetworkView?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_network(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeNetworkView.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2724,6 +2786,26 @@ open func setChatModel(chatId: String, model: String, effort: String)async throw
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_model(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(model),FfiConverterString.lower(effort)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Lets `device` use this one, or no longer. Ask for the system's user
+     * check first.
+     */
+open func setDeviceAccess(device: String, allowed: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_device_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(allowed)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3372,6 +3454,26 @@ open func updateApp(app: String, running: String, offered: String, keychainAsks:
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(
                         self.uniffiCloneHandle(),FfiConverterString.lower(app),FfiConverterString.lower(running),FfiConverterString.lower(offered),FfiConverterBool.lower(keychainAsks),FfiConverterTypeAppInstaller_lower(installer),FfiConverterTypeAppUpdateListener_lower(listener)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Installs `offered` without a card, where the user turned "Update on
+     * its own" on. Whether installing started.
+     */
+open func updateAppOnItsOwn(app: String, running: String, offered: String, installer: AppInstaller)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app_on_its_own(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(app),FfiConverterString.lower(running),FfiConverterString.lower(offered),FfiConverterTypeAppInstaller_lower(installer)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
@@ -4657,6 +4759,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func sendMessageWith(chatId: String, text: String, attachments: [String]) async throws 
     
     /**
+     * Lets `device` use that device, or no longer (D35). Ask for the
+     * system's user check first.
+     */
+    func setAccess(device: String, allowed: Bool) async throws 
+    
+    /**
      * Switches a chat there to another agent from its next turn (#282).
      */
     func setChatAgent(chatId: String, agent: ChatAgent, model: String, effort: String, account: String?) async throws 
@@ -5231,6 +5339,26 @@ open func sendMessageWith(chatId: String, text: String, attachments: [String])as
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Lets `device` use that device, or no longer (D35). Ask for the
+     * system's user check first.
+     */
+open func setAccess(device: String, allowed: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(allowed)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5968,6 +6096,11 @@ public struct NotificationRequest: Equatable, Hashable {
      * Whether it needs the user (an approval card) or is only news.
      */
     public var needsYou: Bool
+    /**
+     * The chat it's about. Don't post it while the user looks at it.
+     */
+    public var chat: String?
+    public var silent: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5977,11 +6110,16 @@ public struct NotificationRequest: Equatable, Hashable {
          */id: String, title: String, body: String, 
         /**
          * Whether it needs the user (an approval card) or is only news.
-         */needsYou: Bool) {
+         */needsYou: Bool, 
+        /**
+         * The chat it's about. Don't post it while the user looks at it.
+         */chat: String?, silent: Bool) {
         self.id = id
         self.title = title
         self.body = body
         self.needsYou = needsYou
+        self.chat = chat
+        self.silent = silent
     }
 
     
@@ -6003,7 +6141,9 @@ public struct FfiConverterTypeNotificationRequest: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 body: FfiConverterString.read(from: &buf), 
-                needsYou: FfiConverterBool.read(from: &buf)
+                needsYou: FfiConverterBool.read(from: &buf), 
+                chat: FfiConverterOptionString.read(from: &buf), 
+                silent: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6012,6 +6152,8 @@ public struct FfiConverterTypeNotificationRequest: FfiConverterRustBuffer {
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.body, into: &buf)
         FfiConverterBool.write(value.needsYou, into: &buf)
+        FfiConverterOptionString.write(value.chat, into: &buf)
+        FfiConverterBool.write(value.silent, into: &buf)
     }
 }
 
@@ -6097,6 +6239,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
+    typealias SwiftType = NetworkView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNetworkView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNetworkView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -6218,6 +6384,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAccessRow: FfiConverterRustBuffer {
+    typealias SwiftType = [AccessRow]
+
+    public static func write(_ value: [AccessRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAccessRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AccessRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AccessRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAccessRow.read(from: &buf))
         }
         return seq
     }
@@ -6590,6 +6781,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_device() != 63352) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_device_access() != 27453) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_device_id() != 62729) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6621,6 +6815,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat() != 50634) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_network() != 46976) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_new_chat_defaults() != 59031) {
@@ -6717,6 +6914,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_model() != 36381) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access() != 16750) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() != 13107) {
@@ -6836,6 +7036,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() != 52525) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own() != 45636) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm() != 5295) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6939,6 +7142,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with() != 15078) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_access() != 5957) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_agent() != 33678) {

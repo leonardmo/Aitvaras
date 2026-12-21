@@ -54,13 +54,37 @@ public final class UpdatesModel {
             updater = nil
             state = .unsupported("Updates are off in this test profile.")
         }
-        updater?.onChange = { [weak self] state in self?.state = state }
+        updater?.onChange = { [weak self] state in
+            self?.state = state
+            self?.updateOnItsOwn()
+        }
     }
 
-    /// The two settings, as the core has them.
-    func apply(checkAutomatically: Bool, keepVersion: Bool) {
+    /// "Update on its own", as the core has it.
+    @ObservationIgnored private var automatic = false
+
+    /// Downloads and checks an offered version, to install when the user
+    /// quits. The core checks the setting itself and logs it (D14, D32).
+    private func updateOnItsOwn() {
+        guard automatic, case .available(let version) = state, let updater, !asking else { return }
+        let installer = SparkleInstaller(updater: updater, atQuit: true)
+        Task {
+            do {
+                _ = try await core.updateAppOnItsOwn(
+                    app: Self.appName, running: running, offered: version, installer: installer)
+            } catch {
+                feedback = AppSession.describe(error)
+            }
+        }
+    }
+
+    /// The three settings, as the core has them.
+    func apply(checkAutomatically: Bool, keepVersion: Bool, automatic: Bool) {
+        self.automatic = automatic && !keepVersion
         updater?.setPinned(keepVersion)
-        updater?.setAutomaticChecks(checkAutomatically)
+        updater?.setAutomaticChecks(checkAutomatically || automatic)
+        updater?.setAutomatic(self.automatic)
+        updateOnItsOwn()
     }
 
     public func check() {
@@ -68,9 +92,17 @@ public final class UpdatesModel {
         updater?.check()
     }
 
+    /// The version the Update button installs now.
+    var offered: String? {
+        switch state {
+        case .available(let version), .ready(let version): version
+        default: nil
+        }
+    }
+
     /// The Update button: a card first, through the policy.
     public func requestUpdate() {
-        guard case .available(let version) = state, let updater, !asking else { return }
+        guard let version = offered, let updater, !asking else { return }
         asking = true
         feedback = nil
         let listener = UpdateCardListener { [weak self] id, summary in
@@ -161,14 +193,16 @@ private final class UpdateCardListener: AppUpdateListener {
 private final class SparkleInstaller: AppInstaller, @unchecked Sendable {
     // Only touched on the main thread.
     private let updater: AppUpdater
+    private let atQuit: Bool
 
-    init(updater: AppUpdater) {
+    init(updater: AppUpdater, atQuit: Bool = false) {
         self.updater = updater
+        self.atQuit = atQuit
     }
 
     func install(version: String) -> String? {
         let started = DispatchQueue.main.sync {
-            MainActor.assumeIsolated { updater.install(approved: version) }
+            MainActor.assumeIsolated { updater.install(approved: version, atQuit: atQuit) }
         }
         return started ? nil : "The update can't start now (this Mac keeps its version, or another update runs)."
     }

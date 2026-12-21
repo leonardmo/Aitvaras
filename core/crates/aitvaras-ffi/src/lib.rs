@@ -22,8 +22,8 @@ use aitvaras_viewmodels::{
     DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener, FolderListing,
     GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
     MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
-    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
-    NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
+    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
+    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
     ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
     ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
     WindowRequest, WindowSubscription, WorktreeRemovalResult,
@@ -104,6 +104,9 @@ pub struct NotificationRequest {
     pub body: String,
     /// Whether it needs the user (an approval card) or is only news.
     pub needs_you: bool,
+    /// The chat it's about. Don't post it while the user looks at it.
+    pub chat: Option<String>,
+    pub silent: bool,
 }
 
 /// The app's notification capability (D5): the core decides what to post,
@@ -128,6 +131,8 @@ impl Notifier for SinkNotifier {
             title: notification.title,
             body: notification.body,
             needs_you: notification.kind == NotificationKind::NeedsYou,
+            chat: notification.chat.map(|chat| chat.to_string()),
+            silent: notification.silent,
         });
     }
 }
@@ -634,6 +639,30 @@ impl AitvarasCore {
     pub async fn device_access(&self) -> Result<Vec<AccessRow>, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.device_access().await }).await
+    }
+
+    /// Where this device answers its others ("Reachable on", "Port"), once
+    /// it connects to them.
+    pub async fn network(&self) -> Result<Option<NetworkView>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.network().await }).await
+    }
+
+    /// Installs `offered` without a card, where the user turned "Update on
+    /// its own" on. Whether installing started.
+    pub async fn update_app_on_its_own(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        installer: Arc<dyn AppInstaller>,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.update_app_on_its_own(app, running, offered, installer)
+                .await
+        })
+        .await
     }
 
     /// Lets `device` use this one, or no longer. Ask for the system's user

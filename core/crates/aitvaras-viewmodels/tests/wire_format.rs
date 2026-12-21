@@ -300,9 +300,10 @@ fn remote_messages_as_json() {
         Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
-        AccessRow, AgentAccount, AgentUsage, ChatMode, CliRow, CoreError, DeviceDetails,
-        DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch, FolderEntry, FolderListing,
-        LoginRow, LoginStage, SignInCli, SignInState, ToolRow, UsageWindow,
+        AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, ChatMode, CliRow, CoreError,
+        DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch, FolderEntry,
+        FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState, ToolRow,
+        UsageWindow,
     };
 
     let messages = vec![
@@ -576,6 +577,18 @@ fn remote_messages_as_json() {
                 allowed: false,
                 can_allow: true,
             }],
+            network: Some(NetworkView {
+                port: 41_234,
+                addresses: vec![AddressRow {
+                    address: "192.0.2.7".into(),
+                    interface: "eth0".into(),
+                    label: AddressLabel::Public,
+                    chosen: true,
+                }],
+                all_networks: false,
+                fixed_address: None,
+                problem: None,
+            }),
             accounts: vec![AgentAccount {
                 id: "codex@ab12".into(),
                 agent: ChatAgent::Codex,

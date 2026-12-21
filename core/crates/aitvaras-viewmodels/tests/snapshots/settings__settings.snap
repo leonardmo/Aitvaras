@@ -152,7 +152,7 @@ expression: rows
   {
     "id": "device.updates.check",
     "name": "Check for updates automatically",
-    "hint": "Once a day. Updates install only when you choose to.",
+    "hint": "Installs nothing by itself.",
     "page": "device",
     "group": "Updates",
     "scope": "thisDevice",
@@ -161,6 +161,20 @@ expression: rows
       "type": "toggle"
     },
     "valueJson": "true",
+    "isDefault": true
+  },
+  {
+    "id": "device.updates.automatic",
+    "name": "Update on its own",
+    "hint": "Installs verified updates: a Mac when you quit the app, a server when no chat is working.",
+    "page": "device",
+    "group": "Updates",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "false",
     "isDefault": true
   },
   {
@@ -175,6 +189,62 @@ expression: rows
       "type": "toggle"
     },
     "valueJson": "false",
+    "isDefault": true
+  },
+  {
+    "id": "device.notifications",
+    "name": "Notifications",
+    "hint": "When a chat needs you, and other news. Never for the chat you're looking at.",
+    "page": "device",
+    "group": "Notifications",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "true",
+    "isDefault": true
+  },
+  {
+    "id": "device.notifications.sound",
+    "name": "Play a sound",
+    "hint": "When something waits for your answer.",
+    "page": "device",
+    "group": "Notifications",
+    "scope": "thisDevice",
+    "sensitivity": "normal",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "true",
+    "isDefault": true
+  },
+  {
+    "id": "device.network.addresses",
+    "name": "Reachable on",
+    "hint": "Only your own devices get in, on any network.",
+    "page": "device",
+    "group": "Network",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "addresses"
+    },
+    "valueJson": "[]",
+    "isDefault": true
+  },
+  {
+    "id": "device.network.port",
+    "name": "Port",
+    "hint": "The old one answers too until Aitvaras restarts, so your other devices can learn the new one.",
+    "page": "device",
+    "group": "Network",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "port"
+    },
+    "valueJson": "0",
     "isDefault": true
   },
   {

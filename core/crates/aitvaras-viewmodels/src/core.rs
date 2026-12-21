@@ -261,6 +261,8 @@ pub struct Core {
     home: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
+    /// Why the port the user set isn't used.
+    network_problem: std::sync::Mutex<Option<String>>,
     /// Where this device's key is kept, for a new one when it was removed.
     device_keys: OnceLock<Arc<dyn aitvaras_mesh::SecretStore>>,
     /// One pairing (and change of keys) at a time.
@@ -275,6 +277,13 @@ pub struct Core {
     move_retry: Duration,
     pub(crate) attachment_reads: crate::remote::attachments::ReadLeases,
     pub(crate) attachment_receives: tokio::sync::Semaphore,
+}
+
+/// What the user set for a device's updates (D32).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpdateWishes {
+    pub check: bool,
+    pub automatic: bool,
 }
 
 /// How soon a device that waits for the user's OK asks again, at first
@@ -436,6 +445,10 @@ impl Core {
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
         tools.register(crate::mirrors::ChatTool::continuing());
+        let notifier = Arc::new(crate::notify::ChosenNotifier {
+            store: store.clone(),
+            app: notifier,
+        });
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let mut gateway = None;
@@ -581,6 +594,7 @@ impl Core {
             mail_ready: Default::default(),
             offers: Default::default(),
             link: OnceLock::new(),
+            network_problem: std::sync::Mutex::default(),
             device_keys: OnceLock::new(),
             pairing: tokio::sync::Mutex::new(()),
             trusting: tokio::sync::Mutex::new(()),
@@ -772,6 +786,9 @@ impl Core {
         let _ = trust_paired(&self.store, setup.network.as_ref(), &client);
         // The server binds before attaching. Only now can it answer a
         // waiting device without turning it down during a restart.
+        // Where it answers comes before the first answer (D9): settings that
+        // can't be read start nothing.
+        self.apply_network(setup.network.as_ref())?;
         if setup.role == DeviceRole::Server && setup.network.listens_on_demand() {
             setup
                 .network
@@ -913,7 +930,10 @@ impl Core {
                         }
                         () = client.ask_again.notified() => break,
                         change = changes.recv() => match change {
-                            Ok(aitvaras_store::Change::Devices) | Err(RecvError::Lagged(_)) => {
+                            Ok(
+                                aitvaras_store::Change::Devices | aitvaras_store::Change::Settings,
+                            )
+                            | Err(RecvError::Lagged(_)) => {
                                 pause = ASK_FIRST;
                                 break;
                             }
@@ -950,6 +970,7 @@ impl Core {
             let _trusting = self.trusting.lock().await;
             trust_paired(&self.store, mesh.network.as_ref(), &mesh.client)
         };
+        let reach = self.apply_network(mesh.network.as_ref());
         let listens = self.listen_if_needed().await;
         let told = self.tell_addrs().await;
         let said = self.announce_devices().await;
@@ -957,10 +978,89 @@ impl Core {
             .map(drop)
             .and(removed)
             .and(trusted)
+            .and(reach)
             .and(listens)
             .and(told)
             .and(said)?;
         Ok(waiting)
+    }
+
+    /// Applies "Reachable on" and "Port". Reads the store.
+    fn apply_network(&self, network: &dyn crate::Network) -> Result<(), CoreError> {
+        let wanted = crate::network::wanted(&self.store)?;
+        let problem = crate::network::apply(network, &wanted);
+        if let Ok(mut slot) = self.network_problem.lock() {
+            *slot = problem;
+        }
+        Ok(())
+    }
+
+    /// The port the user set for this device, if any: what its mesh starts
+    /// with.
+    pub fn chosen_port(&self) -> Result<Option<u16>, CoreError> {
+        let port = crate::network::wanted(&self.store)?.port;
+        Ok((port != 0).then_some(port))
+    }
+
+    /// How this device can be reached; `None` before it connects to others.
+    pub async fn network(&self) -> Result<Option<crate::NetworkView>, CoreError> {
+        let Some(mesh) = self.link.get() else {
+            return Ok(None);
+        };
+        let (store, network) = (self.store.clone(), mesh.network.clone());
+        let problem = self
+            .network_problem
+            .lock()
+            .ok()
+            .and_then(|problem| problem.clone());
+        rekey::blocking(move || {
+            let wanted = crate::network::wanted(&store)?;
+            Ok(crate::network::view(network.as_ref(), &wanted, problem))
+        })
+        .await
+    }
+
+    /// What the user set for this device's updates: whether it looks for
+    /// them, and whether it installs them on its own.
+    pub fn update_wishes(&self) -> Result<UpdateWishes, CoreError> {
+        use aitvaras_model::settings::id;
+        Ok(self.store.read(|conn| {
+            let on = |setting: &str| {
+                aitvaras_store::settings::value(conn, setting, None)
+                    .map(|value| value.as_bool().unwrap_or(false))
+            };
+            let kept = on(id::UPDATES_KEEP_VERSION)?;
+            let automatic = !kept && on(id::UPDATES_AUTOMATIC)?;
+            Ok(UpdateWishes {
+                check: automatic || (!kept && on(id::UPDATES_CHECK)?),
+                automatic,
+            })
+        })?)
+    }
+
+    /// Whether no chat works here now, so a restart interrupts nothing. A
+    /// turn that waits for the user counts as working.
+    pub fn idle(&self) -> Result<bool, CoreError> {
+        Ok(self.store.read(|conn| {
+            Ok(!aitvaras_store::chats::list(conn)?
+                .iter()
+                .any(|chat| chat.status.is_active()))
+        })?)
+    }
+
+    /// Runs this device's own update `tool` on the user's standing yes
+    /// ("Update on its own"), which the policy checks. Whether it ran.
+    pub async fn update_on_its_own(
+        &self,
+        tool: Arc<dyn aitvaras_model::Tool>,
+    ) -> Result<bool, CoreError> {
+        let id = InvocationId::new(self.store.ids().as_ref());
+        let call = crate::app_update::standing_call(serde_json::json!({"whenIdle": true}));
+        match self.engine.invoke_standing_update(id, tool, call).await? {
+            aitvaras_policy::CallResult::Succeeded(_) => Ok(true),
+            aitvaras_policy::CallResult::Failed(message) => Err(CoreError::Invalid { message }),
+            _ => Ok(false),
+        }
     }
 
     /// A Mac listens only while other devices need to reach it (D9): while
@@ -1139,8 +1239,8 @@ impl Core {
         let trust = aitvaras_peer::Peers::load(&peers_file).trust();
         let port_file = peers_file.with_file_name("port");
         let bind = {
-            let port_file = port_file.clone();
-            rekey::blocking(move || Ok(kept_port(&port_file))).await?
+            let (port_file, chosen) = (port_file.clone(), self.chosen_port()?);
+            rekey::blocking(move || Ok(kept_port(&port_file, chosen))).await?
         };
         let (mesh, inbox) = QuicMesh::start(identity, trust, QuicConfig::on_demand(bind))
             .await
@@ -2362,7 +2462,9 @@ impl Core {
         requested_by: &DeviceId,
     ) -> Result<(), CoreError> {
         let own = aitvaras_model::settings::find(setting).is_some_and(|def| {
-            def.kind == aitvaras_model::settings::SettingKind::ThisDevice && def.has_value()
+            def.kind == aitvaras_model::settings::SettingKind::ThisDevice
+                && def.has_value()
+                && !def.only_here()
         });
         if !own {
             return Err(CoreError::Invalid {
@@ -3325,6 +3427,26 @@ impl Core {
             keychain_asks,
             installer,
             move |card, summary| on_approval(card.to_string(), summary),
+        )
+        .await
+    }
+
+    /// Has the app install `offered` without a card, where the user turned
+    /// "Update on its own" on (D32).
+    pub async fn update_app_on_its_own(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        installer: Arc<dyn crate::AppInstaller>,
+    ) -> Result<bool, CoreError> {
+        crate::app_update::update_app_on_its_own(
+            &self.engine,
+            self.store.ids().as_ref(),
+            app,
+            running,
+            offered,
+            installer,
         )
         .await
     }
@@ -4345,13 +4467,17 @@ fn trusted_ids(network: &dyn crate::remote::Network, client: &RemoteClient) -> V
     ids
 }
 
-/// The port from `file` if it's free, else a random one, on every network.
-fn kept_port(file: &std::path::Path) -> std::net::SocketAddr {
+/// The port the user chose, else the one from `file`, whichever is free,
+/// else a random one, on every network.
+fn kept_port(file: &std::path::Path, chosen: Option<u16>) -> std::net::SocketAddr {
     let any = |port: u16| std::net::SocketAddr::from(([0u16; 8], port));
-    std::fs::read_to_string(file)
+    let kept = std::fs::read_to_string(file)
         .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .filter(|port| std::net::UdpSocket::bind(any(*port)).is_ok())
+        .and_then(|text| text.trim().parse().ok());
+    chosen
+        .into_iter()
+        .chain(kept)
+        .find(|port| std::net::UdpSocket::bind(any(*port)).is_ok())
         .map_or_else(|| any(0), any)
 }
 
@@ -4433,14 +4559,14 @@ mod tests {
     fn the_port_stays_unless_it_is_taken() {
         let dir = tempfile::tempdir().expect("dir");
         let file = dir.path().join("port");
-        assert_eq!(kept_port(&file).port(), 0, "any, the first time");
+        assert_eq!(kept_port(&file, None).port(), 0, "any, the first time");
         let taken = std::net::UdpSocket::bind("[::]:0").expect("bind");
         let port = taken.local_addr().expect("addr").port();
         std::fs::write(&file, format!("{port}\n")).expect("write");
-        assert_eq!(kept_port(&file).port(), 0, "taken");
+        assert_eq!(kept_port(&file, None).port(), 0, "taken");
         drop(taken);
-        assert_eq!(kept_port(&file).port(), port);
+        assert_eq!(kept_port(&file, None).port(), port);
         std::fs::write(&file, "70000").expect("write");
-        assert_eq!(kept_port(&file).port(), 0, "garbage");
+        assert_eq!(kept_port(&file, None).port(), 0, "garbage");
     }
 }

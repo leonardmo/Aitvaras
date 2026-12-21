@@ -518,6 +518,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_deny(uint64_t ptr, RustBuffe
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_device(uint64_t ptr, RustBuffer device, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DEVICE_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DEVICE_ACCESS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_device_access(uint64_t ptr
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DEVICE_ID
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DEVICE_ID
 RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_device_id(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -571,6 +576,11 @@ RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_metrics(uint64_t ptr, Rust
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_MOVE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_MOVE_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_move_chat(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer options
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_NETWORK
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_NETWORK
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_network(uint64_t ptr
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_NEW_CHAT_DEFAULTS
@@ -731,6 +741,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_mode(uint64_t ptr, 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_MODEL
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_model(uint64_t ptr, RustBuffer chat_id, RustBuffer model, RustBuffer effort
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_DEVICE_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_DEVICE_ACCESS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_device_access(uint64_t ptr, RustBuffer device, int8_t allowed
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_MCP_SERVER_ON
@@ -926,6 +941,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(uint64_t ptr, RustBuf
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(uint64_t ptr, RustBuffer app, RustBuffer running, RustBuffer offered, int8_t keychain_asks, uint64_t installer, uint64_t listener
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app_on_its_own(uint64_t ptr, RustBuffer app, RustBuffer running, RustBuffer offered, uint64_t installer
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_APPUPDATELISTENER
@@ -1197,6 +1217,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message(uint64_t ptr, Rus
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SEND_MESSAGE_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SEND_MESSAGE_WITH
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(uint64_t ptr, RustBuffer chat_id, RustBuffer text, RustBuffer attachments
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_ACCESS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_access(uint64_t ptr, RustBuffer device, int8_t allowed
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_AGENT
@@ -1804,6 +1829,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_device(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE_ACCESS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_device_access(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE_ID
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE_ID
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_device_id(void
@@ -1867,6 +1898,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_NETWORK
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_NETWORK
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_network(void
     
 );
 #endif
@@ -2059,6 +2096,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_CHAT_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_CHAT_MODEL
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_model(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_DEVICE_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_DEVICE_ACCESS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access(void
     
 );
 #endif
@@ -2296,6 +2339,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_APPUPDATELISTENER_CONFIRM
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_APPUPDATELISTENER_CONFIRM
 uint16_t uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm(void
@@ -2503,6 +2552,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_send_message(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE_WITH
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_ACCESS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_access(void
     
 );
 #endif

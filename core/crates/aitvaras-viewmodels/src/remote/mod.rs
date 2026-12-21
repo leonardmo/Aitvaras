@@ -77,6 +77,24 @@ pub trait Network: Mesh {
     fn listens_on_demand(&self) -> bool {
         false
     }
+    /// The port others are told; `None` for a mesh without one.
+    fn port(&self) -> Option<u16> {
+        None
+    }
+    /// Whether the port was given for this run and stays.
+    fn has_fixed_port(&self) -> bool {
+        false
+    }
+    /// The one address it was started on, when not every network.
+    fn bound_to(&self) -> Option<std::net::IpAddr> {
+        None
+    }
+    /// Answers only on these addresses of this device; empty for all.
+    fn set_reach(&self, _only: Vec<std::net::IpAddr>) {}
+    /// Answers on `port` too, and tells the others that one from now on.
+    fn set_port(&self, _port: u16) -> Result<(), MeshError> {
+        Ok(())
+    }
     fn set_listening(&self, _listen: bool) -> Result<(), MeshError> {
         Err(MeshError::Setup("listening is fixed for this mesh".into()))
     }
@@ -134,6 +152,21 @@ impl Network for QuicMesh {
         } else {
             Vec::new()
         }
+    }
+    fn port(&self) -> Option<u16> {
+        QuicMesh::port(self).ok()
+    }
+    fn has_fixed_port(&self) -> bool {
+        QuicMesh::has_fixed_port(self)
+    }
+    fn bound_to(&self) -> Option<std::net::IpAddr> {
+        QuicMesh::bound_to(self)
+    }
+    fn set_reach(&self, only: Vec<std::net::IpAddr>) {
+        QuicMesh::set_reach(self, only);
+    }
+    fn set_port(&self, port: u16) -> Result<(), MeshError> {
+        QuicMesh::set_port(self, port)
     }
     fn listens_on_demand(&self) -> bool {
         QuicMesh::listens_on_demand(self)

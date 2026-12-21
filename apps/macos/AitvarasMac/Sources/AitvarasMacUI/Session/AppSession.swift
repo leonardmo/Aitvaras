@@ -29,7 +29,9 @@ public final class AppSession {
     /// What the main area shows.
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
     /// The selected chat's transcript, while a chat is selected.
-    public private(set) var openChat: OpenChat?
+    public private(set) var openChat: OpenChat? {
+        didSet { tellNotifier() }
+    }
     /// The unsent message. It lives here, not in the composer, which makes
     /// way for a bar while the open chat is a copy.
     var draft = ""
@@ -113,14 +115,19 @@ public final class AppSession {
         settings = SettingsModel(core: core)
         memory = MemoryModel(core: core)
         updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
-        settings.applyUpdates = { [updates] check, keep in
-            updates.apply(checkAutomatically: check, keepVersion: keep)
+        settings.applyUpdates = { [updates] check, keep, automatic in
+            updates.apply(checkAutomatically: check, keepVersion: keep, automatic: automatic)
         }
 
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
+        for change in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(forName: change, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tellNotifier() }
+            }
+        }
         subscriptions.append(core.subscribeProjects(listener: PatchFeed<ProjectsPatch> { [weak self] in
             guard let self else { return }
             projects.apply($0)
@@ -472,6 +479,13 @@ public final class AppSession {
         case .mac: .mac(core)
         case .device(let id): device(id).map { .device($0.remote) }
         }
+    }
+
+    /// The chat the user looks at posts no notifications: one of this Mac's
+    /// own, open while the app is in front.
+    private func tellNotifier() {
+        let chat = openChat.flatMap { $0.place == .mac && NSApp?.isActive == true ? $0.id : nil }
+        notifier.looking(at: chat)
     }
 
     /// The open chat counts as seen while it's on screen.
@@ -1349,7 +1363,8 @@ public final class AppSession {
             refused.message
         case CoreError.NotFound(let message), CoreError.AlreadyDecided(let message),
              CoreError.Invalid(let message), CoreError.Storage(let message),
-             CoreError.Unreachable(let message), CoreError.GitStateChanged(let message):
+             CoreError.Unreachable(let message), CoreError.GitStateChanged(let message),
+             CoreError.NotAllowed(let message):
             message
         default:
             error.localizedDescription

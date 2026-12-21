@@ -271,6 +271,11 @@ BASE="$work/local" run_case local-build-takes-the-next-release good 0 1.1.0
 say "Update pressed while a scheduled check runs"
 run_case during-background-check good 0 1.1.0 background
 
+say "Update on its own: installs at quit, and not once it is turned off"
+run_case at-quit good 0 1.1.0 quit
+run_case at-quit-turned-off good 1 1.0.0 quit-off
+run_case at-quit-tampered tampered-archive 2 1.0.0 quit
+
 say "A build with no update key refuses to update"
 make_app "$work/nokey/Update Test.app" 1.0.0 "$cert_a" ""
 status=0

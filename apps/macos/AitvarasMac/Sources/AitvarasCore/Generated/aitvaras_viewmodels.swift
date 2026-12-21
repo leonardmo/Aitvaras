@@ -4116,6 +4116,91 @@ public func FfiConverterTypeUsageListener_lift(_ handle: UInt64) throws -> Usage
 
 
 
+/**
+ * One of the user's other devices on a device's page.
+ */
+public struct AccessRow: Equatable, Hashable {
+    /**
+     * Its device id (hex).
+     */
+    public var device: String
+    public var name: String
+    /**
+     * It may use the device whose page this is.
+     */
+    public var allowed: Bool
+    /**
+     * The device looking at the page may switch it on. Switching it off
+     * works from every device with a screen.
+     */
+    public var canAllow: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Its device id (hex).
+         */device: String, name: String, 
+        /**
+         * It may use the device whose page this is.
+         */allowed: Bool, 
+        /**
+         * The device looking at the page may switch it on. Switching it off
+         * works from every device with a screen.
+         */canAllow: Bool) {
+        self.device = device
+        self.name = name
+        self.allowed = allowed
+        self.canAllow = canAllow
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AccessRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessRow {
+        return
+            try AccessRow(
+                device: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                allowed: FfiConverterBool.read(from: &buf), 
+                canAllow: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AccessRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.device, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.allowed, into: &buf)
+        FfiConverterBool.write(value.canAllow, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessRow_lift(_ buf: RustBuffer) throws -> AccessRow {
+    return try FfiConverterTypeAccessRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessRow_lower(_ value: AccessRow) -> RustBuffer {
+    return FfiConverterTypeAccessRow.lower(value)
+}
+
+
 public struct ActivityEntry: Equatable, Hashable {
     /**
      * The transcript row it is.
@@ -4522,6 +4607,68 @@ public func FfiConverterTypeActivityStep_lift(_ buf: RustBuffer) throws -> Activ
 #endif
 @Sendable public func FfiConverterTypeActivityStep_lower(_ value: ActivityStep) -> RustBuffer {
     return FfiConverterTypeActivityStep.lower(value)
+}
+
+
+public struct AddressRow: Equatable, Hashable {
+    public var address: String
+    public var interface: String
+    public var label: AddressLabel
+    public var chosen: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(address: String, interface: String, label: AddressLabel, chosen: Bool) {
+        self.address = address
+        self.interface = interface
+        self.label = label
+        self.chosen = chosen
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AddressRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAddressRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AddressRow {
+        return
+            try AddressRow(
+                address: FfiConverterString.read(from: &buf), 
+                interface: FfiConverterString.read(from: &buf), 
+                label: FfiConverterTypeAddressLabel.read(from: &buf), 
+                chosen: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AddressRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.address, into: &buf)
+        FfiConverterString.write(value.interface, into: &buf)
+        FfiConverterTypeAddressLabel.write(value.label, into: &buf)
+        FfiConverterBool.write(value.chosen, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAddressRow_lift(_ buf: RustBuffer) throws -> AddressRow {
+    return try FfiConverterTypeAddressRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAddressRow_lower(_ value: AddressRow) -> RustBuffer {
+    return FfiConverterTypeAddressRow.lower(value)
 }
 
 
@@ -6014,6 +6161,19 @@ public struct DeviceDetails: Equatable, Hashable {
      * The agents set up there and their accounts.
      */
     public var accounts: [AgentAccount]
+    /**
+     * Whether the device looking may use this one. Without it the page
+     * says only what this device is and who may use it (D35).
+     */
+    public var mayUse: Bool
+    /**
+     * The other devices and whether they may use this one.
+     */
+    public var access: [AccessRow]
+    /**
+     * How it can be reached. An older peer says nothing.
+     */
+    public var network: NetworkView?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6029,7 +6189,17 @@ public struct DeviceDetails: Equatable, Hashable {
          */usage: [AgentUsage] = [], 
         /**
          * The agents set up there and their accounts.
-         */accounts: [AgentAccount] = []) {
+         */accounts: [AgentAccount] = [], 
+        /**
+         * Whether the device looking may use this one. Without it the page
+         * says only what this device is and who may use it (D35).
+         */mayUse: Bool = false, 
+        /**
+         * The other devices and whether they may use this one.
+         */access: [AccessRow] = [], 
+        /**
+         * How it can be reached. An older peer says nothing.
+         */network: NetworkView? = nil) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
@@ -6038,6 +6208,9 @@ public struct DeviceDetails: Equatable, Hashable {
         self.logins = logins
         self.usage = usage
         self.accounts = accounts
+        self.mayUse = mayUse
+        self.access = access
+        self.network = network
     }
 
     
@@ -6063,7 +6236,10 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 clis: FfiConverterSequenceTypeCliRow.read(from: &buf), 
                 logins: FfiConverterSequenceTypeLoginRow.read(from: &buf), 
                 usage: FfiConverterSequenceTypeAgentUsage.read(from: &buf), 
-                accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf)
+                accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf), 
+                mayUse: FfiConverterBool.read(from: &buf), 
+                access: FfiConverterSequenceTypeAccessRow.read(from: &buf), 
+                network: FfiConverterOptionTypeNetworkView.read(from: &buf)
         )
     }
 
@@ -6076,6 +6252,9 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterSequenceTypeLoginRow.write(value.logins, into: &buf)
         FfiConverterSequenceTypeAgentUsage.write(value.usage, into: &buf)
         FfiConverterSequenceTypeAgentAccount.write(value.accounts, into: &buf)
+        FfiConverterBool.write(value.mayUse, into: &buf)
+        FfiConverterSequenceTypeAccessRow.write(value.access, into: &buf)
+        FfiConverterOptionTypeNetworkView.write(value.network, into: &buf)
     }
 }
 
@@ -6122,6 +6301,10 @@ public struct DeviceRow: Equatable, Hashable {
      * name.
      */
     public var syncsThrough: String?
+    /**
+     * It lets this device use it (D35); `None` until it said.
+     */
+    public var mayUse: Bool?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6144,7 +6327,10 @@ public struct DeviceRow: Equatable, Hashable {
         /**
          * This device can't reach it, but both sync with the server of this
          * name.
-         */syncsThrough: String?) {
+         */syncsThrough: String?, 
+        /**
+         * It lets this device use it (D35); `None` until it said.
+         */mayUse: Bool? = nil) {
         self.id = id
         self.name = name
         self.hasScreen = hasScreen
@@ -6152,6 +6338,7 @@ public struct DeviceRow: Equatable, Hashable {
         self.appVersion = appVersion
         self.newer = newer
         self.syncsThrough = syncsThrough
+        self.mayUse = mayUse
     }
 
     
@@ -6176,7 +6363,8 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
                 link: FfiConverterTypeDeviceLink.read(from: &buf), 
                 appVersion: FfiConverterOptionString.read(from: &buf), 
                 newer: FfiConverterBool.read(from: &buf), 
-                syncsThrough: FfiConverterOptionString.read(from: &buf)
+                syncsThrough: FfiConverterOptionString.read(from: &buf), 
+                mayUse: FfiConverterOptionBool.read(from: &buf)
         )
     }
 
@@ -6188,6 +6376,7 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.appVersion, into: &buf)
         FfiConverterBool.write(value.newer, into: &buf)
         FfiConverterOptionString.write(value.syncsThrough, into: &buf)
+        FfiConverterOptionBool.write(value.mayUse, into: &buf)
     }
 }
 
@@ -8743,6 +8932,107 @@ public func FfiConverterTypeMovePreview_lift(_ buf: RustBuffer) throws -> MovePr
 #endif
 @Sendable public func FfiConverterTypeMovePreview_lower(_ value: MovePreview) -> RustBuffer {
     return FfiConverterTypeMovePreview.lower(value)
+}
+
+
+/**
+ * How this device can be reached.
+ */
+public struct NetworkView: Equatable, Hashable {
+    /**
+     * The port it tells the others.
+     */
+    public var port: UInt16
+    /**
+     * Every address it has, and the chosen ones it doesn't have now.
+     */
+    public var addresses: [AddressRow]
+    /**
+     * No address is chosen, so it answers on all of them.
+     */
+    public var allNetworks: Bool
+    /**
+     * The address it was started with (`aitvarasd --listen`), which wins
+     * over the setting.
+     */
+    public var fixedAddress: String?
+    /**
+     * Why the port of the setting isn't used.
+     */
+    public var problem: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The port it tells the others.
+         */port: UInt16, 
+        /**
+         * Every address it has, and the chosen ones it doesn't have now.
+         */addresses: [AddressRow], 
+        /**
+         * No address is chosen, so it answers on all of them.
+         */allNetworks: Bool, 
+        /**
+         * The address it was started with (`aitvarasd --listen`), which wins
+         * over the setting.
+         */fixedAddress: String?, 
+        /**
+         * Why the port of the setting isn't used.
+         */problem: String?) {
+        self.port = port
+        self.addresses = addresses
+        self.allNetworks = allNetworks
+        self.fixedAddress = fixedAddress
+        self.problem = problem
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NetworkView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNetworkView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetworkView {
+        return
+            try NetworkView(
+                port: FfiConverterUInt16.read(from: &buf), 
+                addresses: FfiConverterSequenceTypeAddressRow.read(from: &buf), 
+                allNetworks: FfiConverterBool.read(from: &buf), 
+                fixedAddress: FfiConverterOptionString.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NetworkView, into buf: inout [UInt8]) {
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterSequenceTypeAddressRow.write(value.addresses, into: &buf)
+        FfiConverterBool.write(value.allNetworks, into: &buf)
+        FfiConverterOptionString.write(value.fixedAddress, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkView_lift(_ buf: RustBuffer) throws -> NetworkView {
+    return try FfiConverterTypeNetworkView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNetworkView_lower(_ value: NetworkView) -> RustBuffer {
+    return FfiConverterTypeNetworkView.lower(value)
 }
 
 
@@ -11809,6 +12099,92 @@ public func FfiConverterTypeActivityStepState_lift(_ buf: RustBuffer) throws -> 
 
 
 
+/**
+ * What an address is, so the user needn't look it up.
+ */
+
+public enum AddressLabel: Equatable, Hashable {
+    
+    case localNetwork
+    case likelyVpn
+    case `public`
+    /**
+     * Chosen, but this device doesn't have it now (a VPN that is down).
+     */
+    case missing
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AddressLabel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAddressLabel: FfiConverterRustBuffer {
+    typealias SwiftType = AddressLabel
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AddressLabel {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .localNetwork
+        
+        case 2: return .likelyVpn
+        
+        case 3: return .`public`
+        
+        case 4: return .missing
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: AddressLabel, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .localNetwork:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .likelyVpn:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .`public`:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .missing:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAddressLabel_lift(_ buf: RustBuffer) throws -> AddressLabel {
+    return try FfiConverterTypeAddressLabel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAddressLabel_lower(_ value: AddressLabel) -> RustBuffer {
+    return FfiConverterTypeAddressLabel.lower(value)
+}
+
+
+
 
 public enum ApprovalsPatch: Equatable, Hashable {
     
@@ -12455,6 +12831,12 @@ enum CoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case Unreachable(message: String
     )
     /**
+     * That device doesn't let this one use it (D35). The app offers to
+     * allow it.
+     */
+    case NotAllowed(message: String
+    )
+    /**
      * Git's state disagrees with what Aitvaras recorded for a chat's
      * worktree (a branch switched or rebased by hand). The app offers to
      * accept git's state (`accept_git_state`) and try again.
@@ -12505,7 +12887,10 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
         case 5: return .Unreachable(
             message: try FfiConverterString.read(from: &buf)
             )
-        case 6: return .GitStateChanged(
+        case 6: return .NotAllowed(
+            message: try FfiConverterString.read(from: &buf)
+            )
+        case 7: return .GitStateChanged(
             message: try FfiConverterString.read(from: &buf)
             )
 
@@ -12545,8 +12930,13 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
             FfiConverterString.write(message, into: &buf)
             
         
-        case let .GitStateChanged(message):
+        case let .NotAllowed(message):
             writeInt(&buf, Int32(6))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .GitStateChanged(message):
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(message, into: &buf)
             
         }
@@ -16024,6 +16414,11 @@ public enum SettingControl: Equatable, Hashable {
     case text(maxLength: UInt32
     )
     case colorPair
+    /**
+     * This device's addresses to answer on; [`crate::NetworkView`] lists them.
+     */
+    case addresses
+    case port
     case action
 
 
@@ -16056,7 +16451,11 @@ public struct FfiConverterTypeSettingControl: FfiConverterRustBuffer {
         
         case 4: return .colorPair
         
-        case 5: return .action
+        case 5: return .addresses
+        
+        case 6: return .port
+        
+        case 7: return .action
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -16084,8 +16483,16 @@ public struct FfiConverterTypeSettingControl: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
         
         
-        case .action:
+        case .addresses:
             writeInt(&buf, Int32(5))
+        
+        
+        case .port:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .action:
+            writeInt(&buf, Int32(7))
         
         }
     }
@@ -18474,6 +18881,30 @@ fileprivate struct FfiConverterOptionTypeMemoryUndoView: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
+    typealias SwiftType = NetworkView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNetworkView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNetworkView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
     typealias SwiftType = ReviewingView?
 
@@ -18884,6 +19315,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeAccessRow: FfiConverterRustBuffer {
+    typealias SwiftType = [AccessRow]
+
+    public static func write(_ value: [AccessRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAccessRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AccessRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AccessRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAccessRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeActivityEntry: FfiConverterRustBuffer {
     typealias SwiftType = [ActivityEntry]
 
@@ -18976,6 +19432,31 @@ fileprivate struct FfiConverterSequenceTypeActivityStep: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeActivityStep.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAddressRow: FfiConverterRustBuffer {
+    typealias SwiftType = [AddressRow]
+
+    public static func write(_ value: [AddressRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAddressRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AddressRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AddressRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAddressRow.read(from: &buf))
         }
         return seq
     }
