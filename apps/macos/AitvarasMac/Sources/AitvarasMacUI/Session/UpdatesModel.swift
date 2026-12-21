@@ -13,10 +13,6 @@ import Security
 public final class UpdatesModel {
     public private(set) var state: UpdateState
     public let running: String
-    /// Whether macOS will ask for the app's Keychain item after an update:
-    /// a build without an Apple team (self-signed or ad hoc) has its items
-    /// tied to the exact build (D32). The card says so.
-    public let keychainAsks: Bool
     /// The card for the update, while it waits for the user's answer.
     public private(set) var card: Card?
     public private(set) var asking = false
@@ -30,12 +26,13 @@ public final class UpdatesModel {
 
     @ObservationIgnored private let core: AitvarasCore
     @ObservationIgnored private let updater: AppUpdater?
+    @ObservationIgnored private let bundleURL: URL
 
     /// `enabled` is false in isolated test profiles: they never reach the
     /// network for updates.
     init(core: AitvarasCore, bundle: Bundle = .main, enabled: Bool) {
         self.core = core
-        keychainAsks = !Self.hasAppleTeam(bundle.bundleURL)
+        bundleURL = bundle.bundleURL
         let running = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         self.running = running
         var enabled = enabled
@@ -80,12 +77,18 @@ public final class UpdatesModel {
             self?.card = Card(id: id, summary: summary)
         }
         let installer = SparkleInstaller(updater: updater)
+        let bundleURL = bundleURL
         Task {
             defer {
                 asking = false
                 card = nil
             }
             do {
+                // Whether macOS will ask for the app's Keychain item after
+                // the update: a build without an Apple team (self-signed or
+                // ad hoc) has its items tied to the exact build (D32). The
+                // card says so. Read off the main thread.
+                let keychainAsks = await Task.detached { !Self.hasAppleTeam(bundleURL) }.value
                 let started = try await core.updateApp(
                     app: Self.appName, running: running, offered: version,
                     keychainAsks: keychainAsks, installer: installer, listener: listener)
@@ -115,7 +118,7 @@ public final class UpdatesModel {
 
     /// Whether the code at `url` is signed by an Apple team (Developer ID).
     /// Reads only the signature, never the Keychain.
-    static func hasAppleTeam(_ url: URL) -> Bool {
+    nonisolated static func hasAppleTeam(_ url: URL) -> Bool {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
             return false
