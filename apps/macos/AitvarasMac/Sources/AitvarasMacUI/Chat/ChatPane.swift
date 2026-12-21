@@ -958,7 +958,8 @@ struct Composer: View {
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: session.agents(on: runOn),
             accounts: session.accounts(on: runOn) ?? [], usage: usageReadings(on: runOn),
-            problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac
+            problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
+            opened: { checkAgents(on: runOn) }
         ) { choice in
             agent = choice.agent
             account = choice.account
@@ -1091,7 +1092,7 @@ struct Composer: View {
                     usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
                     sizes: contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
-                    gone: accountGone(chat)
+                    gone: accountGone(chat), opened: { checkAgents(on: chat.place) }
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
@@ -1100,6 +1101,13 @@ struct Composer: View {
             }
         }
         .task(id: chat.place) { refreshModels(on: chat.place) }
+    }
+
+    /// The model picker opened. Only then, not when the composer appears:
+    /// the sign-in check runs the CLIs.
+    private func checkAgents(on place: Place) {
+        refreshModels(on: place)
+        if place == .mac { Task { await session.refreshSignIn() } }
     }
 
     /// Another device's lists as its last status report has them.

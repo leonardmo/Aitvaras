@@ -219,6 +219,8 @@ struct ModelChip: View {
     var leavesToDevice = false
     /// The chat's account was removed there.
     var gone = false
+    /// The picker opened: time to check the agents again.
+    var opened: () -> Void = {}
     let choose: (ModelChoice) -> Void
 
     private var options: [AgentOption] { AgentOption.all(agents, accounts: accounts, models: models) }
@@ -243,6 +245,7 @@ struct ModelChip: View {
                 choose(picked)
                 if done { close() }
             }
+            .onAppear(perform: opened)
         }
         .help(help)
         .accessibilityLabel(choice.title(in: current, unnamed: unnamed))

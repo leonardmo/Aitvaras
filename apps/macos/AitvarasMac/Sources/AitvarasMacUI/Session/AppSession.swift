@@ -583,6 +583,12 @@ public final class AppSession {
         }
     }
 
+    /// Asks the core to check this Mac's CLIs (it does at most every half
+    /// minute). What it finds arrives with the accounts (`agents`).
+    func refreshSignIn() async {
+        _ = try? await core.signInStates()
+    }
+
     /// Shows the lists the core has, then asks it to read them again where
     /// a CLI changed since.
     func loadAgentModels() async {

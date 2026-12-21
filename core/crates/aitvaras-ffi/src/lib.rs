@@ -18,15 +18,15 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     AccessRow, ActivityListener, ActivitySearch, AgentPick, AgentSource, AgentsListener,
     AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
-    ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, Core, CoreConfig, CoreError,
-    DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener, FolderListing,
-    GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
-    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
-    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
-    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
-    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
-    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core, CoreConfig,
+    CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener,
+    FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput,
+    McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
+    MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
+    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer,
+    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
+    RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
+    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -740,6 +740,14 @@ impl AitvarasCore {
     pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.agent_models(agent).await })
+            .await
+    }
+
+    /// Whether each CLI on this device is installed and signed in: what a
+    /// paired device is shown for it.
+    pub async fn sign_in_states(&self) -> Result<Vec<CliRow>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { Ok(core.sign_in_states().await) })
             .await
     }
 

@@ -427,12 +427,8 @@ impl ChatService {
         let made = if missed.is_empty() {
             None
         } else {
-            let header = handover::header(
-                &prepared.from,
-                &prepared.to,
-                missed.messages(),
-                &file_text,
-            );
+            let header =
+                handover::header(&prepared.from, &prepared.to, missed.messages(), &file_text);
             let full = handover::full(&header, missed);
             let tokens = handover::tokens(&full);
             let summary = prepared.wait.as_ref().and_then(|wait| wait.summary.clone());
@@ -697,7 +693,10 @@ impl ChatService {
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
                     .await?;
-                if let Err(error) = self.send_note(chat, &summary_prompt(&titles.from, &titles.to)).await {
+                if let Err(error) = self
+                    .send_note(chat, &summary_prompt(&titles.from, &titles.to))
+                    .await
+                {
                     let mut back = wait;
                     back.summarizing_from = None;
                     back.failed = Some(error.to_string());
