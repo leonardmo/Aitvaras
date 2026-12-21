@@ -22,6 +22,13 @@ struct SidebarView: View {
         }
     }
 
+    /// What the open floating bar shows beside its icons.
+    var list: some View {
+        SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true) { project in
+            ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+        }
+    }
+
     /// The folded sidebar.
     var rail: some View {
         SidebarRail(
@@ -201,6 +208,9 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     let model: SidebarModel
     let actions: SidebarActions
     let appearance: Appearance
+    /// Only the projects and chats, for the open floating bar, whose icons
+    /// stand in for the rest.
+    var listOnly = false
     @ViewBuilder let projectMenu: (ProjectRow) -> ProjectMenuItems
 
     @State var collapsed: Set<String> = []
@@ -217,59 +227,75 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: AitvarasTokens.Space.xxs) {
-                Spacer()
-                Button(action: actions.search) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                }
-                .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-                .help("Search chats (⇧⌘F)")
-                .accessibilityLabel("Search chats")
-                SidebarButton(appearance: appearance)
+            if !listOnly { header }
+            projectList
+            if listOnly {
+                if let notice = model.notice { noticeLine(notice) }
+            } else {
+                bottomRow
             }
-            .frame(height: PaneHeader<EmptyView>.height)
-            .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
-
-            Button { actions.select(.newChat(project: nil)) } label: {
-                HStack(spacing: AitvarasTokens.Space.sm) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: AitvarasTokens.Icon.glyph))
-                        .frame(width: AitvarasTokens.Icon.frameMd)
-                    Text("New chat").fontWeight(AitvarasTokens.FontWeight.medium)
-                }
-            }
-            .buttonStyle(SidebarRowStyle(selected: model.selection == .newChat(project: nil)))
-            .padding(.bottom, AitvarasTokens.Space.sm)
-
-            ScrollView {
-                LazyVStack(spacing: AitvarasTokens.Space.xxs) {
-                    ForEach(model.projects, content: folder)
-                    if !model.unfiledChats.isEmpty {
-                        Text("Without a project")
-                            .font(.aitvaras(.footnote))
-                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 22)
-                        ForEach(model.unfiledChats, content: chatRow)
-                    }
-                    if naming {
-                        InlineName("Project name") {
-                            naming = false
-                            actions.createProject($0)
-                        } cancel: {
-                            naming = false
-                        }
-                    }
-                }
-            }
-            .scrollIndicators(.never)
-
-            bottomRow
         }
         .padding(.horizontal, AitvarasTokens.Space.sm)
-        .padding(.bottom, AitvarasTokens.Space.sm)
+        .padding(.vertical, listOnly ? AitvarasTokens.Space.xs : 0)
+        .padding(.bottom, listOnly ? 0 : AitvarasTokens.Space.sm)
+        .onChange(of: naming || renaming != nil || choosingGlyph != nil) { _, busy in
+            if listOnly { appearance.holdFloating(busy) }
+        }
         .font(.system(size: AitvarasTokens.Text.body))
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
+    }
+
+    @ViewBuilder private var header: some View {
+        HStack(spacing: AitvarasTokens.Space.xxs) {
+            Spacer()
+            Button(action: actions.search) {
+                Image(systemName: "magnifyingglass").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+            .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+            .help("Search chats (⇧⌘F)")
+            .accessibilityLabel("Search chats")
+            SidebarButton(appearance: appearance)
+        }
+        .frame(height: PaneHeader<EmptyView>.height)
+        .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
+
+        Button { actions.select(.newChat(project: nil)) } label: {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: AitvarasTokens.Icon.glyph))
+                    .frame(width: AitvarasTokens.Icon.frameMd)
+                Text("New chat").fontWeight(AitvarasTokens.FontWeight.medium)
+            }
+        }
+        .buttonStyle(SidebarRowStyle(selected: model.selection == .newChat(project: nil)))
+        .padding(.bottom, AitvarasTokens.Space.sm)
+    }
+
+    private var projectList: some View {
+        ScrollView {
+            LazyVStack(spacing: AitvarasTokens.Space.xxs) {
+                ForEach(model.projects, content: folder)
+                if !model.unfiledChats.isEmpty {
+                    Text("Without a project")
+                        .font(.aitvaras(.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 22)
+                    ForEach(model.unfiledChats, content: chatRow)
+                }
+                if naming {
+                    InlineName("Project name") {
+                        naming = false
+                        actions.createProject($0)
+                    } cancel: {
+                        naming = false
+                    }
+                } else if listOnly {
+                    quietRow("New project") { naming = true }
+                }
+            }
+        }
+        .scrollIndicators(.never)
     }
 
     // MARK: Folders
@@ -444,19 +470,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
     private var bottomRow: some View {
         VStack(spacing: AitvarasTokens.Space.s) {
-            if let notice = model.notice {
-                HStack(spacing: AitvarasTokens.Space.sm) {
-                    Text(notice.text)
-                        .font(.aitvaras(.footnote))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Button(notice.button) { actions.openNotice(notice) }
-                        .buttonStyle(.aitvaras(.secondary, size: .sm))
-                }
-                .padding(.leading, AitvarasTokens.Space.sm)
-                .transition(.opacity)
-            }
+            if let notice = model.notice { noticeLine(notice) }
             AitvarasTokens.Color.Line.separator.frame(height: 1)
             HStack(spacing: AitvarasTokens.Space.xxs) {
                 icon("book", "Memory", on: model.selection == .memory) { actions.select(.memory) }
@@ -473,6 +487,20 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             }
         }
         .padding(.top, AitvarasTokens.Space.xs)
+    }
+
+    private func noticeLine(_ notice: SidebarNotice) -> some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Text(notice.text)
+                .font(.aitvaras(.footnote))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            Button(notice.button) { actions.openNotice(notice) }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+        }
+        .padding(.leading, AitvarasTokens.Space.sm)
+        .transition(.opacity)
     }
 
     private func icon(

@@ -16,9 +16,10 @@ const baselineFile = join(root, 'design/hardcoded-baseline.json');
 export const patterns = [
   /\.system\(size:\s*\d/g,
   /cornerRadius:\s*\d/g,
-  /\.padding\((?:\.\w+,\s*)?\d/g,
+  /\.padding\((?:\.\w+,\s*)?(?:[1-9]|0\.\d)/g,
   /\.frame\((?:width|height|minWidth|maxWidth|minHeight|maxHeight):\s*\d+(?:\.\d+)?\s*[,)]/g,
-  /spacing:\s*\d/g,
+  // Zero isn't a design value: `spacing: 0` stays.
+  /spacing:\s*(?:[1-9]|0\.\d)/g,
   /duration:\s*\d/g,
   /\.opacity\(0?\.\d/g,
   /\b(?:Color|NSColor)\.(?:red|green|blue|orange|yellow|white|black|gray|secondary|accentColor|controlAccentColor)\b/g,

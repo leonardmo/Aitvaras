@@ -5,10 +5,21 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 
 ## Window
 
-- Minimum `layout.windowMinWidth` × `layout.windowMinHeight` (540 × 420 pt).
-  Below `layout.contentMinWidth` (480 pt) of content, the sidebar folds into
-  a `layout.railWidth` (52 pt) rail of icons and opens over the content on
-  hover; a manual collapse does the same.
+- Minimum `layout.windowMinWidth` × `layout.windowMinHeight` (720 × 520 pt):
+  every page still makes sense there, with the sidebar folded.
+- **Folded sidebar.** Below `layout.contentMinWidth` (560 pt) of content
+  beside the sidebar, or after a manual collapse, the sidebar becomes one
+  floating Liquid Glass bar, `layout.railWidth` (44 pt) wide, inset by
+  `space.sm` under the window buttons, with a faint backdrop tint. It holds
+  New chat, search and, when the user hid the sidebar, Show sidebar on top;
+  Memory, Activity and Settings at
+  the bottom. The content starts beside it; the window buttons sit on the
+  content.
+- **Opening it.** The pointer on the bar opens it at once (no delay): the
+  same bar widens to the right with `spring.pop` and the projects and chats
+  slide in beside the icons, which never move. Leaving it closes it after a
+  short beat, but not while a name is typed in it. New project is the last
+  row of its list. Under Reduce Motion it fades instead.
 - One **backdrop gradient** for the whole app, chosen in Settings > Appearance
   (presets `backdrop.*` or custom colors), shown at `color.backdropOpacity`
   behind the translucent sidebar.

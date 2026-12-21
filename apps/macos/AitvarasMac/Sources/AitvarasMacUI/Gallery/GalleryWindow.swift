@@ -52,6 +52,8 @@ private struct GalleryView: View {
             .padding(.horizontal, AitvarasTokens.Space.sm)
         } rail: {
             Color.clear
+        } list: {
+            Color.clear
         } content: {
             VStack(spacing: 0) {
                 PaneHeader {

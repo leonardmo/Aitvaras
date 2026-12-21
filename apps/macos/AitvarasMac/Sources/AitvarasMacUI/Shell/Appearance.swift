@@ -76,7 +76,8 @@ final class Appearance {
     /// The folded sidebar is open over the content.
     var peeking = false
     @ObservationIgnored private var peekTask: Task<Void, Never>?
-    @ObservationIgnored private var overOverlay = false
+    @ObservationIgnored private var overFloating = false
+    @ObservationIgnored private var floatingHeld = false
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let setAppearance: (NSAppearance?) -> Void
@@ -164,22 +165,33 @@ final class Appearance {
         }
     }
 
-    /// The pointer on the rail opens the sidebar over the content after a
-    /// moment, so passing over the rail doesn't.
-    func hoverRail(_ inside: Bool) {
+    /// The pointer on the folded bar opens it at once, so the icons are
+    /// there when the pointer gets to them. Leaving closes it after a beat,
+    /// so slipping past the edge doesn't.
+    func hoverFloating(_ inside: Bool) {
+        overFloating = inside
         peekTask?.cancel()
-        guard inside else { return }
-        peekTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            self?.peeking = true
+        if inside {
+            peeking = true
+        } else {
+            closeFloatingSoon()
         }
     }
 
-    /// Leaving the open sidebar closes it again.
-    func hoverOverlay(_ inside: Bool) {
-        overOverlay = inside
-        if !inside { peeking = false }
+    /// A name is being typed or a glyph picked in the open bar: it stays
+    /// open wherever the pointer is, so nothing typed is lost.
+    func holdFloating(_ held: Bool) {
+        floatingHeld = held
+        if !held && !overFloating { closeFloatingSoon() }
+    }
+
+    private func closeFloatingSoon() {
+        peekTask?.cancel()
+        peekTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard let self, !Task.isCancelled, !floatingHeld else { return }
+            peeking = false
+        }
     }
 
     /// Something in the open sidebar was chosen.

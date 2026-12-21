@@ -73,6 +73,18 @@ final class ShellTests: XCTestCase {
         XCTAssertTrue(appearance.folds(windowWidth: 5000))
     }
 
+    /// The minimum holds once the window is on screen, where SwiftUI's
+    /// hosting controller resets `contentMinSize` to zero.
+    func testTheShownWindowKeepsItsMinimumSize() {
+        let window = NSWindow.shell(title: "Test", content: PaneHeader("Test").frame(maxHeight: .infinity))
+        defer { window.close() }
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        window.setContentSize(NSSize(width: 300, height: 200))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(window.contentView?.frame.size, NSWindow.minimumSize)
+    }
+
     /// The sidebar button opens a sidebar the window folded over the
     /// content; one the user hid comes back beside it.
     func testTheSidebarButtonPeeksOnlyWhenTheWindowFoldedIt() {
@@ -87,8 +99,29 @@ final class ShellTests: XCTestCase {
         appearance.toggleSidebar(folded: true)
         XCTAssertTrue(appearance.sidebarShown)
         XCTAssertFalse(appearance.peeking)
-        appearance.hoverOverlay(false)
+        // The pointer on the folded bar opens it at once.
+        appearance.hoverFloating(true)
+        XCTAssertTrue(appearance.peeking)
+    }
+
+    /// Leaving the open bar closes it after a beat, but not while a name is
+    /// typed in it; then it closes when that is done.
+    func testTheOpenBarStaysWhileANameIsTyped() async throws {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        appearance.hoverFloating(true)
+        appearance.holdFloating(true)
+        appearance.hoverFloating(false)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(appearance.peeking)
+        appearance.holdFloating(false)
+        try await Task.sleep(for: .milliseconds(400))
         XCTAssertFalse(appearance.peeking)
+        // Back within the beat: it stays.
+        appearance.hoverFloating(true)
+        appearance.hoverFloating(false)
+        appearance.hoverFloating(true)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(appearance.peeking)
     }
 
     func testTheChatTextSizeStepsWithinItsRangeAndIsKept() {

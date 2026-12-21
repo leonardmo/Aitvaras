@@ -85,10 +85,10 @@
   --layout-sidebar-width: 260px;
   --layout-sidebar-width-min: 220px;
   --layout-row-height: 30px;
-  --layout-window-min-width: 540px;
-  --layout-window-min-height: 420px;
-  --layout-content-min-width: 480px;
-  --layout-rail-width: 52px;
+  --layout-window-min-width: 720px;
+  --layout-window-min-height: 520px;
+  --layout-content-min-width: 560px;
+  --layout-rail-width: 44px;
   --layout-sidebar-icon-width: 34px;
   --layout-settings-width: 680px;
   --composer-editor-min: 38px;

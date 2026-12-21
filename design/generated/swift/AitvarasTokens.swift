@@ -201,12 +201,13 @@ public enum AitvarasTokens {
         public static let sidebarWidthMin: CGFloat = 220
         /// Sidebar chat row.
         public static let rowHeight: CGFloat = 30
-        public static let windowMinWidth: CGFloat = 540
-        public static let windowMinHeight: CGFloat = 420
-        /// Narrowest content area. Below it the sidebar folds into the rail.
-        public static let contentMinWidth: CGFloat = 480
-        /// The folded sidebar: one column of icons.
-        public static let railWidth: CGFloat = 52
+        /// Every page still makes sense at this width, with the sidebar folded.
+        public static let windowMinWidth: CGFloat = 720
+        public static let windowMinHeight: CGFloat = 520
+        /// Narrowest content area beside the open sidebar. Below it the sidebar folds into the rail.
+        public static let contentMinWidth: CGFloat = 560
+        /// The folded sidebar: a floating glass bar with one column of icons, inset by space.sm from the window's edge.
+        public static let railWidth: CGFloat = 44
         /// Icon buttons in the sidebar's bottom row and the rail.
         public static let sidebarIconWidth: CGFloat = 34
         public static let settingsWidth: CGFloat = 680

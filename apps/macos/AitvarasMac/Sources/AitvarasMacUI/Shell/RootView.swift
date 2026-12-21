@@ -19,6 +19,8 @@ public struct RootView: View {
             sidebar
         } rail: {
             sidebar.rail
+        } list: {
+            sidebar.list
         } content: {
             switch session.selection {
             case .activity:

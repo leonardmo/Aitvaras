@@ -1,8 +1,8 @@
 import AitvarasTokens
 import SwiftUI
 
-/// The folded sidebar (L2): one column of icons under the window buttons.
-/// Hovering it opens the whole sidebar over the content.
+/// The folded sidebar's icons (L2), in the floating bar under the window
+/// buttons. Hovering the bar opens the chats beside them.
 struct SidebarRail: View {
     let selection: SidebarSelection
     let waiting: Int
@@ -12,16 +12,15 @@ struct SidebarRail: View {
 
     var body: some View {
         VStack(spacing: AitvarasTokens.Space.xs) {
-            // The window buttons sit here.
-            Color.clear
-                .frame(height: PaneHeader<EmptyView>.height)
-                .contentShape(.rect)
-                .gesture(WindowDragGesture())
             icon("square.and.pencil", "New chat", on: selection == .newChat(project: nil)) {
                 actions.select(.newChat(project: nil))
             }
             icon("magnifyingglass", "Search chats (⇧⌘F)", action: actions.search)
-            icon("sidebar.left", "Show sidebar (⌃⌘S)") { appearance.toggleSidebar(folded: true) }
+            // Only for a sidebar the user hid: one the window folded has no
+            // room to come back to.
+            if !appearance.sidebarShown {
+                icon("sidebar.left", "Show sidebar (⌃⌘S)") { appearance.toggleSidebar(folded: true) }
+            }
             Spacer()
             icon("book", "Memory", on: selection == .memory) { actions.select(.memory) }
             icon("waveform.path.ecg", waiting > 0 ? "Activity: \(waiting) waiting" : "Activity",
@@ -29,7 +28,7 @@ struct SidebarRail: View {
             icon("slider.horizontal.3", "Settings (⌘,)", count: hasNotice ? 1 : 0, dot: true,
                  on: selection == .settings) { actions.select(.settings) }
         }
-        .padding(.bottom, AitvarasTokens.Space.sm)
+        .padding(.vertical, AitvarasTokens.Space.xs)
         .frame(maxWidth: .infinity)
     }
 

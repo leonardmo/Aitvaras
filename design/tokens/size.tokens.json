@@ -110,18 +110,19 @@
       "$description": "Sidebar chat row."
     },
     "windowMinWidth": {
-      "$value": "540px"
+      "$value": "720px",
+      "$description": "Every page still makes sense at this width, with the sidebar folded."
     },
     "windowMinHeight": {
-      "$value": "420px"
+      "$value": "520px"
     },
     "contentMinWidth": {
-      "$value": "480px",
-      "$description": "Narrowest content area. Below it the sidebar folds into the rail."
+      "$value": "560px",
+      "$description": "Narrowest content area beside the open sidebar. Below it the sidebar folds into the rail."
     },
     "railWidth": {
-      "$value": "52px",
-      "$description": "The folded sidebar: one column of icons."
+      "$value": "44px",
+      "$description": "The folded sidebar: a floating glass bar with one column of icons, inset by space.sm from the window's edge."
     },
     "sidebarIconWidth": {
       "$value": "34px",

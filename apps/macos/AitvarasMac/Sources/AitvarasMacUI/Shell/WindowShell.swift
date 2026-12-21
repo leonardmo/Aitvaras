@@ -6,25 +6,25 @@ import SwiftUI
 /// full height under the window buttons, and opaque content beside it.
 ///
 /// When the content would be narrower than `layout.contentMinWidth`, or the
-/// user hid the sidebar, it folds into a rail of icons. Hovering the rail
-/// opens the sidebar over the content, without moving it (L2, L3).
-struct WindowShell<Sidebar: View, Rail: View, Content: View>: View {
+/// user hid the sidebar, it folds into a floating glass bar of icons under
+/// the window buttons. Hovering the bar widens it at once into a panel with
+/// the chats, over the content; the bar's icons stay where they are (L2, L3).
+struct WindowShell<Sidebar: View, Rail: View, List: View, Content: View>: View {
     let appearance: Appearance
     @ViewBuilder let sidebar: Sidebar
     @ViewBuilder let rail: Rail
+    /// What the open bar adds beside its icons: the projects and chats.
+    @ViewBuilder let list: List
     @ViewBuilder let content: Content
+
+    /// Where the content starts while the sidebar is folded.
+    static var foldedInset: CGFloat { AitvarasTokens.Layout.railWidth + 2 * AitvarasTokens.Space.sm }
 
     var body: some View {
         GeometryReader { window in
             let folded = appearance.folds(windowWidth: window.size.width)
             HStack(spacing: 0) {
-                if folded {
-                    rail
-                        .frame(width: AitvarasTokens.Layout.railWidth)
-                        .frame(maxHeight: .infinity)
-                        .background { SidebarBackdrop(gradient: appearance.gradient) }
-                        .onHover { appearance.hoverRail($0) }
-                } else {
+                if !folded {
                     sidebar
                         .frame(width: appearance.sidebarWidth)
                         .frame(maxHeight: .infinity)
@@ -34,30 +34,96 @@ struct WindowShell<Sidebar: View, Rail: View, Content: View>: View {
                 }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, folded ? Self.foldedInset : 0)
                     .background(AitvarasTokens.Color.Surface.content)
             }
-            .overlay(alignment: .leading) {
-                if folded && appearance.peeking {
-                    sidebar
-                        .frame(width: appearance.sidebarWidth)
-                        .frame(maxHeight: .infinity)
-                        .background { SidebarBackdrop(gradient: appearance.gradient) }
-                        .tokenShadow(AitvarasTokens.Shadow.floating)
-                        .onHover { appearance.hoverOverlay($0) }
-                        .transition(Motion.allowsMovement ? .move(edge: .leading).combined(with: .opacity) : .opacity)
-                        .zIndex(2)
+            .overlay(alignment: .topLeading) {
+                if folded {
+                    FloatingSidebar(appearance: appearance, rail: rail, list: list)
+                        .padding(.top, PaneHeader<EmptyView>.height)
+                        .padding([.leading, .bottom], AitvarasTokens.Space.sm)
+                        .transition(.opacity)
                 }
             }
-            .animation(
-                Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .timingCurve(
-                    AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.fast),
-                value: appearance.peeking)
             .environment(\.sidebarFolded, folded)
         }
         .ignoresSafeArea()
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
         .font(.aitvaras(.body))
         .environment(appearance)
+    }
+}
+
+/// The folded sidebar: one glass bar. Open, the same bar grows to the right
+/// and shows the chats beside its icons, which never move.
+private struct FloatingSidebar<Rail: View, List: View>: View {
+    let appearance: Appearance
+    let rail: Rail
+    let list: List
+    @Environment(\.drawnOffscreen) private var offscreen
+
+    /// The chats beside the icons.
+    static var listWidth: CGFloat { AitvarasTokens.Layout.sidebarWidthMin }
+    static var radius: CGFloat { AitvarasTokens.Layout.railWidth / 2 }
+
+    var body: some View {
+        let open = appearance.peeking
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        HStack(alignment: .top, spacing: 0) {
+            rail
+                .frame(width: AitvarasTokens.Layout.railWidth)
+                .frame(maxHeight: .infinity)
+            if open {
+                list
+                    .frame(width: Self.listWidth)
+                    .frame(maxHeight: .infinity)
+                    .transition(
+                        Motion.allowsMovement
+                            ? .asymmetric(
+                                insertion: .opacity.combined(with: .offset(x: -AitvarasTokens.Space.md))
+                                    .animation(AitvarasTokens.Spring.glide.delay(0.04)),
+                                removal: .opacity.animation(.easeOut(duration: AitvarasTokens.Duration.fast)))
+                            : .opacity)
+            }
+        }
+        .frame(
+            width: AitvarasTokens.Layout.railWidth + (open ? Self.listWidth : 0), alignment: .leading)
+        .frame(maxHeight: .infinity)
+        .background { tint(shape) }
+        .clipShape(shape)
+        .modifier(Glass(shape: shape, offscreen: offscreen))
+        .tokenShadow(open ? AitvarasTokens.Shadow.popover : AitvarasTokens.Shadow.card)
+        .contentShape(shape)
+        .onHover { appearance.hoverFloating($0) }
+        .animation(
+            Motion.allowsMovement
+                ? AitvarasTokens.Spring.pop
+                : .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.fast),
+            value: open)
+    }
+
+    /// The app's backdrop color, faint, so the bar keeps the sidebar's hue.
+    private func tint(_ shape: RoundedRectangle) -> some View {
+        LinearGradient(gradient: appearance.gradient, startPoint: .topLeading, endPoint: .bottom)
+            .opacity(AitvarasTokens.Color.backdropOpacity.light / 3)
+            .clipShape(shape)
+    }
+
+    private struct Glass: ViewModifier {
+        let shape: RoundedRectangle
+        let offscreen: Bool
+
+        func body(content: Content) -> some View {
+            if offscreen {
+                content
+                    .background(AitvarasTokens.Color.Surface.card, in: shape)
+                    .overlay { shape.strokeBorder(AitvarasTokens.Color.Line.separator, lineWidth: 0.5) }
+            } else {
+                content
+                    .background(AitvarasTokens.Color.Surface.glass, in: shape)
+                    .glassEffect(.regular, in: shape)
+            }
+        }
     }
 }
 
@@ -144,8 +210,13 @@ struct PaneHeader<Content: View>: View {
             HStack(spacing: AitvarasTokens.Space.sm) {
                 content
             }
-            // Room for the window buttons, which lie over the rail's top.
-            .padding(.leading, folded ? Self.windowButtons - AitvarasTokens.Layout.railWidth : AitvarasTokens.Space.lg)
+            // Room for the window buttons, which lie over the content's top
+            // while the sidebar is folded.
+            .padding(
+                .leading,
+                folded
+                    ? Self.windowButtons - AitvarasTokens.Layout.railWidth - 2 * AitvarasTokens.Space.sm
+                    : AitvarasTokens.Space.lg)
             .padding(.trailing, AitvarasTokens.Space.lg)
             .frame(maxWidth: .infinity, minHeight: Self.height - 1, maxHeight: Self.height - 1, alignment: .leading)
             .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
@@ -203,6 +274,9 @@ struct SidebarButton: View {
 extension NSWindow {
     /// The size a new main window opens at.
     static let defaultSize = NSSize(width: 1100, height: 720)
+    /// No main window gets smaller than this.
+    static let minimumSize = NSSize(
+        width: AitvarasTokens.Layout.windowMinWidth, height: AitvarasTokens.Layout.windowMinHeight)
 
     /// A window whose content reaches up under its buttons.
     static func shell(title: String, content: some View) -> NSWindow {
@@ -218,13 +292,18 @@ extension NSWindow {
         // header line.
         window.toolbar = NSToolbar()
         window.toolbarStyle = .unifiedCompact
-        window.contentMinSize = NSSize(
-            width: AitvarasTokens.Layout.windowMinWidth, height: AitvarasTokens.Layout.windowMinHeight)
         let host = NSHostingController(rootView: content)
         // The window decides its size; SwiftUI never resizes it.
         host.sizingOptions = []
         host.sceneBridgingOptions = []
         window.contentViewController = host
+        // Constraints, not `contentMinSize`: SwiftUI's hosting controller sets
+        // that to zero when the window is shown. They also grow a smaller
+        // frame saved by an earlier run.
+        NSLayoutConstraint.activate([
+            host.view.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumSize.width),
+            host.view.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumSize.height),
+        ])
         window.setContentSize(Self.defaultSize)
         window.isReleasedWhenClosed = false
         window.center()

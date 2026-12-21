@@ -11,4 +11,5 @@ test('literal sizes and system colors count; tokens and comments do not', () => 
   assert.equal(count('.background(.regularMaterial)'), 1);
   assert.equal(count('// .padding(12) in a comment'), 0);
   assert.equal(count('.frame(width: 32, height: 18)'), 1);
+  assert.equal(count('VStack(spacing: 0) { }.padding(0)'), 0);
 });
