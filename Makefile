@@ -158,6 +158,21 @@ release-mac: ## Release build of the new Mac app into apps/macos/.build-release 
 		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-release/build.log \
 		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-release/build.log | sort -u | head -40; \
 		     echo "Full log: $(MAC_DIR)/.build-release/build.log"; exit 1; }
+	@# Xcode leaves Sparkle's nested code as Sparkle built it and the helper
+	@# without the hardened runtime: sign it all again and check it, as
+	@# mac-release.yml does (MAC_SIGN_OPTS: extra codesign options such as
+	@# --keychain <path>). The check pins the certificate the app was just
+	@# signed with.
+	@set -e; app='$(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'; \
+		scripts/mac-sign.sh "$$app" "$(MAC_SIGN)" $(MAC_SIGN_OPTS) > /dev/null; \
+		if [ '$(MAC_SIGN)' = 'Aitvaras Release' ]; then \
+			rm -f $(MAC_DIR)/.build-release/cert*; \
+			codesign -d --extract-certificates=$(MAC_DIR)/.build-release/cert "$$app" 2>/dev/null; \
+			scripts/mac-sign-check.sh "$$app" --self-signed "$$(shasum -a 1 $(MAC_DIR)/.build-release/cert0 | cut -d' ' -f1)" \
+				$(MAC_DIR)/App/SelfSigned.entitlements; \
+		else \
+			scripts/mac-sign-check.sh "$$app" "$$(codesign -dv "$$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"; \
+		fi
 	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'
 
 test-mac-signing: ## Tests the release signing scripts (mac-sign.sh, mac-sign-check.sh)

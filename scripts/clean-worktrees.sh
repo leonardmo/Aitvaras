@@ -83,7 +83,7 @@ last_used() { # newest of HEAD, index, reflog and build timestamps, in epoch sec
     local wt="$1" gd newest=0 f t
     gd="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || { echo 0; return; }
     for f in "$gd/HEAD" "$gd/index" "$gd/logs/HEAD" "$wt/core/target/debug/.cargo-lock" \
-             "$wt/core/target" "$wt/.build" "$wt/apps/macos/.build-xcode"; do
+             "$wt/core/target" "$wt/.build" "$wt/apps/macos/.build-xcode" "$wt/apps/macos/.build-release"; do
         [[ -e "$f" ]] || continue
         t="$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0)"
         [[ "$t" -gt "$newest" ]] && newest="$t"

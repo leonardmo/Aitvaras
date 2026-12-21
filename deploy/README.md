@@ -69,14 +69,18 @@ Agents run in the sandbox's container mode (D31) with Docker's default
 confinement, so no extra `docker run` options are needed. Files, network
 and syscalls are restricted as in the other installs, but git hooks and
 the CLIs' settings in projects aren't kept read-only: the container is the
-outer wall. Don't loosen Docker's confinement (`seccomp=unconfined`,
+outer wall for files. With `--network host` it is no wall for the network:
+like a native install, the server shares the host's network, its
+loopback services included, and the sandbox's network rules are what
+limits an agent there (a Full access chat has none). Don't loosen Docker's confinement (`seccomp=unconfined`,
 `apparmor=unconfined`) for it. `docker exec aitvarasd aitvarasd probe`
 checks the CLIs and the sandbox.
 
 Claude Code and Codex run with Aitvaras's own folders,
 `~/.aitvaras/claude` and `~/.aitvaras/codex`, not `~/.claude` and
 `~/.codex`, so sign them in with `aitvarasd login claude` and
-`aitvarasd login codex` (or from a paired app), not with `claude` or
+`aitvarasd login codex` (`docker exec -it aitvarasd aitvarasd login claude`,
+or from a paired app), not with `claude` or
 `codex` directly.
 
 What the CLIs load in the volume (in `.aitvaras/claude`:

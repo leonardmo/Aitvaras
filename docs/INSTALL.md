@@ -47,6 +47,12 @@ any app access to the key. macOS then asks before every signing: answer
 **Allow**, never **Always Allow**, so nothing else running as you can sign
 as the release without you seeing it.
 
+This is for whoever publishes the releases (`gh variable get` below needs
+access to the repository's variables). Anyone else makes a certificate of
+their own the same way, under the same name, and leaves out
+`AITVARAS_UPDATE_PUBLIC_KEY`: releases are signed with another
+certificate, so such a copy updates by being rebuilt.
+
 **Build and install:**
 
 ```sh
@@ -54,6 +60,8 @@ git clone https://github.com/leonardmo/Aitvaras.git
 cd Aitvaras
 make release-mac MAC_SIGN="Aitvaras Release" \
   AITVARAS_UPDATE_PUBLIC_KEY="$(gh variable get AITVARASD_UPDATE_PUBLIC_KEY)"
+osascript -e 'quit app "Aitvaras Next"'
+rm -rf "/Applications/Aitvaras Next.app"
 ditto "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "/Applications/Aitvaras Next.app"
 open "/Applications/Aitvaras Next.app"
 ```
@@ -66,7 +74,11 @@ framework. So keep `/Applications/Aitvaras Next.app` writable only by
 you, as it is by default. `AITVARAS_UPDATE_PUBLIC_KEY` builds in the
 releases' update key, so this copy takes later releases through its
 Update button. Leave it out and the app says it can't update itself;
-rebuild to update.
+rebuild to update. `make release-mac` signs every piece of the bundle again
+and checks it the way a release is checked, and stops if anything is
+missing. Remove the old copy before copying the new one, as above: copying
+over it would keep files the new build no longer has, and macOS would
+refuse the app's signature.
 
 `make release-mac` refuses to build without `MAC_SIGN`: an ad-hoc build
 fails library validation for its own framework and doesn't start.
@@ -142,7 +154,8 @@ the container's own, which no other machine reaches. Logs:
 
 All server settings, commands, state and backups are in
 [deploy/README.md](../deploy/README.md). For the Docker install, prefix
-every `aitvarasd` command below with `docker exec aitvarasd`.
+every `aitvarasd` command below with `docker exec -it aitvarasd` (the
+sign-ins need a terminal).
 
 ## 3. Pair the Mac and the server
 
