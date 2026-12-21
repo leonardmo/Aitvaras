@@ -24,8 +24,10 @@ final class KeychainTextSnapshotTests: XCTestCase {
                 app: "Aitvaras", running: "0.1.0", offered: "0.2.0", keychainAsks: asks,
                 installer: NothingInstaller(), listener: cards) }
             let (id, summary) = try await cards.next()
-            XCTAssertEqual(summary.contains("choose Always Allow"), asks, summary)
-            XCTAssertEqual(summary.contains("asks again each time Aitvaras opens"), asks, summary)
+            XCTAssertEqual(
+                summary.hasSuffix(
+                    " After updating, enter your Mac password once and choose Always Allow, so the new version can open your saved keys."),
+                asks, summary)
             updates.showForTesting(card: .init(id: id, summary: summary))
             for dark in [false, true] {
                 try Snapshots.check(

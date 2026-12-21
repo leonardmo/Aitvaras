@@ -255,12 +255,22 @@ struct SettingsRow<Control: View>: View {
     let label: String
     var hint = ""
     var highlighted = false
+    /// A phrase in `label` drawn in bold, such as a button name to choose.
+    var bold: String?
     @ViewBuilder let control: Control
+
+    private var labelText: Text {
+        var styled = AttributedString(label)
+        if let bold, let range = styled.range(of: bold) {
+            styled[range].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return Text(styled)
+    }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.md) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(label)
+                labelText
                     .font(.system(size: AitvarasTokens.Text.body))
                     .foregroundStyle(AitvarasTokens.Color.Text.primary)
                 if !hint.isEmpty {

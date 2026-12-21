@@ -181,9 +181,9 @@ async fn the_card_says_when_macos_will_ask_for_the_keychain() {
     let (card, summary, update) = request(&h.core, "1.1.0", true, Installer::new(None)).await;
     assert_eq!(
         summary,
-        "Update Aitvaras from 1.0.0 to 1.1.0. It quits and opens again. Afterwards macOS \
-         asks once for your login password so the new version can use its Keychain item: \
-         choose Always Allow, or macOS asks again each time Aitvaras opens."
+        "Update Aitvaras from 1.0.0 to 1.1.0. It quits and opens again. After updating, \
+         enter your Mac password once and choose Always Allow, so the new version can open \
+         your saved keys."
     );
     h.core.deny(&card, None).await.unwrap();
     assert!(!update.await.unwrap().unwrap());

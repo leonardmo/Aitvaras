@@ -113,15 +113,12 @@ pub(crate) async fn update_app(
 }
 
 /// What a Mac app without an Apple team adds to the card (D32): macOS ties
-/// the Keychain item to the build, so the new one needs the user's OK.
-/// "Allow" covers only that one read, and the app reads its item once per
-/// launch, so only "Always Allow" makes it one question per update.
-fn keychain_asks(app: &str) -> String {
-    format!(
-        " Afterwards macOS asks once for your login password so the new version can use \
-         its Keychain item: choose Always Allow, or macOS asks again each time {app} opens."
-    )
-}
+/// the Keychain item to the build, so the new one needs the user's OK once.
+/// "Allow" covers one read, and the app reads its item at every launch, so
+/// only "Always Allow" makes it one question per update. The maintainer's
+/// approved wording; the Mac shows "Always Allow" in bold.
+const KEYCHAIN_ASKS: &str = " After updating, enter your Mac password once and choose \
+    Always Allow, so the new version can open your saved keys.";
 
 struct UpdateApp {
     app: String,
@@ -153,7 +150,7 @@ impl Tool for UpdateApp {
             self.app, self.running, self.offered
         );
         if self.keychain_asks {
-            text.push_str(&keychain_asks(&self.app));
+            text.push_str(KEYCHAIN_ASKS);
         }
         text
     }
