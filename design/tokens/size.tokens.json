@@ -87,6 +87,10 @@
     "heightLg": {
       "$value": "36px"
     },
+    "touch": {
+      "$value": "48px",
+      "$description": "Smallest touch target on phones, also around a smaller visible shape."
+    },
     "paddingSm": {
       "$value": "8px"
     },
@@ -108,6 +112,10 @@
     "rowHeight": {
       "$value": "30px",
       "$description": "Sidebar chat row."
+    },
+    "rowHeightTouch": {
+      "$value": "56px",
+      "$description": "Chat row on phones."
     },
     "windowMinWidth": {
       "$value": "720px",
