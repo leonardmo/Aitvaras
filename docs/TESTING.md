@@ -248,10 +248,18 @@ cargo-deny`) to run exactly what CI runs.
   own (never on the search list), builds a small test app, and updates it
   with the app's real updater (`AitvarasUpdates`, through the
   `aitvaras-update-harness` product) from a loopback feed. It never touches
-  the login keychain or brings up a macOS prompt; `make rules` refuses a
-  test that reaches Keychain items or uses `KeychainKeyStore` without a stub
-  backend. It checks that a good update keeps the designated requirement
-  and the user's keychain search list, and
+  the login keychain or brings up a macOS prompt. `make rules` refuses a
+  `security` call in a test script that doesn't name the script's own
+  keychain, Keychain item calls in test scripts, fixtures, the Swift and
+  Mac package tests and the core's `tests/` folders, and a `KeychainKeyStore`
+  without a stub backend in the Mac tests (Rust unit tests in `src/` and
+  the frozen app's `KeychainStore` aren't scanned). That an updated
+  self-signed build's quiet read is refused (-25293), not "not found", was
+  checked by hand on macOS for #364; it needs the login keychain, so no
+  test repeats it, and the app's handling of allowed, refused and cancelled
+  reads is tested with a stub (`KeychainKeyStoreTests`,
+  `DeviceKeyAccessTests`). It checks that a good update keeps the
+  designated requirement and the user's keychain search list, and
   that each attack installs nothing: a tampered archive, an archive or
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same

@@ -46,9 +46,14 @@ FAILED=0
 scan() {
     local label=$1 regex=$2 hits
     shift 2
-    if hits=$(git grep --untracked -nIiE "$regex" -- "$@"); then
+    local status=0
+    hits=$(git grep --untracked -nIiE "$regex" -- "$@") || status=$?
+    if [[ $status -eq 0 ]]; then
         echo "✗ $label:" >&2
         sed 's/^/    /' <<< "$hits" >&2
+        FAILED=1
+    elif [[ $status -ne 1 ]]; then
+        echo "✗ $label: git grep failed ($status)" >&2
         FAILED=1
     fi
 }
@@ -78,12 +83,30 @@ fi
 
 # Tests never reach the user's Keychain items or bring up a macOS prompt:
 # test scripts use a keychain file of their own (signing only), app tests a
-# stubbed Keychain (KeychainKeyStore with a test backend).
+# stubbed Keychain. Only these paths are scanned: Rust unit tests inside
+# src/ and the frozen app's KeychainStore are not.
+KEYCHAIN_TEST_PATHS=(
+    'scripts/test-*.sh' 'scripts/fixtures/**' Tests apps/macos/AitvarasMac/Tests
+    'core/crates/*/tests/**' 'core/bins/*/tests/**'
+)
 scan "a test reaching the user's Keychain items (use a test keychain file or a stub)" \
-    'generic-password|internet-password|login\.keychain|default-keychain|SecItem(Add|CopyMatching|Update|Delete)|SecKeychainItem|SystemKeychain\(' \
-    'scripts/test-*.sh' apps/macos/AitvarasMac/Tests Tests 'core/crates/*/tests'
-if hits=$(git grep --untracked -nI 'KeychainKeyStore(' -- apps/macos/AitvarasMac/Tests Tests | grep -v 'backend:'); then
-    echo "✗ a test using the real Keychain (give KeychainKeyStore a test backend):" >&2
+    'generic-password|internet-password|list-keychains.*[[:space:]]-s([[:space:]]|$)|login-keychain|login\.keychain|default-keychain|add-trusted-cert|SecItem(Add|CopyMatching|Update|Delete)|SecKeychain(Item|Add|Find|CopyDefault)|(set|get|delete)_(generic|internet)_password|SystemKeychain' \
+    "${KEYCHAIN_TEST_PATHS[@]}"
+# A KeychainKeyStore in a test gets a test backend (SystemKeychain is
+# refused above).
+if hits=$(git grep --untracked -nIE 'KeychainKeyStore(\.init)?\(' -- apps/macos/AitvarasMac/Tests \
+    | grep -vE 'backend:[[:space:]]*[A-Za-z_]'); then
+    echo "✗ a test using KeychainKeyStore without a test backend:" >&2
+    sed 's/^/    /' <<< "$hits" >&2
+    FAILED=1
+fi
+# In test scripts every security call names the script's own "$keychain";
+# only reading the search list is allowed without it.
+if hits=$(git grep --untracked -nIE '(^|[;&|(`[:space:]])security[[:space:]]' -- 'scripts/test-*.sh' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+    | grep -vF '"$keychain"' \
+    | grep -vE 'security list-keychains -d user\)'); then
+    echo "✗ a security call in a test script that doesn't name its own \"\$keychain\":" >&2
     sed 's/^/    /' <<< "$hits" >&2
     FAILED=1
 fi
