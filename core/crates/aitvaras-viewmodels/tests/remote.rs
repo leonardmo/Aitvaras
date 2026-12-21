@@ -672,9 +672,12 @@ async fn devices_on_another_major_version_say_which_one_needs_the_update() {
         .await;
 
         // The server "updates" to another major version and drops the link.
+        // A restart without an offline moment: with one, the Mac's own
+        // check could find it offline then, and calls would rightly fail
+        // with "offline" for the back-off (D9) instead of saying which side
+        // needs the update.
         *switch.lock().unwrap() = Some(theirs);
-        net.set_online(device(1), false);
-        net.set_online(device(1), true);
+        net.restart(device(1));
         let remote = mac.core.on(&device(1).to_hex()).unwrap();
         let error = remote.list_folder(None, false).await.unwrap_err();
         let CoreError::Unreachable { message } = &error else {
@@ -1332,7 +1335,11 @@ async fn projects_with_the_same_name_get_their_own_default_folder() {
 
 /// Polls `done` (no deliveries to wait on) for up to 10 seconds.
 async fn eventually(what: &str, done: impl Fn() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    eventually_within(Duration::from_secs(10), what, done).await;
+}
+
+async fn eventually_within(limit: Duration, what: &str, done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + limit;
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "{what}");
         tokio::time::sleep(Duration::from_millis(2)).await;
@@ -2520,7 +2527,9 @@ mod conversations {
         let waiting = queued(call(&mac, a, request, None).await);
         assert_eq!(status(&mac, a, waiting), Some(Status::Queued));
         net.set_online(device(1), true);
-        eventually("retry", || {
+        // Past the mesh's back-off after the failed delivery (10 s), then
+        // the next delivery round (every 3 s).
+        eventually_within(Duration::from_secs(20), "retry", || {
             status(&server, b, waiting) == Some(Status::Delivered)
         })
         .await;

@@ -159,3 +159,30 @@ async fn a_restart_drops_connections_and_version_checks() {
         Err(MeshError::Offline(a.local_id()))
     );
 }
+
+#[tokio::test]
+async fn restart_ends_version_checks_and_keeps_a_listener_reachable() {
+    let net = MemoryNetwork::new();
+    let (a, rx) = net.join(id());
+    let (b, _rx_b) = net.join(id());
+    echo(rx);
+    b.pair(&a.open_pairing()).await.expect("pair");
+    b.mark_checked(&a.local_id());
+    a.mark_checked(&b.local_id());
+
+    net.restart(a.local_id());
+    // A new connection: versions are checked again, both ways.
+    assert!(!b.is_checked(&a.local_id()));
+    assert!(!a.is_checked(&b.local_id()));
+    // A listening device is reachable at once: no back-off starts.
+    let reply = b.request(a.local_id(), b"hi".to_vec(), DEADLINE).await;
+    assert_eq!(reply.expect("reachable"), b"echo:hi");
+
+    // One that only connects out isn't, until it connects again.
+    net.set_listening(a.local_id(), false);
+    net.restart(a.local_id());
+    assert_eq!(
+        b.request(a.local_id(), vec![], DEADLINE).await,
+        Err(MeshError::Offline(a.local_id()))
+    );
+}
