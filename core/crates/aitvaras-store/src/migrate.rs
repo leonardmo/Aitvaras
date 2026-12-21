@@ -114,6 +114,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0028_chat_backends",
         include_str!("../migrations/0028_chat_backends.sql"),
     ),
+    (
+        "0029_agent_accounts",
+        include_str!("../migrations/0029_agent_accounts.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

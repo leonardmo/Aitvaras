@@ -38,6 +38,8 @@ pub enum Change {
     Settings,
     /// The agents' usage limits ([`crate::usage`]).
     Usage,
+    /// The agents set up here and their accounts ([`crate::accounts`]).
+    Agents,
     /// One chat's transcript, or its live state (streaming text), which
     /// isn't stored and is announced with [`Store::announce`].
     Chat(ChatId),
@@ -46,7 +48,7 @@ pub enum Change {
 impl Change {
     /// What a screen assumes changed when it missed notifications: every
     /// kind, with `Chats` standing for every chat.
-    pub const ALL: [Change; 11] = [
+    pub const ALL: [Change; 12] = [
         Change::Projects,
         Change::Grants,
         Change::Approvals,
@@ -58,6 +60,7 @@ impl Change {
         Change::Memories,
         Change::Settings,
         Change::Usage,
+        Change::Agents,
     ];
 }
 

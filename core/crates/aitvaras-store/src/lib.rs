@@ -27,6 +27,7 @@
 //! ([`Change`]), so view models recompute only what they show.
 
 pub mod accepted;
+pub mod accounts;
 pub mod activity;
 pub mod agent_models;
 pub mod approvals;

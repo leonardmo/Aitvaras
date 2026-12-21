@@ -405,12 +405,15 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         for denied in DENIED.iter().chain(USER_CLI) {
             policy.deny_read(&home.join(denied));
         }
+        // Every other account's login and sessions, of either CLI. The
+        // launch's own home is carved out of the accounts' folder.
         for other in [AgentKind::Claude, AgentKind::Codex] {
-            if other == kind {
-                continue;
+            let dir = default_home(other, home);
+            if !is_cli_home(kind, spec, Some(home), &dir) {
+                policy.deny_read(&dir);
             }
-            policy.deny_read(&default_home(other, home));
         }
+        policy.deny_read(&home.join(crate::launch::ACCOUNTS_DIR));
     }
     for path in &host.deny {
         policy.deny_read(path);
@@ -481,6 +484,7 @@ pub fn open_for_attaching(
         for kind in [AgentKind::Claude, AgentKind::Codex] {
             denied.deny_read(&default_home(kind, home));
         }
+        denied.deny_read(&home.join(crate::launch::ACCOUNTS_DIR));
     }
     for path in &host.deny {
         denied.deny_read(path);
@@ -711,6 +715,44 @@ mod tests {
             let refused = program_reachable(&sandbox, &installed).unwrap_err();
             assert!(refused.contains(".claude/local"), "{refused}");
             assert!(program_reachable(&sandbox, &elsewhere).is_ok());
+        }
+    }
+
+    /// #344: an account's agent reaches its own home and no other
+    /// account's, the first account of the same CLI included.
+    #[test]
+    fn accounts_never_read_each_other() {
+        let f = fixture();
+        let accounts = f.home.join(crate::launch::ACCOUNTS_DIR);
+        for dir in ["claude-a1", "claude-b2", "codex-c3"] {
+            std::fs::create_dir_all(accounts.join(dir)).unwrap();
+        }
+        for policy in [
+            PermissionPolicy::Auto,
+            PermissionPolicy::Plan,
+            PermissionPolicy::Lockdown,
+        ] {
+            let mut launch = spec(&f, policy);
+            launch.profile.home = Some(accounts.join("claude-a1"));
+            let p = for_launch(AgentKind::Claude, &launch, &host(&f))
+                .unwrap()
+                .policy;
+            assert!(!p.is_read_denied(&accounts.join("claude-a1/.credentials.json")));
+            assert!(p.write_dirs.contains(&accounts.join("claude-a1")));
+            for other in [
+                accounts.join("claude-b2/.credentials.json"),
+                accounts.join("codex-c3/auth.json"),
+                f.home.join(".aitvaras/claude/.credentials.json"),
+                f.home.join(".aitvaras/codex/auth.json"),
+            ] {
+                assert!(p.is_read_denied(&other), "{}", other.display());
+            }
+            // The first account doesn't read the others either.
+            let p = for_launch(AgentKind::Claude, &spec(&f, policy), &host(&f))
+                .unwrap()
+                .policy;
+            assert!(p.is_read_denied(&accounts.join("claude-a1/.credentials.json")));
+            assert!(!p.is_read_denied(&f.home.join(".aitvaras/claude/settings.json")));
         }
     }
 
