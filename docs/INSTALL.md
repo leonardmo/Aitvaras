@@ -41,8 +41,7 @@ Allow**.
 **The certificate, once.** Releases and your own builds are signed with
 one stable self-signed certificate, "Aitvaras Release", so the app keeps
 its permissions from one build to the next and when it later updates to a
-release. Its Keychain item doesn't carry over: after each new build or
-update, macOS asks once for your Mac password; choose **Always Allow**. Create it (and the update key) as described in
+release. Create it (and the update key) as described in
 [CONTRIBUTING.md](../CONTRIBUTING.md), "Mac updates": it makes
 `signing.p12`, which you keep on offline backup media. Open `signing.p12`
 in Keychain Access to import it into the login keychain, without giving
@@ -100,6 +99,12 @@ fails library validation for its own framework and doesn't start.
 **First start.** The Mac is your first device and starts your group of
 devices; there is nothing to set up. Close the old Swift app or keep it
 running: the two don't touch each other.
+
+**After each new build or update.** At its first launch, Aitvaras Next
+asks macOS for its own Keychain item, "Aitvaras keys", and macOS asks
+once for your Mac password, because the item doesn't carry over to a new
+build. For this prompt choose **Always Allow**. It is a different prompt
+from the signing one above, where the answer stays **Allow**.
 
 ## 2. The server
 
