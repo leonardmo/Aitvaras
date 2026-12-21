@@ -32,7 +32,14 @@ struct QuickSearch: View {
             .padding(.horizontal, AitvarasTokens.Space.lg)
             .padding(.top, AitvarasTokens.Space.s4xl * 2)
         }
-        .onAppear { focused = true }
+        // Not in `onAppear`: the field isn't in the window yet then, and the
+        // composer's editor would keep the caret. Asked again until it has it.
+        .task {
+            for _ in 0..<10 where !focused {
+                focused = true
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+        }
         .onChange(of: finder.query) { selected = 0 }
     }
 
