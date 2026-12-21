@@ -345,7 +345,7 @@ struct DeviceKeyDialog: View {
             case .failed(let message):
                 Text("Your other devices are unreachable").font(.headline)
                 Text(message)
-                Text("The device key is still in your Keychain; nothing was replaced. Everything on this Mac keeps working.")
+                Text("Aitvaras didn't replace anything in your Keychain. Everything on this Mac keeps working.")
             }
             HStack {
                 Spacer()

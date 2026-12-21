@@ -101,9 +101,12 @@ final class KeychainKeyStoreTests: XCTestCase {
         }
         XCTAssertEqual(keychain.writes, 1)
 
-        // Allowed on the next try: the same key.
+        XCTAssertNotNil(store.readFailure)
+
+        // Allowed on the next try: the same key, and no failure left over.
         keychain.answer = .allow
         XCTAssertEqual(try store.load(name: "device-identity"), Data([7]))
+        XCTAssertNil(store.readFailure)
     }
 
     func testAFailedWriteThrowsAndIsNotKept() throws {
@@ -250,6 +253,20 @@ final class DeviceKeyAccessTests: XCTestCase {
         XCTAssertNil(session.deviceId)
         XCTAssertNotNil(session.devicesProblem)
         XCTAssertNil(session.deviceKeyNotice)
+    }
+
+    /// An item that can't be decoded opens the dialog and is never
+    /// replaced by a new key.
+    func testAnUnreadableItemShowsTheDialog() async throws {
+        let keychain = FakeKeychain()
+        keychain.item = Data("garbage".utf8)
+        await connect(session, keychain)
+        XCTAssertNil(session.deviceId)
+        guard case .failed(let message) = session.deviceKeyNotice else {
+            return XCTFail("no dialog for an unreadable item")
+        }
+        XCTAssertTrue(message.contains("can't be read"), message)
+        XCTAssertEqual(keychain.writes, 0)
     }
 
     func testAReadableKeyAsksNothing() async throws {
