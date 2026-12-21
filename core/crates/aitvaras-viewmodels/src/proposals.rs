@@ -598,9 +598,12 @@ impl Tool for DecisionCall {
                             secrets
                                 .save(id, &field.name, credential(server, &field.name)?)
                                 .map_err(|_| {
-                                    StoreError::Refused(
-                                        "The device's secret store could not save the credential.",
-                                    )
+                                    StoreError::Refused(if secrets.locked() {
+                                        "This device's saved keys aren't open yet: open Add device \
+                                         in Settings, choose Try Again, then approve again."
+                                    } else {
+                                        "The device's secret store could not save the credential."
+                                    })
                                 })?;
                         }
                         Ok(())

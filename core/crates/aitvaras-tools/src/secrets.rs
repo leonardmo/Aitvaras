@@ -24,6 +24,11 @@ pub trait McpSecrets: Send + Sync + fmt::Debug {
     fn save(&self, _server: Uuid, _setting: &str, _value: &str) -> Result<(), SecretWriteError> {
         Err(SecretWriteError)
     }
+    /// True while the store may not be read yet (the user hasn't let the
+    /// app open it), so callers can say that instead of "not entered".
+    fn locked(&self) -> bool {
+        false
+    }
 }
 
 /// Secrets in memory, for tests and the demo.

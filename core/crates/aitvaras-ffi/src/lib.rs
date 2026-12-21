@@ -138,8 +138,6 @@ pub struct AitvarasCore {
     runtime: Arc<CoreRuntime>,
     /// Keeps other copies of the app out until `shutdown`.
     database: std::sync::Mutex<Option<AppDatabase>>,
-    /// MCP secrets, in the store `connect_devices` hands over.
-    secrets: Arc<DeviceSecrets>,
 }
 
 /// Whether opening this database migrates it first, which can take a while.
@@ -212,14 +210,12 @@ impl AitvarasCore {
         config.gateway_helper = Some(bundled_helper());
         // MCP secrets live in the app's own store, next to the device key
         // (one Keychain item on the Mac), from when it connects devices.
-        let secrets = Arc::new(DeviceSecrets::new());
-        config.mcp_secrets = Some(secrets.clone());
+        config.device_secrets = Some(Arc::new(DeviceSecrets::new()));
         let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
         Ok(Arc::new(AitvarasCore {
             core,
             runtime: Arc::new(CoreRuntime(Some(runtime))),
             database: std::sync::Mutex::new(Some(database)),
-            secrets,
         }))
     }
 
@@ -1161,14 +1157,8 @@ impl AitvarasCore {
             name: device_name,
             version: app_version,
         });
-        let store = keys.clone();
-        let me = self
-            .run(async move { core.connect_devices(keys, peers_path.into(), info).await })
-            .await?;
-        // Only now: the store has been read with the user's OK, so an MCP
-        // secret can't bring up a Keychain question nobody explained (D32).
-        self.secrets.attach(store);
-        Ok(me)
+        self.run(async move { core.connect_devices(keys, peers_path.into(), info).await })
+            .await
     }
 
     /// This device's id, once it connects to others. Pairing changes it

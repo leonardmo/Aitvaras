@@ -49,8 +49,8 @@ impl SecretStore for AppSecrets {
 /// MCP server secrets in the same app store as the device key (D32), so a
 /// Mac app without an Apple team keeps one Keychain item and macOS asks
 /// for it once per update, after the app's explanation. The store is
-/// attached when the app connects to its devices, which is when it has
-/// read that item with the user's OK. Until then (the user chose Later, or
+/// attached by `Core::connect_devices` as soon as it has read the device
+/// key from that item with the user's OK. Until then (the user chose Later, or
 /// cancelled macOS's question) secrets read as missing and saving one is
 /// refused, so no MCP secret brings up a Keychain question nobody
 /// explained.
@@ -107,6 +107,10 @@ impl aitvaras_tools::McpSecrets for DeviceSecrets {
             .store(Self::name(server, setting), value.as_bytes().to_vec())
             .map_err(|_| aitvaras_tools::SecretWriteError)
     }
+
+    fn locked(&self) -> bool {
+        self.store().is_none()
+    }
 }
 
 #[cfg(test)]
@@ -151,11 +155,13 @@ mod tests {
     fn secrets_wait_for_the_app_store() {
         let secrets = DeviceSecrets::new();
         let server = uuid::Uuid::new_v4();
+        assert!(secrets.locked());
         assert!(secrets.get(server, "token").is_none());
         assert!(secrets.save(server, "token", "abc").is_err());
 
         let store = Arc::new(Store::default());
         secrets.attach(store.clone());
+        assert!(!secrets.locked());
         assert!(secrets.get(server, "token").is_none());
         secrets.save(server, "token", "abc").unwrap();
         assert_eq!(secrets.get(server, "token").unwrap().as_str(), "abc");

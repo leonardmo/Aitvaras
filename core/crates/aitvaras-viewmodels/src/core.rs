@@ -107,6 +107,10 @@ pub struct CoreConfig {
     pub gateway_helper: Option<Helper>,
     /// The device's secret store for MCP credentials.
     pub mcp_secrets: Option<Arc<dyn aitvaras_tools::McpSecrets>>,
+    /// MCP credentials in the app's device key store instead (D32): locked
+    /// until [`Core::connect_devices`] has read the device key from it.
+    /// Used when `mcp_secrets` is `None`.
+    pub device_secrets: Option<Arc<crate::DeviceSecrets>>,
     /// How CLI sign-ins run; the installed CLIs when `None`.
     pub logins: Option<Arc<dyn LoginRunner>>,
     /// How long a sign-in may take ([`LOGIN_WINDOW`] by default).
@@ -172,6 +176,7 @@ impl CoreConfig {
             agents: AgentSource::Installed,
             gateway_helper: None,
             mcp_secrets: None,
+            device_secrets: None,
             logins: None,
             login_window: LOGIN_WINDOW,
             home: None,
@@ -203,6 +208,7 @@ pub struct Core {
     chats: Arc<ChatService>,
     /// The MCP gateway every chat launch gets its tools through.
     mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
+    device_secrets: Option<Arc<crate::DeviceSecrets>>,
     gateway: Option<Arc<Gateway>>,
     runtime: Handle,
     frame: Duration,
@@ -357,8 +363,14 @@ impl Core {
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let mut gateway = None;
+        let device_secrets = config.device_secrets;
         let mcp_secrets = config
             .mcp_secrets
+            .or_else(|| {
+                device_secrets
+                    .clone()
+                    .map(|s| s as Arc<dyn aitvaras_tools::McpSecrets>)
+            })
             .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
         let installed_agents = matches!(&config.agents, AgentSource::Installed);
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
@@ -447,6 +459,7 @@ impl Core {
             chats,
             gateway,
             mcp_secrets,
+            device_secrets,
             runtime: Handle::current(),
             frame: config.frame,
             metrics: Arc::new(Metrics::default()),
@@ -1006,8 +1019,13 @@ impl Core {
         let failed = |e: aitvaras_mesh::MeshError| CoreError::Invalid {
             message: format!("Can't connect to other devices: {e}"),
         };
-        let secrets = Arc::new(crate::remote::keys::AppSecrets(keys));
+        let secrets = Arc::new(crate::remote::keys::AppSecrets(keys.clone()));
         let identity = self.device_identity(secrets, &peers_file).await?;
+        // The store has been read with the user's OK: MCP credentials may
+        // use it now, whether or not the mesh starts below (D32).
+        if let Some(device_secrets) = &self.device_secrets {
+            device_secrets.attach(keys);
+        }
         let me = identity.id().to_hex();
         let trust = aitvaras_peer::Peers::load(&peers_file).trust();
         let port_file = peers_file.with_file_name("port");

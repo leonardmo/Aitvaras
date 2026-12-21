@@ -75,6 +75,10 @@ pub enum UpstreamError {
     InvalidHttp,
     #[error("the setting {0:?} needs its secret, which isn't entered yet")]
     MissingSecret(String),
+    #[error(
+        "this device's saved keys aren't open yet: open Add device in Settings and choose Try Again"
+    )]
+    SecretsLocked,
     #[error("the server couldn't start: {0}")]
     Start(String),
     #[error("the server didn't answer in time")]
@@ -421,6 +425,9 @@ fn environment(
         let value = match &setting.value {
             SettingValue::Plain(value) => Zeroizing::new(value.clone()),
             SettingValue::Secret => {
+                if secrets.locked() {
+                    return Err(UpstreamError::SecretsLocked);
+                }
                 let value = secrets
                     .get(record.id, &setting.name)
                     .ok_or_else(|| UpstreamError::MissingSecret(setting.name.clone()))?;
