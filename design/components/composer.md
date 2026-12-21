@@ -94,15 +94,14 @@ breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
 
 ## Pickers
 
-Device, Model and Mode are one control. The **chip** is a solid capsule on the
-glass (`surface.raised`, `shadow.card`), its icon in a round tile concentric
-with it. The **panel** always opens above the chip and is opaque: `surface.card`
-with a breath of the app's backdrop, no lines inside.
+Device, Model and Mode open the same panel, always above their chip. The chips
+themselves are plain chips. The **panel** is glass: `surface.glass` over a blur
+of what is behind it, no lines inside, `space.s` of padding.
 
-A **row** has an icon in a 26 pt tile, the name, one quieter line under it and a
-checkmark when chosen. The chosen row has `surface.selection`, and its tile the
-Dusk accent. A risky choice keeps the risk color. Arrow keys and Return work in
-the one-column panels.
+A **row** (`layout.rowHeight`, taller only with a second line) has a small icon,
+the name, at most one quieter line under it and a checkmark when chosen. The
+chosen row has `surface.selection`. Color is kept for meaning: only a risky
+choice has one. Arrow keys and Return work in the one-column panels.
 
 - **Device:** this Mac and the paired ones, each with the agents that answered on
   it; offline ones greyed. In a git project also the Own worktree switch.

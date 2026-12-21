@@ -1,4 +1,5 @@
 import AitvarasTokens
+import AppKit
 import SwiftUI
 
 /// A chip that opens a picker above it: the composer's Device, Model and
@@ -20,45 +21,65 @@ struct ChipPicker<Panel: View>: View {
 }
 
 extension View {
-    /// The opaque panel of a picker, with a breath of the app's backdrop.
+    /// A picker's panel: glass, tighter than a page.
     func pickerSurface() -> some View {
         environment(\.nestedRadius, PickerMetrics.rowRadius)
             .foregroundStyle(AitvarasTokens.Color.Text.primary)
             .font(.aitvaras(.body))
-            .padding(AitvarasTokens.Space.sm)
+            .padding(PickerMetrics.inset)
             .fixedSize()
             .presentationBackground { PickerBackdrop() }
     }
-}
 
-extension View {
     /// The figures behind the context pill and the usage capsule, on the
     /// pickers' surface.
     func figuresPanel() -> some View {
         padding(AitvarasTokens.Space.lg)
             .frame(width: PickerMetrics.width)
-            // The system's own glass turns gray in a background window.
             .presentationBackground { PickerBackdrop() }
     }
 }
 
+/// The glass tint over a blur of what is behind. Offscreen, where nothing
+/// blurs, the card surface.
 struct PickerBackdrop: View {
+    @Environment(\.drawnOffscreen) private var offscreen
+
     var body: some View {
-        LinearGradient(gradient: Appearance.shared.gradient, startPoint: .topLeading, endPoint: .bottom)
-            .opacity(AitvarasTokens.Color.backdropOpacity.light / 4)
-            .background(AitvarasTokens.Color.Surface.card)
+        if offscreen {
+            AitvarasTokens.Color.Surface.card
+        } else {
+            AitvarasTokens.Color.Surface.glass.background { PopoverBlur() }
+        }
     }
 }
 
-enum PickerMetrics {
-    /// Concentric with the panel's corners inside its padding.
-    static let rowRadius = AitvarasTokens.Radius.lg - AitvarasTokens.Space.sm
-    static let mark: CGFloat = 26
-    static let width: CGFloat = 300
+/// The system's popover blur of what is behind the window. Always active:
+/// it doesn't turn gray when the main window isn't key.
+private struct PopoverBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-/// The icon in front of a choice, in a small tile. The chosen one has the
-/// Dusk accent; a risky choice keeps the risk color.
+enum PickerMetrics {
+    static let inset = AitvarasTokens.Space.s
+    /// Concentric with the panel's corners inside its padding.
+    static let rowRadius = AitvarasTokens.Radius.lg - inset
+    static let mark = AitvarasTokens.Icon.frameMd
+    static let minWidth = AitvarasTokens.Layout.sidebarWidthMin
+    /// The usage and context figures.
+    static let width: CGFloat = 232
+}
+
+/// The icon in front of a choice. Quiet: the chosen row is marked by its
+/// fill and checkmark, not by color here. A risky choice keeps the risk color.
 struct PickerMark: View {
     let symbol: String
     var selected = false
@@ -66,23 +87,12 @@ struct PickerMark: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: AitvarasTokens.Text.body, weight: AitvarasTokens.FontWeight.medium))
-            .foregroundStyle(glyph)
-            .frame(width: PickerMetrics.mark, height: PickerMetrics.mark)
-            .background(fill, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+            .font(.system(size: AitvarasTokens.Text.body))
+            .foregroundStyle(
+                risk ? AitvarasTokens.Color.Risk.text
+                    : selected ? AitvarasTokens.Color.Text.primary : AitvarasTokens.Color.Text.secondary)
+            .frame(width: PickerMetrics.mark)
             .accessibilityHidden(true)
-    }
-
-    private var glyph: Color {
-        if risk { return AitvarasTokens.Color.Risk.text }
-        return selected ? .white : AitvarasTokens.Color.Text.primary
-    }
-
-    private var fill: AnyShapeStyle {
-        if risk { return AnyShapeStyle(AitvarasTokens.Color.Risk.fill) }
-        guard selected else { return AnyShapeStyle(AitvarasTokens.Color.Fill.secondary) }
-        return AnyShapeStyle(LinearGradient(
-            gradient: AitvarasTokens.Color.Accent.primary, startPoint: .topLeading, endPoint: .bottomTrailing))
     }
 }
 
@@ -94,8 +104,8 @@ struct PickerTitle: View {
         Text(text)
             .font(.aitvaras(.caption, weight: .medium))
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            .padding(.horizontal, AitvarasTokens.Space.sm)
-            .padding(.bottom, AitvarasTokens.Space.xs)
+            .padding(.horizontal, AitvarasTokens.Space.s)
+            .padding(.vertical, AitvarasTokens.Space.xxs)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -120,7 +130,7 @@ struct PickerRow<Icon: View, Extra: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: AitvarasTokens.Space.sm) {
+            HStack(spacing: AitvarasTokens.Space.s) {
                 icon
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: AitvarasTokens.Space.s) {
@@ -142,9 +152,8 @@ struct PickerRow<Icon: View, Extra: View>: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, AitvarasTokens.Space.s)
-            .padding(.vertical, AitvarasTokens.Space.xs)
-            .frame(
-                maxWidth: .infinity, minHeight: PickerMetrics.mark + 2 * AitvarasTokens.Space.xs, alignment: .leading)
+            .padding(.vertical, AitvarasTokens.Space.xxs)
+            .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
             .background(fill, in: .rect(cornerRadius: radius, style: .continuous))
             .contentShape(.rect)
         }
@@ -195,7 +204,7 @@ struct PickerList: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+        VStack(alignment: .leading, spacing: 0) {
             PickerTitle(text: title)
             ForEach(options) { option in
                 PickerRow(
@@ -214,7 +223,8 @@ struct PickerList: View {
                 .disabled(!option.enabled)
             }
         }
-        .frame(width: PickerMetrics.width, alignment: .leading)
+        // As wide as its longest line: nothing in a picker is cut off.
+        .frame(minWidth: PickerMetrics.minWidth, alignment: .leading)
         .focusable()
         .focusEffectDisabled()
         .focused($focused)

@@ -40,8 +40,7 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
                             .environment(\.chipInPill, true)
                             .padding(.horizontal, AitvarasTokens.Space.xxs)
                             .frame(height: AitvarasTokens.Control.heightMd)
-                            .background(AitvarasTokens.Color.Surface.raised, in: .capsule)
-                            .tokenShadow(AitvarasTokens.Shadow.card)
+                            .background(AitvarasTokens.Color.Fill.secondary, in: .capsule)
                     } else {
                         chips
                     }

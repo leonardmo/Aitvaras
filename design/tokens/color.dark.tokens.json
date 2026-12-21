@@ -36,10 +36,6 @@
         "$value": "{palette.neutral.975}",
         "$description": "Inline terminal stays dark in both appearances."
       },
-      "raised": {
-        "$value": "rgba(62, 62, 67, 1)",
-        "$description": "Opaque control lying on glass or a card: the composer's picker chips."
-      },
       "selection": {
         "$value": "rgba(130, 170, 255, 0.13)",
         "$description": "Selected sidebar row and list selection (Dusk tint)."

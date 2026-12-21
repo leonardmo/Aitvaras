@@ -348,8 +348,6 @@ public enum AitvarasTokens {
             public static let code = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1216, 0.1216, 0.1333, 1))
             /// Inline terminal stays dark in both appearances.
             public static let terminal = SwiftUI.Color.token(light: (0.1098, 0.1098, 0.1176, 1), dark: (0.0549, 0.0549, 0.0588, 1))
-            /// Opaque control lying on glass or a card: the composer's picker chips.
-            public static let raised = SwiftUI.Color.token(light: (1, 1, 1, 1), dark: (0.2431, 0.2431, 0.2627, 1))
             /// Selected sidebar row and list selection (Dusk tint).
             public static let selection = SwiftUI.Color.token(light: (0.2314, 0.498, 0.8784, 0.12), dark: (0.5098, 0.6667, 1, 0.13))
             /// Shade on the far (bottom) edge of glass.

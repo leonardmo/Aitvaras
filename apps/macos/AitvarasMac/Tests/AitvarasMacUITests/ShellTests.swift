@@ -8,7 +8,8 @@ import XCTest
 @MainActor
 final class ShellTests: XCTestCase {
     private var defaults = UserDefaults()
-    private let suite = "ShellTests"
+    /// Its own per process: parallel test runs share nothing.
+    private let suite = "ShellTests-\(ProcessInfo.processInfo.processIdentifier)"
 
     override func setUp() async throws {
         defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

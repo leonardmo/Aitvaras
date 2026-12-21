@@ -111,8 +111,6 @@ function pairs(get, mode) {
     list.push([`state.${state} on surface.content`, get(`color.state.${state}`), [content], ICON]);
   }
   const glass = [content, withAlpha(get('color.text.primary'), BLURRED_TEXT_COVER), get('color.surface.glass')];
-  // The composer's picker chips, and the glyph in their mark.
-  for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on surface.raised`, get(`color.text.${fg}`), [get('color.surface.raised')], TEXT]);
   list.push(['risk.text on risk.fill on glass', get('color.risk.text'), [...glass, get('color.risk.fill')], TEXT]);
   list.push(['risk.text on risk.fill on glass over content', get('color.risk.text'), [content, get('color.surface.glass'), get('color.risk.fill')], TEXT]);
   list.push(['line.focus on surface.content', get('color.line.focus'), [content], ICON]);

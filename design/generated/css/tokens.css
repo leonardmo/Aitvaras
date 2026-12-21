@@ -165,7 +165,6 @@
   --color-surface-user-bubble: #EFEFF1;
   --color-surface-code: #F7F7F8;
   --color-surface-terminal: #1C1C1E;
-  --color-surface-raised: #FFFFFF;
   --color-surface-selection: rgba(59, 127, 224, 0.12);
   --color-surface-glass-shade: rgba(0, 0, 0, 0.07);
   --color-surface-gloss: rgba(255, 255, 255, 0.55);
@@ -214,7 +213,6 @@
   --color-surface-user-bubble: #303034;
   --color-surface-code: #1F1F22;
   --color-surface-terminal: #0E0E0F;
-  --color-surface-raised: rgba(62, 62, 67, 1);
   --color-surface-selection: rgba(130, 170, 255, 0.13);
   --color-surface-glass-shade: rgba(0, 0, 0, 0.45);
   --color-surface-gloss: rgba(255, 255, 255, 0.045);
@@ -264,7 +262,6 @@
     --color-surface-user-bubble: #303034;
     --color-surface-code: #1F1F22;
     --color-surface-terminal: #0E0E0F;
-    --color-surface-raised: rgba(62, 62, 67, 1);
     --color-surface-selection: rgba(130, 170, 255, 0.13);
     --color-surface-glass-shade: rgba(0, 0, 0, 0.45);
     --color-surface-gloss: rgba(255, 255, 255, 0.045);

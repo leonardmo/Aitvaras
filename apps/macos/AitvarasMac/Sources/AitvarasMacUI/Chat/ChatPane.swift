@@ -511,7 +511,7 @@ struct Composer: View {
                 detail: minutes.map { "\($0) min" },
                 detailColor: minutes.map { $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text })
             ) { close in
-                VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                     PickerList(title: "Permissions", options: [ChatMode.ask, .auto, .fullAccess].map { choice in
                         PickerOption(
                             id: choice.title, symbol: choice.symbol, title: choice.title, detail: choice.explanation,
@@ -853,7 +853,7 @@ struct Composer: View {
         ChipPicker(chip: Chip(
             text: session.name(of: runOn), symbol: deviceSymbol(runOn), opensMenu: true)
         ) { close in
-            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: places.map { choice in
                     deviceOption(choice, selected: choice == runOn) {
                         place = choice
@@ -862,7 +862,7 @@ struct Composer: View {
                 })
                 if offersWorktree {
                     Toggle(isOn: Binding(get: { worktree == true }, set: { worktree = $0 })) {
-                        HStack(spacing: AitvarasTokens.Space.sm) {
+                        HStack(spacing: AitvarasTokens.Space.s) {
                             PickerMark(symbol: "arrow.triangle.branch")
                             Text("Own worktree")
                             Spacer(minLength: 0)
@@ -870,7 +870,6 @@ struct Composer: View {
                     }
                     .toggleStyle(.aitvaras)
                     .padding(.horizontal, AitvarasTokens.Space.s)
-                    .frame(width: PickerMetrics.width)
                 }
             }
         }

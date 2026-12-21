@@ -209,11 +209,11 @@ struct ModelColumns: View {
         agent == choice.agent ? list.first { $0.id == choice.model } : nil
     }
 
-    static let columnWidth: CGFloat = 196
-    static let effortWidth: CGFloat = 148
+    static let columnWidth: CGFloat = 150
+    static let effortWidth: CGFloat = 116
 
     var body: some View {
-        HStack(alignment: .top, spacing: AitvarasTokens.Space.sm) {
+        HStack(alignment: .top, spacing: AitvarasTokens.Space.xs) {
             column("Agent") {
                 ForEach(agents, id: \.self) { item in
                     let session = switching[item]
@@ -279,11 +279,13 @@ struct ModelColumns: View {
     private func column(
         _ title: String, width: CGFloat = Self.columnWidth, @ViewBuilder rows: () -> some View
     ) -> some View {
-        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+        VStack(alignment: .leading, spacing: 0) {
             PickerTitle(text: title)
             rows()
         }
-        .frame(width: width, alignment: .topLeading)
+        // At least `width`, wider for a long name: nothing is cut off.
+        .frame(minWidth: width, alignment: .topLeading)
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
@@ -308,14 +310,14 @@ struct EffortBars: View {
             ForEach(1...max(of, 1), id: \.self) { bar in
                 Capsule()
                     .fill(bar <= level ? filled : AnyShapeStyle(AitvarasTokens.Color.Fill.pressed))
-                    .frame(width: 3, height: 4 + 10 * CGFloat(bar) / CGFloat(max(of, 1)))
+                    .frame(width: 3, height: 3 + 8 * CGFloat(bar) / CGFloat(max(of, 1)))
             }
         }
-        .frame(width: PickerMetrics.mark, height: PickerMetrics.mark)
+        .frame(width: PickerMetrics.mark)
         .accessibilityHidden(true)
     }
 
     private var filled: AnyShapeStyle {
-        AnyShapeStyle(selected ? AitvarasTokens.Color.State.running : AitvarasTokens.Color.Text.secondary)
+        AnyShapeStyle(selected ? AitvarasTokens.Color.Text.primary : AitvarasTokens.Color.Text.secondary)
     }
 }

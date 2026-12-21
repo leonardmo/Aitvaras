@@ -18,8 +18,7 @@ text. The name is always there; the mark never stands alone.
 | Service, MCP server | from the shared glyph set (`../glyphs.json`), proposed when added | Calendar |
 
 - **Default color: neutral** (`fill.pressed` tile, primary-text glyph). Dusk is
-  never used: it is the accent for primary actions, focus and selection. The
-  chosen row of a picker is selection, so its tile has it (`composer.md`).
+  never used: it is the accent for primary actions, focus and selection.
 - **The user can change the color** (a tile color from a picker; the glyph
   switches to white or ink, whichever has more contrast) and **the icon** (a
   symbol from the set, or an image of their own, shown in the tile with the
