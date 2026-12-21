@@ -57,6 +57,40 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(appearance.sidebarWidth, AitvarasTokens.Layout.sidebarWidth * 1.5)
     }
 
+    /// L1/L2: the sidebar folds into the rail when the content would get
+    /// narrower than its minimum, and unfolds at the same width.
+    func testTheSidebarFoldsWhereTheContentWouldGetTooNarrow() {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        let edge = appearance.sidebarWidth + AitvarasTokens.Layout.contentMinWidth
+        XCTAssertFalse(appearance.folds(windowWidth: edge))
+        XCTAssertTrue(appearance.folds(windowWidth: edge - 1))
+        XCTAssertTrue(appearance.folds(windowWidth: AitvarasTokens.Layout.windowMinWidth))
+        // The window's minimum still fits the rail and the content.
+        XCTAssertGreaterThanOrEqual(
+            AitvarasTokens.Layout.windowMinWidth,
+            AitvarasTokens.Layout.railWidth + AitvarasTokens.Layout.contentMinWidth - 1)
+        appearance.sidebarShown = false
+        XCTAssertTrue(appearance.folds(windowWidth: 5000))
+    }
+
+    /// The sidebar button opens a sidebar the window folded over the
+    /// content; one the user hid comes back beside it.
+    func testTheSidebarButtonPeeksOnlyWhenTheWindowFoldedIt() {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        appearance.toggleSidebar(folded: true)
+        XCTAssertTrue(appearance.peeking)
+        XCTAssertTrue(appearance.sidebarShown)
+        appearance.toggleSidebar(folded: true)
+        XCTAssertFalse(appearance.peeking)
+        appearance.toggleSidebar(folded: false)
+        XCTAssertFalse(appearance.sidebarShown)
+        appearance.toggleSidebar(folded: true)
+        XCTAssertTrue(appearance.sidebarShown)
+        XCTAssertFalse(appearance.peeking)
+        appearance.hoverOverlay(false)
+        XCTAssertFalse(appearance.peeking)
+    }
+
     func testTheChatTextSizeStepsWithinItsRangeAndIsKept() {
         let appearance = Appearance(defaults: defaults) { _ in }
         XCTAssertEqual(appearance.chatSize, AitvarasTokens.Chat.size)

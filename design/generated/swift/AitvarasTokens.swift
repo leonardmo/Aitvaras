@@ -180,7 +180,7 @@ public enum AitvarasTokens {
         public static let frameMd: CGFloat = 20
         public static let frameLg: CGFloat = 28
         /// Symbol point size inside a 20 pt frame.
-        public static let glyph: CGFloat = 13
+        public static let glyph: CGFloat = 15
         /// State dot on device and service rows and in the activity step list.
         public static let badge: CGFloat = 9
         /// State dot on chat glyphs in the sidebar and the chat header.
@@ -201,8 +201,14 @@ public enum AitvarasTokens {
         public static let sidebarWidthMin: CGFloat = 220
         /// Sidebar chat row.
         public static let rowHeight: CGFloat = 30
-        public static let windowMinWidth: CGFloat = 800
-        public static let windowMinHeight: CGFloat = 500
+        public static let windowMinWidth: CGFloat = 540
+        public static let windowMinHeight: CGFloat = 420
+        /// Narrowest content area. Below it the sidebar folds into the rail.
+        public static let contentMinWidth: CGFloat = 480
+        /// The folded sidebar: one column of icons.
+        public static let railWidth: CGFloat = 52
+        /// Icon buttons in the sidebar's bottom row and the rail.
+        public static let sidebarIconWidth: CGFloat = 34
         public static let settingsWidth: CGFloat = 680
     }
     public enum Composer {

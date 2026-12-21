@@ -70,8 +70,13 @@ final class Appearance {
     /// Sends the user's change to the core (`SettingsModel`).
     @ObservationIgnored var onChange: ((String, String) -> Void)?
     @ObservationIgnored private var fromCore = false
+    /// The user's choice; a narrow window folds the sidebar anyway.
     var sidebarShown = true
     var sidebarWidth = AitvarasTokens.Layout.sidebarWidth
+    /// The folded sidebar is open over the content.
+    var peeking = false
+    @ObservationIgnored private var peekTask: Task<Void, Never>?
+    @ObservationIgnored private var overOverlay = false
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let setAppearance: (NSAppearance?) -> Void
@@ -139,6 +144,48 @@ final class Appearance {
         case .graphite: AitvarasTokens.Backdrop.graphite
         case .custom: Gradient(colors: customColors.compactMap(Color.init(hex:)))
         }
+    }
+
+    /// Whether the sidebar is a rail: hidden by the user, or the content
+    /// would get narrower than `layout.contentMinWidth`. Folding and
+    /// unfolding happen at the same width, so it can't flicker.
+    func folds(windowWidth: CGFloat) -> Bool {
+        !sidebarShown || windowWidth - sidebarWidth < AitvarasTokens.Layout.contentMinWidth
+    }
+
+    /// The sidebar button and ⌃⌘S. A sidebar the window folded opens over
+    /// the content instead, since there is no room beside it.
+    func toggleSidebar(folded: Bool) {
+        if folded && sidebarShown {
+            peeking.toggle()
+        } else {
+            peeking = false
+            sidebarShown.toggle()
+        }
+    }
+
+    /// The pointer on the rail opens the sidebar over the content after a
+    /// moment, so passing over the rail doesn't.
+    func hoverRail(_ inside: Bool) {
+        peekTask?.cancel()
+        guard inside else { return }
+        peekTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.peeking = true
+        }
+    }
+
+    /// Leaving the open sidebar closes it again.
+    func hoverOverlay(_ inside: Bool) {
+        overOverlay = inside
+        if !inside { peeking = false }
+    }
+
+    /// Something in the open sidebar was chosen.
+    func endPeek() {
+        peekTask?.cancel()
+        peeking = false
     }
 
     func setSidebarWidth(_ width: CGFloat) {

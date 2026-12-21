@@ -50,6 +50,8 @@ private struct GalleryView: View {
                 Spacer()
             }
             .padding(.horizontal, AitvarasTokens.Space.sm)
+        } rail: {
+            Color.clear
         } content: {
             VStack(spacing: 0) {
                 PaneHeader {

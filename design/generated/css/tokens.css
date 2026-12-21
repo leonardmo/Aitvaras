@@ -72,7 +72,7 @@
   --icon-frame-sm: 16px;
   --icon-frame-md: 20px;
   --icon-frame-lg: 28px;
-  --icon-glyph: 13px;
+  --icon-glyph: 15px;
   --icon-badge: 9px;
   --icon-badge-sm: 7px;
   --icon-step-mark: 12px;
@@ -85,8 +85,11 @@
   --layout-sidebar-width: 260px;
   --layout-sidebar-width-min: 220px;
   --layout-row-height: 30px;
-  --layout-window-min-width: 800px;
-  --layout-window-min-height: 500px;
+  --layout-window-min-width: 540px;
+  --layout-window-min-height: 420px;
+  --layout-content-min-width: 480px;
+  --layout-rail-width: 52px;
+  --layout-sidebar-icon-width: 34px;
   --layout-settings-width: 680px;
   --composer-editor-min: 38px;
   --composer-send-size: 40px;

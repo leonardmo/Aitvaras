@@ -583,6 +583,13 @@ impl AitvarasCore {
             .await
     }
 
+    /// Add an Hour: Full access in the chat lasts an hour longer.
+    pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_full_access_hour(&chat_id).await })
+            .await
+    }
+
     /// Sets the chat's model and effort; they apply from the next turn
     /// (#282).
     pub async fn set_chat_model(
@@ -1432,6 +1439,13 @@ impl RemoteCore {
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_mode(&chat_id, mode).await })
+            .await
+    }
+
+    /// Add an Hour, on the device that runs the chat.
+    pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.add_full_access_hour(&chat_id).await })
             .await
     }
 

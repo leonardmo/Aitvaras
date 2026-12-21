@@ -35,17 +35,19 @@ struct ChipMenu<Items: View>: View {
     let text: String
     let symbol: String
     var tone: Chip.Tone = .neutral
+    var detail: String?
+    var detailColor: Color?
     @ViewBuilder let items: Items
 
     var body: some View {
         Menu { items } label: {
-            Chip(text: text, symbol: symbol, tone: tone, opensMenu: true)
+            Chip(text: text, symbol: symbol, tone: tone, opensMenu: true, detail: detail, detailColor: detailColor)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(text)
+        .accessibilityLabel([text, detail].compactMap { $0 }.joined(separator: ", "))
     }
 }

@@ -72,7 +72,6 @@ struct ActivityPane: View {
                 title: "Activity",
                 detail: follow.total == 1 ? "1 entry" : "\(follow.total.formatted()) entries")
             Spacer()
-            DemoMenu(session: session)
             TextField("Search activity", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 260)

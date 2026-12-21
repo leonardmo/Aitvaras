@@ -847,6 +847,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func acceptGitState(chatId: String) async throws 
     
     /**
+     * Add an Hour: Full access in the chat lasts an hour longer.
+     */
+    func addFullAccessHour(chatId: String) async throws 
+    
+    /**
      * Adds a server; returns its ID. Secret setting values go into the
      * secret store from the app, never through here.
      */
@@ -1372,6 +1377,25 @@ open func acceptGitState(chatId: String)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_accept_git_state(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Add an Hour: Full access in the chat lasts an hour longer.
+     */
+open func addFullAccessHour(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_add_full_access_hour(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
                 )
             },
@@ -4338,6 +4362,11 @@ public func FfiConverterTypeProjectDeletionListener_lift(_ handle: UInt64) throw
 public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     /**
+     * Add an Hour, on the device that runs the chat.
+     */
+    func addFullAccessHour(chatId: String) async throws 
+    
+    /**
      * The models an agent offers on that device, from its last status
      * report (#282).
      */
@@ -4533,6 +4562,25 @@ open class RemoteCore: RemoteCoreProtocol, @unchecked Sendable {
 
     
 
+    
+    /**
+     * Add an Hour, on the device that runs the chat.
+     */
+open func addFullAccessHour(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
     
     /**
      * The models an agent offers on that device, from its last status
@@ -6201,6 +6249,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_accept_git_state() != 48278) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_full_access_hour() != 49003) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server() != 24104) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6526,6 +6577,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_projectdeletionlistener_confirm() != 11309) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour() != 45507) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() != 19273) {

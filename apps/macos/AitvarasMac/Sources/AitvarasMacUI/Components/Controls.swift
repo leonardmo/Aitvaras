@@ -15,9 +15,29 @@ struct Chip: View {
     var tone: Tone = .neutral
     /// The up-down arrows of a chip that opens a menu.
     var opensMenu = false
+    /// A second, quieter part after the text ("Opus" then "High").
+    var detail: String?
+    /// The detail's own color, for a countdown that turns urgent.
+    var detailColor: Color?
     @Environment(\.chipLabelsHidden) private var labelHidden
+    @Environment(\.chipInPill) private var inPill
 
     var body: some View {
+        if inPill, let symbol {
+            // One of the compact pill's icons (L4): no capsule, no arrows.
+            Image(systemName: symbol)
+                .font(.system(size: AitvarasTokens.Text.body, weight: AitvarasTokens.FontWeight.medium))
+                .foregroundStyle(tone == .risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
+                .frame(width: AitvarasTokens.Control.heightMd, height: AitvarasTokens.Control.heightMd)
+                .contentShape(.rect)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([text, detail].compactMap { $0 }.joined(separator: ", "))
+        } else {
+            capsule
+        }
+    }
+
+    private var capsule: some View {
         HStack(spacing: AitvarasTokens.Space.s) {
             if let symbol {
                 Image(systemName: symbol)
@@ -26,6 +46,11 @@ struct Chip: View {
             }
             if symbol == nil || !labelHidden {
                 Text(text)
+                if let detail {
+                    Text(detail)
+                        .fontWeight(AitvarasTokens.FontWeight.regular)
+                        .foregroundStyle(detailColor ?? dim)
+                }
             }
             if opensMenu {
                 Image(systemName: "chevron.up.chevron.down")
@@ -50,7 +75,7 @@ struct Chip: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
+        .accessibilityLabel([text, detail].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var label: Color {

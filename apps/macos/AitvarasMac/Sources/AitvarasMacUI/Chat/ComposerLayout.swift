@@ -19,13 +19,14 @@ enum ComposerFold: CaseIterable {
     case full
     /// Usage and context in the mini capsule.
     case compactUsage
-    /// Also no labels on the chips.
+    /// Also the Device, Model and Mode chips in one pill of icons (L4).
     case compactChips
 }
 
 /// The composer's row: the chips, a gap, and the usage figures. Nothing in
 /// it shrinks; the first layout that fits is shown.
-struct ComposerControls<Chips: View, Meters: View>: View {
+struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
+    @ViewBuilder let leading: Leading
     @ViewBuilder let chips: Chips
     @ViewBuilder let meters: (ComposerFold) -> Meters
 
@@ -33,7 +34,16 @@ struct ComposerControls<Chips: View, Meters: View>: View {
         ViewThatFits(in: .horizontal) {
             ForEach(ComposerFold.allCases, id: \.self) { fold in
                 HStack(spacing: AitvarasTokens.Space.s) {
-                    chips.environment(\.chipLabelsHidden, fold == .compactChips)
+                    leading
+                    if fold == .compactChips {
+                        HStack(spacing: 0) { chips }
+                            .environment(\.chipInPill, true)
+                            .padding(.horizontal, AitvarasTokens.Space.xxs)
+                            .frame(height: AitvarasTokens.Control.heightMd)
+                            .background(AitvarasTokens.Color.Fill.secondary, in: .capsule)
+                    } else {
+                        chips
+                    }
                     Spacer(minLength: 0)
                     meters(fold)
                 }
@@ -45,6 +55,8 @@ struct ComposerControls<Chips: View, Meters: View>: View {
 extension EnvironmentValues {
     /// Chips with a symbol show only that.
     @Entry var chipLabelsHidden = false
+    /// Chips are icons in the composer's compact pill (L4).
+    @Entry var chipInPill = false
 }
 
 /// The handle that resizes the editor: drag it, or double-click it to let

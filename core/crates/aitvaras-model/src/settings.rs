@@ -197,6 +197,7 @@ pub mod id {
     pub const CHATS_MODEL: &str = "chats.model";
     pub const CHATS_EFFORT: &str = "chats.effort";
     pub const CHATS_MODE: &str = "chats.mode";
+    pub const CHATS_FULL_ACCESS_MINUTES: &str = "chats.fullAccessMinutes";
     pub const PROJECT_AGENT: &str = "project.chats.agent";
     pub const PROJECT_MODEL: &str = "project.chats.model";
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
@@ -217,6 +218,8 @@ pub const AGENTS: &[&str] = &["claude", "codex"];
 /// writes them. Not Full access: it is chosen on each device
 /// (devices-and-sync.md), so it never arrives by sync.
 pub const MODES: &[&str] = &["ask", "auto"];
+/// How long Full access lasts, in minutes.
+pub const FULL_ACCESS_MINUTES: &[&str] = &["15", "30", "60", "120", "240"];
 pub const APPEARANCE_MODES: &[&str] = &["system", "light", "dark"];
 pub const BACKDROPS: &[&str] = &["dusk", "ember", "sea", "moss", "graphite", "custom"];
 /// Chat text sizes in points, `chat.sizeMin` to `chat.sizeMax` in
@@ -330,6 +333,21 @@ pub const REGISTRY: &[SettingDef] = &[
         },
         class: SettingClass::UserOnly,
         default: DefaultValue::Bool(false),
+        ..BASE
+    },
+    SettingDef {
+        id: id::CHATS_FULL_ACCESS_MINUTES,
+        name: "Full access ends after",
+        hint: "Minutes. Then the chat goes back to its earlier mode.",
+        search: &["full access", "timer", "expire", "minutes", "hour"],
+        value: ValueType::Choice(FULL_ACCESS_MINUTES),
+        default: DefaultValue::Text("60"),
+        place: Place {
+            page: Page::Chats,
+            group: "While a chat runs",
+        },
+        // An agent must not be able to keep itself in Full access longer.
+        class: SettingClass::UserOnly,
         ..BASE
     },
     project(AGENT, id::PROJECT_AGENT, id::CHATS_AGENT),

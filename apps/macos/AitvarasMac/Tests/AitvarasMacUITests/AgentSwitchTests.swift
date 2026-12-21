@@ -18,12 +18,12 @@ final class AgentSwitchTests: XCTestCase {
             agents, running: .codex, sessions: [BackendSessionView(agent: .claudeCode, newMessages: 12)],
             handover: nil)
         XCTAssertEqual(resumes, [.claudeCode: AgentSwitch(hasSession: true, messages: 12)])
-        XCTAssertEqual(resumes[.claudeCode]?.tooltip, "Has a session · 12 new")
+        XCTAssertEqual(resumes[.claudeCode]?.tooltip, "Has a session, 12 new")
 
         let fresh = AgentSwitch.of(agents, running: .claudeCode, sessions: [], handover: nil)
         XCTAssertEqual(fresh[.codex]?.tooltip, "Starts fresh", "unknown until it's picked")
         let pending = AgentSwitch.of(agents, running: .claudeCode, sessions: [], handover: handover())
-        XCTAssertEqual(pending[.codex]?.tooltip, "Starts fresh · 212 messages")
+        XCTAssertEqual(pending[.codex]?.tooltip, "Starts fresh, 212 messages")
         XCTAssertNil(pending[.claudeCode], "the agent the chat runs on has no dot")
     }
 

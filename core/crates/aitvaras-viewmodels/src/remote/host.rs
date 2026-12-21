@@ -381,6 +381,10 @@ impl ScreenHost {
                 core.set_chat_mode(&chat, mode).await?;
                 Reply::Done
             }
+            Action::AddFullAccessHour { chat } => {
+                core.add_full_access_hour(&chat).await?;
+                Reply::Done
+            }
             Action::RenameChat { chat, title } => {
                 core.rename_chat(&chat, &title).await?;
                 Reply::Done

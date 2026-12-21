@@ -142,7 +142,7 @@ app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-xcode/build.log \
 		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-xcode/build.log | sort -u | head -40; \
 		     echo "Full log: $(MAC_DIR)/.build-xcode/build.log"; exit 1; }
-	@echo 'Run it isolated: AITVARAS_STATE_DIR=$$(mktemp -d) open "$(MAC_DIR)/.build-xcode/Build/Products/Debug/Aitvaras Next.app"'
+	@echo 'Run it isolated: AITVARAS_STATE_DIR=$$(mktemp -d) open "$(MAC_DIR)/.build-xcode/Build/Products/Debug/Aitvaras.app"'
 
 # What docs/INSTALL.md installs when it builds the app itself, signed like
 # a release with MAC_SIGN. AITVARAS_UPDATE_PUBLIC_KEY=<base64> builds in
@@ -177,7 +177,7 @@ release-mac: ## Release build of the new Mac app into apps/macos/.build-release 
 	@# mac-release.yml does (MAC_SIGN_OPTS: extra codesign options such as
 	@# --keychain <path>). The check pins the certificate the app was just
 	@# signed with.
-	@set -e; app='$(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'; \
+	@set -e; app='$(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras.app'; \
 		scripts/mac-sign.sh "$$app" "$(MAC_SIGN)" $(MAC_SIGN_OPTS) > /dev/null; \
 		if [ '$(MAC_SIGN)' = 'Aitvaras Release' ]; then \
 			rm -f $(MAC_DIR)/.build-release/cert*; \
@@ -194,7 +194,7 @@ release-mac: ## Release build of the new Mac app into apps/macos/.build-release 
 				&& [ "$$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$$plist")" = '$(AITVARAS_UPDATE_PUBLIC_KEY)' ] \
 				|| { echo "The app's version or update key isn't what was built in."; exit 1; }; \
 		fi
-	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'
+	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras.app'
 
 test-mac-signing: ## Tests the release signing scripts (mac-sign.sh, mac-sign-check.sh)
 	scripts/test-mac-sign-check.sh
@@ -228,7 +228,7 @@ install: ## Release build installed to /Applications
 # Updates the installed new Mac app from this checkout in a few minutes,
 # signed and checked as a release (scripts/install-mac.sh, CONTRIBUTING.md
 # "Mac updates"). Asks once for the signing keychain's password.
-install-mac: ## Build, sign as a release, check and install Aitvaras Next from this checkout (incremental)
+install-mac: ## Build, sign as a release, check and install Aitvaras from this checkout (incremental)
 	scripts/install-mac.sh
 
 install-mac-setup: ## Once: the signing keychain for install-mac (P12=<path to signing.p12>)

@@ -308,7 +308,8 @@ struct DevicePage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle(device.name)
             DeviceSection(session: session, device: device) { unpairing = true }
-            let rows = device.settings.rows.filter { $0.control != .action }
+            // Appearance belongs to the screen in front of you (G1).
+            let rows = device.settings.rows.filter { $0.control != .action && $0.page != .appearance }
             if !rows.isEmpty {
                 if !device.isOnline {
                     Label(device.row.outOfReach, systemImage: "wifi.slash")

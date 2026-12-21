@@ -438,6 +438,8 @@ struct Composer: View {
     @State private var sending = false
     @State private var requestingCompaction = false
     @State private var draftMode: ChatMode?
+    /// A change into or out of Full access, waiting for the turn to end.
+    @State private var pendingMode: ChatMode?
     @State private var settingMode = false
     /// The model the user picked for a new chat (#282).
     @State private var draftChoice: ModelChoice?
@@ -494,18 +496,44 @@ struct Composer: View {
         return selectedMode != nil
     }
 
+    /// The mode the chip shows: one waiting for the turn to end, else the chat's.
+    private var shownMode: ChatMode { pendingMode ?? selectedMode ?? .auto }
+
     private var modePicker: some View {
-        let mode = selectedMode ?? .auto
-        return ChipMenu(text: mode.title, symbol: mode.symbol, tone: mode == .fullAccess ? .risk : .neutral) {
-            ForEach([ChatMode.ask, .auto, .fullAccess], id: \.self) { choice in
-                Toggle(isOn: Binding(get: { choice == mode }, set: { if $0 { changeMode(choice) } })) {
-                    Text(choice.title)
-                    Text(choice.explanation)
+        let mode = shownMode
+        // Full access counts down (DS8); a change into or out of it waits
+        // for the running turn (DS9).
+        let left = mode == .fullAccess ? openSummary?.fullAccessEndsMs.map(FullAccessClock.init) : nil
+        return TimelineView(.everyMinute) { time in
+            let minutes = left?.minutes(at: time.date)
+            ChipMenu(
+                text: mode.title, symbol: pendingMode != nil && isWorking ? "clock" : mode.symbol,
+                tone: mode == .fullAccess ? .risk : .neutral,
+                detail: minutes.map { "\($0) min" },
+                detailColor: minutes.map { $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text }
+            ) {
+                ForEach([ChatMode.ask, .auto, .fullAccess], id: \.self) { choice in
+                    Toggle(isOn: Binding(get: { choice == mode }, set: { if $0 { changeMode(choice) } })) {
+                        Label(choice.title, systemImage: choice.symbol)
+                        Text(choice.explanation)
+                    }
+                }
+                if mode == .fullAccess, left != nil, let chat = session.openChat {
+                    Divider()
+                    Button("Add an Hour", systemImage: "plus.circle") {
+                        Task { await session.addFullAccessHour(for: chat) }
+                    }
                 }
             }
+            .help(modeHelp(mode, minutes: minutes))
         }
-        .help("\(mode.title): \(mode.explanation)")
-        .disabled(selectedMode == nil || sending || settingMode || (isWorking && openSummary?.sandboxed == false))
+        .disabled(selectedMode == nil || sending || settingMode)
+    }
+
+    private func modeHelp(_ mode: ChatMode, minutes: Int?) -> String {
+        if pendingMode != nil && isWorking { return "\(mode.title) from the next turn" }
+        if let minutes { return "Full access ends in \(minutes) min" }
+        return mode.explanation
     }
 
     private func changeMode(_ mode: ChatMode) {
@@ -513,6 +541,25 @@ struct Composer: View {
             draftMode = mode
             return
         }
+        // Into or out of Full access moves the sandbox, which only a new
+        // turn can do: it waits for this one (DS9). Stopping applies it.
+        let current = openSummary?.mode
+        if isWorking, mode != current, mode == .fullAccess || current == .fullAccess {
+            pendingMode = mode == current ? nil : mode
+            return
+        }
+        pendingMode = nil
+        settingMode = true
+        Task {
+            await session.setMode(mode, for: chat)
+            settingMode = false
+        }
+    }
+
+    /// The turn ended: a mode that waited for it applies now.
+    private func applyPendingMode() {
+        guard !isWorking, let mode = pendingMode, let chat = session.openChat else { return }
+        pendingMode = nil
         settingMode = true
         Task {
             await session.setMode(mode, for: chat)
@@ -605,11 +652,12 @@ struct Composer: View {
                         Image(systemName: "paperclip").font(.system(size: AitvarasTokens.Text.body))
                     }
                     .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-                    .help("Attach files (or paste, or drop them on the chat)")
+                    .help("Attach files")
                     .accessibilityLabel("Attach files")
                     // The Model chip's lists, once per run (#282); here,
                     // because the chip itself is hidden until they arrive.
                     .task { await session.loadAgentModels() }
+                } chips: {
                     if let chat = session.openChat {
                         deviceChip(chat)
                         openModelChip(chat)
@@ -667,13 +715,17 @@ struct Composer: View {
         .onAppear { focusRequest += 1 }
         .onChange(of: session.selection) {
             draftMode = nil
+            pendingMode = nil
             clearAppliedModel()
             focusRequest += 1
         }
         // Another device has its own models.
         .onChange(of: runOn) { draftMode = nil; draftChoice = nil }
         .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
-        .onChange(of: isWorking) { clearAppliedModel() }
+        .onChange(of: isWorking) {
+            clearAppliedModel()
+            applyPendingMode()
+        }
         .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
             worktree = nil
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
@@ -791,17 +843,21 @@ struct Composer: View {
     /// A new chat's device and agent.
     @ViewBuilder
     private var newChatChips: some View {
-        if places.count > 1 {
-            ChipMenu(text: session.name(of: runOn), symbol: deviceSymbol(runOn)) {
+        // Always shown, "This Mac" too (DS26).
+        ChipMenu(text: session.name(of: runOn), symbol: deviceSymbol(runOn)) {
+            Section("Runs on") {
                 ForEach(places, id: \.self) { choice in
-                    Button(session.name(of: choice)) { place = choice }
+                    Toggle(session.name(of: choice), isOn: Binding(
+                        get: { choice == runOn }, set: { if $0 { place = choice } }))
                 }
             }
-            .help("Which device runs this chat")
-        } else if runOn != .mac {
-            Chip(text: session.name(of: runOn), symbol: deviceSymbol(runOn))
-                .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
+            if offersWorktree {
+                Divider()
+                Toggle("Own Worktree", isOn: Binding(
+                    get: { worktree == true }, set: { worktree = $0 }))
+            }
         }
+        .help("Runs on \(session.name(of: runOn))")
         // The lists of the device that runs the chat; another device's
         // come from its last status report.
         ModelChip(
@@ -823,14 +879,7 @@ struct Composer: View {
             if !agentPicked { agent = chosen.agent }
         }
         if offersWorktree {
-            Button { worktree = !(worktree ?? false) } label: {
-                Chip(text: "Own worktree", symbol: "arrow.triangle.branch", tone: worktree == true ? .on : .neutral)
-            }
-            .buttonStyle(.plain)
-            .help(worktree == true
-                ? "Works in its own worktree and branch, beside the checkout. Click to work in the checkout."
-                : "Works in the project's checkout. Click to give it its own worktree and branch.")
-            .accessibilityAddTraits(worktree == true ? .isSelected : [])
+            WorktreeChip(on: worktree == true) { worktree = !(worktree ?? false) }
         }
     }
 
@@ -950,9 +999,7 @@ struct Composer: View {
             }
         }
         .disabled(targets.isEmpty || isMoving || sending)
-        .help(targets.isEmpty
-            ? "Runs on \(session.name(of: chat.place)); no other device is online"
-            : "Runs on \(session.name(of: chat.place)). Choose another device to move the chat there.")
+        .help(targets.isEmpty ? "Runs on \(session.name(of: chat.place))" : "Move to another device")
     }
 
     private func send() {
@@ -991,6 +1038,36 @@ struct Composer: View {
             }
             sending = false
         }
+    }
+}
+
+/// "Own worktree" for a new chat in a git project; in the compact pill it
+/// is a switch in the Device menu instead (L4).
+private struct WorktreeChip: View {
+    let on: Bool
+    let toggle: () -> Void
+    @Environment(\.chipInPill) private var inPill
+
+    var body: some View {
+        if !inPill {
+            Button(action: toggle) {
+                Chip(text: "Own worktree", symbol: "arrow.triangle.branch", tone: on ? .on : .neutral)
+            }
+            .buttonStyle(.plain)
+            .help(on ? "Own worktree and branch" : "Works in the checkout")
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
+    }
+}
+
+/// Minutes left of Full access.
+struct FullAccessClock: Equatable {
+    let endsMs: UInt64
+
+    /// Whole minutes left, rounded up, never below 0.
+    func minutes(at date: Date) -> Int {
+        let left = Double(endsMs) / 1000 - date.timeIntervalSince1970
+        return max(0, Int((left / 60).rounded(.up)))
     }
 }
 

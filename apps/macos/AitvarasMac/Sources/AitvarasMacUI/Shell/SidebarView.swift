@@ -13,33 +13,72 @@ struct SidebarView: View {
     static let recentChats = 5
 
     var body: some View {
-        SidebarContent(
-            model: SidebarModel(
-                projects: session.projects.rows.map {
-                    SidebarModel.Project(row: $0, chats: session.chats(in: $0.id))
-                },
-                selection: session.selection,
-                waiting: session.allApprovals.count,
-                devicesNeedingYou: session.devices.filter { $0.row.link == .updateNeeded }.count
-                    + session.devicesToLetIn.count,
-                marks: marks,
-                unfiledChats: unfiledChats,
-                search: session.search),
-            actions: SidebarActions(
-                select: { session.select($0) },
-                openMatch: { session.openMatch($0, seq: $1) },
-                createProject: { session.createProject(named: $0) },
-                rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
-                archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
-                delete: { chat in Task { await session.delete(chat) } },
-                continueHere: { mirror in Task { await session.continueHere(mirror) } }),
-            appearance: appearance
-        ) { project in
+        SidebarContent(model: model, actions: actions, appearance: appearance) { project in
             ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
         }
         // For the projects' Worktrees menus.
         .task(id: session.projects.rows.filter { $0.storage == .git }.map(\.id)) {
             session.refreshUnownedWorktrees()
+        }
+    }
+
+    /// The folded sidebar.
+    var rail: some View {
+        SidebarRail(
+            selection: session.selection, waiting: session.allApprovals.count, hasNotice: notice != nil,
+            actions: actions, appearance: appearance)
+    }
+
+    var model: SidebarModel {
+        SidebarModel(
+            projects: session.projects.rows.map {
+                SidebarModel.Project(row: $0, chats: session.chats(in: $0.id))
+            },
+            selection: session.selection,
+            waiting: session.allApprovals.count,
+            notice: notice,
+            marks: marks,
+            unfiledChats: unfiledChats)
+    }
+
+    var actions: SidebarActions {
+        SidebarActions(
+            select: { appearance.endPeek(); session.select($0) },
+            openMatch: { appearance.endPeek(); session.openMatch($0, seq: $1) },
+            createProject: { session.createProject(named: $0) },
+            rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
+            archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
+            delete: { chat in Task { await session.delete(chat) } },
+            continueHere: { mirror in Task { await session.continueHere(mirror) } },
+            search: { appearance.endPeek(); session.search.presented = true },
+            openNotice: { appearance.endPeek(); openNotice($0) })
+    }
+
+    /// What the line above the icons says (DS4): a device that waits to
+    /// be let in, then one that needs an update, then this Mac's update.
+    private var notice: SidebarNotice? {
+        if let waiting = session.devicesToLetIn.first {
+            return SidebarNotice(kind: .waitingDevice(waiting.id), text: "\(waiting.name) wants to join", button: "Review")
+        }
+        if let outdated = session.devices.first(where: { $0.row.link == .updateNeeded }) {
+            return SidebarNotice(kind: .device(outdated.id), text: "\(outdated.name) needs an update", button: "Open")
+        }
+        if case .available(let version) = session.updates.state {
+            return SidebarNotice(kind: .update, text: "Aitvaras \(version) is ready", button: "Update")
+        }
+        return nil
+    }
+
+    private func openNotice(_ notice: SidebarNotice) {
+        switch notice.kind {
+        case .waitingDevice(let id):
+            session.settings.location = .waitingDevice(id)
+            session.select(.settings)
+        case .device(let id):
+            session.settings.location = .device(id)
+            session.select(.settings)
+        case .update:
+            session.updates.requestUpdate()
         }
     }
 
@@ -94,11 +133,10 @@ struct SidebarModel {
     var projects: [Project]
     var selection: SidebarSelection
     var waiting = 0
-    var devicesNeedingYou = 0
+    var notice: SidebarNotice?
     var marks: (PlacedChat) -> RowMarks = { _ in RowMarks() }
     var now = Date()
     var unfiledChats: [PlacedChat] = []
-    var search: ChatFinder?
 }
 
 extension SidebarModel {
@@ -125,6 +163,19 @@ extension SidebarModel {
     }
 }
 
+/// One line above the sidebar's icons with one button (DS4).
+struct SidebarNotice: Equatable {
+    enum Kind: Equatable {
+        case waitingDevice(String)
+        case device(String)
+        case update
+    }
+
+    let kind: Kind
+    let text: String
+    let button: String
+}
+
 struct SidebarActions {
     var select: (SidebarSelection) -> Void = { _ in }
     var openMatch: (PlacedChat, UInt64) -> Void = { _, _ in }
@@ -133,6 +184,8 @@ struct SidebarActions {
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
     var delete: (PlacedChat) -> Void = { _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
+    var search: () -> Void = {}
+    var openNotice: (SidebarNotice) -> Void = { _ in }
 }
 
 struct SidebarContent<ProjectMenuItems: View>: View {
@@ -153,17 +206,19 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: AitvarasTokens.Space.xxs) {
                 Spacer()
+                Button(action: actions.search) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
+                .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+                .help("Search chats (⇧⌘F)")
+                .accessibilityLabel("Search chats")
                 SidebarButton(appearance: appearance)
             }
             .frame(height: PaneHeader<EmptyView>.height)
             .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
 
-            if let search = model.search {
-                ChatSearchField(finder: search, sidebar: true)
-                    .padding(.bottom, AitvarasTokens.Space.s)
-            }
             Button { actions.select(.newChat(project: nil)) } label: {
                 HStack(spacing: AitvarasTokens.Space.sm) {
                     Image(systemName: "square.and.pencil")
@@ -177,18 +232,14 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
             ScrollView {
                 LazyVStack(spacing: AitvarasTokens.Space.xxs) {
-                    if let search = model.search, search.active {
-                        results(search)
-                    } else {
-                        ForEach(model.projects, content: folder)
-                        if !model.unfiledChats.isEmpty {
-                            Text("Chats without a project")
-                                .font(.system(size: AitvarasTokens.Text.footnote))
-                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.leading, 22)
-                            ForEach(model.unfiledChats, content: chatRow)
-                        }
+                    ForEach(model.projects, content: folder)
+                    if !model.unfiledChats.isEmpty {
+                        Text("Without a project")
+                            .font(.aitvaras(.footnote))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 22)
+                        ForEach(model.unfiledChats, content: chatRow)
                     }
                     if naming {
                         InlineName("Project name") {
@@ -208,37 +259,6 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .padding(.bottom, AitvarasTokens.Space.sm)
         .font(.system(size: AitvarasTokens.Text.body))
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
-    }
-
-    @ViewBuilder
-    private func results(_ search: ChatFinder) -> some View {
-        if let error = search.error {
-            Text(error)
-        } else if search.hits.isEmpty {
-            Text(search.searching ? "Searching…" : "No matching chats")
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .padding(.top, AitvarasTokens.Space.md)
-        } else {
-            ForEach(model.matchGroups { search.hits[$0.chat.id] != nil }) { group in
-                Label(group.title, systemImage: group.isProject ? "folder" : "tray")
-                    .fontWeight(.semibold)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(AitvarasTokens.Space.sm)
-                ForEach(group.chats) { placed in
-                    if let hit = search.hits[placed.chat.id], let first = hit.rows.first {
-                        Button { actions.openMatch(placed, first) } label: {
-                            HStack {
-                                ChatRowLabel(placed: placed, marks: model.marks(placed), now: model.now)
-                                Text(String(hit.count)).monospacedDigit()
-                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                            }
-                        }
-                        .buttonStyle(SidebarRowStyle(selected: placed.selection == model.selection, leading: 22))
-                        .accessibilityValue("\(hit.count) matching rows")
-                    }
-                }
-            }
-        }
     }
 
     // MARK: Folders
@@ -298,7 +318,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     .menuIndicator(.hidden)
                     .help("Project options")
                     .accessibilityLabel("Options for \(row.name)")
-                Button { actions.select(.newChat(project: row.id)) } label: { Image(systemName: "plus") }
+                Button { actions.select(.newChat(project: row.id)) } label: { Image(systemName: "square.and.pencil") }
                     .help("New chat in \(row.name)")
                     .accessibilityLabel("New chat in \(row.name)")
             }
@@ -390,13 +410,24 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
     private var bottomRow: some View {
         VStack(spacing: AitvarasTokens.Space.s) {
+            if let notice = model.notice {
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    Text(notice.text)
+                        .font(.aitvaras(.footnote))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Button(notice.button) { actions.openNotice(notice) }
+                        .buttonStyle(.aitvaras(.secondary, size: .sm))
+                }
+                .padding(.leading, AitvarasTokens.Space.sm)
+                .transition(.opacity)
+            }
             AitvarasTokens.Color.Line.separator.frame(height: 1)
             HStack(spacing: AitvarasTokens.Space.xxs) {
                 icon("book", "Memory", on: model.selection == .memory) { actions.select(.memory) }
-                icon("waveform.path.ecg", model.waiting > 0 ? "Activity: \(model.waiting) waiting for you" : "Activity",
+                icon("waveform.path.ecg", model.waiting > 0 ? "Activity: \(model.waiting) waiting" : "Activity",
                      count: model.waiting, on: model.selection == .activity) { actions.select(.activity) }
-                icon("laptopcomputer.and.iphone", "Devices", count: model.devicesNeedingYou,
-                     on: model.selection == .devices) { actions.select(.devices) }
                 Spacer()
                 icon(scheme == .dark ? "sun.max" : "moon", "Switch appearance (⇧⌘L)") {
                     appearance.switchMode(from: scheme == .dark)
@@ -416,10 +447,11 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: AitvarasTokens.Icon.glyph))
+                .frame(width: AitvarasTokens.Layout.sidebarIconWidth)
         }
         .buttonStyle(.aitvaras(.plain, shape: .icon))
         .background(
-            on ? AitvarasTokens.Color.Fill.hover : .clear, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
+            on ? AitvarasTokens.Color.Surface.selection : .clear, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
         .overlay(alignment: .topTrailing) {
             CountBadge(count: count).offset(x: 3, y: -2).allowsHitTesting(false)
         }

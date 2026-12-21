@@ -84,6 +84,9 @@ struct ComposerSection: View {
 
     private var row: some View {
         ComposerControls {
+            Image(systemName: "paperclip")
+                .frame(width: AitvarasTokens.Control.heightSm, height: AitvarasTokens.Control.heightSm)
+        } chips: {
             Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
             ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
                       models: Self.models, agents: ChatAgent.all) { _ in }

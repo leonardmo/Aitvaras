@@ -2562,6 +2562,12 @@ impl Core {
         Ok(self.chats.set_mode(chat_id(chat)?, mode.into()).await?)
     }
 
+    /// Add an Hour: Full access in the chat lasts an hour longer.
+    pub async fn add_full_access_hour(&self, chat: &str) -> Result<(), CoreError> {
+        self.chats.add_full_access_hour(chat_id(chat)?).await?;
+        Ok(())
+    }
+
     /// Changes a chat's model and effort from its next turn on (#282).
     /// Refused for a model the CLI doesn't offer on this device.
     pub async fn set_chat_model(
@@ -3455,6 +3461,13 @@ impl RemoteDevice {
         self.done(Action::SetChatMode {
             chat: chat.to_owned(),
             mode,
+        })
+        .await
+    }
+
+    pub async fn add_full_access_hour(&self, chat: &str) -> Result<(), CoreError> {
+        self.done(Action::AddFullAccessHour {
+            chat: chat.to_owned(),
         })
         .await
     }

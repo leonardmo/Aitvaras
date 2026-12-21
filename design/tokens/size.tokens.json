@@ -60,7 +60,7 @@
       "$value": "28px"
     },
     "glyph": {
-      "$value": "13px",
+      "$value": "15px",
       "$description": "Symbol point size inside a 20 pt frame."
     },
     "badge": {
@@ -110,10 +110,22 @@
       "$description": "Sidebar chat row."
     },
     "windowMinWidth": {
-      "$value": "800px"
+      "$value": "540px"
     },
     "windowMinHeight": {
-      "$value": "500px"
+      "$value": "420px"
+    },
+    "contentMinWidth": {
+      "$value": "480px",
+      "$description": "Narrowest content area. Below it the sidebar folds into the rail."
+    },
+    "railWidth": {
+      "$value": "52px",
+      "$description": "The folded sidebar: one column of icons."
+    },
+    "sidebarIconWidth": {
+      "$value": "34px",
+      "$description": "Icon buttons in the sidebar's bottom row and the rail."
     },
     "settingsWidth": {
       "$value": "680px"

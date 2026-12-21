@@ -576,6 +576,15 @@ public final class AppSession {
         }
     }
 
+    /// Add an Hour to the chat's Full access (DS8).
+    func addFullAccessHour(for chat: OpenChat) async {
+        do {
+            try await chat.target.addFullAccessHour(chat: chat.id)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     func setMode(_ mode: ChatMode, for chat: OpenChat) async {
         do {
             try await chat.target.setMode(chat: chat.id, mode: mode)

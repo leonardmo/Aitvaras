@@ -1,6 +1,6 @@
 # Installing Aitvaras (M1: Mac + server)
 
-The first complete build is the new Mac app ("Aitvaras Next") and
+The first complete build is the new Mac app ("Aitvaras") and
 `aitvarasd` on an always-on Linux server. It installs next to the frozen
 Swift app ("Aitvaras") and shares nothing with it: its own bundle id
 (`app.aitvaras.next`), its own data in
@@ -27,8 +27,8 @@ starts empty.
 
 ### From a release
 
-Download `Aitvaras-Next-<version>-macos-arm64.zip` from the project's
-GitHub Releases, unzip it and move `Aitvaras Next.app` to
+Download `Aitvaras-<version>-macos-arm64.zip` from the project's
+GitHub Releases, unzip it and move `Aitvaras.app` to
 `/Applications`. The release is self-signed, not notarized, so macOS
 refuses to open it the first time: open it once, then allow it in System
 Settings, Privacy & Security, Open Anyway. Updates then come through its
@@ -76,7 +76,7 @@ make install-mac
 `make install-mac` builds a Release, signs every piece of it with the
 certificate as a release is signed, checks it the way a release is
 checked, and only then quits the running app, replaces
-`/Applications/Aitvaras Next.app` and opens it. It asks once, when the
+`/Applications/Aitvaras.app` and opens it. It asks once, when the
 build is done, for the signing keychain's password, and locks the
 keychain again however the run ends. Your data in
 `~/Library/Application Support/Aitvaras Next` is never touched; the app
@@ -108,7 +108,7 @@ The build runs with the hardened runtime, so nothing can inject code into
 it through `DYLD_` variables or a debugger. Library validation is off,
 through `apps/macos/App/SelfSigned.entitlements` alone, because a
 certificate without an Apple team can't pass it for the app's own Sparkle
-framework. So keep `/Applications/Aitvaras Next.app` writable only by
+framework. So keep `/Applications/Aitvaras.app` writable only by
 you, as it is by default. Without the update key the app says it can't
 update itself; rebuild to update. Both targets sign every piece of
 the bundle again and check it the way a release is checked, and stop
@@ -123,7 +123,7 @@ fails library validation for its own framework and doesn't start.
 devices; there is nothing to set up. Close the old Swift app or keep it
 running: the two don't touch each other.
 
-**After each new build or update.** At its first launch, Aitvaras Next
+**After each new build or update.** At its first launch, Aitvaras
 asks macOS for its own Keychain item, "Aitvaras keys", and macOS asks
 once for your Mac password, because the item doesn't carry over to a new
 build. For this prompt choose **Always Allow**. It is a different prompt
