@@ -295,9 +295,11 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     @ViewBuilder private var header: some View {
         SidebarHeader {
             Button(action: actions.search) {
-                Image(systemName: "magnifyingglass").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: AitvarasTokens.Icon.glyph))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
-            .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+            .buttonStyle(.aitvaras(.plain, shape: .icon))
             .help("Search chats (⇧⌘F)")
             .accessibilityLabel("Search chats")
             SidebarButton(appearance: appearance)

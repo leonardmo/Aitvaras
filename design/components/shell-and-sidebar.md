@@ -50,7 +50,8 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    loudest state inside it (needs you > failed > running > finished). Each
    folder shows its recent chats, then "Show more".
 4. **Bottom icon row:** Memory, Activity, spacer, appearance (sun/moon), New
-   project, Settings. Plain icon buttons with tooltips. Memory, Activity and
+   project, Settings. Plain icon buttons with tooltips. Every icon button in the sidebar, the
+   header's two included, is `control.heightMd` with the same glyph size. Memory, Activity and
    Settings are toggles: the open one, pressed again, leads back to the chat
    that was open last (a new chat when there is none). The chats are the
    default view. No Devices icon:

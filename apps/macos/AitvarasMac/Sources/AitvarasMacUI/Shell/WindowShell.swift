@@ -299,9 +299,11 @@ struct SidebarButton: View {
 
     var body: some View {
         Button { appearance.toggleSidebar(windowWidth: width) } label: {
-            Image(systemName: "sidebar.left").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            Image(systemName: "sidebar.left")
+                    .font(.system(size: AitvarasTokens.Icon.glyph))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }
-        .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+        .buttonStyle(.aitvaras(.plain, shape: .icon))
         .help(folded ? "Show sidebar (⌃⌘S)" : "Hide sidebar (⌃⌘S)")
         .accessibilityLabel(folded ? "Show sidebar" : "Hide sidebar")
     }
