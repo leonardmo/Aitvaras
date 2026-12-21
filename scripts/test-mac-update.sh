@@ -12,9 +12,9 @@
 #
 # The happy path also answers #148's first question: an update signed with
 # the same certificate keeps the app's Keychain access (an item the old
-# build stored reads without a prompt in the new one). Releases use the
-# Developer ID; the throwaway self-signed certificates stand in for it here,
-# so the probe app has no hardened runtime.
+# build stored reads without a prompt in the new one). Releases are signed
+# with the one self-signed certificate until there is a Developer ID; the
+# throwaway certificates stand in for it here.
 #
 # Usage: scripts/test-mac-update.sh   (macOS, Xcode, network once for Sparkle's tools)
 set -euo pipefail
@@ -284,10 +284,9 @@ echo "ok: no key, no update"
 say "Known limit: another code-signing certificate with a valid update signature"
 # Sparkle accepts it (the update key is the trust root); the updated app
 # then loses its Keychain items and permissions. The release workflow signs
-# with the one Developer ID and checks every piece (mac-sign-check.sh).
-# Shown with self-signed certificates; whether Sparkle refuses another team
-# between Developer ID builds needs a second team to test. Recorded here so
-# a change shows.
+# with the one identity and checks every piece (mac-sign-check.sh).
+# Whether Sparkle refuses another team between Developer ID builds needs a
+# second team to test (#355). Recorded here so a change shows.
 run_case other-certificate othercert 0 1.1.0
 
 echo

@@ -119,15 +119,19 @@ mac-snapshots-accept: ## Make a CI run's Mac screenshots the references (RUN=<ru
 	@test -n "$(RUN)" || { echo "Which CI run? make mac-snapshots-accept RUN=<run id>"; exit 1; }
 	scripts/mac-snapshots-accept.sh "$(RUN)"
 
-# Local builds are signed ad-hoc, or with the Developer ID Application
-# identity when one is in the Keychain (D32), so permissions and Keychain
-# items carry over to and from released builds. MAC_SIGN=<identity> picks
-# one, MAC_SIGN=- forces ad-hoc. A build with a real identity never gets
+# Local builds are signed with the Developer ID when it's in the Keychain
+# (D32), so permissions and Keychain items carry over to and from released
+# builds; otherwise ad-hoc. The self-signed release certificate is opt-in
+# (MAC_SIGN="Aitvaras Release"): its builds run with library validation off
+# (App/SelfSigned.entitlements), so a library swapped into a build folder
+# would load as the release. MAC_SIGN=- forces ad-hoc. A build with a real
+# identity never gets
 # get-task-allow, Debug included: it would share the release's designated
 # requirement, so a debugger attached to it could read the app's Keychain
 # items (scripts/test-mac-sign-check.sh).
 MAC_SIGN ?= $(shell security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: .*\)"$$/\1/p' | head -n 1)
-MAC_SIGNING := $(if $(filter-out -,$(MAC_SIGN)),AITVARAS_SIGN_IDENTITY="$(MAC_SIGN)" AITVARAS_SIGN_FLAGS=--timestamp CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO)
+MAC_SIGNING := $(if $(filter-out -,$(MAC_SIGN)),AITVARAS_SIGN_IDENTITY="$(MAC_SIGN)" AITVARAS_SIGN_FLAGS=--timestamp CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+	$(if $(subst Aitvaras Release,,$(MAC_SIGN)),,AITVARAS_ENTITLEMENTS=App/SelfSigned.entitlements))
 
 app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode (Developer ID if in the Keychain, else ad-hoc)
 	cd $(MAC_DIR) && xcodegen generate --quiet
