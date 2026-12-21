@@ -83,7 +83,7 @@ release: project ## Release app build into .build/DerivedData
 privacy: ## Privacy and secret sweep over tracked files
 	scripts/check-privacy.sh
 
-rules: ## Hard rules a script can check (cloud endpoints, mail sending, edited migrations)
+rules: ## Hard rules a script can check (cloud endpoints, mail sending, edited migrations, tests near the Keychain)
 	scripts/check-rules.sh
 
 commits: ## Check commit metadata on this branch against origin/main

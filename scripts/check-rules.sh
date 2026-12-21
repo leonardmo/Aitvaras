@@ -18,7 +18,10 @@
 #   scripts/mac-sign-check.sh);
 # - GitHub Actions workflows: no privileged trigger outside the vetted list,
 #   no PR code in a privileged workflow, no script injection
-#   (scripts/check-workflows.sh).
+#   (scripts/check-workflows.sh);
+# - tests never reach the user's Keychain items: test scripts name their own
+#   keychain file, app tests use a stub (scripts/rules-regression.sh
+#   tests this).
 #
 # The other hard rules (autonomy policy, memory discipline, GRDB UUIDs) need
 # judgment and stay with the reviewer agent. If a check is wrong, fix the
@@ -84,32 +87,63 @@ fi
 # Tests never reach the user's Keychain items or bring up a macOS prompt:
 # test scripts use a keychain file of their own (signing only), app tests a
 # stubbed Keychain. Only these paths are scanned: Rust unit tests inside
-# src/ and the frozen app's KeychainStore are not.
+# src/, the frozen app's KeychainStore and the core's login-keychain MCP
+# secrets (aitvaras-ffi) are not. scripts/rules-regression.sh tests these checks.
 KEYCHAIN_TEST_PATHS=(
     'scripts/test-*.sh' 'scripts/fixtures/**' Tests apps/macos/AitvarasMac/Tests
     'core/crates/*/tests/**' 'core/bins/*/tests/**'
 )
 scan "a test reaching the user's Keychain items (use a test keychain file or a stub)" \
-    'generic-password|internet-password|list-keychains.*[[:space:]]-s([[:space:]]|$)|login-keychain|login\.keychain|default-keychain|add-trusted-cert|SecItem(Add|CopyMatching|Update|Delete)|SecKeychain(Item|Add|Find|CopyDefault)|(set|get|delete)_(generic|internet)_password|SystemKeychain' \
+    'generic-password|internet-password|list-keychains.*[[:space:]]-s([[:space:]]|$)|login-keychain|login\.keychain|default-keychain|add-trusted-cert|generate_keys|SecItem(Add|CopyMatching|Update|Delete)|SecKeychain(Item|Add|Find|CopyDefault)|(set|get|delete)_(generic|internet)_password|keyring::|SystemKeychain' \
     "${KEYCHAIN_TEST_PATHS[@]}"
+
+# matching <regex> <path>...: sets HITS to the matching lines, or fails the
+# run when git grep itself fails.
+matching() {
+    local regex=$1 status=0
+    shift
+    HITS=$(git grep --untracked -nIE "$regex" -- "$@") || status=$?
+    if [[ $status -gt 1 ]]; then
+        echo "✗ git grep failed ($status) for: $regex" >&2
+        FAILED=1
+    fi
+}
+# refuse <label> <lines>: reports the lines, if any.
+refuse() {
+    [[ -z "$2" ]] && return
+    echo "✗ $1:" >&2
+    sed 's/^/    /' <<< "$2" >&2
+    FAILED=1
+}
+
 # A KeychainKeyStore in a test gets a test backend (SystemKeychain is
 # refused above).
-if hits=$(git grep --untracked -nIE 'KeychainKeyStore(\.init)?\(' -- apps/macos/AitvarasMac/Tests \
-    | grep -vE 'backend:[[:space:]]*[A-Za-z_]'); then
-    echo "✗ a test using KeychainKeyStore without a test backend:" >&2
-    sed 's/^/    /' <<< "$hits" >&2
-    FAILED=1
-fi
-# In test scripts every security call names the script's own "$keychain";
-# only reading the search list is allowed without it.
-if hits=$(git grep --untracked -nIE '(^|[;&|(`[:space:]])security[[:space:]]' -- 'scripts/test-*.sh' \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
-    | grep -vF '"$keychain"' \
-    | grep -vE 'security list-keychains -d user\)'); then
-    echo "✗ a security call in a test script that doesn't name its own \"\$keychain\":" >&2
-    sed 's/^/    /' <<< "$hits" >&2
-    FAILED=1
-fi
+matching 'KeychainKeyStore(\.init)?\(|KeychainKeyStore[[:space:]]*=[[:space:]]*\.init\(' \
+    apps/macos/AitvarasMac/Tests
+refuse "a test using KeychainKeyStore without a test backend" \
+    "$(grep -vE 'backend:[[:space:]]*[A-Za-z_]' <<< "$HITS" || true)"
+
+# In test scripts each line holds at most one security call, and it names
+# the script's own "$keychain"; only reading the search list goes without.
+# Sparkle's sign_update reads its key from a file, never the Keychain.
+matching '(^|[^[:alnum:]_.-])(security|sign_update)([^[:alnum:]_.-]|$)' 'scripts/test-*.sh'
+refuse "a security or sign_update call in a test script that may reach the user's Keychain" \
+    "$(awk '
+        { line = $0; sub(/^[^:]+:[0-9]+:/, "", line) }
+        line ~ /^[[:space:]]*#/ { next }
+        {
+            calls = 0; rest = line
+            while (match(rest, /(^|[^[:alnum:]_.-])security[[:space:]]/)) {
+                calls++; rest = substr(rest, RSTART + RLENGTH)
+            }
+            ok = 1
+            if (line ~ /sign_update/ && line !~ /--ed-key-file/) ok = 0
+            if (calls > 1) ok = 0
+            if (calls == 1 && index(line, "\"$keychain\"") == 0 \
+                && line !~ /^[^#]*\$\(security list-keychains -d user\)[^#]*$/) ok = 0
+            if (calls == 1 && line ~ /security list-keychains/ && line ~ /[[:space:]]-s([[:space:]]|$)/) ok = 0
+            if (!ok) print
+        }' <<< "$HITS")"
 
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.

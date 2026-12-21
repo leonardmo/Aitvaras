@@ -32,6 +32,8 @@ jobs:
         run: scripts/test-privacy.sh
       - name: Workflow checker regression tests
         run: scripts/test-workflows.sh
+      - name: Rule checker regression tests
+        run: scripts/rules-regression.sh
       - name: Core test selection regression tests
         run: scripts/test-core-select.py
       - name: Hard rules
