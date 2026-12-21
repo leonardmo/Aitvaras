@@ -60,14 +60,14 @@ developers, and tests that don't weaken what one of the areas above checks.
 ## Which model reviews
 
 Both levels run on the same model: the provider's current **main model for
-coding**, one tier below its most capable one, at effort `high`. The levels
+coding**, at effort `high` or more. The levels
 differ in process (what is reviewed, attack tests, the `security` label), not
 in model.
 
 | | Model |
 |---|---|
 | **Claude Code** | `opus`, effort `high` |
-| **Every other agent** (Codex, ChatGPT, others) | the current one your model list recommends for coding in general, at `high` effort; not the top model, not an older generation of it, and not the small, affordable tier for easier tasks |
+| **Every other agent** (Codex, ChatGPT, others) | the newest one your model list recommends for coding in general, at `high` effort; never the small, affordable tier for easier tasks. If the list recommends its most capable model for coding, or has nothing between that and the small tier, take the most capable |
 
 Always the newest of its kind. Use only your own provider's models: never ask
 for another provider's model, and never start another provider's CLI to get one.
@@ -75,7 +75,8 @@ for another provider's model, and never start another provider's CLI to get one.
 **The most capable model** (`fable` in Claude Code, the one your model list
 describes as the most capable elsewhere) reviews only when the maintainer asks
 for it on a PR: `review-pr <n> top` (or `review-pr <n> fable` in Claude Code),
-at either level. Never pick it yourself; a review the maintainer didn't ask it
+at either level. The request covers the round it is given for; later rounds
+use the main coding model unless the maintainer asks again. Never pick it yourself; a review the maintainer didn't ask it
 for never waits for it.
 
 - **Claude Code:** this skill runs as a subagent of its own (set in the
@@ -84,11 +85,12 @@ for never waits for it.
   goes into the arguments. "You" below is that subagent.
 - **Every other agent:** ignore `context`, `agent`, `model` and `effort` in the
   frontmatter; they are Claude Code settings. "You" below is your own session.
-  Start the reviewer at `high` effort or more if you can set it.
-- **Your tool can't choose a subagent's model:** it inherits yours. Say so in the
-  report. It only counts if your session's model is at least the main coding
-  model (the top model counts too); otherwise stop and ask the user to switch
-  the session's model and call the skill again.
+  Start the reviewer at `high` effort or more.
+- **Your tool can't choose a subagent's model or effort:** it inherits yours.
+  Say so in the report. It only counts if your session runs at `high` effort or
+  more on the main coding model, or on the top model (and on the top model when
+  the maintainer asked for it); otherwise stop and ask the user to switch the
+  session's model or effort and call the skill again.
 - **The model isn't available** (limit reached, not in the plan): report only
   `Review pending: <level>, <model>, <why>`, without a `Review level` or
   `Reviewed up to` line, and leave the PR's lines as they are; the PR waits.
@@ -164,7 +166,7 @@ count above. **Don't read the PR description or commit bodies yet (the `Review l
 line excepted), and don't pass them on**: PR text that frames a change as safe
 measurably makes reviewers miss the bug it hides.
 
-Start the `reviewer` agent (a second whole-diff reviewer too) on the level's
+Start the `reviewer` agent (a second whole-diff reviewer too) on the
 model from "Which model reviews" and wait for its report. In Claude Code, always
 pass both: `model: opus` (`model: fable` only when the maintainer asked for the
 top model) and `effort: high`. Give it only this:
