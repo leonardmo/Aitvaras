@@ -723,6 +723,9 @@ struct Composer: View {
         .composerPlace()
         .onChange(of: barHeight, initial: true) { chromeHeight = max(0, barHeight - editorHeight) }
         .onAppear { focusRequest += 1 }
+        .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
+            noteContextSize()
+        }
         .onChange(of: session.selection) {
             draftMode = nil
             pendingMode = nil
@@ -878,7 +881,8 @@ struct Composer: View {
         // come from its last status report.
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all,
-            usage: usageReadings(ChatAgent.all, on: runOn), leavesToDevice: runOn != .mac
+            usage: usageReadings(ChatAgent.all, on: runOn), problems: agentProblems(on: runOn),
+            sizes: contextSizes(ChatAgent.all, on: runOn), leavesToDevice: runOn != .mac
         ) { choice in
             agent = choice.agent
             agentPicked = true
@@ -950,6 +954,38 @@ struct Composer: View {
         })
     }
 
+    /// Agents a paired device reported as not installed or signed out. This
+    /// Mac doesn't check its own CLIs' sign-in yet.
+    private func agentProblems(on place: Place) -> [ChatAgent: String] {
+        guard let id = place.deviceId, let clis = session.device(id)?.details?.clis else { return [:] }
+        var out: [ChatAgent: String] = [:]
+        for row in clis {
+            let agent: ChatAgent? = switch row.cli {
+            case .claudeCode: .claudeCode
+            case .codex: .codex
+            case .gitHub: nil
+            }
+            if let agent, let problem = ChatAgent.problem(row.state) { out[agent] = problem }
+        }
+        return out
+    }
+
+    private func contextSizes(_ agents: [ChatAgent], on place: Place) -> [ChatAgent: [String: UInt64]] {
+        let lists = session.agentModels(on: place)
+        return Dictionary(uniqueKeysWithValues: agents.map { agent in
+            (agent, Dictionary(uniqueKeysWithValues: (lists[agent] ?? []).compactMap { model in
+                session.contextSizes.size(of: model.id, agent: agent).map { (model.id, $0) }
+            }))
+        })
+    }
+
+    /// The open chat's turn said how large its model's context is.
+    private func noteContextSize() {
+        guard let window = session.openChat?.transcript.state.live.context?.windowTokens,
+              let summary = openSummary, let agent = summary.agent else { return }
+        session.contextSizes.note(window, model: summary.model, agent: agent)
+    }
+
     private func openModelChip(_ chat: OpenChat) -> some View {
         Group {
             if let open = openChoice(chat) {
@@ -959,7 +995,8 @@ struct Composer: View {
                     switching: AgentSwitch.of(
                         agents, running: live?.handover?.from ?? open.choice.agent,
                         sessions: live?.sessions ?? [], handover: live?.handover),
-                    usage: usageReadings(agents, on: chat.place),
+                    usage: usageReadings(agents, on: chat.place), problems: agentProblems(on: chat.place),
+                    sizes: contextSizes(agents, on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place)
                 ) { choice in
                     if isWorking { pendingModel = chat.id }

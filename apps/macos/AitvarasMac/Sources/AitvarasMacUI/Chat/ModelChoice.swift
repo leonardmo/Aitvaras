@@ -103,6 +103,12 @@ struct AgentSwitch: Equatable {
         return messages.map { "Starts fresh, \($0) messages" } ?? "Starts fresh"
     }
 
+    /// The same in a word or two, after the agent's name.
+    var short: String {
+        guard hasSession else { return "Fresh" }
+        return (messages ?? 0) > 0 ? "\(messages ?? 0) new" : "Up to date"
+    }
+
     /// Every other agent in `agents`, from the chat's live state.
     static func of(
         _ agents: [ChatAgent], running: ChatAgent, sessions: [BackendSessionView], handover: HandoverView?
@@ -129,6 +135,16 @@ extension ChatAgent {
         }
     }
 
+    /// Why it can't run on the chat's device, as the device reported; nil
+    /// when it's ready or the device didn't say.
+    static func problem(_ state: SignInState) -> String? {
+        switch state {
+        case .missing: "Not installed"
+        case .signedOut: "Signed out"
+        case .signedIn, .apiKey, .unknown: nil
+        }
+    }
+
     /// Its mark says where it runs, not whose it is (agent-identity.md).
     var symbol: String { "cloud" }
 
@@ -148,6 +164,10 @@ struct ModelChip: View {
     var switching: [ChatAgent: AgentSwitch] = [:]
     /// Each agent's limits on the chat's device.
     var usage: [ChatAgent: [UsageReading]] = [:]
+    /// Agents that can't run on the chat's device, and why.
+    var problems: [ChatAgent: String] = [:]
+    /// Each model's context size, where a turn reported it.
+    var sizes: [ChatAgent: [String: UInt64]] = [:]
     /// A change waits for the next turn.
     var pending = false
     /// The chat's device can take a change now.
@@ -170,7 +190,7 @@ struct ModelChip: View {
         ) { close in
             ModelColumns(
                 choice: choice, models: models, agents: agents, switching: switching,
-                usage: usage, leavesToDevice: leavesToDevice
+                usage: usage, problems: problems, sizes: sizes, leavesToDevice: leavesToDevice
             ) { picked, done in
                 choose(picked)
                 if done { close() }
@@ -200,6 +220,8 @@ struct ModelColumns: View {
     var switching: [ChatAgent: AgentSwitch] = [:]
     /// Each agent's limits, where it reported any.
     var usage: [ChatAgent: [UsageReading]] = [:]
+    var problems: [ChatAgent: String] = [:]
+    var sizes: [ChatAgent: [String: UInt64]] = [:]
     var leavesToDevice = false
     /// The new choice, and whether the picker is done.
     let choose: (ModelChoice, Bool) -> Void
@@ -213,7 +235,7 @@ struct ModelColumns: View {
         agent == choice.agent ? list.first { $0.id == choice.model } : nil
     }
 
-    static let agentWidth: CGFloat = 216
+    static let agentWidth: CGFloat = 256
     static let modelWidth: CGFloat = 184
     static let effortWidth: CGFloat = 132
     /// Rows in view before a column scrolls.
@@ -284,30 +306,38 @@ struct ModelColumns: View {
         let session = switching[item]
         let readings = usage[item] ?? []
         let spoken = readings.map { "\($0.name) \($0.text)" }.joined(separator: ", ")
-        let detail = [session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
+        let problem = problems[item]
+        let detail = [problem, session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
+        // What stops it comes before what it has used.
+        let trailing: AnyView? = if let problem {
+            AnyView(note(problem))
+        } else if !readings.isEmpty {
+            AnyView(MiniUsageCapsule(readings: readings, width: Self.usageWidth, height: Self.usageHeight)
+                .accessibilityHidden(true))
+        } else {
+            nil
+        }
         return PickerRow(
             title: item.title, detail: detail.isEmpty ? nil : detail.joined(separator: ". "),
-            selected: item == agent, opens: true,
-            trailing: readings.isEmpty ? nil : AnyView(
-                MiniUsageCapsule(readings: readings, width: Self.usageWidth, height: Self.usageHeight)
-                    .accessibilityHidden(true))
+            selected: item == agent, opens: true, trailing: trailing
         ) {
             browsing = item
         } icon: {
             PickerMark(symbol: item.symbol, selected: item == agent)
         } extra: {
-            if session?.hasSession == true {
-                Circle()
-                    .fill(AitvarasTokens.Color.Text.secondary)
-                    .frame(width: AitvarasTokens.Icon.badgeSm, height: AitvarasTokens.Icon.badgeSm)
-            }
+            // What switching to it does: "12 new", "Up to date", "Fresh".
+            if let session { note(session.short) }
         }
     }
 
     private func modelRow(_ model: ChatModel) -> some View {
-        PickerRow(
-            title: model.name, detail: model.description,
-            selected: agent == choice.agent && choice.model == model.id
+        let size = sizes[agent]?[model.id].map(ContextSizes.text)
+        return PickerRow(
+            title: model.name,
+            detail: [model.description, size.map { "\($0) tokens of context" }].compactMap { $0 }
+                .filter { !$0.isEmpty }.joined(separator: ". "),
+            selected: agent == choice.agent && choice.model == model.id,
+            trailing: size.map { AnyView(note($0).monospacedDigit()) }
         ) {
             let base = choice.agent == agent ? choice : ModelChoice(agent: agent, model: "", effort: "")
             choose(base.with(model: model), model.efforts.isEmpty)

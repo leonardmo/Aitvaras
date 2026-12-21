@@ -115,11 +115,14 @@ chip says what they are); arrow keys and Return work in them.
   of a checkmark, and the column beside it is named after it ("Claude Code
   models"): the agent is the category, its models are what is chosen. The CLI's
   default model and the default effort say "Default"; an effort level has its
-  bars; a model without levels leaves "No levels" in the last column. An agent
-  (later each account) that already has a session in this chat has a small dot
-  (6 pt, secondary text color) after its name; the one the chat runs on has
-  none. Its tooltip says what switching does: "Has a session, 12 new" or
-  "Starts fresh, 212 messages".
+  bars; a model without levels leaves "No levels" in the last column. In a running
+  chat every other agent (later each account) says after its name what
+  switching to it does: "12 new" or "Up to date" when it has a session here,
+  "Fresh" when it starts one; the tooltip has it in full ("Starts fresh, 212
+  messages"). An agent its device reported as "Not installed" or "Signed out"
+  says that in place of its usage. A model's context size ("200k", "1M")
+  stands at the end of its row once a turn on it reported one; the CLIs don't
+  list it.
 - **Mode:** Full access in the risk
   color, and while it runs its minutes and Add an Hour.
 
