@@ -56,6 +56,14 @@ public final class AppSession {
     public private(set) var deviceId: String?
     /// Why this Mac can't reach other devices, when it can't.
     public private(set) var devicesProblem: String?
+    /// The question about the device key in front of the window: macOS is
+    /// about to ask for the login password, or reading the key failed.
+    public internal(set) var deviceKeyNotice: DeviceKeyNotice?
+    /// What `connectDevices` was last called with, to try again.
+    @ObservationIgnored private var pendingDevices: PendingDevices?
+    /// The user saw why macOS asks and chose Continue.
+    @ObservationIgnored private var keyQuestionExplained = false
+    @ObservationIgnored private var connectingDevices = false
     /// Whether this Mac belongs to the user's devices, and which wait for
     /// an OK.
     public private(set) var group = GroupView(state: .alone, waiting: [], pairingOpen: false)
@@ -956,11 +964,25 @@ public final class AppSession {
     public func connectDevices(
         keys: DeviceKeyStore, peersFile: URL, name: String, version: String
     ) async {
-        guard deviceId == nil else { return }
+        guard deviceId == nil, !connectingDevices else { return }
+        connectingDevices = true
+        defer { connectingDevices = false }
+        pendingDevices = PendingDevices(keys: keys, peersFile: peersFile, name: name, version: version)
+        // After an update of a self-signed build macOS asks for the login
+        // password before the key may be read (D32). Say why first.
+        if !keyQuestionExplained, let check = keys as? KeyAccessCheck {
+            let access = await Task.detached { check.access() }.value
+            if access == .macOSWillAsk {
+                devicesProblem = Self.waitingForKey
+                deviceKeyNotice = .macOSWillAsk
+                return
+            }
+        }
         do {
             deviceId = try await core.connectDevices(
                 keys: keys, peersPath: peersFile.path, deviceName: name, appVersion: version)
             devicesProblem = nil
+            deviceKeyNotice = nil
             devicesSubscription = core.subscribeDevices(listener: PatchFeed<DevicesPatch> { [weak self] in
                 guard let self else { return }
                 for case .reset(let rows) in $0 { showDevices(rows) }
@@ -970,9 +992,33 @@ public final class AppSession {
                 for case .reset(let group) in $0 { show(group) }
             })
         } catch {
-            devicesProblem = Self.describe(error)
+            let problem = Self.describe(error)
+            devicesProblem = problem
+            if keys is KeyAccessCheck { deviceKeyNotice = .failed(problem) }
         }
     }
+
+    /// Whether the device key can be tried again (Continue, Try Again).
+    public var canRetryDeviceKey: Bool { deviceId == nil && pendingDevices != nil }
+
+    /// Continue after the explanation, or Try Again after a failed read:
+    /// reads the key, and macOS asks for the login password if it has to.
+    public func continueWithDeviceKey() async {
+        keyQuestionExplained = true
+        deviceKeyNotice = nil
+        guard let pending = pendingDevices else { return }
+        await connectDevices(
+            keys: pending.keys, peersFile: pending.peersFile, name: pending.name, version: pending.version)
+    }
+
+    /// Later: other devices stay unreachable; Settings > Add device can
+    /// continue.
+    public func postponeDeviceKey() {
+        deviceKeyNotice = nil
+    }
+
+    static let waitingForKey =
+        "macOS asks for your login password before this version may use its device key."
 
     private func showDevices(_ rows: [DeviceRow]) {
         var next: [PairedDevice] = []
@@ -1348,4 +1394,26 @@ public struct PlacedChat: Identifiable, Hashable {
 struct AttachmentRefused: Error {
     let message: String
     init(_ message: String) { self.message = message }
+}
+
+/// The device key question in front of the window.
+public enum DeviceKeyNotice: Identifiable, Equatable, Sendable {
+    /// macOS will ask for the login password when the key is read.
+    case macOSWillAsk
+    /// Reading the key failed (refused, cancelled, locked).
+    case failed(String)
+
+    public var id: String {
+        switch self {
+        case .macOSWillAsk: "ask"
+        case .failed(let message): "failed:\(message)"
+        }
+    }
+}
+
+private struct PendingDevices {
+    let keys: DeviceKeyStore
+    let peersFile: URL
+    let name: String
+    let version: String
 }

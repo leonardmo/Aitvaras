@@ -166,8 +166,15 @@ Decisions: D1, D5, D7, D8, D9, D11.
     and whether they're signed in, sign-ins in progress
     ([agents.md](agents.md), "Signing in from another device"), and its
     waiting approval cards.
-  - The Mac keeps its device key in the Keychain, one per state directory;
-    isolated test profiles keep it in memory.
+  - The Mac keeps its device key in the Keychain, in one item per state
+    directory that holds everything the app keeps there; isolated test
+    profiles keep it in memory. After a self-signed update macOS asks for
+    the login password before the new build may read it (see "Signing"
+    under updates). The app checks without asking first; if macOS will ask,
+    a dialog says why before the read (Continue or Later). A refused or
+    cancelled read leaves other devices unreachable with Try Again (the
+    dialog and Settings → Add device); the app never takes it for a missing
+    key and never makes a new one, so paired devices keep knowing this Mac.
 - **Remote capability calls**
   - **Policy:** the owning device's policy applies. Approval cards appear on
     whichever device the user is at.
@@ -210,8 +217,10 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   and package installs off); the app refuses to update when any of these
   settings is missing.
 - **Signing.** Every release is signed with one stable identity, so an
-  update keeps the app's Keychain items and the permissions macOS gave it
-  (both follow the signature's designated requirement).
+  update keeps the permissions macOS gave the app (they follow the
+  signature's designated requirement). Keychain items only carry over with
+  the Developer ID: macOS ties an item to the Apple team that made it, or,
+  for an app without a team, to the exact build.
   - **Self-signed**, until there is a Developer ID: one self-signed
     certificate, and the requirement names it. The hardened runtime stays
     on; library validation is off, through one entitlements file, because
@@ -221,14 +230,18 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
     a library inside the app that isn't signed with the certificate, so
     anyone who can write to the installed app could add code to it; the
     release check catches a changed bundle before it ships, but macOS
-    doesn't check the whole bundle at every launch. The first download
+    doesn't check the whole bundle at every launch. After each update macOS
+    asks once for the login password before the new build may use the
+    app's Keychain item; "Always Allow" lasts until the next update. The
+    first download
     isn't notarized and must be allowed once in System Settings → Privacy
     & Security → Open Anyway.
   - **Developer ID**, once it exists: signed by the team, notarized and
     stapled, library validation on, and the requirement names Apple's
-    anchor and the team. Switching changes the signing identity, so the
-    update to the first Developer ID release asks for Keychain items and
-    permissions again, once.
+    anchor and the team. Keychain items carry over across
+    updates. Switching changes the signing identity, so the update to the
+    first Developer ID release asks for the Keychain item and permissions
+    again, once.
   - Either way the release checks that the app and every piece in it
     (Sparkle's framework, its helper app and services, `aitvaras-mcp`) is
     signed with that one identity, the hardened runtime and a secure

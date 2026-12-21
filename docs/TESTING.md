@@ -248,7 +248,13 @@ cargo-deny`) to run exactly what CI runs.
   builds a small probe app that keeps a Keychain item, and updates it with
   the app's real updater (`AitvarasUpdates`, through the
   `aitvaras-update-harness` product) from a loopback feed. It checks that a
-  good update keeps the Keychain item and the designated requirement, and
+  good update keeps the designated requirement, that the new self-signed
+  build is refused the old build's Keychain item until the user allows it
+  (D32). The probe keeps one item in the login keychain under a name made
+  for the run, deleted at the end, because a keychain made for the test
+  doesn't tie items to the build. It reads with questions off and never
+  unlocks a keychain, so a refusal shows, and it says so when the login
+  keychain can't take the item. It also checks
   that each attack installs nothing: a tampered archive, an archive or
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same

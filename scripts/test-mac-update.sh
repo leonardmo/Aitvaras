@@ -7,14 +7,18 @@
 #
 # Everything secret here is made in a temporary folder and deleted at the
 # end: an Ed25519 update key, a second "attacker" key, two self-signed
-# code-signing certificates in their own keychain. Nothing touches the
-# login keychain or a real key.
+# code-signing certificates in their own keychain, and one probe item in
+# the login keychain under a name made for this run. No real key is used.
 #
-# The happy path also answers #148's first question: an update signed with
-# the same certificate keeps the app's Keychain access (an item the old
-# build stored reads without a prompt in the new one). Releases are signed
-# with the one self-signed certificate until there is a Developer ID; the
-# throwaway certificates stand in for it here.
+# The happy path also checks what a self-signed update means for the
+# Keychain (D32): the new build meets the old one's designated requirement,
+# but macOS ties an item to the build that made it (its code hash, as a
+# self-signed certificate has no Team ID), so the new build can't read it
+# until the user allows it with the login password. The probe reads with
+# questions turned off and never unlocks the keychain itself, so a refusal
+# shows. That has to be the login keychain: one made with
+# `security create-keychain` doesn't tie items to the build. Releases are signed with the one self-signed certificate until
+# there is a Developer ID; the throwaway certificates stand in for it here.
 #
 # Usage: scripts/test-mac-update.sh   (macOS, Xcode, network once for Sparkle's tools)
 set -euo pipefail
@@ -23,8 +27,11 @@ package="$root/apps/macos/AitvarasMac"
 work=$(mktemp -d "${TMPDIR:-/tmp}/aitvaras-update-test.XXXXXX")
 keychain="$work/test.keychain-db"
 server_pid=
+# The probe's item in the login keychain, unique to this run.
+probe_service="aitvaras.update.test.$(basename "$work")"
 cleanup() {
     [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
+    security delete-generic-password -s "$probe_service" >/dev/null 2>&1 || true
     if [ -n "${KEEP:-}" ]; then echo "kept: $work"; return; fi
     security delete-keychain "$keychain" 2>/dev/null || true
     rm -rf "$work"
@@ -77,28 +84,26 @@ security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password"
 say "Test app builds"
 mkdir -p "$work/src"
 cat > "$work/src/main.swift" <<'EOF'
-// probe write|read <keychain> <password>: stores or reads one item, with
-// prompts turned off, so a read that would need the user's OK fails.
+// probe write|read <service>: stores or reads one item in the login
+// keychain, as the app does, with questions turned off, so a read that
+// would need the user's OK fails instead of asking. It never unlocks a
+// keychain: that would count as the OK.
 import Foundation
 import Security
 let a = CommandLine.arguments
-guard a.count == 4 else { exit(64) }
-var keychain: SecKeychain?
-guard SecKeychainOpen(a[2], &keychain) == errSecSuccess, let keychain,
-      SecKeychainUnlock(keychain, UInt32(a[3].utf8.count), a[3], true) == errSecSuccess
-else { exit(3) }
+guard a.count == 3 else { exit(64) }
 SecKeychainSetUserInteractionAllowed(false)
 var query: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
-    kSecAttrService as String: "aitvaras.update.test",
+    kSecAttrService as String: a[2],
     kSecAttrAccount as String: "device key",
 ]
 if a[1] == "write" {
-    query[kSecUseKeychain as String] = keychain
     query[kSecValueData as String] = Data("kept".utf8)
-    exit(SecItemAdd(query as CFDictionary, nil) == errSecSuccess ? 0 : 1)
+    let status = SecItemAdd(query as CFDictionary, nil)
+    print("write: \(status)")
+    exit(status == errSecSuccess ? 0 : 1)
 }
-query[kSecMatchSearchList as String] = [keychain]
 query[kSecReturnData as String] = true
 var out: CFTypeRef?
 let status = SecItemCopyMatching(query as CFDictionary, &out)
@@ -232,25 +237,35 @@ run_case() {
     echo "ok: $name (exit $status, version $got) ${why:+— $why}"
 }
 
-say "The update installs and keeps the app's Keychain access"
+say "The update installs; its Keychain item needs the user's OK once (D32)"
 dir="$work/case-good"
 mkdir -p "$dir"
 ditto "$work/v1/Update Test.app" "$dir/Update Test.app"
-"$dir/Update Test.app/Contents/MacOS/probe" write "$keychain" "$keychain_password" || fail "v1 can't store its item"
+probe_ready=
+if "$dir/Update Test.app/Contents/MacOS/probe" write "$probe_service" >/dev/null \
+    && "$dir/Update Test.app/Contents/MacOS/probe" read "$probe_service" >/dev/null; then
+    probe_ready=1
+else
+    echo "skipped: the login keychain can't take the probe's item here (locked?), so the Keychain check doesn't run"
+fi
 run_for 120 "$harness" "$dir/Update Test.app" "$base/good.xml" install > "$dir/log" 2>&1 || { cat "$dir/log"; fail "good update"; }
 for _ in $(seq 100); do [ "$(installed_version "$dir/Update Test.app")" = 1.1.0 ] && break; sleep 0.2; done
 [ "$(installed_version "$dir/Update Test.app")" = 1.1.0 ] || { cat "$dir/log"; fail "good update didn't install"; }
 codesign --verify --strict "$dir/Update Test.app" || fail "the installed app's signature"
 designated=$(codesign -d -r- "$work/v1/Update Test.app" 2>&1 | sed -n 's/^designated => //p')
 codesign --verify -R="$designated" "$dir/Update Test.app" || fail "the update doesn't meet the old designated requirement"
-"$dir/Update Test.app/Contents/MacOS/probe" read "$keychain" "$keychain_password" \
-    || fail "the updated app lost its Keychain access"
-echo "ok: installed 1.1.0, same designated requirement, Keychain item read without a prompt"
-# Control: a build with another certificate can't read it without a prompt.
-if "$work/v2b/Update Test.app/Contents/MacOS/probe" read "$keychain" "$keychain_password"; then
-    fail "a build with another certificate read the item"
+echo "ok: installed 1.1.0, same designated requirement"
+if [ -n "$probe_ready" ]; then
+    if refused=$("$dir/Update Test.app/Contents/MacOS/probe" read "$probe_service"); then
+        fail "the updated self-signed build read the old build's item without the user's OK; D32 and the app's explanation assume it can't: check them"
+    fi
+    echo "ok: as D32 says, the updated build needs the user's OK for the old build's Keychain item (${refused})"
+    # Control: a build with another certificate can't read it either.
+    if "$work/v2b/Update Test.app/Contents/MacOS/probe" read "$probe_service" >/dev/null; then
+        fail "a build with another certificate read the item"
+    fi
+    echo "ok: another certificate's build is refused the item"
 fi
-echo "ok: another certificate's build is refused the item"
 
 say "Attacks: nothing installs"
 run_case tampered-archive tampered-archive 2 1.0.0

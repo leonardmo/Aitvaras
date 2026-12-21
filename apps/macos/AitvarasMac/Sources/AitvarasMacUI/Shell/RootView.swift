@@ -29,6 +29,12 @@ public struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ErrorBanner(session: session) }
+        .sheet(item: $session.deviceKeyNotice) { notice in
+            DeviceKeyDialog(
+                notice: notice,
+                proceed: { Task { await session.continueWithDeviceKey() } },
+                later: session.postponeDeviceKey)
+        }
         .sheet(item: $session.projectDeletion) { card in
             ProjectDeletionDialog(
                 card: card, answering: session.answeringProjectDeletion,
