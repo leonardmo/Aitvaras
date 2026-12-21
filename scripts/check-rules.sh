@@ -76,6 +76,18 @@ if [[ -f $SELF_SIGNED_ENTITLEMENTS ]] \
     FAILED=1
 fi
 
+# Tests never reach the user's Keychain items or bring up a macOS prompt:
+# test scripts use a keychain file of their own (signing only), app tests a
+# stubbed Keychain (KeychainKeyStore with a test backend).
+scan "a test reaching the user's Keychain items (use a test keychain file or a stub)" \
+    'generic-password|internet-password|login\.keychain|default-keychain|SecItem(Add|CopyMatching|Update|Delete)|SecKeychainItem|SystemKeychain\(' \
+    'scripts/test-*.sh' apps/macos/AitvarasMac/Tests Tests 'core/crates/*/tests'
+if hits=$(git grep --untracked -nI 'KeychainKeyStore(' -- apps/macos/AitvarasMac/Tests Tests | grep -v 'backend:'); then
+    echo "✗ a test using the real Keychain (give KeychainKeyStore a test backend):" >&2
+    sed 's/^/    /' <<< "$hits" >&2
+    FAILED=1
+fi
+
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.
 MIGRATIONS=Sources/AitvarasStore/Database.swift

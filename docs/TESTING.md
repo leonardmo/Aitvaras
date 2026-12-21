@@ -244,17 +244,14 @@ cargo-deny`) to run exactly what CI runs.
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
 - **Mac updates** (D32): `make test-mac-update` (`scripts/test-mac-update.sh`)
-  makes throwaway update keys and certificates in a temporary keychain,
-  builds a small probe app that keeps a Keychain item, and updates it with
-  the app's real updater (`AitvarasUpdates`, through the
-  `aitvaras-update-harness` product) from a loopback feed. It checks that a
-  good update keeps the designated requirement, that the new self-signed
-  build is refused the old build's Keychain item until the user allows it
-  (D32). The probe keeps one item in the login keychain under a name made
-  for the run, deleted at the end, because a keychain made for the test
-  doesn't tie items to the build. It reads with questions off and never
-  unlocks a keychain, so a refusal shows, and it says so when the login
-  keychain can't take the item. It also checks
+  makes throwaway update keys and certificates in a keychain file of its
+  own (never on the search list), builds a small test app, and updates it
+  with the app's real updater (`AitvarasUpdates`, through the
+  `aitvaras-update-harness` product) from a loopback feed. It never touches
+  the login keychain or brings up a macOS prompt; `make rules` refuses a
+  test that reaches Keychain items or uses `KeychainKeyStore` without a stub
+  backend. It checks that a good update keeps the designated requirement
+  and the user's keychain search list, and
   that each attack installs nothing: a tampered archive, an archive or
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same
