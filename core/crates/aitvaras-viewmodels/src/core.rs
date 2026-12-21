@@ -2780,12 +2780,14 @@ impl Core {
 
     /// Asks for the user's OK to update this device's app from `running`
     /// to `offered` (D32), then has `installer` install exactly that
-    /// version. `Ok(false)` when the user says no.
+    /// version. `Ok(false)` when the user says no. `keychain_asks`: the
+    /// card says macOS will ask for the Keychain item once afterwards.
     pub async fn update_app(
         &self,
         app: String,
         running: String,
         offered: String,
+        keychain_asks: bool,
         installer: Arc<dyn crate::AppInstaller>,
         on_approval: impl FnOnce(String, String) + Send + 'static,
     ) -> Result<bool, CoreError> {
@@ -2795,6 +2797,7 @@ impl Core {
             app,
             running,
             offered,
+            keychain_asks,
             installer,
             move |card, summary| on_approval(card.to_string(), summary),
         )

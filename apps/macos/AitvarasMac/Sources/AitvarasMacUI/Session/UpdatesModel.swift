@@ -2,6 +2,7 @@ import AitvarasCore
 import AitvarasUpdates
 import Foundation
 import Observation
+import Security
 
 /// This Mac's update section (D32, #148): what the signed feed offers, the
 /// Update button and its card. Sparkle finds and verifies the update
@@ -12,6 +13,10 @@ import Observation
 public final class UpdatesModel {
     public private(set) var state: UpdateState
     public let running: String
+    /// Whether macOS will ask for the app's Keychain item after an update:
+    /// a build without an Apple team (self-signed or ad hoc) has its items
+    /// tied to the exact build (D32). The card says so.
+    public let keychainAsks: Bool
     /// The card for the update, while it waits for the user's answer.
     public private(set) var card: Card?
     public private(set) var asking = false
@@ -30,6 +35,7 @@ public final class UpdatesModel {
     /// network for updates.
     init(core: AitvarasCore, bundle: Bundle = .main, enabled: Bool) {
         self.core = core
+        keychainAsks = !Self.hasAppleTeam(bundle.bundleURL)
         let running = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         self.running = running
         var enabled = enabled
@@ -82,7 +88,7 @@ public final class UpdatesModel {
             do {
                 let started = try await core.updateApp(
                     app: Self.appName, running: running, offered: version,
-                    installer: installer, listener: listener)
+                    keychainAsks: keychainAsks, installer: installer, listener: listener)
                 if !started { feedback = "Not updated." }
             } catch {
                 feedback = AppSession.describe(error)
@@ -106,6 +112,25 @@ public final class UpdatesModel {
             }
         }
     }
+
+    /// Whether the code at `url` is signed by an Apple team (Developer ID).
+    /// Reads only the signature, never the Keychain.
+    static func hasAppleTeam(_ url: URL) -> Bool {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
+            return false
+        }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+            == errSecSuccess, let info = info as? [String: Any]
+        else { return false }
+        return (info[kSecCodeInfoTeamIdentifier as String] as? String)?.isEmpty == false
+    }
+
+    #if DEBUG
+    /// Snapshot tests draw the card without a core.
+    func showForTesting(card: Card) { self.card = card }
+    #endif
 
     static var appName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Aitvaras"

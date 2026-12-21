@@ -1077,19 +1077,29 @@ impl AitvarasCore {
 
     /// The Update button (D32): a card for `running` → `offered`, then
     /// `installer` installs that version. `false` when the user says no.
+    /// `keychain_asks`: this build has no Apple team, so the card says
+    /// macOS will ask once for its Keychain item after the update.
     pub async fn update_app(
         &self,
         app: String,
         running: String,
         offered: String,
+        keychain_asks: bool,
         installer: Arc<dyn AppInstaller>,
         listener: Arc<dyn AppUpdateListener>,
     ) -> Result<bool, CoreError> {
         let core = self.core.clone();
         self.run(async move {
-            core.update_app(app, running, offered, installer, move |card, summary| {
-                listener.confirm(card, summary);
-            })
+            core.update_app(
+                app,
+                running,
+                offered,
+                keychain_asks,
+                installer,
+                move |card, summary| {
+                    listener.confirm(card, summary);
+                },
+            )
             .await
         })
         .await

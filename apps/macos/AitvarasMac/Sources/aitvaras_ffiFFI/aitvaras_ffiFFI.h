@@ -870,7 +870,7 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(uint64_t ptr, RustBuf
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP
-uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(uint64_t ptr, RustBuffer app, RustBuffer running, RustBuffer offered, uint64_t installer, uint64_t listener
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(uint64_t ptr, RustBuffer app, RustBuffer running, RustBuffer offered, int8_t keychain_asks, uint64_t installer, uint64_t listener
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_APPUPDATELISTENER

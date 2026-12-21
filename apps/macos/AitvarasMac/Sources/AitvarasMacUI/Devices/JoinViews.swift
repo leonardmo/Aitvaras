@@ -341,7 +341,10 @@ struct DeviceKeyDialog: View {
                     Aitvaras needs this Mac's device key from your Keychain. Until Aitvaras is signed with \
                     a Developer ID, macOS asks once after each update before the new version may use it.
                     """)
-                Text("Enter your login password and choose Always Allow. Aitvaras never sees the password.")
+                Text("""
+                    Enter your login password and choose Always Allow: with Allow, macOS asks again each \
+                    time Aitvaras opens. Aitvaras never sees the password.
+                    """)
             case .failed(let message):
                 Text("Your other devices are unreachable").font(.headline)
                 Text(message)

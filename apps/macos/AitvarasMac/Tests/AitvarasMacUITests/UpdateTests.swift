@@ -119,14 +119,14 @@ final class UpdateTests: XCTestCase {
         let cards = CardCatcher()
         let core = session.core
         let denied = Task { try await core.updateApp(
-            app: "Test", running: "1.0.0", offered: "1.1.0", installer: installer, listener: cards) }
+            app: "Test", running: "1.0.0", offered: "1.1.0", keychainAsks: false, installer: installer, listener: cards) }
         let first = try await cards.next()
         try await core.deny(cardId: first.0, reason: nil)
         let deniedResult = try await denied.value
         XCTAssertFalse(deniedResult)
         XCTAssertEqual(installer.versions, [])
         let approved = Task { try await core.updateApp(
-            app: "Test", running: "1.0.0", offered: "1.1.0", installer: installer, listener: cards) }
+            app: "Test", running: "1.0.0", offered: "1.1.0", keychainAsks: false, installer: installer, listener: cards) }
         let second = try await cards.next()
         XCTAssertTrue(second.1.contains("1.0.0") && second.1.contains("1.1.0"), second.1)
         try await core.approve(cardId: second.0, forProject: false)
@@ -135,11 +135,24 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(installer.versions, ["1.1.0"])
         do {
             _ = try await core.updateApp(
-                app: "Test", running: "1.1.0", offered: "1.0.0", installer: installer, listener: cards)
+                app: "Test", running: "1.1.0", offered: "1.0.0", keychainAsks: false, installer: installer, listener: cards)
             XCTFail("a downgrade got a card")
         } catch {}
         XCTAssertEqual(installer.versions, ["1.1.0"])
         await session.close()
+    }
+
+    /// Only a build signed by an Apple team keeps its Keychain item across
+    /// updates; anything else gets the card's Keychain sentence.
+    func testOnlyABuildWithAnAppleTeamSkipsTheKeychainSentence() throws {
+        let unsigned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-unsigned-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: unsigned, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unsigned) }
+        XCTAssertFalse(UpdatesModel.hasAppleTeam(unsigned), "unsigned")
+        XCTAssertFalse(UpdatesModel.hasAppleTeam(unsigned.appendingPathComponent("missing")), "missing")
+        // Apple's own apps are platform code, without a team.
+        XCTAssertFalse(UpdatesModel.hasAppleTeam(URL(fileURLWithPath: "/System/Applications/Calculator.app")))
     }
 }
 
@@ -154,7 +167,7 @@ private final class RecordingInstaller: AppInstaller, @unchecked Sendable {
     }
 }
 
-private final class CardCatcher: AppUpdateListener, @unchecked Sendable {
+final class CardCatcher: AppUpdateListener, @unchecked Sendable {
     private let lock = NSLock()
     private var cards: [(String, String)] = []
 

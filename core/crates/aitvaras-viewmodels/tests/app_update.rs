@@ -45,6 +45,7 @@ impl AppInstaller for Installer {
 async fn request(
     core: &Arc<Core>,
     offered: &str,
+    keychain_asks: bool,
     installer: Arc<Installer>,
 ) -> (String, String, JoinHandle<Result<bool, CoreError>>) {
     let core = core.clone();
@@ -55,6 +56,7 @@ async fn request(
             "Aitvaras".into(),
             "1.0.0".into(),
             offered,
+            keychain_asks,
             installer,
             |card, summary| {
                 let _ = send.send((card, summary));
@@ -82,7 +84,7 @@ fn log(h: &Harness) -> Vec<ActivityEntry> {
 async fn an_approved_update_installs_that_version_and_is_logged() {
     let h = open().await;
     let installer = Installer::new(None);
-    let (card, summary, update) = request(&h.core, "1.1.0", installer.clone()).await;
+    let (card, summary, update) = request(&h.core, "1.1.0", false, installer.clone()).await;
     assert!(
         summary.contains("1.0.0") && summary.contains("1.1.0"),
         "{summary}"
@@ -105,7 +107,7 @@ async fn an_approved_update_installs_that_version_and_is_logged() {
 async fn a_denied_update_installs_nothing_and_is_logged() {
     let h = open().await;
     let installer = Installer::new(None);
-    let (card, _, update) = request(&h.core, "1.1.0", installer.clone()).await;
+    let (card, _, update) = request(&h.core, "1.1.0", false, installer.clone()).await;
     h.core.deny(&card, None).await.unwrap();
     assert!(!update.await.unwrap().unwrap());
     assert!(installer.asked().is_empty());
@@ -123,7 +125,7 @@ async fn a_denied_update_installs_nothing_and_is_logged() {
 async fn an_installer_that_refuses_is_an_error_in_the_log() {
     let h = open().await;
     let installer = Installer::new(Some("This Mac is kept at its version."));
-    let (card, _, update) = request(&h.core, "1.1.0", installer.clone()).await;
+    let (card, _, update) = request(&h.core, "1.1.0", false, installer.clone()).await;
     h.core.approve(&card, false).await.unwrap();
     let error = update.await.unwrap().unwrap_err();
     assert!(error.to_string().contains("kept at its version"), "{error}");
@@ -148,6 +150,7 @@ async fn no_card_for_a_version_that_isnt_newer() {
                 "Aitvaras".into(),
                 "1.0.0".into(),
                 offered.into(),
+                true,
                 installer.clone(),
                 move |_, _| panic!("a card for {offered}"),
             )
@@ -159,4 +162,29 @@ async fn no_card_for_a_version_that_isnt_newer() {
         assert!(installer.asked().is_empty());
     }
     assert_eq!(log(&h).len(), before);
+}
+
+/// The card's exact text, with and without the Keychain sentence a Mac app
+/// without an Apple team needs (D32): "Always Allow", since "Allow" covers
+/// one read and the app reads its item at every launch.
+#[tokio::test]
+async fn the_card_says_when_macos_will_ask_for_the_keychain() {
+    let h = open().await;
+    let (card, summary, update) = request(&h.core, "1.1.0", false, Installer::new(None)).await;
+    assert_eq!(
+        summary,
+        "Update Aitvaras from 1.0.0 to 1.1.0. It quits and opens again."
+    );
+    h.core.deny(&card, None).await.unwrap();
+    assert!(!update.await.unwrap().unwrap());
+
+    let (card, summary, update) = request(&h.core, "1.1.0", true, Installer::new(None)).await;
+    assert_eq!(
+        summary,
+        "Update Aitvaras from 1.0.0 to 1.1.0. It quits and opens again. Afterwards macOS \
+         asks once for your login password so the new version can use its Keychain item: \
+         choose Always Allow, or macOS asks again each time Aitvaras opens."
+    );
+    h.core.deny(&card, None).await.unwrap();
+    assert!(!update.await.unwrap().unwrap());
 }

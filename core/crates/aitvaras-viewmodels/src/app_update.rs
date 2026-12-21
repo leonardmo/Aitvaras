@@ -51,12 +51,16 @@ pub fn is_newer(running: &str, offered: &str) -> bool {
 
 /// Asks for the user's OK and, once given, has the app install `offered`.
 /// `Ok(true)`: installing started; `Ok(false)`: the user said no.
+/// `keychain_asks`: the new version needs the user's OK for its Keychain
+/// item (a Mac app without an Apple team, D32), which the card says.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn update_app(
     engine: &Engine,
     ids: &dyn aitvaras_model::IdSource,
     app: String,
     running: String,
     offered: String,
+    keychain_asks: bool,
     installer: Arc<dyn AppInstaller>,
     on_approval: impl FnOnce(CardId, String) + Send + 'static,
 ) -> Result<bool, CoreError> {
@@ -70,6 +74,7 @@ pub(crate) async fn update_app(
         app,
         running,
         offered: offered.clone(),
+        keychain_asks,
         installer,
         definition: ToolDefinition {
             name: APP_UPDATE_TOOL.into(),
@@ -107,10 +112,22 @@ pub(crate) async fn update_app(
     }
 }
 
+/// What a Mac app without an Apple team adds to the card (D32): macOS ties
+/// the Keychain item to the build, so the new one needs the user's OK.
+/// "Allow" covers only that one read, and the app reads its item once per
+/// launch, so only "Always Allow" makes it one question per update.
+fn keychain_asks(app: &str) -> String {
+    format!(
+        " Afterwards macOS asks once for your login password so the new version can use \
+         its Keychain item: choose Always Allow, or macOS asks again each time {app} opens."
+    )
+}
+
 struct UpdateApp {
     app: String,
     running: String,
     offered: String,
+    keychain_asks: bool,
     installer: Arc<dyn AppInstaller>,
     definition: ToolDefinition,
 }
@@ -131,10 +148,14 @@ impl Tool for UpdateApp {
     }
 
     fn describe(&self, _: &Value) -> String {
-        format!(
+        let mut text = format!(
             "Update {} from {} to {}. It quits and opens again.",
             self.app, self.running, self.offered
-        )
+        );
+        if self.keychain_asks {
+            text.push_str(&keychain_asks(&self.app));
+        }
+        text
     }
 
     async fn run(&self, _: Value) -> Result<ToolOutput, ToolError> {

@@ -232,8 +232,11 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
     release check catches a changed bundle before it ships, but macOS
     doesn't check the whole bundle at every launch. After each update macOS
     asks once for the login password before the new build may use the
-    app's Keychain item; "Always Allow" lasts until the next update. The
-    first download
+    app's Keychain item; "Always Allow" lasts until the next update, while
+    "Allow" covers that one launch, so macOS would ask each time the app
+    opens. The Update card says this before the update (only for a build
+    without an Apple team), and the app explains it again just before the
+    read. The first download
     isn't notarized and must be allowed once in System Settings → Privacy
     & Security → Open Anyway.
   - **Developer ID**, once it exists: signed by the team, notarized and

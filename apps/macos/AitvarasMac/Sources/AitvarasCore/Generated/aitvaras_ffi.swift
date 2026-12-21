@@ -1291,8 +1291,10 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     /**
      * The Update button (D32): a card for `running` → `offered`, then
      * `installer` installs that version. `false` when the user says no.
+     * `keychain_asks`: this build has no Apple team, so the card says
+     * macOS will ask once for its Keychain item after the update.
      */
-    func updateApp(app: String, running: String, offered: String, installer: AppInstaller, listener: AppUpdateListener) async throws  -> Bool
+    func updateApp(app: String, running: String, offered: String, keychainAsks: Bool, installer: AppInstaller, listener: AppUpdateListener) async throws  -> Bool
     
 }
 /**
@@ -3125,13 +3127,15 @@ open func unpair(device: String)async throws   {
     /**
      * The Update button (D32): a card for `running` → `offered`, then
      * `installer` installs that version. `false` when the user says no.
+     * `keychain_asks`: this build has no Apple team, so the card says
+     * macOS will ask once for its Keychain item after the update.
      */
-open func updateApp(app: String, running: String, offered: String, installer: AppInstaller, listener: AppUpdateListener)async throws  -> Bool  {
+open func updateApp(app: String, running: String, offered: String, keychainAsks: Bool, installer: AppInstaller, listener: AppUpdateListener)async throws  -> Bool  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(app),FfiConverterString.lower(running),FfiConverterString.lower(offered),FfiConverterTypeAppInstaller_lower(installer),FfiConverterTypeAppUpdateListener_lower(listener)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(app),FfiConverterString.lower(running),FfiConverterString.lower(offered),FfiConverterBool.lower(keychainAsks),FfiConverterTypeAppInstaller_lower(installer),FfiConverterTypeAppUpdateListener_lower(listener)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
@@ -6500,7 +6504,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 43038) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() != 31350) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() != 52525) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm() != 5295) {
