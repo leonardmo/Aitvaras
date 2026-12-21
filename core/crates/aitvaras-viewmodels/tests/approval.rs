@@ -80,7 +80,7 @@ async fn start_with(
         .device_identity(keys.clone(), &peers_file)
         .await
         .unwrap();
-    let (mesh, inbox) = net.join_identity(identity);
+    let (mesh, inbox) = net.join_offline(identity);
     for id in Peers::load(&peers_file).pinned {
         mesh.trust().pin(DeviceId::from_hex(&id).unwrap());
     }
@@ -105,6 +105,7 @@ async fn start_with(
         serve_screens: server,
     })
     .unwrap();
+    net.bring_back(mesh.local_id());
     Peer {
         core,
         mesh,
@@ -548,6 +549,7 @@ async fn waiting_survives_a_restart() {
     let phone = peer(&net, "Phone").await;
     phone.core.pair(&server.link()).await.unwrap();
     let before = phone.state().await;
+    assert!(matches!(before, GroupState::Waiting { .. }));
     let phone = phone.restart(&net).await;
     let server = server.restart(&net).await;
     assert_eq!(phone.state().await, before);
@@ -555,8 +557,33 @@ async fn waiting_survives_a_restart() {
         phone.client(&server).status().await,
         Err(ProtocolError::NotAccepted)
     ));
+    // The restart can interrupt the sync that carries the introduction.
+    // Fetch it now instead of waiting for the next minute's sync.
+    mac.client(&server).sync(mac.core.store()).await.unwrap();
     let_in(&mac.core, &phone.core).await;
     assert!(phone.accepts(&mac));
+}
+
+/// Check the first handshake boundary itself, before the background
+/// task has a chance to repair an incomplete trust store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_restores_waits_and_removals_before_listening() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    server.core.unpair(&laptop.id()).await.unwrap();
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let gate = Arc::new(PinGate {
+        check_at_listen: Some((phone.mesh.local_id(), laptop.mesh.local_id())),
+        ..Default::default()
+    });
+    let (keys, dir) = (server.keys.clone(), server.dir.clone());
+    server.core.shutdown().await;
+    drop(server);
+    let _server = start_with(&net, "Server", keys, dir, Some(gate.clone())).await;
+    assert!(gate.events().contains(&"listen"));
 }
 
 /// Devices that trusted each other before approvals stay, say once what
@@ -637,6 +664,9 @@ async fn a_removed_device_says_who_removed_it() {
         by: Some("Server".into()),
     };
     eventually(async || laptop.state().await == by_server).await;
+    // A reply already on its way must no longer be able to put the
+    // laptop back into Waiting or admit it through the old pairing.
+    assert!(!laptop.mesh.trust().is_waiting(&server.mesh.local_id()));
     // Nobody can approve it any more.
     eventually(async || {
         mac.catch_up().await;
@@ -1642,6 +1672,8 @@ struct Held {
 /// order, and it can hold the next pin of it until the test lets it go.
 #[derive(Default)]
 struct PinGate {
+    /// Waiting and removed keys expected at the first handshake.
+    check_at_listen: Option<(DeviceId, DeviceId)>,
     key: std::sync::Mutex<Option<DeviceId>>,
     events: std::sync::Mutex<Vec<&'static str>>,
     held: std::sync::Mutex<Option<Held>>,
@@ -1733,6 +1765,18 @@ impl Mesh for Gated {
 
 #[async_trait::async_trait]
 impl Network for Gated {
+    fn listens_on_demand(&self) -> bool {
+        self.gate.check_at_listen.is_some()
+    }
+    fn set_listening(&self, listen: bool) -> Result<(), aitvaras_mesh::MeshError> {
+        let (waiting, removed) = self.gate.check_at_listen.unwrap();
+        assert!(listen);
+        assert!(self.inner.trust().is_waiting(&waiting));
+        assert!(self.inner.trust().is_removed(&removed));
+        self.gate.events.lock().unwrap().push("listen");
+        Ok(())
+    }
+
     async fn pair(
         &self,
         link: &aitvaras_mesh::PairingLink,

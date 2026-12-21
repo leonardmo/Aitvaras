@@ -133,3 +133,29 @@ async fn oversized_message_is_refused_before_sending() {
     let err = b.request(a.local_id(), big, DEADLINE).await;
     assert!(matches!(err, Err(MeshError::TooLarge { .. })));
 }
+
+#[tokio::test]
+async fn a_restart_drops_connections_and_version_checks() {
+    let net = MemoryNetwork::new();
+    let identity = DeviceIdentity::generate().expect("identity");
+    let (a, _rx) = net.join(identity.id());
+    let (b, _rx_b) = net.join(id());
+    b.pair(&a.open_pairing()).await.expect("pair");
+    b.mark_checked(&a.local_id());
+    a.mark_checked(&b.local_id());
+    drop(a);
+
+    let (a, rx) = net.join_offline(identity);
+    echo(rx);
+    a.trust().pin(b.local_id());
+    net.set_listening(a.local_id(), false);
+    net.bring_back(a.local_id());
+    assert!(!b.is_checked(&a.local_id()));
+    assert!(!a.is_checked(&b.local_id()));
+    // The restarted device no longer listens. The previous connection
+    // must not let B reach it anyway.
+    assert_eq!(
+        b.request(a.local_id(), vec![], DEADLINE).await,
+        Err(MeshError::Offline(a.local_id()))
+    );
+}

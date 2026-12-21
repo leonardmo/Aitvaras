@@ -359,8 +359,17 @@ async fn a_removed_mac_comes_back_and_its_copies_keep_updating() {
         copied(holder, gone, &old, "Old trip").await;
     }
 
+    // Keep it out of both the goodbye and the sync that carries its
+    // removal. Once both peers have cut it off, try the old key online.
+    let key = mac.mesh.local_id();
+    net.set_online(key, false);
     server.core.unpair(&old).await.unwrap();
-    eventually(async || phone.caught_up().await.standing(&old) == Standing::Removed).await;
+    eventually(async || {
+        phone.caught_up().await.standing(&old) == Standing::Removed
+            && phone.mesh.trust().is_removed(&key)
+    })
+    .await;
+    net.bring_back(key);
     assert_ne!(mac.standing(&old), Standing::Removed, "it isn't told");
     // What it does meanwhile reaches nobody.
     mac.say(chat, "Florence").await;
