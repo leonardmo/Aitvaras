@@ -23,6 +23,7 @@ headless server peer (a native Linux service; Docker optional). The plan:
 - [Decisions](docs/DECISIONS.md): what was decided and why.
 - [Architecture](docs/ARCHITECTURE.md): core, apps, peers, repository layout.
 - [Roadmap](docs/ROADMAP.md): milestones; the first complete build is Mac + server.
+- [Installing](docs/INSTALL.md): the new Mac app and the server, next to the current app.
 - [Feature docs](docs/README.md): how each feature behaves.
 - [Testing and CI](docs/TESTING.md).
 

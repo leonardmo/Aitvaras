@@ -30,7 +30,7 @@ set -uo pipefail
 
 # Build output, relative to a worktree root. All of it is gitignored.
 BUILD_DIRS=(core/target .build .build-xcode .build-e2e .swiftpm
-    apps/macos/.build-xcode apps/macos/.build-rust apps/macos/AitvarasMac/.build
+    apps/macos/.build-xcode apps/macos/.build-release apps/macos/.build-rust apps/macos/AitvarasMac/.build
     design/node_modules)
 
 cmd=report; dry=; quiet=; idle_hours=24; merged_hours=2; target=
@@ -83,7 +83,7 @@ last_used() { # newest of HEAD, index, reflog and build timestamps, in epoch sec
     local wt="$1" gd newest=0 f t
     gd="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || { echo 0; return; }
     for f in "$gd/HEAD" "$gd/index" "$gd/logs/HEAD" "$wt/core/target/debug/.cargo-lock" \
-             "$wt/core/target" "$wt/.build" "$wt/apps/macos/.build-xcode"; do
+             "$wt/core/target" "$wt/.build" "$wt/apps/macos/.build-xcode" "$wt/apps/macos/.build-release"; do
         [[ -e "$f" ]] || continue
         t="$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0)"
         [[ "$t" -gt "$newest" ]] && newest="$t"

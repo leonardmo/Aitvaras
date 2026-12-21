@@ -1,0 +1,233 @@
+# Installing Aitvaras (M1: Mac + server)
+
+The first complete build is the new Mac app ("Aitvaras Next") and
+`aitvarasd` on an always-on Linux server. It installs next to the frozen
+Swift app ("Aitvaras") and shares nothing with it: its own bundle id
+(`app.aitvaras.next`), its own data in
+`~/Library/Application Support/Aitvaras Next`, its own device key.
+
+The Mac app is always a signed Release build: either a published release,
+or one you build yourself and sign with your own self-signed certificate,
+the same one the releases use. The server is built from source until its
+releases are published. Nothing is imported from the old app; the new one
+starts empty.
+
+## What you need
+
+- **Mac:** Apple Silicon, macOS 27. To build it yourself also Xcode 27,
+  Homebrew with `xcodegen` and `openssl@3`, and Rust 1.92 or newer
+  (`rustup`). The agent CLIs you want to use: Claude Code (`claude`),
+  Codex (`codex`), and `gh`, which also sets up the release keys.
+- **Server:** Linux on amd64 or arm64, reachable from the Mac over your
+  LAN or a VPN (one UDP port, never public), and either Docker or a user
+  with a systemd session. Ubuntu 23.10 and later need the sandbox's
+  AppArmor profile (below).
+
+## 1. The Mac app
+
+### From a release
+
+Download `Aitvaras-Next-<version>-macos-arm64.zip` from the project's
+GitHub Releases, unzip it and move `Aitvaras Next.app` to
+`/Applications`. The release is self-signed, not notarized, so macOS
+refuses to open it the first time: open it once, then allow it in System
+Settings, Privacy & Security, Open Anyway. Updates then come through its
+Update button.
+
+### Built yourself
+
+**The certificate, once.** Releases and your own builds are signed with
+one stable self-signed certificate, "Aitvaras Release", so the app keeps
+its Keychain items and permissions from one build to the next and when it
+later updates to a release. Create it (and the update key) as described in
+[CONTRIBUTING.md](../CONTRIBUTING.md), "Mac updates": it makes
+`signing.p12`, which you keep on offline backup media. Open `signing.p12`
+in Keychain Access to import it into the login keychain, without giving
+any app access to the key. macOS then asks before every signing, once
+for each signed piece of the bundle (about a dozen times a build): answer
+**Allow**, never **Always Allow**, so nothing else running as you can sign
+as the release without you seeing it.
+
+Anyone without the releases' certificate makes one of their own the same
+way, under the same name. Such a copy can't take the releases (they are
+signed with another certificate) and updates by being rebuilt.
+
+**Build and install:**
+
+```sh
+git clone https://github.com/leonardmo/Aitvaras.git
+cd Aitvaras
+make release-mac MAC_SIGN="Aitvaras Release" &&
+  osascript -e 'quit app "Aitvaras Next"' &&
+  rm -rf "/Applications/Aitvaras Next.app" &&
+  ditto "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "/Applications/Aitvaras Next.app" &&
+  open "/Applications/Aitvaras Next.app"
+```
+
+To take later releases through the Update button, build a release with
+the releases' update key instead: check out its tag first (`git checkout
+v<version>`; the build takes the tag's version and refuses a key on any
+other commit, so a release with older code can't look newer), and
+replace the `make` line with:
+
+```sh
+key="$(gh variable get AITVARASD_UPDATE_PUBLIC_KEY)" && [ -n "$key" ] &&
+  make release-mac MAC_SIGN="Aitvaras Release" AITVARAS_UPDATE_PUBLIC_KEY="$key" &&
+```
+
+`gh variable get` needs access to the repository's variables; the key is
+also in every release's `Info.plist` (`SUPublicEDKey`).
+
+The build runs with the hardened runtime, so nothing can inject code into
+it through `DYLD_` variables or a debugger. Library validation is off,
+through `apps/macos/App/SelfSigned.entitlements` alone, because a
+certificate without an Apple team can't pass it for the app's own Sparkle
+framework. So keep `/Applications/Aitvaras Next.app` writable only by
+you, as it is by default. Without the update key the app says it can't
+update itself; rebuild to update. `make release-mac` signs every piece of
+the bundle again and checks it the way a release is checked, and stops
+if anything is missing; the lines after it run only if it succeeded.
+Remove the old copy before copying the new one, as above: copying over it
+would keep files the new build no longer has, and macOS would refuse the
+app's signature.
+
+`make release-mac` refuses to build without `MAC_SIGN`: an ad-hoc build
+fails library validation for its own framework and doesn't start.
+
+**First start.** The Mac is your first device and starts your group of
+devices; there is nothing to set up. Close the old Swift app or keep it
+running: the two don't touch each other.
+
+## 2. The server
+
+Pick one. The native install is the stronger sandbox (agents get a user
+namespace that keeps git hooks and the CLIs' settings read-only) and will
+update itself once releases exist; the container is simpler if the
+server already runs Docker.
+
+### Native (systemd user service)
+
+On the server, as the user `aitvarasd` should run as (ideally a
+dedicated one), not root. It needs `git`, a C compiler (`gcc`), Rust
+1.92 or newer (`rustup`) and `dpkg-deb`, which Debian and Ubuntu have:
+
+```sh
+git clone https://github.com/leonardmo/Aitvaras.git
+cd Aitvaras/core
+cargo build --release --locked -p aitvarasd -p aitvaras-sandbox
+cd ..
+scripts/build-server-release.sh 0.1.0 core/target/release/aitvarasd
+mkdir ~/aitvarasd-install
+tar xzf dist/aitvarasd-0.1.0-linux-$(uname -m).tar.gz -C ~/aitvarasd-install
+~/aitvarasd-install/install.sh
+```
+
+`install.sh` installs into `~/.local/lib/aitvarasd`, links
+`~/.local/bin/aitvarasd`, and starts the `aitvarasd` user unit. It prints
+what's left for this system:
+
+- on Ubuntu 23.10+, two `sudo` commands that install the sandbox's
+  AppArmor profile;
+- `sudo loginctl enable-linger <user>`, so it keeps running while you're
+  logged out.
+
+Then install the agent CLIs for that user (`aitvarasd probe` prints the
+official install command for each missing one) and check:
+
+```sh
+aitvarasd probe
+```
+
+Logs: `journalctl --user -u aitvarasd`.
+
+### Docker
+
+```sh
+git clone https://github.com/leonardmo/Aitvaras.git
+cd Aitvaras
+docker run --rm -v "$PWD":/src -v aitvarasd-cargo:/usr/local/cargo/registry \
+  -w /src/core rust:1-trixie \
+  cargo build --release --locked -p aitvarasd -p aitvaras-sandbox
+mkdir -p dist/image
+cp core/target/release/aitvarasd core/target/release/aitvaras-sandbox dist/image/
+docker build -t aitvarasd:local -f deploy/docker/Dockerfile dist/image
+docker run -d --name aitvarasd --restart unless-stopped --network host \
+  -v aitvarasd:/var/lib/aitvarasd aitvarasd:local
+docker exec aitvarasd aitvarasd probe
+```
+
+The image brings its own pinned Claude Code, Codex and `gh`, and listens
+on UDP port 7443. Use `--network host`: the pairing link carries the
+addresses the server sees, and on Docker's bridge network that is only
+the container's own, which no other machine reaches. Logs:
+`docker logs aitvarasd`. More on the container's sandbox and settings in
+[deploy/README.md](../deploy/README.md).
+
+All server settings, commands, state and backups are in
+[deploy/README.md](../deploy/README.md). For the Docker install, prefix
+every `aitvarasd` command below with `docker exec -it aitvarasd` (the
+sign-ins need a terminal).
+
+## 3. Pair the Mac and the server
+
+1. On the server: `aitvarasd pair` (on first start the log shows one
+   too). It prints a link and a QR code, valid for ten minutes and one
+   use.
+2. In the Mac app: Devices, "Pair a device or server", paste the link,
+   Pair…. macOS asks for Touch ID or your password.
+
+The Mac is the only device with a screen and ran the pairing itself, so
+no further OK is needed. Devices you add later wait for your OK on a
+device with a screen; `aitvarasd status` lists what waits.
+
+`aitvarasd status` then lists the Mac as paired, and the Devices page
+shows the server online. If the Mac can't reach it, check that the UDP
+port (`aitvarasd status`) is open between them; `--listen <address>`
+binds the server to one network, such as your VPN's.
+
+## 4. Sign in the agent CLIs
+
+Aitvaras uses your own subscriptions through the official CLIs and never
+sees their tokens (D13). It gives each CLI its own folder
+(`~/.aitvaras/claude`, `~/.aitvaras/codex`), not your personal `~/.claude`
+or `~/.codex`, so each CLI signs in once more for Aitvaras, on every
+device:
+
+- **Mac:** Devices, this Mac, Sign In next to Claude Code and Codex. The
+  CLI's own browser sign-in opens.
+- **Server:** the same from the Mac (Devices, the server, Sign In): the
+  server makes an approval card, you approve it, and its sign-in link
+  opens on the Mac. Or, in a terminal on the server,
+  `aitvarasd login claude` and `aitvarasd login codex`.
+
+Don't sign the server in by running `claude` or `codex` directly: they
+would use the wrong folder.
+
+## 5. Check it works
+
+- Devices lists the server online, with its agent CLIs and whether
+  they're signed in.
+- Make a project, give it a folder on the server (its default is
+  `~/Aitvaras/Projects/<name>` there), and start a Claude Code chat and a
+  Codex chat in it. They run on the server and keep running while the Mac
+  sleeps; the Mac shows them as they go.
+- A chat started on the Mac can move to the server from its device menu
+  ("Move to …").
+
+## Updates
+
+- **Mac:** a copy installed from a release, or built with the update key,
+  updates through its Update button once a newer release is published.
+  The update is checked against the release's Ed25519 signature
+  before anything is replaced (D32). Otherwise `git pull` and run the
+  build-and-install lines again.
+- **Server:** until server releases are published, `git pull`, build again
+  and run `install.sh` again (native), or rebuild the image and recreate
+  the container (Docker; the volume keeps your data and sign-ins). A
+  server you built has no update key. Once releases exist, install the
+  release archive (or image) once; from then on the Devices page offers
+  its updates: the native server updates itself after you approve its
+  card, the `.deb` and the image show the command to run.
+
+Both apps back up their database before every migration (the last three
+are kept) and restore it if a migration fails.

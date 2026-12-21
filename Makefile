@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update mac-snapshots-accept app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -141,6 +141,47 @@ app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-xcode/build.log | sort -u | head -40; \
 		     echo "Full log: $(MAC_DIR)/.build-xcode/build.log"; exit 1; }
 	@echo 'Run it isolated: AITVARAS_STATE_DIR=$$(mktemp -d) open "$(MAC_DIR)/.build-xcode/Build/Products/Debug/Aitvaras Next.app"'
+
+# What docs/INSTALL.md installs when it builds the app itself, signed like
+# a release with MAC_SIGN. AITVARAS_UPDATE_PUBLIC_KEY=<base64> builds in
+# the releases' update key, so the copy can take later releases through its
+# Update button; without it, it can't update itself. Sparkle refuses only
+# versions that aren't newer, so a build with the key must be a release:
+# HEAD on a vX.Y.Z tag, whose version it takes, as mac-release.yml does.
+# Otherwise the app says 0.1.0 and any release, even older code, would
+# look newer.
+RELEASE_TAG = $(shell git describe --exact-match --tags --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null)
+release-mac: ## Release build of the new Mac app into apps/macos/.build-release (to install, docs/INSTALL.md)
+	@test -n "$(filter-out -,$(MAC_SIGN))" || { echo 'A Release build needs a signing identity: an ad-hoc one fails library validation for its own framework and does not start.'; \
+		echo 'make release-mac MAC_SIGN="Aitvaras Release" (docs/INSTALL.md)'; exit 1; }
+	@test -z "$(AITVARAS_UPDATE_PUBLIC_KEY)" || printf '%s' '$(RELEASE_TAG)' | grep -Eq '^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$$' || \
+		{ echo 'AITVARAS_UPDATE_PUBLIC_KEY needs a release: check out its tag (git checkout vX.Y.Z), or leave the key out (docs/INSTALL.md).'; exit 1; }
+	$(MAKE) bindings
+	cd $(MAC_DIR) && xcodegen generate --quiet
+	@mkdir -p $(MAC_DIR)/.build-release; xcodebuild $(MAC_FLAGS) -configuration Release \
+		-derivedDataPath $(MAC_DIR)/.build-release $(MAC_SIGNING) \
+		$(if $(AITVARAS_UPDATE_PUBLIC_KEY),AITVARAS_UPDATE_PUBLIC_KEY="$(AITVARAS_UPDATE_PUBLIC_KEY)" \
+			MARKETING_VERSION="$(RELEASE_TAG:v%=%)" CURRENT_PROJECT_VERSION="$(RELEASE_TAG:v%=%)") \
+		build > $(MAC_DIR)/.build-release/build.log 2>&1 \
+		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-release/build.log \
+		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-release/build.log | sort -u | head -40; \
+		     echo "Full log: $(MAC_DIR)/.build-release/build.log"; exit 1; }
+	@# Xcode leaves Sparkle's nested code as Sparkle built it and the helper
+	@# without the hardened runtime: sign it all again and check it, as
+	@# mac-release.yml does (MAC_SIGN_OPTS: extra codesign options such as
+	@# --keychain <path>). The check pins the certificate the app was just
+	@# signed with.
+	@set -e; app='$(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'; \
+		scripts/mac-sign.sh "$$app" "$(MAC_SIGN)" $(MAC_SIGN_OPTS) > /dev/null; \
+		if [ '$(MAC_SIGN)' = 'Aitvaras Release' ]; then \
+			rm -f $(MAC_DIR)/.build-release/cert*; \
+			codesign -d --extract-certificates=$(MAC_DIR)/.build-release/cert "$$app" 2>/dev/null; \
+			scripts/mac-sign-check.sh "$$app" --self-signed "$$(shasum -a 1 $(MAC_DIR)/.build-release/cert0 | cut -d' ' -f1)" \
+				$(MAC_DIR)/App/SelfSigned.entitlements; \
+		else \
+			scripts/mac-sign-check.sh "$$app" "$$(codesign -dv "$$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"; \
+		fi
+	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras Next.app'
 
 test-mac-signing: ## Tests the release signing scripts (mac-sign.sh, mac-sign-check.sh)
 	scripts/test-mac-sign-check.sh

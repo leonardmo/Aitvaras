@@ -26,7 +26,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 | #106 | Design system v1 (from #77, #34, #35) |
 | #107 | Agent adapters against recorded CLI sessions (from #94, #95; regressions #23, #86, #43, #57) |
 | #108 | Spike: pairing and transport (D9) |
-| #109 | One-time import from the Swift app (D3) |
+| #109 | One-time import from the Swift app: dropped, nothing is imported (D3) |
 | #110 | Spike: CLI agents inside the Android app |
 | #111 | Self-hosted runner for the weekly suites |
 | #118 | Core skeleton: store, policy, screen protocol, FFI and the new Mac app |
