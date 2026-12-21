@@ -46,8 +46,8 @@ by piece. Reasons: parts of the old design are outdated, and new features
 written in Swift now would have to be carried over again later.
 - The Swift app is **frozen**: bugfixes only, no new features. It stays in use
   until the new Mac app covers daily use (D27), then it's replaced.
-- Data moves over once, manually, with a small import script. No migration
-  framework is built for it.
+- No data moves over from the Swift app: there is no import, and no
+  migration framework. The new app starts empty next to it.
 - The old docs are replaced. Old decisions survive only where an entry here
   carries them over.
 

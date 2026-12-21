@@ -70,8 +70,6 @@ Order decided as it starts:
 - **Chats:** Plan (#133), the rest of the MCP
   gateway (#123), remote file browsing; split view and pop-out windows,
   looping chats, PR Auto-fix.
-- **Data import:** a one-time script from the Swift app's database
-  (projects, chats, memory facts), best effort (#109).
 
 Not in M1 or M1.1: services, meeting mode, the companion character, focus
 coach, Android, web/desktop, iOS. Editing sent messages is dropped.
