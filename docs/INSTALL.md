@@ -32,14 +32,17 @@ GitHub Releases, unzip it and move `Aitvaras Next.app` to
 `/Applications`. The release is self-signed, not notarized, so macOS
 refuses to open it the first time: open it once, then allow it in System
 Settings, Privacy & Security, Open Anyway. Updates then come through its
-Update button.
+Update button; after each one, macOS asks once for your Mac password so
+the new version can open the keys the old one saved. Choose **Always
+Allow**.
 
 ### Built yourself
 
 **The certificate, once.** Releases and your own builds are signed with
 one stable self-signed certificate, "Aitvaras Release", so the app keeps
-its Keychain items and permissions from one build to the next and when it
-later updates to a release. Create it (and the update key) as described in
+its permissions from one build to the next and when it later updates to a
+release. Its Keychain item doesn't carry over: after each new build or
+update, macOS asks once for your Mac password; choose **Always Allow**. Create it (and the update key) as described in
 [CONTRIBUTING.md](../CONTRIBUTING.md), "Mac updates": it makes
 `signing.p12`, which you keep on offline backup media. Open `signing.p12`
 in Keychain Access to import it into the login keychain, without giving
