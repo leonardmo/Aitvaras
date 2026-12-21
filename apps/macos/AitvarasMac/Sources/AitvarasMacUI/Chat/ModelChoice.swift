@@ -135,8 +135,8 @@ extension ChatAgent {
     static let all: [ChatAgent] = [.claudeCode, .codex]
 }
 
-/// The Model chip and its picker (M1): three columns, agent, then its
-/// models, then the chosen model's effort levels. `agents` lists the agents
+/// The Model chip and its picker (M1): three columns, agent (with its usage),
+/// then its models, then the chosen model's effort levels. `agents` lists the agents
 /// it may switch to: in a running chat, another one catches up on what it
 /// missed (#282).
 struct ModelChip: View {
@@ -146,6 +146,8 @@ struct ModelChip: View {
     /// In a running chat: what switching to each other agent does, for
     /// the dot after its name and the line under it.
     var switching: [ChatAgent: AgentSwitch] = [:]
+    /// Each agent's limits on the chat's device.
+    var usage: [ChatAgent: [UsageReading]] = [:]
     /// A change waits for the next turn.
     var pending = false
     /// The chat's device can take a change now.
@@ -168,7 +170,7 @@ struct ModelChip: View {
         ) { close in
             ModelColumns(
                 choice: choice, models: models, agents: agents, switching: switching,
-                leavesToDevice: leavesToDevice
+                usage: usage, leavesToDevice: leavesToDevice
             ) { picked, done in
                 choose(picked)
                 if done { close() }
@@ -188,14 +190,16 @@ struct ModelChip: View {
     }
 }
 
-/// The picker's three columns. Choosing a model keeps the effort where the
-/// model accepts it; the effort column is there only for a model with
-/// effort levels (Q4).
+/// The picker's three columns, divided by lines: the agents, the models of
+/// the one picked there, and the chosen model's effort levels. Its size is
+/// fixed, so it never jumps while choosing; a longer list scrolls.
 struct ModelColumns: View {
     let choice: ModelChoice
     let models: [ChatAgent: [ChatModel]]
     let agents: [ChatAgent]
     var switching: [ChatAgent: AgentSwitch] = [:]
+    /// Each agent's limits, where it reported any.
+    var usage: [ChatAgent: [UsageReading]] = [:]
     var leavesToDevice = false
     /// The new choice, and whether the picker is done.
     let choose: (ModelChoice, Bool) -> Void
@@ -209,29 +213,23 @@ struct ModelColumns: View {
         agent == choice.agent ? list.first { $0.id == choice.model } : nil
     }
 
-    static let columnWidth: CGFloat = 140
-    static let effortWidth: CGFloat = 116
+    static let agentWidth: CGFloat = 216
+    static let modelWidth: CGFloat = 184
+    static let effortWidth: CGFloat = 132
+    /// Rows in view before a column scrolls.
+    static let rows: CGFloat = 5
+    static let usageWidth: CGFloat = 36
+    static let usageHeight: CGFloat = 12
+    static let lineWidth: CGFloat = 1
 
     var body: some View {
-        HStack(alignment: .top, spacing: AitvarasTokens.Space.s) {
-            column("Agent") {
-                ForEach(agents, id: \.self) { item in
-                    let session = switching[item]
-                    PickerRow(title: item.title, detail: session?.summary, selected: item == agent, opens: true) {
-                        browsing = item
-                    } icon: {
-                        PickerMark(symbol: item.symbol, selected: item == agent)
-                    } extra: {
-                        if session?.hasSession == true {
-                            Circle()
-                                .fill(AitvarasTokens.Color.Text.secondary)
-                                .frame(width: AitvarasTokens.Icon.badgeSm, height: AitvarasTokens.Icon.badgeSm)
-                        }
-                    }
-                }
+        HStack(alignment: .top, spacing: 0) {
+            column("Agent", width: Self.agentWidth) {
+                ForEach(agents, id: \.self, content: agentRow)
             }
+            line
             // Named after the agent on its left, whose models these are.
-            column("\(agent.title) models") {
+            column("\(agent.title) models", width: Self.modelWidth) {
                 if leavesToDevice || list.isEmpty {
                     PickerRow(
                         title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,
@@ -247,8 +245,9 @@ struct ModelColumns: View {
                     ForEach(more, id: \.id, content: modelRow)
                 }
             }
-            if let picked, !picked.efforts.isEmpty {
-                column("Effort", width: Self.effortWidth) {
+            line
+            column("Effort", width: Self.effortWidth) {
+                if let picked, !picked.efforts.isEmpty {
                     let shown = choice.shownEffort(in: list)
                     ForEach(Array(picked.efforts.enumerated()), id: \.element) { index, effort in
                         PickerRow(title: effort.capitalized, selected: effort == shown) {
@@ -256,14 +255,51 @@ struct ModelColumns: View {
                         } icon: {
                             EffortBars(level: index + 1, of: picked.efforts.count, selected: effort == shown)
                         } extra: {
-                            if effort == picked.defaultEffort {
-                                Text("Default")
-                                    .font(.aitvaras(.caption))
-                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                            }
+                            if effort == picked.defaultEffort { note("Default") }
                         }
                     }
+                } else {
+                    note(picked == nil && agent == choice.agent && !choice.model.isEmpty ? "" : "No levels")
+                        .padding(.horizontal, AitvarasTokens.Space.sm)
+                        .frame(minHeight: AitvarasTokens.Control.heightMd)
                 }
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.aitvaras(.caption))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+    }
+
+    /// Between two columns, as tall as the panel.
+    private var line: some View {
+        AitvarasTokens.Color.Line.separator
+            .frame(width: Self.lineWidth)
+            .padding(.horizontal, PickerMetrics.inset)
+    }
+
+    private func agentRow(_ item: ChatAgent) -> some View {
+        let session = switching[item]
+        let readings = usage[item] ?? []
+        let spoken = readings.map { "\($0.name) \($0.text)" }.joined(separator: ", ")
+        let detail = [session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
+        return PickerRow(
+            title: item.title, detail: detail.isEmpty ? nil : detail.joined(separator: ". "),
+            selected: item == agent, opens: true,
+            trailing: readings.isEmpty ? nil : AnyView(
+                MiniUsageCapsule(readings: readings, width: Self.usageWidth, height: Self.usageHeight)
+                    .accessibilityHidden(true))
+        ) {
+            browsing = item
+        } icon: {
+            PickerMark(symbol: item.symbol, selected: item == agent)
+        } extra: {
+            if session?.hasSession == true {
+                Circle()
+                    .fill(AitvarasTokens.Color.Text.secondary)
+                    .frame(width: AitvarasTokens.Icon.badgeSm, height: AitvarasTokens.Icon.badgeSm)
             }
         }
     }
@@ -276,19 +312,23 @@ struct ModelColumns: View {
             let base = choice.agent == agent ? choice : ModelChoice(agent: agent, model: "", effort: "")
             choose(base.with(model: model), model.efforts.isEmpty)
             browsing = nil
-        } icon: { EmptyView() }
+        } icon: {
+            EmptyView()
+        } extra: {
+            if model.isDefault { note("Default") }
+        }
     }
 
-    private func column(
-        _ title: String, width: CGFloat = Self.columnWidth, @ViewBuilder rows: () -> some View
-    ) -> some View {
+    private func column(_ title: String, width: CGFloat, @ViewBuilder rows: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: PickerMetrics.gap) {
             PickerTitle(text: title)
-            rows()
+            ScrollView {
+                VStack(alignment: .leading, spacing: PickerMetrics.gap) { rows() }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: Self.rows * AitvarasTokens.Control.heightMd + (Self.rows - 1) * PickerMetrics.gap)
         }
-        // At least `width`, wider for a long name: nothing is cut off.
-        .frame(minWidth: width, alignment: .topLeading)
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: width, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

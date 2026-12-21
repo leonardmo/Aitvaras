@@ -878,7 +878,7 @@ struct Composer: View {
         // come from its last status report.
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all,
-            leavesToDevice: runOn != .mac
+            usage: usageReadings(ChatAgent.all, on: runOn), leavesToDevice: runOn != .mac
         ) { choice in
             agent = choice.agent
             agentPicked = true
@@ -942,6 +942,14 @@ struct Composer: View {
         if !isWorking, pendingModel == session.openChat?.id { pendingModel = nil }
     }
 
+    /// What each agent has used of its limits on `place`, for the model picker.
+    private func usageReadings(_ agents: [ChatAgent], on place: Place) -> [ChatAgent: [UsageReading]] {
+        let now = Date()
+        return Dictionary(uniqueKeysWithValues: agents.compactMap { agent in
+            session.usage(of: agent, on: place).map { (agent, UsageReading.readings($0, now: now)) }
+        })
+    }
+
     private func openModelChip(_ chat: OpenChat) -> some View {
         Group {
             if let open = openChoice(chat) {
@@ -951,6 +959,7 @@ struct Composer: View {
                     switching: AgentSwitch.of(
                         agents, running: live?.handover?.from ?? open.choice.agent,
                         sessions: live?.sessions ?? [], handover: live?.handover),
+                    usage: usageReadings(agents, on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place)
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
