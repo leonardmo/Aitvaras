@@ -15,10 +15,10 @@ Carry-over: #35.
   double-click goes back to the height of the text.
 - **Editor** in the chat text size (`chat.size`, ⌘+ / ⌘−).
 - **Controls row**, directly on the glass (no inner bar), left to right:
-  attach (plain icon button) · **Device** chip · **Model** chip (agent mark,
-  model, effort) · **Mode** chip (Ask, Auto, or Full access in the risk color
-  with the minutes left) · **How** chip (Plan; after the first build) · spacer ·
-  context pill · usage capsule · Send (40 pt Dusk
+  attach (plain icon button), **Device** chip, **Model** chip (agent mark,
+  model, effort), **Mode** chip (Ask, Auto, or Full access in the risk color
+  with the minutes left), **How** chip (Plan; after the first build), spacer,
+  context pill, usage capsule, Send (40 pt Dusk
   capsule). While a turn runs: Stop (40 pt secondary), and Send beside it once
   there is text, which queues it.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
@@ -98,8 +98,8 @@ Glass menus above their chip. **Device:** this Mac and the paired ones, what
 each can run, offline ones greyed. **Model:** grouped by agent, then Effort.
 An agent (later each account) that already has a session in this chat has a
 small dot (6 pt, secondary text color) after its name; the one the chat runs
-on has none. Its tooltip says what switching does: "Has a session · 12 new"
-or "Starts fresh · 212 messages".
+on has none. Its tooltip says what switching does: "Has a session, 12 new"
+or "Starts fresh, 212 messages".
 **Mode:** each with one line saying what it does; Full access in the risk
 color. **Context pill:** the share used, what Aitvaras added, and Compact Now.
 

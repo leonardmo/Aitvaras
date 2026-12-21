@@ -1625,14 +1625,20 @@ impl ChatService {
             return;
         };
         for chat in ended {
-            let Ok(record) = self.record(chat).await else { continue };
-            let Ok(kind) = parse_agent(record.running_agent()) else { continue };
+            let Ok(record) = self.record(chat).await else {
+                continue;
+            };
+            let Ok(kind) = parse_agent(record.running_agent()) else {
+                continue;
+            };
             let session = self.session(&record, kind);
             let Ok(_sending) = Arc::clone(&session.sending).try_lock_owned() else {
                 // A turn is starting; it ends Full access itself.
                 continue;
             };
-            let Ok(record) = self.record(chat).await else { continue };
+            let Ok(record) = self.record(chat).await else {
+                continue;
+            };
             if record.status.is_active() || record.status == ChatStatus::Moving {
                 continue;
             }

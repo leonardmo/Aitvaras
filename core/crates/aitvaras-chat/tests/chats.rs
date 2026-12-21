@@ -2078,7 +2078,11 @@ async fn the_user_picks_a_glyph_from_the_set() {
     assert_eq!(s.chat(chat).glyph, "database");
     assert!(s.service.set_glyph(chat, "not-a-glyph").await.is_err());
     assert!(s.service.set_glyph(chat, "").await.is_err());
-    assert_eq!(s.chat(chat).glyph, "database", "a refused glyph changes nothing");
+    assert_eq!(
+        s.chat(chat).glyph,
+        "database",
+        "a refused glyph changes nothing"
+    );
     assert!(s.entries().iter().any(|entry| entry.tool == "chat.glyph"
         && entry.provenance.chat == Some(chat)
         && entry.provenance.trigger == Trigger::User));
@@ -2383,12 +2387,17 @@ async fn ended_full_access_never_starts_a_turn() {
     s.clock.advance_ms(60 * MINUTE);
 
     s.service.send(chat, "after").await.unwrap();
-    s.wait_until("the sandboxed relaunch", |_| (fake.launched() == 3).then_some(()))
-        .await;
+    s.wait_until("the sandboxed relaunch", |_| {
+        (fake.launched() == 3).then_some(())
+    })
+    .await;
     let mode = fake.modes.lock().unwrap()[2];
     assert_eq!(mode.mode, Mode::Ask, "back to the mode before Full access");
     assert!(mode.sandboxed());
-    assert!(outside.shut_down.load(Ordering::SeqCst), "the agent outside ended");
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the agent outside ended"
+    );
     assert_eq!(s.chat(chat).mode, Mode::Ask);
     assert_eq!(s.chat(chat).full_access_until_ms, None);
     // Outside Full access, Add an Hour is refused.

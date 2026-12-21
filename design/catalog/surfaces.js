@@ -96,16 +96,16 @@ const settingsNav = () => `<nav>${traffic}<span class="s-field s-search">${ic('s
   ${navItem('mac', device('This Mac', 'laptop', 'finished'))}${navItem('look', `${ic('sun')}Appearance`, 'sub')}${navItem('server', device('Home server', 'server', 'running'))}${navItem('phone', device('Phone', 'phone', 'stopped'))}
   ${navItem('add', `${ic('plus')}Add device`)}</nav>`;
 const agents = (offline = false) => group('Agents',
-  row('Claude Code', 'Signed in · 2.4.1', '', { lead: tile('cloud'), off: offline }),
+  row('Claude Code', 'Signed in, 2.4.1', '', { lead: tile('cloud'), off: offline }),
   row('Codex', 'Not signed in', btn('Sign In…', 'secondary', { disabled: offline }), { lead: tile('cloud'), off: offline }));
 const settingsPages = {
   chats: () => `<h3>Chats</h3>
-    ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude · Opus · Medium')), row('Mode', '', popup('Auto')))}
+    ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude, Opus, Medium')), row('Mode', '', popup('Auto')))}
     ${group('While a chat runs', row('Full access ends after', 'Then the chat goes back to its earlier mode', popup('60 minutes')), row('Continue when a usage limit resets', 'Once, for a chat the limit stopped', sw(true)))}`,
   mcp: () => `<h3>MCP servers</h3><p class="s-sub">Set a server up once; every agent on every device can use it.</p>
-    ${group('', row('Calendar', 'Runs on each device · all projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('calendar') }),
-      row('Issue tracker', 'mcp.example.com · 2 projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('globe') }),
-      row('Photo library', 'Home server only · unencrypted, home network', sw(false) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
+    ${group('', row('Calendar', 'Runs on each device, all projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('calendar') }),
+      row('Issue tracker', 'mcp.example.com, 2 projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('globe') }),
+      row('Photo library', 'Home server only, unencrypted, home network', sw(false) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
     <div class="row"><button class="btn secondary sm" data-ui="page:mcp-add">Add server…</button><span class="label">or ask an agent to set one up</span></div>`,
   'mcp-one': () => `<button class="btn plain sm s-back" data-ui="page:mcp">${ic('chevronLeft', 14)}MCP servers</button><h3>Calendar</h3>
     ${group('', row('Command', '<code>calendar-mcp --read-only</code>', btn('Edit…')), row('Secrets', 'CALENDAR_TOKEN is set on this device', btn('Replace…')), row('Runs only on this device’s data', 'Stays on when Aitvaras is set to local only', sw(true)))}
@@ -128,7 +128,7 @@ const settingsPages = {
       row('Sidebar color', '', `<div class="presets">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<span class="p ${b === d.state.backdrop ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></span>`).join('')}</div>${btn('Custom…')}`),
       row('Chat text size', '⌘+ and ⌘−', popup('13 pt')),
       row('Play animations even with Reduce Motion', '', sw(false)))}`,
-  server: () => `<h3>Home server</h3><p class="s-sub">Online · aitvarasd 1.3 · 2 chats running</p>
+  server: () => `<h3>Home server</h3><p class="s-sub">Online, aitvarasd 1.3, 2 chats running</p>
     ${group('', row('Version 1.4 is ready', 'Chats there stop for a moment', btn('Update', 'primary')))}
     ${agents()}
     ${group('Other devices', row('May use Home server', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
@@ -178,20 +178,20 @@ const tag = (name, text) => `<span class="s-tag">${name ? ic(name, 11) : ''}${te
 const memoryPage = () => mainWindow(`${header(`${ic('memory')}Memory<span class="grow"></span><span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search memory</span></span>${btn('Add…', 'secondary')}`)}
   <div class="s-page s-scroll"><div class="s-col">
     <div class="row" style="gap:6px;margin-bottom:14px">${popup('Everywhere')}${popup('In use')}${popup('All kinds')}</div>
-    <div class="group-title">Recent changes</div><div class="group">${memoryRow('Moved to trash: “The trip starts on May 3”', 'Plan the week · 2 hours ago', btn('Undo', 'plain'))}</div>
-    <div class="group-title">Always known</div><div class="group">${memoryRow('Prefers short answers with the result first', 'From “Plan the week” · 2 days ago', tag('', 'Everywhere'))}</div>
-    <div class="group-title">Memories</div><div class="group">${memoryRow('The tomatoes are sown in the first week of April', 'From “Plan the week” · yesterday', tag('folder', 'Garden planner'))}${memoryRow('Tests for the site run with npm test', 'From “Fix flaky sync test” · last week', tag('folder', 'Website'))}${memoryRow('Is allergic to peanuts', 'You added it · last month', tag('lock', 'Local models only'))}</div>
+    <div class="group-title">Recent changes</div><div class="group">${memoryRow('Moved to trash: “The trip starts on May 3”', 'Plan the week, 2 hours ago', btn('Undo', 'plain'))}</div>
+    <div class="group-title">Always known</div><div class="group">${memoryRow('Prefers short answers with the result first', 'From “Plan the week”, 2 days ago', tag('', 'Everywhere'))}</div>
+    <div class="group-title">Memories</div><div class="group">${memoryRow('The tomatoes are sown in the first week of April', 'From “Plan the week”, yesterday', tag('folder', 'Garden planner'))}${memoryRow('Tests for the site run with npm test', 'From “Fix flaky sync test”, last week', tag('folder', 'Website'))}${memoryRow('Is allergic to peanuts', 'You added it, last month', tag('lock', 'Local models only'))}</div>
   </div></div>`, { page: 'memory' });
 const activityRow = (name, tone, title, sub, time, extra = '') => `<div class="s-act"><span class="s-tile ${tone}">${ic(name, 12)}</span><div class="text">${title}<div class="hint">${sub}</div></div>${extra}<span class="label num">${time}</span></div>`;
 const activityPage = () => mainWindow(`${header(`${ic('activity')}Activity<span class="grow"></span><span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search activity</span></span>`)}
   <div class="s-page s-scroll"><div class="s-col">
     <div class="group-title">Waiting for you</div>${card('download', 'Update this device', '<p>aitvarasd 1.3 to the newest release</p>', allow(false), { sub: 'Home server' })}
     <div class="group-title" style="margin-top:16px">Today</div><div class="group">
-      ${activityRow('check', 'ok', 'Ran 14 commands', 'Claude Code · Website · without asking (Full access)', '14:32', tag('shieldAlert', '3 deleted files'))}
-      ${activityRow('check', 'ok', 'Commit 3 files: “Wait for the merged event”', 'Fix flaky sync test · Website · after you allowed it once', '14:10')}
-      ${activityRow('x', '', 'Push aitvaras/chat-7f3a to origin', 'Fix flaky sync test · Website · you denied it', '13:58')}
-      ${activityRow('exclamation', 'bad', 'Add 3 calendar events', 'Plan the week · Garden planner · failed: the server didn’t answer', '11:05')}</div>
-    <div class="group-title">Yesterday</div><div class="group">${activityRow('check', 'ok', 'Moved “Draft release notes” to Home server', 'Website · automatically', '18:20')}</div>
+      ${activityRow('check', 'ok', 'Ran 14 commands', 'Claude Code, Website, without asking (Full access)', '14:32', tag('shieldAlert', '3 deleted files'))}
+      ${activityRow('check', 'ok', 'Commit 3 files: “Wait for the merged event”', 'Fix flaky sync test, Website, after you allowed it once', '14:10')}
+      ${activityRow('x', '', 'Push aitvaras/chat-7f3a to origin', 'Fix flaky sync test, Website, you denied it', '13:58')}
+      ${activityRow('exclamation', 'bad', 'Add 3 calendar events', 'Plan the week, Garden planner, failed: the server didn’t answer', '11:05')}</div>
+    <div class="group-title">Yesterday</div><div class="group">${activityRow('check', 'ok', 'Moved “Draft release notes” to Home server', 'Website, automatically', '18:20')}</div>
   </div></div>`, { page: 'activity' });
 
 // ---------- the list of every screen ----------
@@ -283,9 +283,9 @@ export function addSurfaces(helpers) {
 
   section('header', 'Chat header', 'One line: glyph, title, then what the chat runs on in quiet text. A chat with its own worktree shows its branch. “Outside the sandbox” is in the risk color as long as it applies. In a git project, Chat and Changes switch on the right.', () => two(() => h`<div class="stack">
     ${[[`${d.glyph('bug', 'running')}Fix flaky sync test<span class="sub">Website</span><span class="grow"></span>${seg(['Chat', 'Changes'], 0)}`, 'A chat in a git project'],
-      [`${d.glyph('server', 'running')}Nightly import<span class="sub">Codex · Website · on Home server</span>`, 'On another device'],
+      [`${d.glyph('server', 'running')}Nightly import<span class="sub">Codex, Website, on Home server</span>`, 'On another device'],
       [`${d.glyph('doc')}Draft release notes<span class="chip s-branch">${ic('branch', 12, 'dim')}aitvaras/chat-21bc</span><span class="grow"></span><span class="chip risk s-branch">${ic('shieldAlert', 12)}Outside the sandbox</span>`, 'Its own worktree, and Full access'],
-      [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner · continued from <a>Plan the garden</a></span>`, 'Continued from another chat']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
+      [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner, continued from <a>Plan the garden</a></span>`, 'Continued from another chat']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
   </div>`));
 
   section('notices', 'Errors, notifications and updates', 'An error Aitvaras can’t tie to one chat shows as a bar at the bottom until you dismiss it. A waiting update is one quiet line above the sidebar icons, never a pop-up.', () => two(() => h`<div class="stack">
@@ -312,7 +312,7 @@ export function addSurfaces(helpers) {
 
   section('composer-states', 'Composer: menus and special states', 'What each chip opens, and what sits on or replaces the composer. The queue and a stopped turn attach to its top, so they’re where you’ll act next.', () => two(() => h`<div class="stack">
     <div class="s-menus across"><div>${lbl('Device')}${menu([{ label: 'This Mac', icon: 'laptop', on: true }, { label: 'Home server', icon: 'server', hint: 'Claude Code, Codex' }, { label: 'Phone', icon: 'phone', hint: 'Offline', off: true }], { width: 200 })}</div>
-      <div>${lbl('Model')}${menu(['Claude', { label: 'Opus', on: true }, { label: 'Sonnet' }, 'Codex •', { label: 'Sol', hint: 'Has a session · 12 new' }, '-', { label: 'Effort', end: 'Medium ›' }], { width: 200 })}</div>
+      <div>${lbl('Model')}${menu(['Claude', { label: 'Opus', on: true }, { label: 'Sonnet' }, 'Codex •', { label: 'Sol', hint: 'Has a session, 12 new' }, '-', { label: 'Effort', end: 'Medium ›' }], { width: 200 })}</div>
       <div>${lbl('Mode')}${menu([{ label: 'Ask', icon: 'shield', hint: 'Asks before every change' }, { label: 'Auto', icon: 'sparkle', on: true, hint: 'Works alone, asks when it’s risky' }, { label: 'Full access', icon: 'shieldAlert', danger: true, hint: 'Never asks, for 60 minutes' }], { width: 250 })}</div>
       <div>${lbl('Usage')}<div class="s-menu glass s-ctx" style="width:230px"><b>Claude usage</b>${[['5 hours', 64, 'g-elevated', 'Resets at 16:00', 40, 'Ahead of pace: at this rate the limit is reached at about 14:05'], ['Week', 13, 'g-low', 'Resets on Monday at 9:00', 43]].map(([what, pct, g, when, passed, pace]) => `<div class="s-limit"><div><span>${what}</span><b>${pct}%</b></div><div class="s-pace"><div class="s-meter"><i class="${g}" style="width:${pct}%"></i></div><i class="tick" style="left:calc((100% - 2px) * ${passed / 100})"></i></div>${pace ? `<span class="ahead">${pace}</span>` : ''}<span class="label">${when}</span></div>`).join('')}</div></div>
       <div>${lbl('Context')}${`<div class="s-menu glass s-ctx" style="width:230px"><b>72% of the context used</b><div class="s-meter"><i style="width:72%"></i></div><p>Aitvaras added 4 KB since the last compaction.</p><p class="label">Breakdown not available for Claude Code.</p>${btn('Compact Now')}</div>`}</div></div>
@@ -330,10 +330,10 @@ export function addSurfaces(helpers) {
   const thumb = (name, cls = '', x = true) => `<span class="s-thumb ${cls}" title="${name}">${cls ? '' : ic('doc', 20)}${x ? `<button class="s-x" title="Remove">${ic('x', 10)}</button>` : ''}</span>`;
   const fileChip = (name, sub, x = true, bad = false) => `<span class="s-att ${bad ? 'bad' : ''}">${ic(bad ? 'exclamation' : 'doc', 18)}<span class="text">${name}<span class="hint">${sub}</span></span>${x ? `<button class="s-x" title="Remove">${ic('x', 10)}</button>` : ''}</span>`;
   section('attachments', 'Attachments', 'Paste, drop or use the paperclip. Pictures show as thumbnails, other files as a name; Space opens Quick Look. A message can be only attachments.', () => two(() => h`<div class="stack">
-    ${lbl('In the composer')}${strip('Send me the screenshots.', { height: 250, text: 'The chart is cut off on the right', files: `<div class="s-files-row">${thumb('Screenshot.png', 'shot')}${thumb('Garden.jpg', 'photo')}${fileChip('planting-plan.pdf', 'PDF · 2.1 MB')}</div>` })}
+    ${lbl('In the composer')}${strip('Send me the screenshots.', { height: 250, text: 'The chart is cut off on the right', files: `<div class="s-files-row">${thumb('Screenshot.png', 'shot')}${thumb('Garden.jpg', 'photo')}${fileChip('planting-plan.pdf', 'PDF, 2.1 MB')}</div>` })}
     ${lbl('Too big')}${strip('Send me the recording.', { height: 250, files: `<div class="s-files-row">${thumb('Screenshot.png', 'shot')}${fileChip('recording.mov', '240 MB is too big. The limit is 100 MB.', true, true)}</div>`, text: 'Here it is' })}
     ${lbl('While you drag a file over the chat')}<div class="transcript s-strip s-drop" style="height:150px"><div class="s-drop-label">${ic('paperclip', 18)}Drop to attach</div></div>
-    ${lbl('Sent')}<div class="column"><div class="user-msg s-sent"><div><div class="s-files-row">${thumb('Screenshot.png', 'shot', false)}${fileChip('planting-plan.pdf', 'PDF · 2.1 MB', false)}</div>The chart is cut off on the right</div></div></div>
+    ${lbl('Sent')}<div class="column"><div class="user-msg s-sent"><div><div class="s-files-row">${thumb('Screenshot.png', 'shot', false)}${fileChip('planting-plan.pdf', 'PDF, 2.1 MB', false)}</div>The chart is cut off on the right</div></div></div>
     ${lbl('In a copy of a chat the files stay on their device')}<div class="column"><div class="user-msg"><div>${fileChip('Screenshot.png', 'On Home server', false)}</div></div></div>
   </div>`));
 
@@ -359,10 +359,10 @@ export function addSurfaces(helpers) {
     ${lbl('Empty')}${sheet('Folder for Website', `<div class="group s-list"><div class="s-empty small"><p>No folders here</p></div></div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Use This Folder', 'primary', { size: '' }), { width: 460, sub: 'On Home server', left: btn('Use Default', 'plain', { size: '' }) })}</div>`));
 
   section('activity-page', 'Activity page', 'What Aitvaras did and why. Waiting approvals come first, in full. Below, one line per action; press it for the details. Opens from the sidebar’s activity icon.', () => h`${one(() => activityPage())}
-    ${lbl('Details of one entry, and an empty page')}${two(() => h`<div class="s-duo even"><div class="s-menu glass s-ctx"><b>Ran 14 commands</b><p>3 deleted files</p><div class="s-code">rm -rf target</div><p class="label">Claude Code · Website · Full access · 14:32 on This Mac</p></div><div class="empty">${mark(64, { gray: true })}<h3>Nothing yet</h3><p>What agents do shows up here.</p></div></div>`)}`);
+    ${lbl('Details of one entry, and an empty page')}${two(() => h`<div class="s-duo even"><div class="s-menu glass s-ctx"><b>Ran 14 commands</b><p>3 deleted files</p><div class="s-code">rm -rf target</div><p class="label">Claude Code, Website, Full access, 14:32 on This Mac</p></div><div class="empty">${mark(64, { gray: true })}<h3>Nothing yet</h3><p>What agents do shows up here.</p></div></div>`)}`);
 
   section('memory', 'Memory page', 'Everything remembered, with where it came from. Search and three filters. The ••• menu of an entry: Edit, Always Known, Local Models Only, Show History, Move to Trash.', () => h`${one(() => memoryPage())}
-    ${lbl('Editing one, its history, and the trash')}${two(() => h`<div class="stack">${sheet('Edit memory', `<div class="s-form"><span class="top">Text</span>${field('The tomatoes are sown in the first week of April', '', 'area')}<span>Used in</span>${popup('Garden planner')}<span>Always known</span>${sw(false)}<span>Local models only</span>${sw(false)}</div><div class="group-title" style="margin-top:14px">History</div><div class="group">${memoryRow('Changed “second week” to “first week”', 'Claude in “Plan the week” · yesterday')}${memoryRow('Saved', 'Claude in “Plan the week” · March 2')}</div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Save', 'primary', { size: '' }), { width: 460, left: btn('Move to Trash', 'destructive', { size: '' }) })}
+    ${lbl('Editing one, its history, and the trash')}${two(() => h`<div class="stack">${sheet('Edit memory', `<div class="s-form"><span class="top">Text</span>${field('The tomatoes are sown in the first week of April', '', 'area')}<span>Used in</span>${popup('Garden planner')}<span>Always known</span>${sw(false)}<span>Local models only</span>${sw(false)}</div><div class="group-title" style="margin-top:14px">History</div><div class="group">${memoryRow('Changed “second week” to “first week”', 'Claude in “Plan the week”, yesterday')}${memoryRow('Saved', 'Claude in “Plan the week”, March 2')}</div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Save', 'primary', { size: '' }), { width: 460, left: btn('Move to Trash', 'destructive', { size: '' }) })}
       <div class="group-title">Trash</div><div class="group">${memoryRow('The trip starts on May 3', 'Deleted for good in 29 days', btn('Restore') + btn('Delete Now…', 'destructive'))}</div></div>`)}`);
 
   section('project', 'Project page', 'One page for everything about a project, in the main window. Opens from the project’s menu.', () => one(() => mainWindow(`${header(`${ic('folder')}Website`)}<div class="s-page s-scroll"><div class="s-col">

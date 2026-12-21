@@ -19,7 +19,7 @@ export const allow = (always = true) => `${always ? btn('Always allow in this pr
 export const approve = () => btn('Reject') + btn('Approve', 'primary');
 
 // A command in its terminal; what makes it risky hangs on the bottom edge.
-export const command = (text, warnings = []) => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${warnings.length ? caution(warnings.join(' · ')) : ''}</div>`;
+export const command = (text, warnings = []) => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${warnings.length ? caution(warnings.join(', ')) : ''}</div>`;
 export const caution = (text) => `<div class="ask-risk">${ic('shieldAlert', 14)}<span>${text}</span></div>`;
 
 // A change of a value reads as one thing: what it is, then old → new.
@@ -53,7 +53,7 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${card('pullRequest', 'Open a pull request', `<b class="ask-lead">Wait for the merged event in the sync test</b>${route('aitvaras/chat-7f3a', 'main')}`, allow(false), { sub: 'As a draft' })}
   ${card('bulb', 'Save to memory', '<p class="ask-lead">The tomatoes are sown in the first week of April.</p>', allow(), { sub: 'For Garden planner' })}
   ${lbl('Nothing to decide')}
-  ${card('bulb', 'Prefers short answers with the result first', '', btn('Forget', 'plain') + btn('Edit'), { tone: 'quiet', sub: 'Remembered in “Plan the week” · only local models' })}
+  ${card('bulb', 'Prefers short answers with the result first', '', btn('Forget', 'plain') + btn('Edit'), { tone: 'quiet', sub: 'Remembered in “Plan the week”, only local models' })}
   ${card('check', 'The sync test waits for the merged event', '<p>All 20 CI runs passed.</p><div class="row" style="gap:6px"><span class="chip">sync_test.rs</span><span class="chip">ci.yml</span></div>', '', { tone: 'done', sub: '2 files changed' })}
   ${lbl('One quiet line each')}${memoryLines}
   ${lbl('Once decided')}<div class="ask-after">${resolved('Allowed: npm run build &amp;&amp; npm test')}${resolved('Denied: git push --force', 'x')}${resolved('Answered on Phone')}${resolved('No longer waiting', 'clock')}</div>`;

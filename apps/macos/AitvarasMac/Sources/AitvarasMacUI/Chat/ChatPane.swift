@@ -282,7 +282,7 @@ private struct ChatLinks: View {
                 .font(.system(size: AitvarasTokens.Text.footnote))
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                 .lineLimit(1)
-                .help("The linked chat isn't on this Mac and no copy of it is kept here")
+                .help("Not on this Mac")
         }
     }
 }
@@ -329,7 +329,7 @@ private struct MirrorBar: View {
                 }
                 .buttonStyle(.aitvaras(.primary))
                 .disabled(continuing)
-                .help("Start a new chat on this Mac from this copy. The original stays on \(owner); nothing merges.")
+                .help("A new chat here from this copy. The original stays on \(owner).")
             }
         }
         .composerBar()
@@ -362,7 +362,7 @@ private struct ArchivedBar: View {
             if keptWorktree != nil {
                 Button("Remove Worktree", action: removeWorktree)
                     .buttonStyle(.aitvaras(.destructive))
-                    .help("Removes the folder; its branch stays. Files only it has are lost.")
+                    .help("The branch stays. Files only the folder has are lost.")
             }
             Button("Unarchive", action: unarchive)
                 .buttonStyle(.aitvaras(.secondary))
@@ -974,7 +974,7 @@ struct Composer: View {
                     Text("\(used.formatted()) of \(window.formatted()) tokens")
                 }
                 if gauge.addedBytes > 0 {
-                    Text("Aitvaras added \(gauge.addedBytes.formatted()) bytes since the last reset")
+                    Text("Aitvaras added \(gauge.addedBytes.formatted(.byteCount(style: .file))) since the last compaction.")
                 }
             }
             if gauge.canCompact || gauge.compactQueued {
@@ -1079,7 +1079,7 @@ struct FullAccessClock: Equatable {
 struct UnsandboxedBadge: View {
     var body: some View {
         Chip(text: "Outside the sandbox", symbol: "exclamationmark.shield", tone: .risk, small: true)
-            .help("Full access: this chat's agent runs with your full access to files and network, without Aitvaras's sandbox. It applies from the next message.")
+            .help("Runs without the sandbox, with your access to files and network")
             .accessibilityLabel("Full access, outside the sandbox")
     }
 }

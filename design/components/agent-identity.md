@@ -12,9 +12,9 @@ text. The name is always there; the mark never stands alone.
 
 | Kind | Default glyph | Example |
 |---|---|---|
-| Cloud agent | cloud | Claude · Opus · Medium |
-| Local model on this device | chip | Local · Qwen 3 · 8B |
-| Model on the user's server peer | server | Server · Llama |
+| Cloud agent | cloud | Opus, with Medium as its detail |
+| Local model on this device | chip | Qwen 3, with 8B as its detail |
+| Model on the user's server peer | server | Llama, with the server as its detail |
 | Service, MCP server | from the shared glyph set (`../glyphs.json`), proposed when added | Calendar |
 
 - **Default color: neutral** (`fill.pressed` tile, primary-text glyph). Dusk is

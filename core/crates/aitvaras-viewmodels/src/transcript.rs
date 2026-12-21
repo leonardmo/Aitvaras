@@ -1003,18 +1003,13 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
                     FailureKind::Provider => "The provider reported an error",
                     FailureKind::Crashed => "The agent quit unexpectedly",
                     FailureKind::Protocol => "The agent sent something unexpected",
-                    FailureKind::ApiKey => {
-                        "Signed in with an API key, not a subscription"
-                    }
+                    FailureKind::ApiKey => "Signed in with an API key, not a subscription",
                 }
                 .into(),
                 MarkerTone::Error,
             ),
         },
-        Marker::StoppedWithoutAnswer => (
-            "Ended without an answer".into(),
-            MarkerTone::Warning,
-        ),
+        Marker::StoppedWithoutAnswer => ("Ended without an answer".into(), MarkerTone::Warning),
         Marker::Overlap(text) => (text.clone(), MarkerTone::Info),
         Marker::Notice(text) => (text.clone(), MarkerTone::Warning),
     }
@@ -1525,9 +1520,18 @@ mod tool_state_tests {
     #[test]
     fn a_cancelled_call_is_not_run_and_not_failed() {
         let cancelled = aitvaras_policy::CallResult::Cancelled.message_for_agent();
-        assert_eq!(ToolRowState::of(&ToolState::Failed, &cancelled), ToolRowState::NotRun);
-        assert_eq!(ToolRowState::of(&ToolState::Failed, &format!("{cancelled}\n")), ToolRowState::NotRun);
-        assert_eq!(ToolRowState::of(&ToolState::Failed, "exit 1"), ToolRowState::Failed);
+        assert_eq!(
+            ToolRowState::of(&ToolState::Failed, &cancelled),
+            ToolRowState::NotRun
+        );
+        assert_eq!(
+            ToolRowState::of(&ToolState::Failed, &format!("{cancelled}\n")),
+            ToolRowState::NotRun
+        );
+        assert_eq!(
+            ToolRowState::of(&ToolState::Failed, "exit 1"),
+            ToolRowState::Failed
+        );
         assert_eq!(
             ToolRowState::of(&ToolState::Succeeded, &cancelled),
             ToolRowState::Succeeded,

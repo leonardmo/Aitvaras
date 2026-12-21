@@ -5,7 +5,10 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 
 ## Window
 
-- Minimum `layout.windowMinWidth` × `layout.windowMinHeight` (800 × 500 pt).
+- Minimum `layout.windowMinWidth` × `layout.windowMinHeight` (540 × 420 pt).
+  Below `layout.contentMinWidth` (480 pt) of content, the sidebar folds into
+  a `layout.railWidth` (52 pt) rail of icons and opens over the content on
+  hover; a manual collapse does the same.
 - One **backdrop gradient** for the whole app, chosen in Settings > Appearance
   (presets `backdrop.*` or custom colors), shown at `color.backdropOpacity`
   behind the translucent sidebar.
@@ -18,12 +21,17 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 1. **Aitvaras** button (the head-cut dragon in ember, the waiting count); see
    `aitvaras-chat.md`. After the first build; until then the waiting count
    sits on the Activity icon.
-2. **New chat** (plain button).
+2. **New chat** (plain button) and a **search** icon button, which opens the
+   quick-input capsule (the same one ⌘⇧F opens).
 3. **Projects as folders.** Several can be open; a collapsed folder shows the
    loudest state inside it (needs you > failed > running > finished). Each
    folder shows its recent chats, then "Show more".
 4. **Bottom icon row:** Memory, Activity, spacer, appearance (sun/moon), New
-   project, Settings. Plain icon buttons with tooltips.
+   project, Settings. Plain icon buttons with tooltips. No Devices icon:
+   devices are in Settings.
+5. **Notice line** when something needs attention outside a chat (an
+   update, a device asking to pair): one line with an icon above the icon
+   row.
 
 No pinned tiles, search field or attention strip in the sidebar.
 

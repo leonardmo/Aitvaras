@@ -340,7 +340,7 @@ struct HandoverCard: View {
                     .help("The message goes back into the editor")
                 Button("Shorten") { act(.shorten) }
                     .buttonStyle(.aitvaras(.secondary, size: .sm))
-                    .help("The first message and the newest ones, within the budget")
+                    .help("First and newest messages, within the budget")
                 if handover.everything {
                     Button("Send everything") { act(.everything) }
                         .buttonStyle(.aitvaras(.secondary, size: .sm))

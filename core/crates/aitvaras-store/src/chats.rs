@@ -135,7 +135,10 @@ impl ChatRecord {
 impl ChatRecord {
     /// The chat is in Full access and its time is up (or was never set).
     pub fn full_access_ended(&self, now_ms: u64) -> bool {
-        self.mode == Mode::FullAccess && self.full_access_until_ms.is_none_or(|until| now_ms >= until)
+        self.mode == Mode::FullAccess
+            && self
+                .full_access_until_ms
+                .is_none_or(|until| now_ms >= until)
     }
 
     /// The mode the chat goes back to from Full access: never Full access.
@@ -235,7 +238,10 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
         ran_model: row.get(22)?,
         ran_effort: row.get(23)?,
         full_access_until_ms: row.get::<_, Option<i64>>(24)?.map(|ms| ms.max(0) as u64),
-        mode_before: row.get::<_, Option<String>>(25)?.as_deref().and_then(Mode::parse),
+        mode_before: row
+            .get::<_, Option<String>>(25)?
+            .as_deref()
+            .and_then(Mode::parse),
     })
 }
 
@@ -501,10 +507,14 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
 
 /// How long Full access lasts, from the setting.
 pub fn full_access_ms(conn: &Connection) -> Result<u64, StoreError> {
-    let minutes = crate::settings::value(conn, aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES, None)?
-        .as_str()
-        .and_then(|text| text.parse::<u64>().ok())
-        .unwrap_or(60);
+    let minutes = crate::settings::value(
+        conn,
+        aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES,
+        None,
+    )?
+    .as_str()
+    .and_then(|text| text.parse::<u64>().ok())
+    .unwrap_or(60);
     Ok(minutes * 60_000)
 }
 

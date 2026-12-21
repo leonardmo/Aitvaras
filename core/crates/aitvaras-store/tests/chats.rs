@@ -443,18 +443,30 @@ fn full_access_ends_and_goes_back_to_the_earlier_mode() {
     // Choosing it again keeps the end.
     peer.clock.advance_ms(10 * MINUTE);
     set_mode(&peer, chat, Mode::FullAccess);
-    assert_eq!(record(&peer, chat).full_access_until_ms, Some(start + 60 * MINUTE));
+    assert_eq!(
+        record(&peer, chat).full_access_until_ms,
+        Some(start + 60 * MINUTE)
+    );
 
     // Not yet: nothing ends.
     assert_eq!(
-        peer.store.write_blocking(move |ctx| chats::end_full_access(ctx, chat)).unwrap(),
+        peer.store
+            .write_blocking(move |ctx| chats::end_full_access(ctx, chat))
+            .unwrap(),
         None
     );
     peer.clock.advance_ms(50 * MINUTE);
     let now = peer.store.now_ms();
-    assert_eq!(peer.store.read(|c| chats::full_access_ended(c, now)).unwrap(), vec![chat]);
     assert_eq!(
-        peer.store.write_blocking(move |ctx| chats::end_full_access(ctx, chat)).unwrap(),
+        peer.store
+            .read(|c| chats::full_access_ended(c, now))
+            .unwrap(),
+        vec![chat]
+    );
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| chats::end_full_access(ctx, chat))
+            .unwrap(),
         Some(Mode::Ask)
     );
     let r = record(&peer, chat);
@@ -488,18 +500,21 @@ fn full_access_follows_the_setting_and_new_chats_get_an_end() {
     assert_eq!(r.full_access_until_ms, Some(start + 15 * MINUTE));
     assert_eq!(r.mode_after_full_access(), Mode::Auto);
     // An agent can't propose a longer Full access.
-    assert!(!aitvaras_model::settings::find(aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES)
-        .unwrap()
-        .proposable());
+    assert!(
+        !aitvaras_model::settings::find(aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES)
+            .unwrap()
+            .proposable()
+    );
     // A value this version doesn't know isn't accepted.
-    assert!(peer
-        .store
-        .write_blocking(|ctx| ctx.set_setting(
-            aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES,
-            None,
-            serde_json::Value::from("100000"),
-        ))
-        .is_err());
+    assert!(
+        peer.store
+            .write_blocking(|ctx| ctx.set_setting(
+                aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES,
+                None,
+                serde_json::Value::from("100000"),
+            ))
+            .is_err()
+    );
 }
 
 /// Add an Hour counts from the end, or from now once it passed; it is
@@ -509,18 +524,34 @@ fn add_an_hour_extends_only_full_access() {
     let dir = tempfile::tempdir().unwrap();
     let peer = open(dir.path(), 1);
     let chat = chat_in(&peer, ProjectId::GENERAL, Some(Mode::Auto), true);
-    let refused = peer.store.write_blocking(move |ctx| chats::extend_full_access(ctx, chat));
-    assert!(matches!(refused, Err(StoreError::Refused(_))), "{refused:?}");
+    let refused = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, chat));
+    assert!(
+        matches!(refused, Err(StoreError::Refused(_))),
+        "{refused:?}"
+    );
     let bogus = ChatId::new(peer.ids.as_ref());
-    let missing = peer.store.write_blocking(move |ctx| chats::extend_full_access(ctx, bogus));
-    assert!(matches!(missing, Err(StoreError::NotFound(_))), "{missing:?}");
+    let missing = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, bogus));
+    assert!(
+        matches!(missing, Err(StoreError::NotFound(_))),
+        "{missing:?}"
+    );
 
     let start = peer.store.now_ms();
     set_mode(&peer, chat, Mode::FullAccess);
-    let until = peer.store.write_blocking(move |ctx| chats::extend_full_access(ctx, chat)).unwrap();
+    let until = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, chat))
+        .unwrap();
     assert_eq!(until, start + 120 * MINUTE);
     peer.clock.advance_ms(200 * MINUTE);
-    let until = peer.store.write_blocking(move |ctx| chats::extend_full_access(ctx, chat)).unwrap();
+    let until = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, chat))
+        .unwrap();
     assert_eq!(until, start + 260 * MINUTE);
     assert_eq!(record(&peer, chat).mode_before, Some(Mode::Auto));
 }
@@ -545,7 +576,9 @@ fn full_access_without_an_end_counts_as_ended() {
     let r = record(&peer, chat);
     assert!(r.full_access_ended(peer.store.now_ms()));
     assert_eq!(
-        peer.store.write_blocking(move |ctx| chats::end_full_access(ctx, chat)).unwrap(),
+        peer.store
+            .write_blocking(move |ctx| chats::end_full_access(ctx, chat))
+            .unwrap(),
         Some(Mode::Auto)
     );
 }

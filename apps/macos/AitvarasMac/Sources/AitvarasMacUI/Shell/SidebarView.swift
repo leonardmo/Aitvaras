@@ -652,7 +652,7 @@ private struct ProjectMenu: View {
         } label: {
             Label("Copies of Chats", systemImage: "square.on.square")
         }
-        .help("Which devices keep read-only copies of this project's chats, to read when the device that runs one is offline")
+        .help("Devices that keep read-only copies, for when the running device is offline")
     }
 
     /// The named devices under "Only On", or `nil` for the other settings.

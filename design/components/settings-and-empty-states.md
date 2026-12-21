@@ -58,7 +58,7 @@ don't answer. On a Mac, Apple's wins; on Android, Google's.
   then a status hint ("Running 2 chats", "Offline since yesterday"), an action
   on the right when there is one (Remove, plain small).
 - **Service row:** the service's icon in a 28 pt neutral circle (chosen when the
-  service was added; see `agent-identity.md`), name, kind ("MCP server · read
+  service was added; see `agent-identity.md`), name, kind ("MCP server, read
   only", "Built in"), Change icon (plain small).
 
 ## Empty states

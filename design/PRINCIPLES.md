@@ -68,8 +68,12 @@ in `components/`.
 - **Things that need you come to you:** approvals and questions are cards with
   the quiet needs-you tint and also appear in Waiting for you.
 - **Tooltips are short.** One line of a few words, fragments are fine
-  ("Has a session · 12 new"), in the system tooltip's text size. A tooltip
+  ("Has a session, 12 new"), in the system tooltip's text size. A tooltip
   never carries the only way to learn something essential.
+- **Structure comes from the interface, not from punctuation.** No "·"
+  separators: a second piece of information is a chip's detail, a hint line,
+  a column or a tag. Show what the user needs at that moment and leave out
+  the rest; short labels beat sentences.
 
 ## Motion
 
