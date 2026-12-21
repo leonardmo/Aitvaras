@@ -251,7 +251,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 display(&old)
             };
             Diff {
-                label: format!("{} · {target}", def.name),
+                label: format!("{}: {target}", def.name),
                 before,
                 after,
                 warning: def.warning.map(str::to_owned),
@@ -366,7 +366,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .as_ref()
                 .map_or("Project unavailable", |project| &project.name);
             Diff {
-                label: format!("MCP server · {name} · {project_name}"),
+                label: format!("{name} in {project_name}"),
                 before: display(&json!(was_enabled)),
                 after: display(&json!(enabled)),
                 warning: enabled.then(|| {
@@ -388,7 +388,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .as_ref()
                 .map_or("Server unavailable", |record| &record.definition.name);
             Diff {
-                label: format!("MCP server · {name} · {tool}"),
+                label: format!("{name}: {tool}"),
                 before: mark
                     .as_ref()
                     .map_or("Tool not reviewed", |mark| risk_label(mark.risk))
@@ -448,7 +448,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .iter()
                 .map(|field| {
                     let value = field.public_value.as_deref().unwrap_or("Secure field");
-                    format!("{} · {value}", field.name)
+                    format!("{}: {value}", field.name)
                 })
                 .collect();
             let location = match runs_on {
@@ -470,7 +470,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 Transport::Http { .. } => None,
             };
             Diff {
-                label: format!("MCP server · {name}"),
+                label: format!("MCP server {name}"),
                 before: existing
                     .as_ref()
                     .map_or(absent, |_| "Name already in use".into()),

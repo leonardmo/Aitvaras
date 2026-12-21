@@ -1,8 +1,8 @@
 # Mac app (new) rules
 
 The rewrite's Mac app (D3). It runs next to the frozen Swift app as
-"Aitvaras Next" (`app.aitvaras.next`, state in
-`~/Library/Application Support/Aitvaras Next`).
+"Aitvaras" (`app.aitvaras.next`, state in
+`~/Library/Application Support/Aitvaras Next`, the folder keeps the app's earlier name).
 
 ## Layout
 
@@ -23,7 +23,7 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
 - `make test-mac`: builds the core library and runs the package tests.
 - `make app-mac`: generates the project and builds the app.
 - Run it in an isolated profile, never the default one:
-  `AITVARAS_STATE_DIR=$(mktemp -d) AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1 open "apps/macos/.build-xcode/Build/Products/Debug/Aitvaras Next.app"`
+  `AITVARAS_STATE_DIR=$(mktemp -d) AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1 open "apps/macos/.build-xcode/Build/Products/Debug/Aitvaras.app"`
   Adding a device asks for Touch ID there too; in a Debug build,
   `AITVARAS_FAKE_USER_CHECK=confirm` (or `cancel`) answers instead.
 

@@ -103,16 +103,16 @@ struct MemoryPane: View {
     }
 
     private var empty: some View {
-        Text(emptyText)
-            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+        let (title, text) = emptyText
+        return EmptyState(title: title, text: text, look: .gray)
     }
 
-    private var emptyText: String {
-        if !model.filter.search.trimmingCharacters(in: .whitespaces).isEmpty { return "No memory matches." }
+    private var emptyText: (String, String) {
+        if !model.filter.search.trimmingCharacters(in: .whitespaces).isEmpty { return ("No matches", "") }
         return switch model.filter.state {
-        case .inUse: "Nothing remembered yet. Agents save what helps in other chats; you can add something too."
-        case .archived: "Nothing archived. Memories unused for longest are archived when there are too many."
-        case .trash: "The trash is empty."
+        case .inUse: ("Nothing remembered yet", "Facts appear here as you chat. You can edit or forget each one.")
+        case .archived: ("Nothing archived", "When there are too many, the least used are archived.")
+        case .trash: ("Trash is empty", "")
         }
     }
 
@@ -161,7 +161,7 @@ struct MemoryRowView: View {
 
     private var hint: String {
         if case .trashed(let erase) = memory.state { return MemoryWords.erasing(at: erase) }
-        return MemoryWords.source(memory.source) + " · " + MemoryWords.age(memory.changedMs)
+        return MemoryWords.source(memory.source) + ", " + MemoryWords.age(memory.changedMs).lowercased()
     }
 
     private var tags: some View {
@@ -220,7 +220,7 @@ struct MemoryChangeLine: View {
     var undo: (() -> Void)?
 
     var body: some View {
-        SettingsRow(label: label, hint: MemoryWords.by(change.by) + " · " + MemoryWords.age(change.atMs)) {
+        SettingsRow(label: label, hint: MemoryWords.by(change.by) + ", " + MemoryWords.age(change.atMs).lowercased()) {
             if change.canUndo, let undo {
                 Button("Undo", action: undo)
                     .buttonStyle(.aitvaras(.plain, size: .sm))

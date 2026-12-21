@@ -53,7 +53,7 @@ belongs to, never across a gap.
 
 | Body | Looks like |
 |---|---|
-| Command | the dark terminal, with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files · Rewrites git history") |
+| Command | the dark terminal, with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files, Rewrites git history") |
 | Changed values | one well per setting, side by side: its name, then old (struck through) → **new** |
 | Something added | a well with its icon, its name and, in mono below, its address or command; alternative icons under it |
 | Branch or commit | from → to, as two chips |
@@ -98,11 +98,11 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   "Waiting for you". Failed: "Failed" in the destructive color with the output
   below. Denied: "You denied it".
 - **Reviewing:** a call the Auto reviewer judges, before it has a card: the
-  running dot, name, target in mono, then "Reviewing · quick check · 0:03" (or
+  running dot, name, target in mono, then "Reviewing, quick check" and "0:03" (or
   "taking a closer look"), the time counting up each second, in tabular
   digits. A call through Aitvaras's own tools has its row from the CLI, so
   its review is a caption line above the composer, next to the queue: an
-  eye glyph, "Reviewing Save a memory · quick check · 0:03".
+  eye glyph, "Reviewing Save a memory, quick check" and "0:03".
 - **Flagged:** a call that ran in Full access and that the reviewer would
   have stopped: under its row, in the warnings' color, "⚠︎ The reviewer
   would have stopped this:" and the reason. The call already ran; the line

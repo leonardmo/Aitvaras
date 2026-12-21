@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use aitvaras_agents::transcript::{Marker, PLAN_TOOL, Row, RowTimes, ToolState};
+use aitvaras_agents::transcript::{Marker, PLAN_TOOL, Row, RowTimes};
 use aitvaras_agents::{PlanStep, StepStatus, TurnOutcome};
 use aitvaras_model::is_memory_call;
 use aitvaras_store::StoreError;
@@ -601,13 +601,7 @@ fn brief(row: Row) -> Brief {
             ..
         } => {
             let kind = kind(&name);
-            let state = match state {
-                ToolState::Running => ToolRowState::Running,
-                ToolState::WaitingForApproval => ToolRowState::WaitingForApproval,
-                ToolState::Succeeded => ToolRowState::Succeeded,
-                ToolState::Failed => ToolRowState::Failed,
-                ToolState::Denied { .. } => ToolRowState::Denied,
-            };
+            let state = ToolRowState::of(&state, &output);
             let detail = match kind {
                 ActivityKind::Edit if state != ToolRowState::Failed => small_edit(&input),
                 ActivityKind::Read | ActivityKind::Search | ActivityKind::Web => {

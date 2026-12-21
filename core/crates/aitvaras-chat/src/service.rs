@@ -1127,6 +1127,8 @@ impl ChatService {
         mut start: TurnStart,
         from_queue: bool,
     ) -> Result<(), ChatError> {
+        // No turn starts in Full access after its time is up.
+        let record = self.end_ended_full_access(&session, record).await?;
         // Moved into the chat's folder by now (`start_turn`).
         let attachments = match &start.attachments {
             Attaching::Committed(refs) => refs.clone(),
@@ -1465,6 +1467,15 @@ impl ChatService {
             .await
     }
 
+    /// Sets the chat's glyph to one of the design set.
+    pub async fn set_glyph(self: &Arc<Self>, chat: ChatId, glyph: &str) -> Result<(), ChatError> {
+        if aitvaras_tools::title::glyph_name(glyph) != glyph {
+            return Err(ChatError::Invalid("That glyph isn't in the set.".into()));
+        }
+        self.edit_label(chat, LabelEdit::Glyph(glyph.to_owned()))
+            .await
+    }
+
     pub async fn set_archived(
         self: &Arc<Self>,
         chat: ChatId,
@@ -1592,6 +1603,85 @@ impl ChatService {
             session.set_tool_mode(mode);
         }
         Ok(())
+    }
+
+    /// Full access whose time is up ends: the chat goes back to its
+    /// earlier mode, and an agent outside the sandbox ends first. Called
+    /// with the chat idle and its `sending` lock held.
+    async fn end_ended_full_access(
+        &self,
+        session: &Session,
+        record: ChatRecord,
+    ) -> Result<ChatRecord, ChatError> {
+        if !record.full_access_ended(self.store.now_ms()) {
+            return Ok(record);
+        }
+        if !record.sandboxed() {
+            let _launching = session.launching.lock().await;
+            self.detach(session).await;
+        }
+        let chat = record.id;
+        if let Some(mode) = self
+            .store
+            .write(move |ctx| chats::end_full_access(ctx, chat))
+            .await?
+        {
+            session.set_tool_mode(mode);
+        }
+        self.record(chat).await
+    }
+
+    /// Ends Full access in idle chats whose time is up. A running turn
+    /// keeps it until it ends; the next turn can't start in it.
+    pub async fn end_full_access_sweep(&self) {
+        let now = self.store.now_ms();
+        let Ok(ended) = self
+            .read(move |store| store.read(|conn| chats::full_access_ended(conn, now)))
+            .await
+        else {
+            return;
+        };
+        for chat in ended {
+            let Ok(record) = self.record(chat).await else {
+                continue;
+            };
+            let Ok(kind) = parse_agent(record.running_agent()) else {
+                continue;
+            };
+            let session = self.session(&record, kind);
+            let Ok(_sending) = Arc::clone(&session.sending).try_lock_owned() else {
+                // A turn is starting; it ends Full access itself.
+                continue;
+            };
+            let Ok(record) = self.record(chat).await else {
+                continue;
+            };
+            if record.status.is_active() || record.status == ChatStatus::Moving {
+                continue;
+            }
+            let _ = self.end_ended_full_access(&session, record).await;
+        }
+    }
+
+    /// When the next Full access ends, to wake for it.
+    pub async fn next_full_access_end(&self) -> Option<u64> {
+        self.read(|store| store.read(chats::next_full_access_end))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Add an Hour: Full access in the chat lasts an hour longer. Returns
+    /// when it ends now.
+    pub async fn add_full_access_hour(&self, chat: ChatId) -> Result<u64, ChatError> {
+        let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
+        Ok(self
+            .store
+            .write(move |ctx| chats::extend_full_access(ctx, chat))
+            .await?)
     }
 
     // MARK: Moves

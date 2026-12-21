@@ -196,7 +196,7 @@ private struct TextSection: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 20, verticalSpacing: 10) {
             ForEach(sizes, id: \.0) { name, size in
                 GridRow {
-                    Caption("\(name) · \(Int(size)) pt")
+                    Caption("\(name), \(Int(size)) pt")
                     Text("Wait for the merged event").font(.system(size: size))
                     Text("Wait for the merged event")
                         .font(.system(size: size, weight: AitvarasTokens.FontWeight.semibold))
@@ -215,9 +215,9 @@ private struct TextSection: View {
 private struct RadiiSection: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: AitvarasTokens.Space.lg) {
-            sample("sm · 8 pt", AitvarasTokens.Radius.sm)
-            sample("lg · 16 pt", AitvarasTokens.Radius.lg)
-            sample("full · capsule", 28)
+            sample("sm, 8 pt", AitvarasTokens.Radius.sm)
+            sample("lg, 16 pt", AitvarasTokens.Radius.lg)
+            sample("full, capsule", 28)
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.s) {
                 Button("Concentric") {}
                     .buttonStyle(.aitvaras(.primary))
@@ -303,7 +303,7 @@ private struct ControlsSection: View {
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.s) {
             Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
-            Chip(text: "Opus · Medium", symbol: "cloud", opensMenu: true)
+            Chip(text: "Opus", symbol: "cloud", opensMenu: true, detail: "Medium")
             Chip(text: "Full access 42m", symbol: "exclamationmark.shield", tone: .risk, opensMenu: true)
             Chip(text: "Own worktree", symbol: "arrow.triangle.branch", tone: .on)
             Chip(text: "ci.yml")

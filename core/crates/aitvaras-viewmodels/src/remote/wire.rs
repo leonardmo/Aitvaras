@@ -453,6 +453,10 @@ pub enum Action {
         chat: String,
         mode: ChatMode,
     },
+    /// Full access in a chat lasts an hour longer.
+    AddFullAccessHour {
+        chat: String,
+    },
     /// Changes a chat's model and effort from its next turn (#282),
     /// checked against the owner's own list.
     SetChatModel {
@@ -474,6 +478,10 @@ pub enum Action {
     RenameChat {
         chat: String,
         title: String,
+    },
+    SetChatGlyph {
+        chat: String,
+        glyph: String,
     },
     SetChatArchived {
         chat: String,

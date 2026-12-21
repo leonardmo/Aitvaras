@@ -4,8 +4,8 @@ import SwiftUI
 /// Files in the composer and in a sent message.
 struct AttachmentsSection: View {
     private let shot = AttachmentTileModel(
-        id: "1", name: "Screenshot.png", detail: "PNG · 412 KB", symbol: "photo", picture: "/nonexistent/shot.png")
-    private let plan = AttachmentTileModel(id: "2", name: "planting-plan.pdf", detail: "PDF · 2.1 MB", symbol: "doc.richtext")
+        id: "1", name: "Screenshot.png", detail: "PNG, 412 KB", symbol: "photo", picture: "/nonexistent/shot.png")
+    private let plan = AttachmentTileModel(id: "2", name: "planting-plan.pdf", detail: "PDF, 2.1 MB", symbol: "doc.richtext")
     private var adding: AttachmentTileModel {
         var tile = AttachmentTileModel(id: "3", name: "notes.txt", detail: "Adding…", symbol: "doc")
         tile.busy = true

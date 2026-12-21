@@ -924,8 +924,15 @@ impl ChatService {
                     let Some(service) = weak.upgrade() else {
                         return;
                     };
+                    service.end_full_access_sweep().await;
                     service.fire_due_triggers().await;
-                    let next = service.next_trigger_ms().await;
+                    let next = match (
+                        service.next_trigger_ms().await,
+                        service.next_full_access_end().await,
+                    ) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
                     let now = service.store.now_ms();
                     next.map_or(TRIGGER_POLL, |due| {
                         Duration::from_millis(due.saturating_sub(now)).min(TRIGGER_POLL)

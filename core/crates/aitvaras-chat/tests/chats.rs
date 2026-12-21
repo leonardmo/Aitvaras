@@ -2063,6 +2063,31 @@ async fn archived_chats_keep_their_history_and_can_be_reopened() {
         && entry.provenance.trigger == Trigger::User));
 }
 
+/// The user picks a chat's glyph from the set; anything else is refused,
+/// and the change is logged as the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_picks_a_glyph_from_the_set() {
+    let s = setup(ReplayLauncher::new(CLAUDE, "plain")).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, sent_text(CLAUDE, "plain", 0))
+        .await
+        .unwrap();
+    s.finish_turn(chat, None).await;
+    s.service.set_glyph(chat, "database").await.unwrap();
+    assert_eq!(s.chat(chat).glyph, "database");
+    assert!(s.service.set_glyph(chat, "not-a-glyph").await.is_err());
+    assert!(s.service.set_glyph(chat, "").await.is_err());
+    assert_eq!(
+        s.chat(chat).glyph,
+        "database",
+        "a refused glyph changes nothing"
+    );
+    assert!(s.entries().iter().any(|entry| entry.tool == "chat.glyph"
+        && entry.provenance.chat == Some(chat)
+        && entry.provenance.trigger == Trigger::User));
+}
+
 /// A command that only reads is answered without a card, even in Ask
 /// (D14); one that changes something still gets one.
 #[tokio::test(flavor = "multi_thread")]
@@ -2322,4 +2347,67 @@ async fn find_omits_thinking_around_redacted_calls_and_approvals() {
             })
             .unwrap();
     }
+}
+
+/// DS8: once Full access's time is up, no turn starts in it: the next one
+/// runs in the earlier mode, inside the sandbox, after the agent outside it
+/// ended. The sweep ends it in an idle chat too, and Add an Hour holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ended_full_access_never_starts_a_turn() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+    const MINUTE: u64 = 60_000;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.service.send(chat, "outside").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let outside = fake.latest();
+    assert!(!fake.modes.lock().unwrap()[1].sandboxed());
+    s.wait_until("the message", |_| (outside.sent().len() == 1).then_some(()))
+        .await;
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+
+    // Add an Hour, then let both hours pass.
+    s.service.add_full_access_hour(chat).await.unwrap();
+    s.clock.advance_ms(61 * MINUTE);
+    assert_eq!(s.chat(chat).mode, Mode::FullAccess, "the added hour holds");
+    s.clock.advance_ms(60 * MINUTE);
+
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("the sandboxed relaunch", |_| {
+        (fake.launched() == 3).then_some(())
+    })
+    .await;
+    let mode = fake.modes.lock().unwrap()[2];
+    assert_eq!(mode.mode, Mode::Ask, "back to the mode before Full access");
+    assert!(mode.sandboxed());
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the agent outside ended"
+    );
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).full_access_until_ms, None);
+    // Outside Full access, Add an Hour is refused.
+    assert!(s.service.add_full_access_hour(chat).await.is_err());
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+
+    // Idle when it ends: the sweep puts it back without a message.
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.clock.advance_ms(60 * MINUTE);
+    s.service.end_full_access_sweep().await;
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
 }

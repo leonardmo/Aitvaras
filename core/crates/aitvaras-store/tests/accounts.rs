@@ -18,12 +18,12 @@ fn ids(conn: &Connection) -> Vec<String> {
 #[test]
 fn a_new_database_has_no_agents_and_one_in_use_keeps_its_own() {
     let mut fresh = Connection::open_in_memory().unwrap();
-    migrate_to(&mut fresh, 29).unwrap();
+    migrate_to(&mut fresh, 30).unwrap();
     assert!(accounts::unchecked(&fresh).unwrap().is_empty());
     assert!(ids(&fresh).is_empty());
 
     let mut used = Connection::open_in_memory().unwrap();
-    migrate_to(&mut used, 28).unwrap();
+    migrate_to(&mut used, 29).unwrap();
     let columns: Vec<(String, String, bool)> = used
         .prepare("SELECT name, type, \"notnull\" FROM pragma_table_info('registers')")
         .unwrap()
@@ -50,7 +50,7 @@ fn a_new_database_has_no_agents_and_one_in_use_keeps_its_own() {
         [],
     )
     .unwrap();
-    migrate_to(&mut used, 29).unwrap();
+    migrate_to(&mut used, 30).unwrap();
     assert_eq!(accounts::unchecked(&used).unwrap(), ["claude", "codex"]);
     // Not offered before their CLIs were looked for.
     assert!(ids(&used).is_empty());

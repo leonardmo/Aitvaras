@@ -358,6 +358,12 @@ impl AitvarasCore {
             .await
     }
 
+    pub async fn set_chat_glyph(&self, chat_id: String, glyph: String) -> Result<(), CoreError> {
+        let client = self.core.clone();
+        self.run(async move { client.set_chat_glyph(&chat_id, &glyph).await })
+            .await
+    }
+
     pub async fn set_chat_archived(
         &self,
         chat_id: String,
@@ -588,6 +594,13 @@ impl AitvarasCore {
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.set_chat_mode(&chat_id, mode).await })
+            .await
+    }
+
+    /// Add an Hour: Full access in the chat lasts an hour longer.
+    pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_full_access_hour(&chat_id).await })
             .await
     }
 
@@ -1597,9 +1610,22 @@ impl RemoteCore {
             .await
     }
 
+    /// Add an Hour, on the device that runs the chat.
+    pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.add_full_access_hour(&chat_id).await })
+            .await
+    }
+
     pub async fn rename_chat(&self, chat_id: String, title: String) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.rename_chat(&chat_id, &title).await })
+            .await
+    }
+
+    pub async fn set_chat_glyph(&self, chat_id: String, glyph: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_glyph(&chat_id, &glyph).await })
             .await
     }
 

@@ -429,8 +429,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             }
             protect_dangling_links(&mut policy, dir);
             // Repositories and CLI folders in subfolders aren't protected
-            // (D31, "Not covered"). The Auto reviewer (D33) is to watch
-            // writes there; until it is built, nothing does.
+            // (D31, "Not covered"). In Auto the reviewer (D33) watches
+            // writes there.
             for (path, missing) in git_protected(dir) {
                 policy.protect(&path, missing);
             }

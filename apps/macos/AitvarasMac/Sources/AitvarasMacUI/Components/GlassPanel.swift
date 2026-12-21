@@ -29,23 +29,3 @@ private struct GlassPanel: ViewModifier {
         }
     }
 }
-
-/// A chip that opens a menu.
-struct ChipMenu<Items: View>: View {
-    let text: String
-    let symbol: String
-    var tone: Chip.Tone = .neutral
-    @ViewBuilder let items: Items
-
-    var body: some View {
-        Menu { items } label: {
-            Chip(text: text, symbol: symbol, tone: tone, opensMenu: true)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(text)
-    }
-}

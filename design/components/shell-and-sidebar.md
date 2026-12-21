@@ -5,7 +5,33 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 
 ## Window
 
-- Minimum `layout.windowMinWidth` × `layout.windowMinHeight` (800 × 500 pt).
+- Minimum `layout.windowMinWidth` × `layout.windowMinHeight` (720 × 520 pt):
+  every page still makes sense there, with the sidebar folded.
+- **Folded sidebar.** Below `layout.contentMinWidth` (560 pt) of content
+  beside the sidebar, or after a manual collapse, the sidebar becomes one
+  floating Liquid Glass bar, `layout.railWidth` (44 pt) wide, inset by
+  `space.sm` under the window buttons, with a faint backdrop tint. It is
+  a capsule (22 pt) and keeps those corners when it opens. Its buttons and
+  rows are inset by `space.sm` on every side and concentric with it (14 pt),
+  which makes the icon buttons round. It holds
+  New chat, search and Show sidebar (with room for it) on top; Memory, Activity and Settings at
+  the bottom. The content starts beside it; the window buttons sit on the
+  content.
+- **Opening it.** The pointer on the bar opens it at once (no delay): its
+  right edge moves out in one motion with `spring.fold`, without
+  overshooting, and uncovers the projects and chats beside the icons, which
+  never move. Leaving it closes it after a short beat, but not while a name
+  is typed in it. New project is the last row of its list.
+- **Show sidebar** (also ⌃⌘S) is in the bar only while the window has room
+  for the full sidebar; it comes and goes as the window is resized. In a
+  narrower window the shortcut opens and closes the bar, and the user's
+  choice for a wide one stays.
+- **The window's size is the user's.** Nothing pressed inside the app changes
+  it.
+- **Folding.** Sidebar and bar are one element. Its edges, its corners and
+  the content beside it move together with `spring.fold`; only what is
+  inside fades. The same when it folds by itself and by hand. Under Reduce
+  Motion nothing moves.
 - One **backdrop gradient** for the whole app, chosen in Settings > Appearance
   (presets `backdrop.*` or custom colors), shown at `color.backdropOpacity`
   behind the translucent sidebar.
@@ -18,12 +44,21 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 1. **Aitvaras** button (the head-cut dragon in ember, the waiting count); see
    `aitvaras-chat.md`. After the first build; until then the waiting count
    sits on the Activity icon.
-2. **New chat** (plain button).
+2. **New chat** (plain button) and a **search** icon button, which opens the
+   quick-input capsule (the same one ⌘⇧F opens).
 3. **Projects as folders.** Several can be open; a collapsed folder shows the
    loudest state inside it (needs you > failed > running > finished). Each
    folder shows its recent chats, then "Show more".
 4. **Bottom icon row:** Memory, Activity, spacer, appearance (sun/moon), New
-   project, Settings. Plain icon buttons with tooltips.
+   project, Settings. Plain icon buttons with tooltips. Every icon button in the sidebar, the
+   header's two included, is `control.heightMd` with the same glyph size. Memory, Activity and
+   Settings are toggles: the open one, pressed again, leads back to the chat
+   that was open last (a new chat when there is none). The chats are the
+   default view. No Devices icon:
+   devices are in Settings.
+5. **Notice line** when something needs attention outside a chat (an
+   update, a device asking to pair): one line with an icon above the icon
+   row.
 
 No pinned tiles, search field or attention strip in the sidebar.
 

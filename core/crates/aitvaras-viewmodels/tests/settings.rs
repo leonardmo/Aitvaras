@@ -91,8 +91,15 @@ async fn changes_are_logged_and_reach_the_screen() {
         summaries.contains(&"Reset Model to its default"),
         "{summaries:?}"
     );
-    let log = h.core.search_activity("animate".into(), 10).await.unwrap();
-    assert_eq!(log.hits[0].summary, "Set Always animate to on");
+    let log = h
+        .core
+        .search_activity("animations".into(), 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        log.hits[0].summary,
+        "Set Play animations even with Reduce Motion to on"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

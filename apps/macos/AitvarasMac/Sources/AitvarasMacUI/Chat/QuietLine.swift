@@ -19,7 +19,7 @@ struct QuietLine {
     /// At the trailing edge, such as "Failed".
     var trailing: NSAttributedString?
     /// At the trailing edge instead, counting up from `since`:
-    /// "Reviewing · quick check · 0:03".
+    /// "Reviewing, quick check  0:03".
     var ticking: Ticking?
     /// A plain button after the text, such as a memory line's Undo.
     var button: RowButton?
@@ -29,12 +29,12 @@ struct QuietLine {
         var since: Date
 
         @MainActor func text(at date: Date) -> String {
-            words + " · " + TurnPanelModel.minutes(date.timeIntervalSince(since))
+            words + "  " + TurnPanelModel.minutes(date.timeIntervalSince(since))
         }
 
         /// Room for the longest it gets in practice.
         @MainActor var width: CGFloat {
-            TextMeasure.width(of: NSAttributedString(string: words + " · 00:00", attributes: [
+            TextMeasure.width(of: NSAttributedString(string: words + "  00:00", attributes: [
                 .font: NSFont.systemFont(ofSize: AitvarasTokens.Text.footnote),
             ]))
         }

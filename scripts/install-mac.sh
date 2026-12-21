@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Updates the installed Mac app ("Aitvaras Next") from this checkout in a
+# Updates the installed Mac app ("Aitvaras") from this checkout in a
 # few minutes, signed and checked as a release is (D32): `make install-mac`.
 #
 #   scripts/install-mac.sh                  build, sign, check, install, open
@@ -49,12 +49,15 @@
 #                               it is signed and checked like a build
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-app_name="Aitvaras Next"
+app_name="Aitvaras"
+# Before 0.1.1 the app was called "Aitvaras Next"; an install replaces that copy.
+old_name="Aitvaras Next"
 keychain=${AITVARAS_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/aitvaras-signing.keychain-db}
 install_dir=${AITVARAS_INSTALL_DIR:-/Applications}
 build_dir=${AITVARAS_INSTALL_BUILD_DIR:-$HOME/Library/Caches/Aitvaras/install-mac}
 entitlements="$root/apps/macos/App/SelfSigned.entitlements"
 installed="$install_dir/$app_name.app"
+old_installed="$install_dir/$old_name.app"
 
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "✗ $*" >&2; exit 1; }
@@ -318,7 +321,11 @@ install() {
     [ "$(plist_get "$stage" SUPublicEDKey)" = "$key" ] || die "the signed app's update key changed"
 
     say "Installing into $install_dir"
-    quit_installed
+    quit_installed "$installed" "$app_name"
+    if [ -d "$old_installed" ]; then
+        [ "$(plist_get "$old_installed" CFBundleIdentifier)" = app.aitvaras.next ] || die "$old_installed isn't this app; move it away first"
+        quit_installed "$old_installed" "$old_name"
+    fi
     local fresh="$install_dir/.$app_name.app.installing"
     rm -rf "$fresh"
     ditto "$stage" "$fresh"
@@ -326,6 +333,10 @@ install() {
     case $installed in (*"/$app_name.app") ;; (*) die "refusing to remove $installed" ;; esac
     rm -rf "$installed"
     mv "$fresh" "$installed"
+    if [ -d "$old_installed" ]; then
+        rm -rf "$old_installed"
+        echo "Removed the old $old_name.app; your data stays where it was."
+    fi
     echo "✓ Installed $marketing ($build) in $((SECONDS - started)) s: $installed"
     if [ "${AITVARAS_INSTALL_OPEN:-1}" != 0 ]; then
         open "$installed"
@@ -337,20 +348,21 @@ install() {
 # answer SIGTERM by quitting normally say so in their Info.plist; an older
 # one is asked to be quit by hand. Nothing installs while it runs.
 quit_installed() {
-    local binary="$installed/Contents/MacOS/$app_name" pids
+    local app=$1 name=$2
+    local binary="$app/Contents/MacOS/$name" pids
     running() { ps -axww -o pid= -o comm= | awk -v b="$binary" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == b) print pid }'; }
     pids=$(running)
     [ -n "$pids" ] || return 0
-    if [ "$(plist_get "$installed" AitvarasQuitsOnSIGTERM)" = true ]; then
+    if [ "$(plist_get "$app" AitvarasQuitsOnSIGTERM)" = true ]; then
         echo "Quitting the running copy…"
         # shellcheck disable=SC2086
         kill -TERM $pids 2>/dev/null || true
     else
-        echo "Quit $app_name now (⌘Q); this copy can't be quit from here. Waiting…"
+        echo "Quit $name now (⌘Q); this copy can't be quit from here. Waiting…"
     fi
     local waited=0
     while [ -n "$(running)" ]; do
-        [ "$waited" -lt 300 ] || die "$app_name is still running; quit it and run this again. Nothing was installed."
+        [ "$waited" -lt 300 ] || die "$name is still running; quit it and run this again. Nothing was installed."
         sleep 1
         waited=$((waited + 1))
     done

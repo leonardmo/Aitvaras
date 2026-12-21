@@ -138,10 +138,7 @@ impl ChatService {
                     .filter(|c| !c.is_control())
                     .take(64)
                     .collect();
-                let note = format!(
-                    "{} · {} on {} also edited this file",
-                    file, title, row.device
-                );
+                let note = format!("{title} on {} is also changing {file}", row.device);
                 if overlaps.seen.len() >= 8 {
                     break;
                 }

@@ -15,10 +15,10 @@ Carry-over: #35.
   double-click goes back to the height of the text.
 - **Editor** in the chat text size (`chat.size`, ⌘+ / ⌘−).
 - **Controls row**, directly on the glass (no inner bar), left to right:
-  attach (plain icon button) · **Device** chip · **Model** chip (agent mark,
-  model, effort) · **Mode** chip (Ask, Auto, or Full access in the risk color
-  with the minutes left) · **How** chip (Plan; after the first build) · spacer ·
-  context pill · usage capsule · Send (40 pt Dusk
+  attach (plain icon button), **Device** chip, **Model** chip (agent mark,
+  model, effort), **Mode** chip (Ask, Auto, or Full access in the risk color
+  with the minutes left), **How** chip (Plan; after the first build), spacer,
+  context pill, usage capsule, Send (40 pt Dusk
   capsule). While a turn runs: Stop (40 pt secondary), and Send beside it once
   there is text, which queues it.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
@@ -92,16 +92,33 @@ breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
   (`composer.resize`, `spring.snappy`); the controls row stays attached to the
   bottom.
 
-## Chip menus
+## Pickers
 
-Glass menus above their chip. **Device:** this Mac and the paired ones, what
-each can run, offline ones greyed. **Model:** grouped by agent, then Effort.
-An agent (later each account) that already has a session in this chat has a
-small dot (6 pt, secondary text color) after its name; the one the chat runs
-on has none. Its tooltip says what switching does: "Has a session · 12 new"
-or "Starts fresh · 212 messages".
-**Mode:** each with one line saying what it does; Full access in the risk
-color. **Context pill:** the share used, what Aitvaras added, and Compact Now.
+Device, Model and Mode open the same panel, always above their chip. The chips
+themselves are plain chips. The **panel** is glass: `surface.glass` over a blur
+of what is behind it, no lines inside, `space.s` of padding.
+
+A **row** is one line (`control.heightMd`): a small icon, the name and a
+checkmark when chosen. What more there is to say (what a mode does, which agents
+a device has, a model's description) is the row's tooltip, not a second line.
+Rows are `space.xxs` apart, so two fills never touch. Their corners are
+concentric with the panel's: the Mac popover's 20 pt minus the padding gives
+14 pt, a capsule at this height. The chosen row has `surface.selection`. Color is kept
+for meaning: only a risky choice has one. One-column panels have no heading (the
+chip says what they are); arrow keys and Return work in them.
+
+- **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
+- **Model:** columns for agent, model and effort. An agent row has an arrow
+  instead of a checkmark, and the column beside it is named after it ("Claude Code
+  models"): the agent is the category, its models are what is chosen. An effort level has its bars, the default one says so. An agent (later each account) that
+  already has a session in this chat has a small dot (6 pt, secondary text color)
+  after its name; the one the chat runs on has none. Its tooltip says
+  what switching does: "Has a session, 12 new" or "Starts fresh, 212 messages".
+- **Mode:** Full access in the risk
+  color, and while it runs its minutes and Add an Hour.
+
+The **context pill** and the **usage capsule** open upward on the same surface.
+Context: the share used, what Aitvaras added, and Compact Now.
 
 ## On top of the editor
 

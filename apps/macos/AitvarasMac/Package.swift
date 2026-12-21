@@ -49,7 +49,9 @@ let package = Package(
             dependencies: [
                 "AitvarasCore", "AitvarasTokens", .product(name: "SwiftMath", package: "SwiftMath"),
                 "AitvarasUpdates",
-            ]),
+            ],
+            // The dragon mark (a symlink to design/catalog/assets/dragon).
+            resources: [.copy("Resources/Dragon")]),
         // One-button signed updates through Sparkle (D32, #148), apart
         // from the core so the update tests run it on its own.
         .target(name: "AitvarasUpdates", dependencies: [.product(name: "Sparkle", package: "Sparkle")]),

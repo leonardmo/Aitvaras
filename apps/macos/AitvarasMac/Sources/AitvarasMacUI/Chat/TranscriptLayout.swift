@@ -14,6 +14,8 @@ struct RowLayout {
         case bubble
         /// A filled, rounded block (card, terminal output).
         case block(background: SwiftUI.Color)
+        /// A tool call (T3): a tight, indented well, apart from the answer.
+        case tool
     }
 
     enum Part {
@@ -45,6 +47,9 @@ struct RowLayout {
     /// Quiet rows sit close together.
     static let linePadding = AitvarasTokens.Space.xxs / 2
     static let blockPadding = AitvarasTokens.Space.md
+    static let toolPadding = CGSize(width: AitvarasTokens.Space.sm, height: AitvarasTokens.Space.xxs)
+    /// How far tool calls sit in from the answer's edge.
+    static let toolIndent = AitvarasTokens.Space.lg
     static let bubblePadding = CGSize(width: AitvarasTokens.Space.md, height: AitvarasTokens.Space.sm)
     /// The widest a bubble gets, as a share of the column.
     static let bubbleShare: CGFloat = 0.8
@@ -67,6 +72,7 @@ struct RowLayout {
         switch style {
         case .plain: break
         case .block: content -= 2 * Self.blockPadding
+        case .tool: content -= 2 * Self.toolPadding.width
         case .bubble:
             content = content * Self.bubbleShare - 2 * Self.bubblePadding.width
             let text = parts.map { part in
@@ -99,6 +105,7 @@ struct RowLayout {
         case .plain: nil
         case .bubble: AitvarasTokens.Color.Surface.userBubble
         case .block(let background): background
+        case .tool: AitvarasTokens.Color.Surface.code
         }
     }
 
@@ -108,6 +115,7 @@ struct RowLayout {
         case .plain: .zero
         case .bubble: Self.bubblePadding
         case .block: CGSize(width: Self.blockPadding, height: Self.blockPadding)
+        case .tool: Self.toolPadding
         }
     }
 
@@ -312,9 +320,9 @@ enum TranscriptLayouts {
             let memory
         ):
             if let memory { return memoryLine(memory, actions: actions) }
-            var layout = tool(name, summary, state, reason, output, outputCut, warnings, expanded: expanded)
-            if let flagged { layout.parts.insert(flaggedPart(flagged), at: min(1, layout.parts.count)) }
-            return layout
+            return tool(
+                name, summary, state, reason, output, outputCut, warnings, flagged: flagged, expanded: expanded,
+                toggle: toggle)
         case .conversation(let id, let summary, let detail, let cancellable):
             var layout = line(QuietLine(
                 mark: .symbol("bubble.left.and.bubble.right", text.secondary),
@@ -367,7 +375,7 @@ enum TranscriptLayouts {
                 ] : []), inputs)
         case .questions(let request, let questions, let answered, let actionable):
             guard actionable else {
-                return resolved(answered, questions.map(\.prompt).joined(separator: " · "))
+                return resolved(answered, questions.map(\.prompt).joined(separator: "; "))
             }
             return card(CardContent(
                 symbol: "questionmark.circle",
@@ -419,39 +427,51 @@ enum TranscriptLayouts {
             mark: .running,
             text: QuietLine.tool(RequestContent.plainName(tool), summary.isEmpty ? tool : summary),
             ticking: .init(
-                words: "Reviewing · \(stage)",
+                words: "Reviewing, \(stage)",
                 since: Date(timeIntervalSince1970: Double(reviewing.startedMs) / 1000))))
         layout.parts += warningParts(warnings)
         return layout
     }
 
-    /// A tool call: one line, with output on failure or when selected in Find.
+    /// A tool call (T3): one line in an indented well, with its one status
+    /// (S2) and its warnings as a badge. Show opens the reason, the
+    /// reviewer's note and the output.
     private static func tool(
         _ name: String, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
-        _ outputCut: Bool, _ warnings: [String], expanded: Bool
+        _ outputCut: Bool, _ warnings: [String], flagged: String? = nil, expanded: Bool,
+        toggle: @escaping @MainActor () -> Void = {}
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
-        func note(_ words: String, _ color: SwiftUI.Color = AitvarasTokens.Color.Text.secondary) -> NSAttributedString {
-            RowStyle.caption(words, color: color)
-        }
-        let trailing: NSAttributedString? = switch state {
+        let status: NSAttributedString? = switch state {
         case .running, .succeeded: nil
-        case .waitingForApproval: note("Waiting for you")
-        case .failed: note("Failed", AitvarasTokens.Color.Accent.destructive)
-        case .denied: note("Denied")
+        case .waitingForApproval: RowStyle.caption("Waiting for you", color: text.secondary)
+        case .failed: RowStyle.caption("Failed", color: AitvarasTokens.Color.Accent.destructive)
+        case .denied: RowStyle.caption("Denied", color: text.secondary)
+        case .notRun: RowStyle.caption("Not run", color: text.secondary)
         }
-        var layout = line(QuietLine(
-            mark: state == .running ? .running : .symbol(symbol(tool: name), text.secondary),
-            text: QuietLine.tool(RequestContent.plainName(name), summary, file: names(file: name)),
-            trailing: trailing))
-        layout.parts += warningParts(warnings)
-        if let reason, !reason.isEmpty {
-            layout.parts.append(.text(note(reason)))
+        let trailing = NSMutableAttributedString()
+        if let badge = CommandWarnings.badge(warnings) { trailing.append(badge) }
+        if let status {
+            if trailing.length > 0 { trailing.append(NSAttributedString(string: "   ")) }
+            trailing.append(status)
         }
-        if expanded || state == .failed {
-            let shown = expanded ? output : lastLines(output, cut: outputCut)
-            if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
-        }
+        let shown = expanded ? output : lastLines(output, cut: outputCut)
+        let reason = reason.flatMap { $0.isEmpty ? nil : $0 }
+        let opens = !shown.isEmpty || reason != nil || flagged != nil
+        var layout = RowLayout(
+            style: .tool,
+            indent: RowLayout.toolIndent,
+            parts: [.line(QuietLine(
+                mark: state == .running ? .running : .symbol(symbol(tool: name), text.secondary),
+                text: QuietLine.tool(RequestContent.plainName(name), summary, file: names(file: name)),
+                trailing: trailing.length > 0 ? trailing : nil,
+                button: opens
+                    ? RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle) : nil))],
+            rowPadding: RowLayout.linePadding)
+        guard expanded else { return layout }
+        if let flagged { layout.parts.append(flaggedPart(flagged)) }
+        if let reason { layout.parts.append(.text(RowStyle.caption(reason, color: text.secondary))) }
+        if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
         return layout
     }
 
@@ -478,7 +498,7 @@ enum TranscriptLayouts {
             }
             if let undoButton { buttons.append(undoButton) }
             let source = MemoryWords.source(details.source)
-            let caption = details.alwaysKnown ? source + " · Always known" : source
+            let caption = details.alwaysKnown ? source + ", always known" : source
             var parts: [RowLayout.Part] = [
                 .line(QuietLine(mark: .symbol(symbol, secondary),
                     text: RowStyle.caption(text, color: secondary), trailing: status)),
@@ -570,18 +590,18 @@ enum TranscriptLayouts {
 
     /// The text of a Full access call's mark (D33): the call already ran.
     static func flaggedText(_ reason: String) -> String {
-        "⚠︎ The reviewer would have stopped this: \(reason)"
+        "The reviewer would have stopped this: \(reason)"
     }
 
     /// Under a call that ran in Full access and that the reviewer would
     /// have stopped (D33), in the warnings' color.
     private static func flaggedPart(_ reason: String) -> RowLayout.Part {
-        .text(RowStyle.caption(flaggedText(reason), color: CommandWarnings.color))
+        .text(CommandWarnings.marked(flaggedText(reason)))
     }
 
     private static func warningParts(_ warnings: [String]) -> [RowLayout.Part] {
         guard let line = CommandWarnings.line(warnings) else { return [] }
-        return [.text(RowStyle.caption(line, color: CommandWarnings.color))]
+        return [.text(CommandWarnings.marked(line))]
     }
 
     static func lastLines(_ output: String, cut: Bool) -> String {

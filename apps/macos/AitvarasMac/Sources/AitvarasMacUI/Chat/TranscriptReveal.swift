@@ -1,6 +1,7 @@
 import AitvarasCore
 import AitvarasTokens
 import AppKit
+import Observation
 
 /// How a transcript shows streaming text.
 public enum TranscriptMotion: Sendable {
@@ -27,13 +28,36 @@ public enum Motion {
 
     public static var alwaysAnimate: Bool {
         get { defaults.bool(forKey: alwaysAnimateKey) }
-        set { defaults.set(newValue, forKey: alwaysAnimateKey) }
+        set {
+            defaults.set(newValue, forKey: alwaysAnimateKey)
+            MotionChanges.shared.bump()
+        }
     }
 
-    /// Whether things may move, not only fade.
+    /// Whether things may move, not only fade. Views that read it in their
+    /// body redraw when Reduce Motion or Always animate changes (X1).
     static var allowsMovement: Bool {
-        !systemReducesMotion() || alwaysAnimate
+        MotionChanges.shared.read()
+        return !systemReducesMotion() || alwaysAnimate
     }
+}
+
+/// Counts changes to what decides `Motion.allowsMovement`, so SwiftUI
+/// views that read it observe them. Written on the main thread only.
+@Observable
+final class MotionChanges: @unchecked Sendable {
+    static let shared = MotionChanges()
+    private var count = 0
+    @ObservationIgnored private var observer: NSObjectProtocol?
+
+    private init() {
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.bump() }
+    }
+
+    func read() { _ = count }
+    func bump() { count += 1 }
 }
 
 /// A row whose content is revealed: the streaming row, or a stored answer

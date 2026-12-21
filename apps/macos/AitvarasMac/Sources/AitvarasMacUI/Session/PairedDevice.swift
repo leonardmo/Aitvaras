@@ -163,10 +163,24 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func addFullAccessHour(chat: String) async throws {
+        switch self {
+        case .mac(let c): try await c.addFullAccessHour(chatId: chat)
+        case .device(let r): try await r.addFullAccessHour(chatId: chat)
+        }
+    }
+
     func rename(chat: String, title: String) async throws {
         switch self {
         case .mac(let c): try await c.renameChat(chatId: chat, title: title)
         case .device(let r): try await r.renameChat(chatId: chat, title: title)
+        }
+    }
+
+    func setGlyph(chat: String, glyph: String) async throws {
+        switch self {
+        case .mac(let c): try await c.setChatGlyph(chatId: chat, glyph: glyph)
+        case .device(let r): try await r.setChatGlyph(chatId: chat, glyph: glyph)
         }
     }
 

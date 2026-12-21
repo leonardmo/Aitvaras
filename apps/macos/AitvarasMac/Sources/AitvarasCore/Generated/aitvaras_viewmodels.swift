@@ -5803,6 +5803,10 @@ public struct ChatSummary: Equatable, Hashable {
      * The effort; empty: the model's default or none.
      */
     public var effort: String
+    /**
+     * When Full access ends (unix ms), in a chat in Full access.
+     */
+    public var fullAccessEndsMs: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5843,7 +5847,10 @@ public struct ChatSummary: Equatable, Hashable {
          */model: String = "", 
         /**
          * The effort; empty: the model's default or none.
-         */effort: String = "") {
+         */effort: String = "", 
+        /**
+         * When Full access ends (unix ms), in a chat in Full access.
+         */fullAccessEndsMs: UInt64? = nil) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -5863,6 +5870,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.keepAwake = keepAwake
         self.model = model
         self.effort = effort
+        self.fullAccessEndsMs = fullAccessEndsMs
     }
 
     
@@ -5899,7 +5907,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 worktree: FfiConverterOptionTypeChatWorktree.read(from: &buf), 
                 keepAwake: FfiConverterBool.read(from: &buf), 
                 model: FfiConverterString.read(from: &buf), 
-                effort: FfiConverterString.read(from: &buf)
+                effort: FfiConverterString.read(from: &buf), 
+                fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
@@ -5923,6 +5932,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterBool.write(value.keepAwake, into: &buf)
         FfiConverterString.write(value.model, into: &buf)
         FfiConverterString.write(value.effort, into: &buf)
+        FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
     }
 }
 
@@ -17449,6 +17459,10 @@ public enum ToolRowState: Equatable, Hashable {
     case succeeded
     case failed
     case denied
+    /**
+     * Stopped before it ran: the turn ended first (S2).
+     */
+    case notRun
 
 
 
@@ -17480,6 +17494,8 @@ public struct FfiConverterTypeToolRowState: FfiConverterRustBuffer {
         
         case 5: return .denied
         
+        case 6: return .notRun
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -17506,6 +17522,10 @@ public struct FfiConverterTypeToolRowState: FfiConverterRustBuffer {
         
         case .denied:
             writeInt(&buf, Int32(5))
+        
+        
+        case .notRun:
+            writeInt(&buf, Int32(6))
         
         }
     }

@@ -110,6 +110,13 @@
       },
       "$description": "A live view shrinking into its tool bubble: one quick continuous move."
     },
+    "fold": {
+      "$value": {
+        "response": 0.2,
+        "dampingFraction": 1
+      },
+      "$description": "The sidebar folding into its bar and opening again. Quicker than snappy, because it moves the whole page."
+    },
     "snappy": {
       "$value": {
         "response": 0.3,

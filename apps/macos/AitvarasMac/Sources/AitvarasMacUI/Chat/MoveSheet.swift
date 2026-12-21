@@ -36,26 +36,33 @@ struct MoveSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
-            Text("Move this chat to \(target)")
-                .font(.system(size: AitvarasTokens.Text.headline, weight: .semibold))
+            Text(preview?.refused == nil ? "Move to \(target)" : "Can't move to \(target)")
+                .font(.aitvaras(.title3, weight: .semibold))
             content
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { done() }
-                    .keyboardShortcut(.cancelAction)
+                if preview?.refused != nil {
+                    Button("OK") { done() }
+                        .buttonStyle(.aitvaras(.primary))
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel") { done() }
+                        .buttonStyle(.aitvaras(.secondary))
+                        .keyboardShortcut(.cancelAction)
+                }
                 if let preview, preview.refused == nil, preview.needsFolder == nil {
                     let differs = !(preview.differences.map(isEmpty) ?? true)
                     Button(differs ? "Move Anyway" : preview.afterTurn ? "Move When This Turn Ends" : prepare ? "Prepare and Move" : "Move") {
                         move(anyway: differs)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.aitvaras(.primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(moving)
                 }
             }
         }
-        .padding(AitvarasTokens.Space.lg)
-        .frame(width: 480)
+        .padding(AitvarasTokens.Space.xl)
+        .frame(width: 420)
         .task { await load() }
         .sheet(item: $picking) { device in
             if let project {
@@ -74,10 +81,13 @@ struct MoveSheet: View {
         } else if let preview {
             if let refused = preview.refused {
                 Text(refused)
-                    .foregroundStyle(AitvarasTokens.Color.State.failed)
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if preview.needsFolder != nil {
-                Text("\(target) has no folder for this project yet. Choose one; the chat works there.")
+                Text("\(target) has no folder for this project yet.")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 Button("Choose Folder…") { chooseFolder() }
+                    .buttonStyle(.aitvaras(.secondary))
             } else {
                 Text(summary(preview))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
@@ -85,18 +95,21 @@ struct MoveSheet: View {
                 if let differences = preview.differences, !isEmpty(differences) {
                     differencesView(differences)
                 }
-                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
-                    Toggle("Let the agent prepare the handover", isOn: $prepare)
-                    Text("The agent first gets one turn to commit, push or note what \(target) needs. If that turn fails or you stop it, the chat stays here.")
-                        .font(.system(size: AitvarasTokens.Text.footnote))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+                        Text("Let the Agent Prepare")
+                        Text("One more turn here, then it moves.")
+                            .font(.aitvaras(.footnote))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    }
+                    Spacer()
+                    Toggle("Let the Agent Prepare", isOn: $prepare)
+                        .toggleStyle(.aitvaras)
+                        .labelsHidden()
                 }
                 if preview.afterTurn {
-                    Text(prepare
-                         ? "A turn is running. When it ends, the agent prepares, then the chat moves."
-                         : "A turn is running. The chat moves when it ends.")
-                        .font(.system(size: AitvarasTokens.Text.footnote))
+                    Text("It moves when the running turn ends.")
+                        .font(.aitvaras(.footnote))
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
             }
@@ -110,17 +123,17 @@ struct MoveSheet: View {
         let folder = preview.folder.map { " It works in \($0) there." } ?? ""
         switch preview.storage {
         case .git:
-            return "The branch and uncommitted changes travel with the chat; ignored files stay here.\(folder)"
+            return "The branch and uncommitted changes move along; ignored files stay.\(folder)"
         case .oneDevice:
             return "The chat continues on \(target).\(folder)"
         case .linkedFolder, nil:
-            return "The files are already on both devices; only the chat moves.\(folder)"
+            return "The files are on both devices; only the chat moves.\(folder)"
         }
     }
 
     private func differencesView(_ differences: FolderDifferences) -> some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
-            Text("The folders differ: \(differences.differ) changed, \(differences.missingOnTarget) missing on \(target), \(differences.onlyOnTarget) only there. The agent is told which.")
+            Label(Self.differenceText(differences, target: target), systemImage: "exclamationmark.triangle")
                 .foregroundStyle(AitvarasTokens.Color.State.needsYou)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(differences.paths.prefix(8), id: \.self) { path in
@@ -130,6 +143,20 @@ struct MoveSheet: View {
                     .truncationMode(.middle)
             }
         }
+    }
+
+    /// "14 files differ, 3 are missing on Home server"
+    static func differenceText(_ differences: FolderDifferences, target: String) -> String {
+        var parts: [String] = []
+        if differences.differ > 0 {
+            parts.append(differences.differ == 1 ? "1 file differs" : "\(differences.differ) files differ")
+        }
+        if differences.missingOnTarget > 0 {
+            parts.append("\(differences.missingOnTarget) \(differences.missingOnTarget == 1 ? "is" : "are") missing on \(target)")
+        }
+        if differences.onlyOnTarget > 0 { parts.append("\(differences.onlyOnTarget) only there") }
+        let text = parts.joined(separator: ", ")
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     private func isEmpty(_ differences: FolderDifferences) -> Bool {

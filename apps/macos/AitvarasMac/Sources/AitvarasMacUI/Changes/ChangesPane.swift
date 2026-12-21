@@ -13,6 +13,12 @@ struct ChangesPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if model.hasConflicts, model.step == .idle {
+                GitBar(text: "Some files have conflicts. Fix them or ask the agent, then commit.") {
+                    Button("Refresh") { Task { await model.refresh() } }
+                        .buttonStyle(.aitvaras(.secondary, size: .sm))
+                }
+            }
             if let disagreement = model.changes?.disagreement {
                 GitBar(text: disagreement) {
                     Button("Use Git's State") { Task { await model.acceptGitState() } }
@@ -28,20 +34,30 @@ struct ChangesPane: View {
             } else {
                 HStack(spacing: 0) {
                     fileList
-                    AitvarasTokens.Color.Line.separator.frame(width: 1)
                     DiffView(path: model.selected, rows: model.diff)
+                        .background(AitvarasTokens.Color.Surface.card)
+                        .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
+                        .padding([.top, .trailing], AitvarasTokens.Space.md)
                 }
             }
-            AitvarasTokens.Color.Line.separator.frame(height: 1)
-            ChangesBar(model: model, session: session)
+            if model.hasBar {
+                ChangesBar(model: model, session: session)
+            }
         }
         .background(AitvarasTokens.Color.Surface.content)
+    }
+
+    /// "3 files in fix-login"
+    private var fileCount: String {
+        let files = model.files.count == 1 ? "1 file" : "\(model.files.count) files"
+        guard let branch = model.changes?.branch else { return files }
+        return "\(files) in \(branch)"
     }
 
     private var fileList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(model.files.count == 1 ? "1 changed file" : "\(model.files.count) changed files")
+                Text(fileCount)
                     .font(.system(size: AitvarasTokens.Text.caption))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                     .padding(.horizontal, AitvarasTokens.Space.sm)
@@ -228,26 +244,18 @@ private struct ChangesEmpty: View {
     let model: ChangesModel
 
     var body: some View {
-        VStack(spacing: AitvarasTokens.Space.s) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: AitvarasTokens.Text.title2))
-                .foregroundStyle(AitvarasTokens.Color.State.finished)
-            Text("No changes")
-                .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
-            Text(detail)
-                .font(.system(size: AitvarasTokens.Text.body))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+        if model.hasUnpushed {
+            EmptyState(title: "Everything is committed", text: detail, look: .gray)
+        } else {
+            EmptyState(title: "No changes", text: "Files the chat changes show up here.", look: .gray)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var detail: String {
-        guard let changes = model.changes, let branch = changes.branch else { return "Everything is committed." }
-        if changes.upstream == nil { return "Everything is committed on \(branch). It isn't pushed yet." }
-        if changes.ahead > 0 {
-            return "\(changes.ahead == 1 ? "1 commit" : "\(changes.ahead) commits") on \(branch) to push."
-        }
-        return "Everything on \(branch) is committed and pushed."
+        guard let changes = model.changes, let branch = changes.branch else { return "" }
+        if changes.upstream == nil { return "\(branch) isn't pushed yet." }
+        let commits = changes.ahead == 1 ? "1 commit" : "\(changes.ahead) commits"
+        return "\(branch) is \(commits) ahead of origin."
     }
 }
 
@@ -322,43 +330,38 @@ private struct ChangesBar: View {
     }
 
     @ViewBuilder private var idle: some View {
-        if model.hasConflicts {
-            HStack(spacing: AitvarasTokens.Space.sm) {
-                sentence("Git has conflicts in this folder. Resolve them in your editor or Terminal, then refresh.")
-                Spacer()
-                Button("Refresh") { Task { await model.refresh() } }.buttonStyle(.aitvaras(.secondary))
-            }
-        } else if !model.files.isEmpty {
+        if !model.files.isEmpty {
             HStack(spacing: AitvarasTokens.Space.sm) {
                 TextField("Commit message", text: $model.message)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit { Task { await model.commit() } }
+                    .onSubmit { if !model.hasConflicts { Task { await model.commit() } } }
                 Button("Discard…") { model.step = .confirmingDiscard }
                     .buttonStyle(.aitvaras(.destructive))
                 Button("Commit") { Task { await model.commit() } }
                     .buttonStyle(.aitvaras(.primary))
-                    .disabled(model.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.hasConflicts || model.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help(model.hasConflicts ? "Fix the conflicts first" : "")
             }
         } else if model.hasUnpushed || model.offersPullRequest {
             HStack(spacing: AitvarasTokens.Space.sm) {
-                if model.hasUnpushed, let refusal = model.changes?.pushRefusal {
-                    sentence(refusal)
+                if model.hasUnpushed {
+                    if let refusal = model.changes?.pushRefusal {
+                        sentence(refusal)
+                    } else if let ahead = model.changes?.ahead, ahead > 0 {
+                        sentence(ahead == 1 ? "1 commit to push" : "\(ahead) commits to push")
+                    }
                 }
                 Spacer()
-                if model.hasUnpushed, model.changes?.pushRefusal == nil {
-                    Button("Push") { waitForCard { await model.push() } }
+                if model.hasUnpushed {
+                    // Off, not gone, so it's clear why (DS38).
+                    Button("Push…") { waitForCard { await model.push() } }
                         .buttonStyle(.aitvaras(model.changes?.forge == nil ? .primary : .secondary))
+                        .disabled(model.changes?.pushRefusal != nil)
                 }
                 if model.offersPullRequest {
                     Button("Create Pull Request…") { Task { await model.preparePullRequest() } }
                         .buttonStyle(.aitvaras(.primary))
                 }
-            }
-        } else {
-            HStack {
-                sentence("Nothing to commit or push.")
-                Spacer()
-                Button("Refresh") { Task { await model.refresh() } }.buttonStyle(.aitvaras(.secondary))
             }
         }
     }
@@ -410,7 +413,7 @@ struct PullRequestForm: View {
                 }
                 GridRow {
                     label("Draft")
-                    Toggle("", isOn: $draft.draft).toggleStyle(.switch).labelsHidden()
+                    Toggle("Draft", isOn: $draft.draft).toggleStyle(.aitvaras).labelsHidden()
                 }
             }
             HStack {

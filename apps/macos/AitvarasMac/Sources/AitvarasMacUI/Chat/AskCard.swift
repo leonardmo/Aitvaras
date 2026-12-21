@@ -276,7 +276,7 @@ struct RequestBody: View {
             if !content.warnings.isEmpty {
                 HStack(spacing: AitvarasTokens.Space.sm) {
                     Image(systemName: "exclamationmark.shield").accessibilityHidden(true)
-                    Text(content.warnings.joined(separator: " · "))
+                    Text(content.warnings.joined(separator: ", "))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
@@ -466,7 +466,7 @@ extension CardContent {
     init(request: RequestContent, place: String? = nil, buttons: [RowButton]) {
         self.init(
             symbol: request.symbol, title: request.title,
-            subtitle: [request.reason, place].compactMap(\.self).joined(separator: " · ").nilIfEmpty,
+            subtitle: [request.reason, place.map { "On \($0)" }].compactMap(\.self).joined(separator: ". ").nilIfEmpty,
             tone: request.risky ? .risk : .needsYou, body: .request(request), buttons: buttons)
     }
 }

@@ -187,7 +187,7 @@ enum MarkdownLayouts {
     /// or one that can't be read.
     private static func imageNote(alt: String, detail: String, link: String?) -> NSAttributedString {
         let text = NSMutableAttributedString(attributedString: RowStyle.caption(
-            "Image" + (alt.isEmpty ? "" : ": \(alt)") + " · ", color: AitvarasTokens.Color.Text.secondary))
+            "Image" + (alt.isEmpty ? "" : ": \(alt)") + "  ", color: AitvarasTokens.Color.Text.secondary))
         var attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: AitvarasTokens.Text.footnote),
             .foregroundColor: NSColor(AitvarasTokens.Color.Text.tertiary),

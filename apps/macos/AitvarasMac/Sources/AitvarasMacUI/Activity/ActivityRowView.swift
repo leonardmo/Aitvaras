@@ -57,7 +57,7 @@ final class ActivityRowView: NSTableCellView {
         var parts = [row.outcomeText]
         if let project = row.projectName { parts.append(project) }
         parts.append(Self.time(row.createdMs))
-        info = parts.joined(separator: " · ")
+        info = parts.joined(separator: ", ")
         warnings = CommandWarnings.line(row.warnings)
         toolTip = [row.tool, warnings, row.detail].compactMap(\.self).joined(separator: "\n")
         outcome = row.outcome
@@ -137,7 +137,8 @@ final class ActivityRowView: NSTableCellView {
         }
         let text = NSMutableAttributedString()
         if let warnings {
-            text.append(part(warnings + " · ", CommandWarnings.color))
+            text.append(CommandWarnings.marked(warnings, size: AitvarasTokens.Text.caption))
+            text.append(part("   ", AitvarasTokens.Color.Text.secondary))
         }
         text.append(part(info, AitvarasTokens.Color.Text.secondary))
         subtitle.attributedStringValue = text

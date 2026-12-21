@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn devices_paired_before_the_rule_stay_allowed_and_new_ones_arent() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        crate::migrate::migrate_to(&mut conn, 29).unwrap();
+        crate::migrate::migrate_to(&mut conn, 30).unwrap();
         let (before, after) = ("aa".repeat(32), "bb".repeat(32));
         let add = |conn: &rusqlite::Connection, id: &str| {
             conn.execute(
@@ -127,7 +127,7 @@ mod tests {
             .unwrap();
         };
         add(&conn, &before);
-        crate::migrate::migrate_to(&mut conn, 30).unwrap();
+        crate::migrate::migrate_to(&mut conn, 31).unwrap();
         add(&conn, &after);
         let may = |id: &str| may_use(&conn, id).unwrap();
         assert!(may(&before));

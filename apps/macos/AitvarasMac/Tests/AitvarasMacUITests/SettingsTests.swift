@@ -58,7 +58,8 @@ final class SettingsTests: XCTestCase {
         let settings = session.settings
         XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
         XCTAssertEqual(settings.rows(on: .chats).map(\.id), [
-            "chats.agent", "chats.model", "chats.effort", "chats.mode", "chats.generalHistory"
+            "chats.agent", "chats.model", "chats.effort", "chats.mode", "chats.generalHistory",
+            "chats.fullAccessMinutes",
         ])
         XCTAssertEqual(settings.row("chats.generalHistory")?.valueJson, "false")
         settings.set("chats.generalHistory", "true")
@@ -172,6 +173,44 @@ final class SettingsTests: XCTestCase {
         try await until("the waiting colors") {
             settings.row(SettingIds.backdropColors)?.valueJson == "[\"0A0B0C\",\"0D0E0F\"]"
         }
+    }
+
+    /// Back leads to what was open before, also after going from page to
+    /// page, and never to a chat that is gone.
+    func testBackFromSettingsReturnsToWhatWasOpen() {
+        session.select(.memory)
+        session.select(.settings)
+        session.select(.devices)
+        session.leaveSettings()
+        XCTAssertEqual(session.selection, .memory)
+
+        session.select(.chat("gone"))
+        session.select(.settings)
+        session.leaveSettings()
+        XCTAssertEqual(session.selection, .newChat(project: nil))
+    }
+
+    /// Memory, Activity and Settings are toggles: the open one, pressed
+    /// again, leads back to the chats.
+    func testPressingAnOpenPageAgainLeadsBackToTheChats() {
+        session.select(.newChat(project: "p"))
+        for page: SidebarSelection in [.memory, .activity, .settings] {
+            session.toggle(page)
+            XCTAssertEqual(session.selection, page)
+            session.toggle(page)
+            XCTAssertEqual(session.selection, .newChat(project: "p"), "\(page)")
+        }
+        // From page to page, then back: still the chat, not the page before.
+        session.toggle(.memory)
+        session.toggle(.settings)
+        session.select(.devices)
+        session.toggle(.settings)
+        XCTAssertEqual(session.selection, .newChat(project: "p"))
+        // A chat that is gone gives a new chat.
+        session.select(.chat("gone"))
+        session.toggle(.activity)
+        session.toggle(.activity)
+        XCTAssertEqual(session.selection, .newChat(project: nil))
     }
 
     func testEveryPageRenders() {

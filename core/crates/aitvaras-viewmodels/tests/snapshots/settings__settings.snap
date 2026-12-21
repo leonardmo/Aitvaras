@@ -24,7 +24,7 @@ expression: rows
   {
     "id": "chats.model",
     "name": "Model",
-    "hint": "Empty uses the agent's own default.",
+    "hint": "Empty: the agent's default.",
     "page": "chats",
     "group": "New chats",
     "scope": "allDevices",
@@ -39,7 +39,7 @@ expression: rows
   {
     "id": "chats.effort",
     "name": "Effort",
-    "hint": "How hard the agent thinks. Empty uses the agent's own default.",
+    "hint": "Empty: the agent's default.",
     "page": "chats",
     "group": "New chats",
     "scope": "allDevices",
@@ -54,7 +54,7 @@ expression: rows
   {
     "id": "chats.mode",
     "name": "Mode",
-    "hint": "Ask or Auto. Full access is chosen per chat, on each device.",
+    "hint": "Full access is chosen per chat.",
     "page": "chats",
     "group": "New chats",
     "scope": "allDevices",
@@ -72,7 +72,7 @@ expression: rows
   {
     "id": "chats.generalHistory",
     "name": "Share chat history in General",
-    "hint": "Allow agents in General, including cloud agents, to search and read other General chats on your devices.",
+    "hint": "Agents in General, cloud ones too, can read other General chats.",
     "page": "chats",
     "group": "Privacy",
     "scope": "allDevices",
@@ -81,6 +81,27 @@ expression: rows
       "type": "toggle"
     },
     "valueJson": "false",
+    "isDefault": true
+  },
+  {
+    "id": "chats.fullAccessMinutes",
+    "name": "Full access ends after",
+    "hint": "In minutes. Then the chat goes back to its earlier mode.",
+    "page": "chats",
+    "group": "While a chat runs",
+    "scope": "allDevices",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "15",
+        "30",
+        "60",
+        "120",
+        "240"
+      ]
+    },
+    "valueJson": "\"60\"",
     "isDefault": true
   },
   {
@@ -104,7 +125,7 @@ expression: rows
   {
     "id": "project.chats.model",
     "name": "Model",
-    "hint": "Empty uses the agent's own default.",
+    "hint": "Empty: the agent's default.",
     "page": "project",
     "group": "New chats",
     "scope": "project",
@@ -119,7 +140,7 @@ expression: rows
   {
     "id": "project.chats.effort",
     "name": "Effort",
-    "hint": "How hard the agent thinks. Empty uses the agent's own default.",
+    "hint": "Empty: the agent's default.",
     "page": "project",
     "group": "New chats",
     "scope": "project",
@@ -134,7 +155,7 @@ expression: rows
   {
     "id": "project.chats.mode",
     "name": "Mode",
-    "hint": "Ask or Auto. Full access is chosen per chat, on each device.",
+    "hint": "Full access is chosen per chat.",
     "page": "project",
     "group": "New chats",
     "scope": "project",
@@ -152,7 +173,7 @@ expression: rows
   {
     "id": "device.updates.check",
     "name": "Check for updates automatically",
-    "hint": "Installs nothing by itself.",
+    "hint": "Once a day. Installs nothing by itself.",
     "page": "device",
     "group": "Updates",
     "scope": "thisDevice",
@@ -180,7 +201,7 @@ expression: rows
   {
     "id": "device.updates.keepVersion",
     "name": "Keep this version",
-    "hint": "No checks and no updates on this device until you turn it off.",
+    "hint": "No checks or updates on this device.",
     "page": "device",
     "group": "Updates",
     "scope": "thisDevice",
@@ -250,7 +271,7 @@ expression: rows
   {
     "id": "device.activity.clear",
     "name": "Clear entries older than",
-    "hint": "Removes them from this device's activity log and search for good.",
+    "hint": "On this device, for good.",
     "page": "device",
     "group": "Activity",
     "scope": "thisDevice",
@@ -282,8 +303,8 @@ expression: rows
   },
   {
     "id": "appearance.backdrop",
-    "name": "Backdrop",
-    "hint": "Behind the sidebar.",
+    "name": "Sidebar color",
+    "hint": "",
     "page": "appearance",
     "group": "Appearance",
     "scope": "thisDevice",
@@ -305,7 +326,7 @@ expression: rows
   {
     "id": "appearance.backdropColors",
     "name": "Custom colors",
-    "hint": "The two colors of the custom backdrop.",
+    "hint": "The custom backdrop's two colors.",
     "page": "appearance",
     "group": "Appearance",
     "scope": "thisDevice",
@@ -346,8 +367,8 @@ expression: rows
   },
   {
     "id": "appearance.alwaysAnimate",
-    "name": "Always animate",
-    "hint": "Move things even when Reduce motion is on.",
+    "name": "Play animations even with Reduce Motion",
+    "hint": "",
     "page": "appearance",
     "group": "Motion",
     "scope": "thisDevice",

@@ -18,12 +18,12 @@ final class AgentSwitchTests: XCTestCase {
             agents, running: .codex, sessions: [BackendSessionView(agent: .claudeCode, newMessages: 12)],
             handover: nil)
         XCTAssertEqual(resumes, [.claudeCode: AgentSwitch(hasSession: true, messages: 12)])
-        XCTAssertEqual(resumes[.claudeCode]?.tooltip, "Has a session · 12 new")
+        XCTAssertEqual(resumes[.claudeCode]?.summary, "Has a session, 12 new")
 
         let fresh = AgentSwitch.of(agents, running: .claudeCode, sessions: [], handover: nil)
-        XCTAssertEqual(fresh[.codex]?.tooltip, "Starts fresh", "unknown until it's picked")
+        XCTAssertEqual(fresh[.codex]?.summary, "Starts fresh", "unknown until it's picked")
         let pending = AgentSwitch.of(agents, running: .claudeCode, sessions: [], handover: handover())
-        XCTAssertEqual(pending[.codex]?.tooltip, "Starts fresh · 212 messages")
+        XCTAssertEqual(pending[.codex]?.summary, "Starts fresh, 212 messages")
         XCTAssertNil(pending[.claudeCode], "the agent the chat runs on has no dot")
     }
 
@@ -46,7 +46,7 @@ final class AgentSwitchTests: XCTestCase {
         var opened: String?
         var toggled = false
         let item = TranscriptItem.caughtUp(
-            text: "Caught up on 3 messages · Shortened", handover: "This chat switched from Claude Code to Codex.",
+            text: "Caught up on 3 messages, shortened", handover: "This chat switched from Claude Code to Codex.",
             file: "/tmp/chat/transcript.md")
         let actions = TranscriptActions(openFile: { opened = $0 })
         let folded = TranscriptLayouts.layout(item, actions: actions) { toggled = true }

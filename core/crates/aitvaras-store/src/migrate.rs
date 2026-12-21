@@ -115,12 +115,16 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0028_chat_backends.sql"),
     ),
     (
-        "0029_agent_accounts",
-        include_str!("../migrations/0029_agent_accounts.sql"),
+        "0029_full_access_ends",
+        include_str!("../migrations/0029_full_access_ends.sql"),
     ),
     (
-        "0030_device_access",
-        include_str!("../migrations/0030_device_access.sql"),
+        "0030_agent_accounts",
+        include_str!("../migrations/0030_agent_accounts.sql"),
+    ),
+    (
+        "0031_device_access",
+        include_str!("../migrations/0031_device_access.sql"),
     ),
 ];
 

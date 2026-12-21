@@ -12,6 +12,8 @@ final class ChatFinder {
     var thinking = false { didSet { restart() } }
     var names = true { didSet { restart() } }
     var focusRequest = 0
+    /// The quick input over the window is open (searching all chats).
+    var presented = false
     private(set) var hits: [String: ChatMatches] = [:]
     private(set) var error: String?
     private(set) var selected: UInt64?

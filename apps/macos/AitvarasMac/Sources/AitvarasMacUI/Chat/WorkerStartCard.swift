@@ -30,10 +30,10 @@ struct WorkerStartCard: View {
 
     private func label(_ choice: WorkerChoice) -> String {
         let agent = choice.agent == .codex ? "Codex" : "Claude Code"
-        let effort = choice.effort.isEmpty ? "" : " · \(choice.effort)"
-        let offline = choice.online ? "" : " · offline"
+        let effort = choice.effort.isEmpty ? "" : " \(choice.effort.capitalized)"
+        let offline = choice.online ? "" : " (offline)"
         let device = Self.deviceLabel(choice, among: card.choices)
-        return "\(device) · \(agent) · \(choice.model)\(effort)\(offline)"
+        return "\(agent) \(choice.model)\(effort) on \(device)\(offline)"
     }
 
     private var title: String {

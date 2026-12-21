@@ -204,6 +204,7 @@ pub mod id {
     pub const CHATS_MODEL: &str = "chats.model";
     pub const CHATS_EFFORT: &str = "chats.effort";
     pub const CHATS_MODE: &str = "chats.mode";
+    pub const CHATS_FULL_ACCESS_MINUTES: &str = "chats.fullAccessMinutes";
     pub const PROJECT_AGENT: &str = "project.chats.agent";
     pub const PROJECT_MODEL: &str = "project.chats.model";
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
@@ -229,6 +230,8 @@ pub const AGENTS: &[&str] = &["claude", "codex"];
 /// writes them. Not Full access: it is chosen on each device
 /// (devices-and-sync.md), so it never arrives by sync.
 pub const MODES: &[&str] = &["ask", "auto"];
+/// How long Full access lasts, in minutes.
+pub const FULL_ACCESS_MINUTES: &[&str] = &["15", "30", "60", "120", "240"];
 pub const APPEARANCE_MODES: &[&str] = &["system", "light", "dark"];
 pub const BACKDROPS: &[&str] = &["dusk", "ember", "sea", "moss", "graphite", "custom"];
 /// Chat text sizes in points, `chat.sizeMin` to `chat.sizeMax` in
@@ -308,7 +311,7 @@ const AGENT: SettingDef = SettingDef {
 const MODEL: SettingDef = SettingDef {
     id: id::CHATS_MODEL,
     name: "Model",
-    hint: "Empty uses the agent's own default.",
+    hint: "Empty: the agent's default.",
     search: &["llm"],
     value: ValueType::Text { max: 120 },
     default: DefaultValue::Text(""),
@@ -317,7 +320,7 @@ const MODEL: SettingDef = SettingDef {
 const EFFORT: SettingDef = SettingDef {
     id: id::CHATS_EFFORT,
     name: "Effort",
-    hint: "How hard the agent thinks. Empty uses the agent's own default.",
+    hint: "Empty: the agent's default.",
     search: &["reasoning", "thinking"],
     value: ValueType::Text { max: 40 },
     default: DefaultValue::Text(""),
@@ -326,7 +329,7 @@ const EFFORT: SettingDef = SettingDef {
 const MODE: SettingDef = SettingDef {
     id: id::CHATS_MODE,
     name: "Mode",
-    hint: "Ask or Auto. Full access is chosen per chat, on each device.",
+    hint: "Full access is chosen per chat.",
     search: &["permissions", "ask", "auto", "full access"],
     value: ValueType::Choice(MODES),
     default: DefaultValue::Text("auto"),
@@ -342,7 +345,7 @@ pub const REGISTRY: &[SettingDef] = &[
     SettingDef {
         id: id::GENERAL_HISTORY,
         name: "Share chat history in General",
-        hint: "Allow agents in General, including cloud agents, to search and read other General chats on your devices.",
+        hint: "Agents in General, cloud ones too, can read other General chats.",
         search: &["privacy", "history", "collaboration"],
         place: Place {
             page: Page::Chats,
@@ -350,6 +353,21 @@ pub const REGISTRY: &[SettingDef] = &[
         },
         class: SettingClass::UserOnly,
         default: DefaultValue::Bool(false),
+        ..BASE
+    },
+    SettingDef {
+        id: id::CHATS_FULL_ACCESS_MINUTES,
+        name: "Full access ends after",
+        hint: "In minutes. Then the chat goes back to its earlier mode.",
+        search: &["full access", "timer", "expire", "minutes", "hour"],
+        value: ValueType::Choice(FULL_ACCESS_MINUTES),
+        default: DefaultValue::Text("60"),
+        place: Place {
+            page: Page::Chats,
+            group: "While a chat runs",
+        },
+        // An agent must not be able to keep itself in Full access longer.
+        class: SettingClass::UserOnly,
         ..BASE
     },
     project(AGENT, id::PROJECT_AGENT, id::CHATS_AGENT),
@@ -361,7 +379,7 @@ pub const REGISTRY: &[SettingDef] = &[
     SettingDef {
         id: id::UPDATES_CHECK,
         name: "Check for updates automatically",
-        hint: "Installs nothing by itself.",
+        hint: "Once a day. Installs nothing by itself.",
         search: &["update", "version", "new version", "release"],
         value: ValueType::Bool,
         default: DefaultValue::Bool(true),
@@ -385,7 +403,7 @@ pub const REGISTRY: &[SettingDef] = &[
     SettingDef {
         id: id::UPDATES_KEEP_VERSION,
         name: "Keep this version",
-        hint: "No checks and no updates on this device until you turn it off.",
+        hint: "No checks or updates on this device.",
         search: &["pin", "update", "version", "freeze"],
         value: ValueType::Bool,
         default: DefaultValue::Bool(false),
@@ -448,7 +466,7 @@ pub const REGISTRY: &[SettingDef] = &[
     SettingDef {
         id: id::ACTIVITY_CLEAR,
         name: "Clear entries older than",
-        hint: "Removes them from this device's activity log and search for good.",
+        hint: "On this device, for good.",
         search: &["delete", "history", "retention", "log", "clean up"],
         value: ValueType::Action,
         place: ACTIVITY,
@@ -469,8 +487,8 @@ pub const REGISTRY: &[SettingDef] = &[
     },
     SettingDef {
         id: id::APPEARANCE_BACKDROP,
-        name: "Backdrop",
-        hint: "Behind the sidebar.",
+        name: "Sidebar color",
+        hint: "",
         search: &["background", "colors", "gradient"],
         value: ValueType::Choice(BACKDROPS),
         default: DefaultValue::Text("dusk"),
@@ -481,7 +499,7 @@ pub const REGISTRY: &[SettingDef] = &[
     SettingDef {
         id: id::APPEARANCE_COLORS,
         name: "Custom colors",
-        hint: "The two colors of the custom backdrop.",
+        hint: "The custom backdrop's two colors.",
         search: &["background", "gradient", "color"],
         value: ValueType::ColorPair,
         default: DefaultValue::ColorPair("8296FF", "C49EFF"),
@@ -502,8 +520,8 @@ pub const REGISTRY: &[SettingDef] = &[
     },
     SettingDef {
         id: id::APPEARANCE_ALWAYS_ANIMATE,
-        name: "Always animate",
-        hint: "Move things even when Reduce motion is on.",
+        name: "Play animations even with Reduce Motion",
+        hint: "",
         search: &["motion", "reduce motion", "animation"],
         value: ValueType::Bool,
         default: DefaultValue::Bool(false),

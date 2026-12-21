@@ -417,3 +417,168 @@ fn an_unknown_mirror_setting_keeps_nothing() {
         None
     );
 }
+
+const MINUTE: u64 = 60_000;
+
+fn set_mode(peer: &Peer, chat: ChatId, mode: Mode) {
+    peer.store
+        .write_blocking(move |ctx| chats::set_mode(ctx, chat, mode))
+        .unwrap();
+}
+
+/// DS8: Full access ends after the setting's minutes (60 by default), and
+/// the chat goes back to the mode it had.
+#[test]
+fn full_access_ends_and_goes_back_to_the_earlier_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = chat_in(&peer, ProjectId::GENERAL, Some(Mode::Ask), true);
+    let start = peer.store.now_ms();
+    set_mode(&peer, chat, Mode::FullAccess);
+    let r = record(&peer, chat);
+    assert_eq!(r.full_access_until_ms, Some(start + 60 * MINUTE));
+    assert_eq!(r.mode_before, Some(Mode::Ask));
+    assert!(!r.full_access_ended(start + 59 * MINUTE));
+
+    // Choosing it again keeps the end.
+    peer.clock.advance_ms(10 * MINUTE);
+    set_mode(&peer, chat, Mode::FullAccess);
+    assert_eq!(
+        record(&peer, chat).full_access_until_ms,
+        Some(start + 60 * MINUTE)
+    );
+
+    // Not yet: nothing ends.
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| chats::end_full_access(ctx, chat))
+            .unwrap(),
+        None
+    );
+    peer.clock.advance_ms(50 * MINUTE);
+    let now = peer.store.now_ms();
+    assert_eq!(
+        peer.store
+            .read(|c| chats::full_access_ended(c, now))
+            .unwrap(),
+        vec![chat]
+    );
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| chats::end_full_access(ctx, chat))
+            .unwrap(),
+        Some(Mode::Ask)
+    );
+    let r = record(&peer, chat);
+    assert_eq!(r.mode, Mode::Ask);
+    assert_eq!((r.full_access_until_ms, r.mode_before), (None, None));
+    // Ending it doesn't change the project's last choice.
+    assert_eq!(
+        record(&peer, chat_in(&peer, ProjectId::GENERAL, None, true)).mode,
+        Mode::FullAccess
+    );
+}
+
+/// A shorter setting applies to the next Full access, and a chat started
+/// in Full access gets an end too.
+#[test]
+fn full_access_follows_the_setting_and_new_chats_get_an_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    peer.store
+        .write_blocking(|ctx| {
+            ctx.set_setting(
+                aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES,
+                None,
+                serde_json::Value::from("15"),
+            )
+        })
+        .unwrap();
+    let start = peer.store.now_ms();
+    let chat = chat_in(&peer, ProjectId::GENERAL, Some(Mode::FullAccess), true);
+    let r = record(&peer, chat);
+    assert_eq!(r.full_access_until_ms, Some(start + 15 * MINUTE));
+    assert_eq!(r.mode_after_full_access(), Mode::Auto);
+    // An agent can't propose a longer Full access.
+    assert!(
+        !aitvaras_model::settings::find(aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES)
+            .unwrap()
+            .proposable()
+    );
+    // A value this version doesn't know isn't accepted.
+    assert!(
+        peer.store
+            .write_blocking(|ctx| ctx.set_setting(
+                aitvaras_model::settings::id::CHATS_FULL_ACCESS_MINUTES,
+                None,
+                serde_json::Value::from("100000"),
+            ))
+            .is_err()
+    );
+}
+
+/// Add an Hour counts from the end, or from now once it passed; it is
+/// refused outside Full access and for a missing chat.
+#[test]
+fn add_an_hour_extends_only_full_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = chat_in(&peer, ProjectId::GENERAL, Some(Mode::Auto), true);
+    let refused = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, chat));
+    assert!(
+        matches!(refused, Err(StoreError::Refused(_))),
+        "{refused:?}"
+    );
+    let bogus = ChatId::new(peer.ids.as_ref());
+    let missing = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, bogus));
+    assert!(
+        matches!(missing, Err(StoreError::NotFound(_))),
+        "{missing:?}"
+    );
+
+    let start = peer.store.now_ms();
+    set_mode(&peer, chat, Mode::FullAccess);
+    let until = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, chat))
+        .unwrap();
+    assert_eq!(until, start + 120 * MINUTE);
+    peer.clock.advance_ms(200 * MINUTE);
+    let until = peer
+        .store
+        .write_blocking(move |ctx| chats::extend_full_access(ctx, chat))
+        .unwrap();
+    assert_eq!(until, start + 260 * MINUTE);
+    assert_eq!(record(&peer, chat).mode_before, Some(Mode::Auto));
+}
+
+/// A Full access chat without an end (it arrived by a Move, or is from
+/// before ends existed) counts as ended.
+#[test]
+fn full_access_without_an_end_counts_as_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = chat_in(&peer, ProjectId::GENERAL, Some(Mode::FullAccess), true);
+    let id = chat.as_bytes().to_vec();
+    peer.store
+        .write_blocking(move |ctx| {
+            ctx.conn().execute(
+                "UPDATE chats SET full_access_until_ms = NULL, mode_before = NULL WHERE id = ?1",
+                [id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let r = record(&peer, chat);
+    assert!(r.full_access_ended(peer.store.now_ms()));
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| chats::end_full_access(ctx, chat))
+            .unwrap(),
+        Some(Mode::Auto)
+    );
+}

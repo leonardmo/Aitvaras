@@ -18,7 +18,27 @@ final class ModelChoiceTests: XCTestCase {
     func testANewChatPinsTheDefaultModel() {
         let choice = ModelChoice.pinned(agent: .claudeCode, model: "", effort: "", in: list)
         XCTAssertEqual(choice, ModelChoice(agent: .claudeCode, model: "big", effort: "low"))
-        XCTAssertEqual(choice.title(in: list), "Claude · BIG · Low")
+        XCTAssertEqual(choice.title(in: list), "Claude, BIG, Low")
+    }
+
+    /// M2: a chat that never picked an effort shows the model's default;
+    /// a model without effort levels shows none.
+    func testTheDefaultEffortIsShown() {
+        let open = ModelChoice(agent: .claudeCode, model: "big", effort: "")
+        XCTAssertEqual(open.shownEffort(in: list), "low")
+        XCTAssertEqual(open.title(in: list), "Claude, BIG, Low")
+        XCTAssertEqual(ModelChoice(agent: .claudeCode, model: "big", effort: "high").shownEffort(in: list), "high")
+        XCTAssertEqual(ModelChoice(agent: .claudeCode, model: "small", effort: "").shownEffort(in: list), "")
+        XCTAssertEqual(ModelChoice(agent: .claudeCode, model: "small", effort: "").title(in: list), "Claude, SMALL")
+    }
+
+    /// DS8: the Mode chip's minutes, rounded up, never negative.
+    func testFullAccessMinutesLeft() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        XCTAssertEqual(FullAccessClock(endsMs: 1_000_000 + 60 * 60_000).minutes(at: now), 60)
+        XCTAssertEqual(FullAccessClock(endsMs: 1_000_000 + 61_000).minutes(at: now), 2)
+        XCTAssertEqual(FullAccessClock(endsMs: 1_000_000).minutes(at: now), 0)
+        XCTAssertEqual(FullAccessClock(endsMs: 0).minutes(at: now), 0)
     }
 
     func testARememberedModelThatIsGoneFallsBackToTheDefault() {
@@ -38,7 +58,7 @@ final class ModelChoiceTests: XCTestCase {
     func testWithoutAListOnlyTheDefault() {
         let choice = ModelChoice.pinned(agent: .codex, model: "gpt-x", effort: "high", in: [])
         XCTAssertEqual(choice, ModelChoice(agent: .codex, model: "", effort: ""))
-        XCTAssertEqual(choice.title(in: []), "Codex · Default model")
+        XCTAssertEqual(choice.title(in: []), "Codex, Default model")
         XCTAssertFalse(choice.isRetired(in: []))
         XCTAssertNil(choice.sentModel, "the core takes the project's setting")
         XCTAssertNil(choice.sentEffort)
@@ -48,7 +68,7 @@ final class ModelChoiceTests: XCTestCase {
     /// which this Mac doesn't know, so the chip names no model.
     func testAnUnpickedChatOnAnotherDeviceNamesNoModel() {
         let choice = ModelChoice.forNewChat(agent: .claudeCode, picked: nil, projectDefault: nil, here: false, in: list)
-        XCTAssertEqual(choice.title(in: list, unnamed: ModelChoice.deviceChoice), "Claude · Device's choice")
+        XCTAssertEqual(choice.title(in: list, unnamed: ModelChoice.deviceChoice), "Claude, Device's choice")
         XCTAssertNil(choice.sentModel)
         XCTAssertNil(choice.sentEffort)
         // "Device's choice" picked again, after a model.

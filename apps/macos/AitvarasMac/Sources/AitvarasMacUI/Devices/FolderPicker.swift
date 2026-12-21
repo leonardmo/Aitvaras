@@ -17,54 +17,58 @@ struct FolderPicker: View {
     @State private var selected: String?
     @State private var hidden = false
     @State private var loading = false
+    /// The path field; Return opens what's typed.
+    @State private var typed = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
-            Text("Folder for \(project.name) on \(device.name)")
-                .font(.system(size: AitvarasTokens.Text.headline, weight: .semibold))
-            HStack(spacing: AitvarasTokens.Space.sm) {
-                Button {
-                    open(listing?.parent)
-                } label: {
-                    Image(systemName: "chevron.up")
-                }
-                .disabled(listing?.parent == nil || loading)
-                .help("Up one folder")
-                Button {
-                    open(listing?.home)
-                } label: {
-                    Image(systemName: "house")
-                }
-                .disabled(listing == nil || loading)
-                .help("Home folder")
-                Text(listing?.path ?? "…")
-                    .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+                Text("Folder for \(project.name)")
+                    .font(.aitvaras(.title3, weight: .semibold))
+                Text("On \(device.name)")
+                    .font(.aitvaras(.footnote))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .textSelection(.enabled)
-                Spacer()
-                Toggle("Hidden folders", isOn: $hidden)
-                    .toggleStyle(.checkbox)
-                    .onChange(of: hidden) { open(listing?.path) }
             }
-
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Button { open(listing?.parent) } label: { Image(systemName: "arrow.up") }
+                    .buttonStyle(.aitvaras(.secondary, size: .md, shape: .icon))
+                    .disabled(listing?.parent == nil || loading)
+                    .help("Up")
+                    .accessibilityLabel("Up")
+                TextField("Path", text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.aitvaras(.footnote, mono: true))
+                    .onSubmit { open(typed) }
+            }
             List(selection: $selected) {
                 ForEach(listing?.folders ?? [], id: \.path) { folder in
                     HStack(spacing: AitvarasTokens.Space.sm) {
                         Image(systemName: "folder")
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                         Text(folder.name)
                         if folder.isGit {
-                            Text("git")
-                                .font(.system(size: AitvarasTokens.Text.footnote))
+                            Label("git", systemImage: "arrow.triangle.branch")
+                                .font(.aitvaras(.caption, weight: .medium))
                                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                .padding(.horizontal, AitvarasTokens.Space.s)
+                                .padding(.vertical, AitvarasTokens.Space.xxs)
+                                .background(AitvarasTokens.Color.Fill.secondary, in: .capsule)
                         }
+                        Spacer()
+                        Button { open(folder.path) } label: {
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open")
+                        .accessibilityLabel("Open \(folder.name)")
                     }
                     .tag(folder.path)
                     .contentShape(.rect)
                     .onTapGesture(count: 2) { open(folder.path) }
                 }
             }
+            .listStyle(.bordered)
             .frame(minHeight: 260)
             .overlay {
                 if let listing, listing.folders.isEmpty {
@@ -72,34 +76,50 @@ struct FolderPicker: View {
                         .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                 }
             }
-            if listing?.truncated == true {
-                Text("Only the first folders are shown.")
-                    .font(.system(size: AitvarasTokens.Text.footnote))
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            HStack {
+                Toggle("Show Hidden Folders", isOn: $hidden)
+                    .toggleStyle(.aitvaras)
+                    .onChange(of: hidden) { open(listing?.path) }
+                Spacer()
+                if listing?.truncated == true {
+                    Text("Only the first folders are shown.")
+                        .font(.aitvaras(.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
             }
+            .font(.aitvaras(.footnote))
 
             HStack(spacing: AitvarasTokens.Space.sm) {
-                Button("Use the Default Folder") {
+                Button("Use Default") {
                     session.createDefaultFolder(for: project.id, on: device)
                     done()
                 }
-                .help("~/Aitvaras/Projects/\(project.name) on \(device.name), created if missing (numbered if another project uses it)")
+                .buttonStyle(.aitvaras(.plain))
+                .help("~/Aitvaras/Projects/\(project.name), created if missing")
                 Spacer()
-                Button("Cancel", role: .cancel) { done() }
+                Button("Cancel") { done() }
+                    .buttonStyle(.aitvaras(.secondary))
                     .keyboardShortcut(.cancelAction)
-                Button(selected == nil ? "Use This Folder" : "Use Selected Folder") {
+                Button("Use “\(chosenName)”") {
                     guard let path = selected ?? listing?.path else { return }
                     session.setFolder(path, for: project.id, on: .device(device.id))
                     done()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.aitvaras(.primary))
                 .keyboardShortcut(.defaultAction)
                 .disabled(listing == nil)
             }
         }
-        .padding(AitvarasTokens.Space.lg)
-        .frame(width: 560)
+        .padding(AitvarasTokens.Space.xl)
+        .frame(width: 460)
         .task { open(device.folder(for: project.id)) }
+        .onChange(of: listing?.path) { typed = listing?.path ?? "" }
+    }
+
+    /// The folder Use takes: the selected one, else the one open.
+    private var chosenName: String {
+        guard let path = selected ?? listing?.path else { return "Folder" }
+        return (path as NSString).lastPathComponent
     }
 
     private func open(_ path: String?) {

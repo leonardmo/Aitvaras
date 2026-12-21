@@ -1620,13 +1620,13 @@ async fn the_servers_own_settings_are_changed_from_the_mac_through_its_policy() 
     .await;
     let logged = server
         .core
-        .search_activity("animate".into(), 10)
+        .search_activity("animations".into(), 10)
         .await
         .unwrap();
     assert_eq!(logged.hits.len(), 1, "in the server's log");
     let mine = mac
         .core
-        .search_activity("animate".into(), 10)
+        .search_activity("animations".into(), 10)
         .await
         .unwrap();
     assert!(mine.hits.is_empty(), "not the Mac's change");

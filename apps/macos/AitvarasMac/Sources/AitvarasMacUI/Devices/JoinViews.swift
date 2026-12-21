@@ -160,7 +160,7 @@ struct OwnStateBox: View {
                     }
                 }
             } message: {
-                Text("This Mac forgets the devices it paired with. Your other devices aren't told, and still show it waiting until you turn it down there. To join later, pair again.")
+                Text("This Mac forgets the devices it paired with. To join later, pair again.")
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

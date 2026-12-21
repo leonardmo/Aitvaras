@@ -68,6 +68,7 @@ struct AitvarasButtonStyle: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
         @Environment(\.isFocused) private var focused
         @Environment(\.forcedLook) private var forced
+        @Environment(\.nestedRadius) private var nested
 
         private var look: ControlLook {
             if let forced { return forced }
@@ -81,7 +82,12 @@ struct AitvarasButtonStyle: ButtonStyle {
         }
 
         private var radius: CGFloat {
-            style.shape == .send ? height / 2 : AitvarasTokens.Radius.sm
+            switch style.shape {
+            case .send: height / 2
+            // Never more than round.
+            case .icon: min(nested, height / 2)
+            case .label: AitvarasTokens.Radius.sm
+            }
         }
 
         var body: some View {

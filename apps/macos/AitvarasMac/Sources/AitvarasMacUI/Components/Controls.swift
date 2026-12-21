@@ -15,9 +15,33 @@ struct Chip: View {
     var tone: Tone = .neutral
     /// The up-down arrows of a chip that opens a menu.
     var opensMenu = false
+    /// A second, quieter part after the text ("Opus" then "High").
+    var detail: String?
+    /// The detail's own color, for a countdown that turns urgent.
+    var detailColor: Color?
+    /// Small (22 pt) in headers, medium in the composer.
+    var small = false
     @Environment(\.chipLabelsHidden) private var labelHidden
+    @Environment(\.chipInPill) private var inPill
 
     var body: some View {
+        if inPill, let symbol {
+            // One of the compact pill's icons (L4): no capsule, no arrows.
+            Image(systemName: symbol)
+                .font(.system(size: AitvarasTokens.Text.body, weight: AitvarasTokens.FontWeight.medium))
+                .foregroundStyle(tone == .risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
+                .frame(width: AitvarasTokens.Control.heightMd, height: AitvarasTokens.Control.heightMd)
+                .contentShape(.rect)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([text, detail].compactMap { $0 }.joined(separator: ", "))
+        } else {
+            capsule
+        }
+    }
+
+    private var height: CGFloat { small ? AitvarasTokens.Control.heightSm : AitvarasTokens.Control.heightMd }
+
+    private var capsule: some View {
         HStack(spacing: AitvarasTokens.Space.s) {
             if let symbol {
                 Image(systemName: symbol)
@@ -26,6 +50,11 @@ struct Chip: View {
             }
             if symbol == nil || !labelHidden {
                 Text(text)
+                if let detail {
+                    Text(detail)
+                        .fontWeight(AitvarasTokens.FontWeight.regular)
+                        .foregroundStyle(detailColor ?? dim)
+                }
             }
             if opensMenu {
                 Image(systemName: "chevron.up.chevron.down")
@@ -39,18 +68,18 @@ struct Chip: View {
         .foregroundStyle(label)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 10)
-        .frame(height: AitvarasTokens.Control.heightMd)
+        .padding(.horizontal, small ? AitvarasTokens.Space.sm : 10)
+        .frame(height: height)
         .background(fill, in: .capsule)
         .overlay {
             if tone == .on {
                 // Not a Capsule: its border gets stray lines at both ends.
-                RoundedRectangle(cornerRadius: AitvarasTokens.Control.heightMd / 2, style: .circular)
+                RoundedRectangle(cornerRadius: height / 2, style: .circular)
                     .strokeBorder(AitvarasTokens.Color.Line.focus)
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
+        .accessibilityLabel([text, detail].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var label: Color {
@@ -100,7 +129,7 @@ struct AitvarasSwitchStyle: ToggleStyle {
                 .buttonStyle(.plain)
             }
             .opacity(enabled ? 1 : 0.45)
-            .animation(AitvarasTokens.Spring.snappy, value: configuration.isOn)
+            .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: configuration.isOn)
             .accessibilityElement(children: .ignore)
             .accessibilityRepresentation {
                 Toggle(isOn: configuration.$isOn) { configuration.label }
@@ -163,7 +192,7 @@ struct SegmentedControl<Value: Hashable>: View {
 }
 
 extension View {
-    func tokenShadow(_ style: AitvarasTokens.ShadowStyle) -> some View {
-        shadow(color: style.color, radius: style.radius, x: style.x, y: style.y)
+    func tokenShadow(_ style: AitvarasTokens.ShadowStyle, visible: Bool = true) -> some View {
+        shadow(color: visible ? style.color : .clear, radius: style.radius, x: style.x, y: style.y)
     }
 }

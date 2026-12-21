@@ -18,6 +18,7 @@ struct SidebarRowStyle: ButtonStyle {
         let style: SidebarRowStyle
         let configuration: Configuration
         @State private var hovering = false
+        @Environment(\.nestedRadius) private var radius
 
         var body: some View {
             configuration.label
@@ -34,7 +35,7 @@ struct SidebarRowStyle: ButtonStyle {
                         AitvarasTokens.Color.Fill.hover
                     }
                 }
-                .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+                .clipShape(.rect(cornerRadius: radius, style: .continuous))
                 .contentShape(.rect)
                 .onHover { hovering = $0 }
         }
@@ -114,6 +115,7 @@ struct InlineName: View {
     let cancel: () -> Void
     @State private var text: String
     @FocusState private var focused: Bool
+    @Environment(\.nestedRadius) private var radius
 
     init(_ prompt: String, text: String = "", commit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
         self.prompt = prompt
@@ -129,9 +131,9 @@ struct InlineName: View {
             .frame(height: AitvarasTokens.Layout.rowHeight)
             .background(
                 AitvarasTokens.Color.Surface.content,
-                in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+                in: .rect(cornerRadius: radius, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(AitvarasTokens.Color.Line.focus)
             }
             .focused($focused)

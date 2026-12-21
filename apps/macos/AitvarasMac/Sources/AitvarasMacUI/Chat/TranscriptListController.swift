@@ -128,6 +128,15 @@ public final class TranscriptListController: NSObject {
         table.dataSource = self
         table.delegate = self
         table.onUserKey = { [weak self] in self?.userScrolled() }
+        table.seqOfRow = { [weak self] row in
+            guard let self, row >= 0, row < window.rows.count else { return nil }
+            return window.rows[row].seq
+        }
+        table.rowOfSeq = { [weak self] seq in self?.window.index(of: seq) }
+        table.textOfRow = { [weak self] seq in
+            guard let self, let row = window.index(of: seq) else { return nil }
+            return layout(ofRow: row).plainText
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(boundsChanged),
             name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -332,7 +341,7 @@ public final class TranscriptListController: NSObject {
                 // Some hits are in a long argument, a panel lead or a
                 // reasoning summary that the ordinary row abbreviates.
                 layout.parts.insert(.text(RowStyle.caption(
-                    "Match · " + findPreview, color: AitvarasTokens.Color.Text.link)), at: 0)
+                    "Match: " + findPreview, color: AitvarasTokens.Color.Text.link)), at: 0)
             }
             layout.panel = panels[entry.seq]
             return layout
@@ -690,12 +699,112 @@ extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// Reports keyboard scrolling as the user's.
+/// Reports keyboard scrolling as the user's, and selects text across rows
+/// (T1, `TranscriptSelection`).
 final class TranscriptTableView: NSTableView {
     var onUserKey: (() -> Void)?
+    /// The row's `seq`, and the row of a `seq`.
+    var seqOfRow: (Int) -> UInt64? = { _ in nil }
+    var rowOfSeq: (UInt64) -> Int? = { _ in nil }
+    /// A row's text, for copying it while it's out of view.
+    var textOfRow: (UInt64) -> String? = { _ in nil }
+    let selection = TranscriptSelection()
 
     override func keyDown(with event: NSEvent) {
         super.keyDown(with: event)
         onUserKey?()
+    }
+
+    // MARK: Selecting text
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, event.clickCount == 1,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              let field = hit as? NSTextField, field.isSelectable, !field.isEditable,
+              field.isDescendant(of: self),
+              !TranscriptSelection.hasLink(in: field, at: field.convert(point, from: superview))
+        else { return hit }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let start = position(at: point, clamped: false) else {
+            selection.clear()
+            super.mouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+        selection.start(at: start)
+        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { break }
+            autoscroll(with: next)
+            if let focus = position(at: convert(next.locationInWindow, from: nil), clamped: true) {
+                selection.extend(to: focus)
+                selection.apply(visibleFields(), rowIndex: rowOfSeq)
+            }
+        }
+    }
+
+    @objc func copy(_ sender: Any?) {
+        guard !selection.isEmpty, let (start, end) = selection.ordered(rowIndex: rowOfSeq),
+              let first = rowOfSeq(start.seq), let last = rowOfSeq(end.seq) else { return }
+        let seqs = (first...last).compactMap(seqOfRow)
+        let text = selection.text(rows: seqs, rowIndex: rowOfSeq, whole: textOfRow)
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(copy(_:)) { return !selection.isEmpty }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// The visible rows' text fields, in reading order.
+    private func visibleFields() -> [(seq: UInt64, row: Int, fields: [NSTextField])] {
+        let rows = self.rows(in: visibleRect)
+        guard rows.length > 0 else { return [] }
+        return (rows.location..<(rows.location + rows.length)).compactMap { row in
+            guard let seq = seqOfRow(row), let cell = view(atColumn: 0, row: row, makeIfNecessary: false) else {
+                return nil
+            }
+            return (seq, row, Self.fields(in: cell).sorted { a, b in
+                let fa = convert(a.bounds, from: a), fb = convert(b.bounds, from: b)
+                return (fa.minY, fa.minX) < (fb.minY, fb.minX)
+            })
+        }
+    }
+
+    private static func fields(in view: NSView) -> [NSTextField] {
+        view.subviews.flatMap { sub -> [NSTextField] in
+            if let field = sub as? NSTextField, field.isSelectable, !field.isEditable, !field.isHidden {
+                return [field]
+            }
+            return fields(in: sub)
+        }
+    }
+
+    /// Where `point` (in the table) falls in the text. Clamped, a point
+    /// between or beside fields lands on the nearest edge in reading order.
+    private func position(at point: NSPoint, clamped: Bool) -> TranscriptSelection.Position? {
+        let rows = visibleFields()
+        var last: TranscriptSelection.Position?
+        for entry in rows {
+            for (ordinal, field) in entry.fields.enumerated() {
+                let frame = convert(field.bounds, from: field)
+                if point.y < frame.minY {
+                    return clamped ? TranscriptSelection.Position(seq: entry.seq, field: ordinal, index: 0) : nil
+                }
+                if point.y <= frame.maxY, clamped || frame.contains(point) {
+                    let index = TranscriptSelection.index(in: field, at: field.convert(point, from: self))
+                    return TranscriptSelection.Position(seq: entry.seq, field: ordinal, index: index)
+                }
+                last = TranscriptSelection.Position(
+                    seq: entry.seq, field: ordinal, index: field.attributedStringValue.length)
+            }
+        }
+        return clamped ? last : nil
     }
 }

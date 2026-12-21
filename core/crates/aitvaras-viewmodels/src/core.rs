@@ -3015,6 +3015,10 @@ impl Core {
         Ok(self.chats.rename(chat_id(chat)?, title).await?)
     }
 
+    pub async fn set_chat_glyph(&self, chat: &str, glyph: &str) -> Result<(), CoreError> {
+        Ok(self.chats.set_glyph(chat_id(chat)?, glyph).await?)
+    }
+
     pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
         Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
     }
@@ -3130,6 +3134,12 @@ impl Core {
     /// in the chat's project start in it.
     pub async fn set_chat_mode(&self, chat: &str, mode: ChatMode) -> Result<(), CoreError> {
         Ok(self.chats.set_mode(chat_id(chat)?, mode.into()).await?)
+    }
+
+    /// Add an Hour: Full access in the chat lasts an hour longer.
+    pub async fn add_full_access_hour(&self, chat: &str) -> Result<(), CoreError> {
+        self.chats.add_full_access_hour(chat_id(chat)?).await?;
+        Ok(())
     }
 
     /// Changes a chat's model and effort from its next turn on (#282).
@@ -4158,10 +4168,25 @@ impl RemoteDevice {
         .await
     }
 
+    pub async fn add_full_access_hour(&self, chat: &str) -> Result<(), CoreError> {
+        self.done(Action::AddFullAccessHour {
+            chat: chat.to_owned(),
+        })
+        .await
+    }
+
     pub async fn rename_chat(&self, chat: &str, title: &str) -> Result<(), CoreError> {
         self.done(Action::RenameChat {
             chat: chat.to_owned(),
             title: title.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn set_chat_glyph(&self, chat: &str, glyph: &str) -> Result<(), CoreError> {
+        self.done(Action::SetChatGlyph {
+            chat: chat.to_owned(),
+            glyph: glyph.to_owned(),
         })
         .await
     }
