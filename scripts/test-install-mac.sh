@@ -10,8 +10,8 @@
 # whenever codesign uses them.
 #
 # - setup: makes a keychain with the certificate, codesign only, locked,
-#   search list unchanged; refuses another certificate (and leaves no
-#   keychain) and an existing keychain;
+#   search list unchanged; takes a relative .p12 path; refuses another
+#   certificate (and leaves no keychain) and an existing keychain;
 # - versions: the tag's on a tag, X.Y.Z.N after it, the highest release tag
 #   in the history, no pre-release tags, none without a tag, and with the
 #   update key only a tag that is on origin as it is here;
@@ -106,6 +106,12 @@ out=$(AITVARAS_SIGNING_KEYCHAIN="$kc_a" MAC_SIGNING_CERT_SHA1=$cert_a run_for 30
 grep -q "exists already" <<< "$out" || { echo "$out" >&2; fail "no reason for refusing an existing keychain"; }
 ok "setup refuses to replace a keychain"
 kc_b=$(make_keychain b "$work/B.p12" "$cert_b") || fail "setup with the other certificate"
+# A .p12 path relative to where it's run (the script works in its checkout).
+keychains+=("$work/rel.keychain-db")
+out=$(cd "$work" && AITVARAS_SIGNING_KEYCHAIN="$work/rel.keychain-db" MAC_SIGNING_CERT_SHA1=$cert_a answer "$install" setup A.p12 2>&1) \
+    || { echo "$out" >&2; fail "setup with a relative .p12 path"; }
+[ "$("$install" keychain-state "$work/rel.keychain-db")" = locked ] || fail "setup with a relative .p12 path left no locked keychain"
+ok "setup takes a .p12 path relative to where it's run"
 
 say "versions (scripts/mac-version.sh)"
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.org

@@ -357,10 +357,11 @@ quit_installed() {
 }
 
 # The version comes from the checkout the script is in, wherever it's run.
-p12_arg=${2:-}
-case $p12_arg in
+# Paths given as arguments are relative to where it was run.
+path_arg=${2:-}
+case $path_arg in
     ""|/*) ;;
-    *) p12_arg="$PWD/$p12_arg" ;;
+    *) path_arg="$PWD/$path_arg" ;;
 esac
 cd "$root"
 case $keychain in
@@ -369,7 +370,7 @@ case $keychain in
 esac
 case ${1:-} in
     "") install ;;
-    setup) setup "$p12_arg" ;;
-    keychain-state) keychain_state "${2:?keychain}" ;;
+    setup) setup "$path_arg" ;;
+    keychain-state) keychain_state "${path_arg:?keychain}" ;;
     *) echo "usage: $0 [setup <p12> | keychain-state <keychain>]" >&2; exit 2 ;;
 esac
