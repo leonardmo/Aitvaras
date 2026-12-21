@@ -381,8 +381,9 @@ extension View {
 
     fileprivate func composerPlace() -> some View {
         frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * Appearance.shared.chatSize)
-            // The folded sidebar's bar keeps the same margin to the window.
-            .padding([.horizontal, .bottom, .top], AitvarasTokens.Space.sm)
+            .padding(.horizontal, AitvarasTokens.Space.lg)
+            .padding(.bottom, AitvarasTokens.Space.lg)
+            .padding(.top, AitvarasTokens.Space.sm)
             .frame(maxWidth: .infinity)
     }
 }
