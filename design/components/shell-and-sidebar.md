@@ -10,8 +10,9 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 - **Folded sidebar.** Below `layout.contentMinWidth` (560 pt) of content
   beside the sidebar, or after a manual collapse, the sidebar becomes one
   floating Liquid Glass bar, `layout.railWidth` (44 pt) wide, inset by
-  `space.sm` under the window buttons, with a faint backdrop tint. Its bottom
-  is `space.lg` above the window's, where the composer ends. It is
+  `space.sm` under the window buttons, with a faint backdrop tint. It keeps
+  the same `space.sm` to the window's left and bottom edges, as the composer
+  does to the bottom and right, so both end level. It is
   a capsule (22 pt) and keeps those corners when it opens. Its buttons and
   rows are inset by `space.sm` on every side and concentric with it (14 pt),
   which makes the icon buttons round. It holds

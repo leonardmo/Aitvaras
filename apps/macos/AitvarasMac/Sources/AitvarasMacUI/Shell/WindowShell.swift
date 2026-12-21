@@ -118,9 +118,8 @@ private struct MorphingSidebar<Sidebar: View, Rail: View, List: View>: View {
         .onHover { if $0 && folded { appearance.hoverFloating() } }
         .animation(Motion.allowsMovement ? AitvarasTokens.Spring.fold : nil, value: open)
         .padding(.top, folded ? PaneHeader<EmptyView>.height : 0)
-        .padding(.leading, folded ? AitvarasTokens.Space.sm : 0)
-        // It ends where the composer ends.
-        .padding(.bottom, folded ? AitvarasTokens.Space.lg : 0)
+        // One margin to the window's edges, the composer's too.
+        .padding([.leading, .bottom], folded ? AitvarasTokens.Space.sm : 0)
     }
 
     /// Liquid Glass with the app's backdrop color, faint, so the bar keeps

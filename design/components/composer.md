@@ -24,6 +24,8 @@ Carry-over: #35.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
   gone once the chat started.
 - A mode picked while a turn runs shows a clock: it starts with the next one.
+- **Margin:** `space.sm` to the window's bottom and right edges, the same the
+  folded sidebar's bar keeps to the left and bottom.
 - **Width:** at most `chatRatio.composerWidth` em of the chat text (about
   700 pt at 13 pt), centered under the 800 pt prose column.
 
