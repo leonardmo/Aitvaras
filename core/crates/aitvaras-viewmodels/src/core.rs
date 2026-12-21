@@ -237,6 +237,8 @@ pub struct Core {
 
 /// How soon a device that waits for the user's OK asks again, at first
 /// and at the slowest. The other one also says it at once when it can.
+/// How often the CLIs' model lists are checked again (#282).
+const MODEL_REFRESH: Duration = Duration::from_secs(5 * 60);
 const ASK_FIRST: Duration = Duration::from_secs(5);
 const ASK_SLOWEST: Duration = Duration::from_secs(60);
 
@@ -434,22 +436,29 @@ impl Core {
         // shows as gone. A repository that can't be read now is checked
         // again before each turn and git action, so this never blocks.
         let _ = chats.reconcile_worktrees().await;
-        // The Model chip's lists (#282): read again in the background when
-        // a CLI changed since the last start.
+        // The Model chip's lists (#282): read at start and again every few
+        // minutes, so a CLI installed, updated or signed in while the
+        // device runs shows up (a server runs for weeks). A read only
+        // starts the CLI when its version changed or it has no list yet.
         {
-            let chats = Arc::clone(&chats);
+            let chats = Arc::downgrade(&chats);
             tokio::spawn(async move {
-                for kind in [
-                    aitvaras_agents::AgentKind::Claude,
-                    aitvaras_agents::AgentKind::Codex,
-                ] {
-                    #[cfg(test)]
-                    if config.recording_profile.is_some()
-                        && kind != aitvaras_agents::AgentKind::Codex
-                    {
-                        continue;
+                loop {
+                    let Some(service) = chats.upgrade() else { return };
+                    for kind in [
+                        aitvaras_agents::AgentKind::Claude,
+                        aitvaras_agents::AgentKind::Codex,
+                    ] {
+                        #[cfg(test)]
+                        if config.recording_profile.is_some()
+                            && kind != aitvaras_agents::AgentKind::Codex
+                        {
+                            continue;
+                        }
+                        let _ = service.refresh_models(kind, false).await;
                     }
-                    let _ = chats.refresh_models(kind, false).await;
+                    drop(service);
+                    tokio::time::sleep(MODEL_REFRESH).await;
                 }
             });
         }
