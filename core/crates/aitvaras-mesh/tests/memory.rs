@@ -168,10 +168,12 @@ async fn restart_ends_version_checks_and_keeps_a_listener_reachable() {
     echo(rx);
     b.pair(&a.open_pairing()).await.expect("pair");
     b.mark_checked(&a.local_id());
+    a.mark_checked(&b.local_id());
 
     net.restart(a.local_id());
-    // A new connection: its version is checked again.
+    // A new connection: versions are checked again, both ways.
     assert!(!b.is_checked(&a.local_id()));
+    assert!(!a.is_checked(&b.local_id()));
     // A listening device is reachable at once: no back-off starts.
     let reply = b.request(a.local_id(), b"hi".to_vec(), DEADLINE).await;
     assert_eq!(reply.expect("reachable"), b"echo:hi");
