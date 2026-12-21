@@ -1083,4 +1083,30 @@ mod tests {
         let sandbox = for_launch(AgentKind::Claude, &spec, &host(&f)).unwrap();
         assert_eq!(sandbox.gateway, None);
     }
+
+    /// The server image prepares every setting container mode locks, in
+    /// the CLIs' Aitvaras homes, and none in the user's own: an image
+    /// that misses one refuses every agent launch (`aitvarasd probe`).
+    #[test]
+    fn server_image_prepares_every_locked_setting() {
+        let dockerfile = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../deploy/docker/Dockerfile"
+        ))
+        .unwrap();
+        let home = Path::new("/var/lib/aitvarasd");
+        for locked in locked_cli_settings(home) {
+            let relative = locked.strip_prefix(home).unwrap().to_str().unwrap();
+            assert!(
+                dockerfile.contains(&format!("\"$h/{relative}\"")),
+                "deploy/docker/Dockerfile doesn't prepare {relative}"
+            );
+        }
+        for own in USER_CLI {
+            assert!(
+                !dockerfile.contains(&format!("\"$h/{own}/")),
+                "deploy/docker/Dockerfile prepares the user's own {own}"
+            );
+        }
+    }
 }

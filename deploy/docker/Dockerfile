@@ -2,7 +2,7 @@
 # workflow or a manual run, never on pull requests. The binary comes from
 # the release build (the build context holds `aitvarasd` for this arch).
 #
-#   docker run -d --name aitvarasd -p 7443:7443/udp \
+#   docker run -d --name aitvarasd --network host \
 #     -v aitvarasd:/var/lib/aitvarasd ghcr.io/leonardmo/aitvarasd:<version>
 #   docker exec aitvarasd aitvarasd pair
 #
@@ -42,23 +42,24 @@ RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologi
 # folders with the sticky bit: the CLIs write their logins and sessions
 # there, but no agent can change, replace or add settings, hooks,
 # instructions, commands, prompts, rules, skills or plugins (container mode has no
-# read-only mounts, D31). Claude Code uses Aitvaras's own folder
-# (.aitvaras/claude), never ~/.claude. The sandbox refuses launches
+# read-only mounts, D31). The CLIs use Aitvaras's own folders
+# (.aitvaras/claude, .aitvaras/codex), never ~/.claude or ~/.codex
+# (D13); a test in aitvaras-agents checks this list. The sandbox refuses launches
 # unless they are like this. A new volume gets them from the image.
 RUN set -eu; h=/var/lib/aitvarasd; \
     install -d -o root -g root -m 0755 "$h/.aitvaras"; \
-    install -d -o root -g aitvaras -m 1770 "$h/.aitvaras/claude" "$h/.codex"; \
+    install -d -o root -g aitvaras -m 1770 "$h/.aitvaras/claude" "$h/.aitvaras/codex"; \
     install -d -o root -g root -m 0755 \
       "$h/.aitvaras/claude/commands" "$h/.aitvaras/claude/agents" \
       "$h/.aitvaras/claude/skills" "$h/.aitvaras/claude/plugins" \
-      "$h/.codex/prompts" "$h/.codex/rules" "$h/.codex/skills"; \
+      "$h/.aitvaras/codex/prompts" "$h/.aitvaras/codex/rules" "$h/.aitvaras/codex/skills"; \
     for f in settings.json settings.local.json; do \
       printf '{}' > "$h/.aitvaras/claude/$f"; \
     done; \
     : > "$h/.aitvaras/claude/CLAUDE.md"; \
-    : > "$h/.codex/config.toml"; : > "$h/.codex/AGENTS.md"; \
+    : > "$h/.aitvaras/codex/config.toml"; : > "$h/.aitvaras/codex/AGENTS.md"; \
     chmod 0644 "$h/.aitvaras/claude/settings.json" "$h/.aitvaras/claude/settings.local.json" \
-      "$h/.aitvaras/claude/CLAUDE.md" "$h/.codex/config.toml" "$h/.codex/AGENTS.md"
+      "$h/.aitvaras/claude/CLAUDE.md" "$h/.aitvaras/codex/config.toml" "$h/.aitvaras/codex/AGENTS.md"
 USER aitvaras
 # Agents run in Aitvaras's sandbox in container mode (D31): Landlock,
 # seccomp and the proxy as everywhere, but no user namespace, which

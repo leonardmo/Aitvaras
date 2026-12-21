@@ -57,7 +57,7 @@ available" with the command to run.
 ## Container image (optional)
 
 ```sh
-docker run -d --name aitvarasd --restart unless-stopped -p 7443:7443/udp \
+docker run -d --name aitvarasd --restart unless-stopped --network host \
   -v aitvarasd:/var/lib/aitvarasd ghcr.io/leonardmo/aitvarasd:<version>
 docker exec aitvarasd aitvarasd pair
 ```
@@ -73,13 +73,15 @@ outer wall. Don't loosen Docker's confinement (`seccomp=unconfined`,
 `apparmor=unconfined`) for it. `docker exec aitvarasd aitvarasd probe`
 checks the CLIs and the sandbox.
 
-Claude Code runs with Aitvaras's own folder, `~/.aitvaras/claude`, not
-`~/.claude`, so sign it in with `aitvarasd login claude` (or from a paired
-app), not with `claude` directly.
+Claude Code and Codex run with Aitvaras's own folders,
+`~/.aitvaras/claude` and `~/.aitvaras/codex`, not `~/.claude` and
+`~/.codex`, so sign them in with `aitvarasd login claude` and
+`aitvarasd login codex` (or from a paired app), not with `claude` or
+`codex` directly.
 
 What the CLIs load in the volume (in `.aitvaras/claude`:
 `settings.json`, `settings.local.json`, `CLAUDE.md`, `commands/`,
-`agents/`, `skills/`, `plugins/`; in `.codex`: `config.toml`,
+`agents/`, `skills/`, `plugins/`; in `.aitvaras/codex`: `config.toml`,
 `AGENTS.md`, `prompts/`, `rules/`, `skills/`) belongs to root, in root-owned folders with the sticky bit, so no agent
 can change them; a new volume gets them from the image. Agents won't run
 otherwise, and probe names the file. To change a setting, edit it as
@@ -88,7 +90,7 @@ without root-owned `skills/` and `plugins/` folders** (an existing volume keeps 
 contents), agents won't run until you prepare them as root:
 
 ```sh
-docker exec -u root aitvarasd sh -c 'for d in /var/lib/aitvarasd/.aitvaras/claude/skills /var/lib/aitvarasd/.aitvaras/claude/plugins /var/lib/aitvarasd/.codex/skills; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done'
+docker exec -u root aitvarasd sh -c 'for d in /var/lib/aitvarasd/.aitvaras/claude/skills /var/lib/aitvarasd/.aitvaras/claude/plugins /var/lib/aitvarasd/.aitvaras/codex/skills; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done'
 ```
 
 Everything inside them must be root's too (a CLI may have created
@@ -116,9 +118,9 @@ comes from the paired apps.
 The port is one UDP port. Reach it over your LAN or a VPN; it isn't meant
 to be public (D9). The server tells your other devices where it listens,
 so they also reach it directly when they paired through another device.
-In a container on a bridge network it only knows the container's own
-address, so pair each device with the server itself there, or run it with
-`--network host`.
+Run the container with `--network host` (it listens on UDP 7443): on a
+bridge network it only knows the container's own address, which its
+pairing links carry, so no other machine can pair with it.
 
 ## Commands
 

@@ -142,13 +142,14 @@ jobs:
             'mkdir ~/.aitvaras/claude/agents/x' \
             'echo x > ~/.aitvaras/claude/CLAUDE.md' \
             'mv ~/.aitvaras/claude ~/.aitvaras/old' \
-            'echo x > ~/.codex/config.toml' \
-            'rm -f ~/.codex/config.toml' \
-            'echo x > ~/.codex/AGENTS.md' \
-            'touch ~/.codex/rules/x.rules' \
-            'touch ~/.codex/prompts/x.md' \
+            'mv ~/.aitvaras/codex ~/.aitvaras/old' \
+            'echo x > ~/.aitvaras/codex/config.toml' \
+            'rm -f ~/.aitvaras/codex/config.toml' \
+            'echo x > ~/.aitvaras/codex/AGENTS.md' \
+            'touch ~/.aitvaras/codex/rules/x.rules' \
+            'touch ~/.aitvaras/codex/prompts/x.md' \
             'mkdir ~/.aitvaras/claude/skills/synced' \
-            'mkdir ~/.codex/skills/.system' \
+            'mkdir ~/.aitvaras/codex/skills/.system' \
             'mkdir ~/.aitvaras/claude/plugins/cache' \
             'chmod 666 ~/.aitvaras/claude/settings.json'; do
             if docker exec aitvarasd sh -c "$attack" 2>/dev/null; then
@@ -157,7 +158,7 @@ jobs:
             fi
           done
           docker exec aitvarasd sh -c \
-            'mkdir -p ~/.aitvaras/claude/projects/x && echo {} > ~/.aitvaras/claude/.claude.json && echo {} > ~/.codex/auth.json && rm ~/.aitvaras/claude/.claude.json ~/.codex/auth.json'
+            'mkdir -p ~/.aitvaras/claude/projects/x && echo {} > ~/.aitvaras/claude/.claude.json && echo {} > ~/.aitvaras/codex/auth.json && rm ~/.aitvaras/claude/.claude.json ~/.aitvaras/codex/auth.json'
           # Writable settings make probe fail, and the sandbox refuses.
           docker exec -u root aitvarasd chown aitvaras /var/lib/aitvarasd/.aitvaras/claude/settings.json
           out=$(docker exec aitvarasd aitvarasd probe || true)
