@@ -1,0 +1,247 @@
+import AitvarasTokens
+import SwiftUI
+
+/// A chip that opens a picker above it: the composer's Device, Model and
+/// Mode (composer.md, "Pickers"). All three look and behave the same.
+struct ChipPicker<Panel: View>: View {
+    let chip: Chip
+    /// What's inside; the closure closes the picker.
+    @ViewBuilder let panel: (@escaping () -> Void) -> Panel
+    @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: { chip }
+            .buttonStyle(.plain)
+            .popover(isPresented: $open, arrowEdge: .top) {
+                panel { open = false }
+                    .pickerSurface()
+            }
+    }
+}
+
+extension View {
+    /// The opaque panel of a picker, with a breath of the app's backdrop.
+    func pickerSurface() -> some View {
+        environment(\.nestedRadius, PickerMetrics.rowRadius)
+            .foregroundStyle(AitvarasTokens.Color.Text.primary)
+            .font(.aitvaras(.body))
+            .padding(AitvarasTokens.Space.sm)
+            .fixedSize()
+            .presentationBackground { PickerBackdrop() }
+    }
+}
+
+extension View {
+    /// The figures behind the context pill and the usage capsule, on the
+    /// pickers' surface.
+    func figuresPanel() -> some View {
+        padding(AitvarasTokens.Space.lg)
+            .frame(width: PickerMetrics.width)
+            // The system's own glass turns gray in a background window.
+            .presentationBackground { PickerBackdrop() }
+    }
+}
+
+struct PickerBackdrop: View {
+    var body: some View {
+        LinearGradient(gradient: Appearance.shared.gradient, startPoint: .topLeading, endPoint: .bottom)
+            .opacity(AitvarasTokens.Color.backdropOpacity.light / 4)
+            .background(AitvarasTokens.Color.Surface.card)
+    }
+}
+
+enum PickerMetrics {
+    /// Concentric with the panel's corners inside its padding.
+    static let rowRadius = AitvarasTokens.Radius.lg - AitvarasTokens.Space.sm
+    static let mark: CGFloat = 26
+    static let width: CGFloat = 300
+}
+
+/// The icon in front of a choice, in a small tile. The chosen one has the
+/// Dusk accent; a risky choice keeps the risk color.
+struct PickerMark: View {
+    let symbol: String
+    var selected = false
+    var risk = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: AitvarasTokens.Text.body, weight: AitvarasTokens.FontWeight.medium))
+            .foregroundStyle(glyph)
+            .frame(width: PickerMetrics.mark, height: PickerMetrics.mark)
+            .background(fill, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private var glyph: Color {
+        if risk { return AitvarasTokens.Color.Risk.text }
+        return selected ? .white : AitvarasTokens.Color.Text.primary
+    }
+
+    private var fill: AnyShapeStyle {
+        if risk { return AnyShapeStyle(AitvarasTokens.Color.Risk.fill) }
+        guard selected else { return AnyShapeStyle(AitvarasTokens.Color.Fill.secondary) }
+        return AnyShapeStyle(LinearGradient(
+            gradient: AitvarasTokens.Color.Accent.primary, startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+}
+
+/// The small heading over a list of choices.
+struct PickerTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.aitvaras(.caption, weight: .medium))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+            .padding(.bottom, AitvarasTokens.Space.xs)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One choice: its icon, what it's called, a quieter line under it, and the
+/// checkmark of the chosen one.
+struct PickerRow<Icon: View, Extra: View>: View {
+    let title: String
+    var detail: String?
+    var selected = false
+    var risk = false
+    /// Reached with the arrow keys.
+    var highlighted = false
+    let action: () -> Void
+    @ViewBuilder let icon: Icon
+    /// Beside the title.
+    @ViewBuilder let extra: Extra
+
+    @State private var hovering = false
+    @Environment(\.nestedRadius) private var radius
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                icon
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: AitvarasTokens.Space.s) {
+                        Text(title).foregroundStyle(
+                            risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
+                        extra
+                    }
+                    if let detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.aitvaras(.caption))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark")
+                    .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, AitvarasTokens.Space.s)
+            .padding(.vertical, AitvarasTokens.Space.xs)
+            .frame(
+                maxWidth: .infinity, minHeight: PickerMetrics.mark + 2 * AitvarasTokens.Space.xs, alignment: .leading)
+            .background(fill, in: .rect(cornerRadius: radius, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.45)
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { action() }
+    }
+
+    private var fill: Color {
+        if selected { return AitvarasTokens.Color.Surface.selection }
+        return enabled && (hovering || highlighted) ? AitvarasTokens.Color.Fill.hover : .clear
+    }
+}
+
+extension PickerRow where Extra == EmptyView {
+    init(
+        title: String, detail: String? = nil, selected: Bool = false, risk: Bool = false,
+        highlighted: Bool = false, action: @escaping () -> Void, @ViewBuilder icon: () -> Icon
+    ) {
+        self.init(
+            title: title, detail: detail, selected: selected, risk: risk, highlighted: highlighted,
+            action: action, icon: icon) { EmptyView() }
+    }
+}
+
+/// A choice in a `PickerList`.
+struct PickerOption: Identifiable {
+    let id: String
+    let symbol: String
+    let title: String
+    let detail: String
+    var selected = false
+    var risk = false
+    var enabled = true
+    let action: () -> Void
+}
+
+/// Choices under each other. The arrow keys move through them and Return
+/// picks, like in a system menu.
+struct PickerList: View {
+    let title: String
+    let options: [PickerOption]
+    @State private var highlighted: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+            PickerTitle(text: title)
+            ForEach(options) { option in
+                PickerRow(
+                    title: option.title, detail: option.detail, selected: option.selected, risk: option.risk,
+                    highlighted: option.id == highlighted, action: option.action
+                ) {
+                    PickerMark(symbol: option.symbol, selected: option.selected, risk: option.risk)
+                }
+                .overlay {
+                    // The chosen row has its own fill; the keys need a sign too.
+                    if option.id == highlighted, option.selected {
+                        RoundedRectangle(cornerRadius: PickerMetrics.rowRadius, style: .continuous)
+                            .strokeBorder(AitvarasTokens.Color.Line.focus)
+                    }
+                }
+                .disabled(!option.enabled)
+            }
+        }
+        .frame(width: PickerMetrics.width, alignment: .leading)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.downArrow) { move(1) }
+        .onKeyPress(.upArrow) { move(-1) }
+        .onKeyPress(.return) {
+            guard let option = options.first(where: { $0.id == highlighted }) else { return .ignored }
+            option.action()
+            return .handled
+        }
+        .onAppear { focused = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func move(_ step: Int) -> KeyPress.Result {
+        highlighted = Self.next(from: highlighted, by: step, in: options)
+        return .handled
+    }
+
+    /// The option the keys go to: from the chosen one at first, over
+    /// disabled ones, and not past the ends.
+    static func next(from id: String?, by step: Int, in options: [PickerOption]) -> String? {
+        let open = options.filter(\.enabled)
+        guard !open.isEmpty else { return nil }
+        guard let at = open.firstIndex(where: { $0.id == id }) ?? open.firstIndex(where: \.selected)
+        else { return (step > 0 ? open.first : open.last)?.id }
+        return open[min(max(at + step, 0), open.count - 1)].id
+    }
+}

@@ -37,6 +37,24 @@ struct ComposerSection: View {
                           models: Self.models, agents: [.codex]) { _ in }
             }
         }
+        sample("The three pickers, open") {
+            HStack(alignment: .bottom, spacing: AitvarasTokens.Space.md) {
+                Self.panel(PickerList(title: "Runs on", options: [
+                    PickerOption(id: "mac", symbol: "laptopcomputer", title: "This Mac",
+                                 detail: "Claude Code, Codex", selected: true) {},
+                    PickerOption(id: "server", symbol: "server.rack", title: "Home server", detail: "Claude Code") {},
+                    PickerOption(id: "old", symbol: "laptopcomputer", title: "Old laptop", detail: "Offline",
+                                 enabled: false) {},
+                ]))
+                Self.panel(PickerList(title: "Permissions", options: [ChatMode.ask, .auto, .fullAccess].map {
+                    PickerOption(id: $0.title, symbol: $0.symbol, title: $0.title, detail: $0.explanation,
+                                 selected: $0 == .auto, risk: $0 == .fullAccess) {}
+                }))
+            }
+            Self.panel(ModelColumns(
+                choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"), models: Self.models,
+                agents: ChatAgent.all, switching: [.codex: AgentSwitch(hasSession: true, messages: 12)]) { _, _ in })
+        }
         sample("Switching the agent: the catch-up line, the card over budget, Summarize greyed and running") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 CatchUpLine(handover: Self.handover(card: nil))
@@ -80,6 +98,15 @@ struct ComposerSection: View {
         HandoverView(
             from: .claudeCode, to: .codex, messages: 212, tokens: 80_000, budget: 50_000, overBudget: true,
             everything: true, card: card)
+    }
+
+    /// A picker's panel as its popover shows it.
+    private static func panel(_ content: some View) -> some View {
+        content
+            .pickerSurface()
+            .background { PickerBackdrop() }
+            .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
+            .tokenShadow(AitvarasTokens.Shadow.popover)
     }
 
     private var row: some View {

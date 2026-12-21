@@ -97,8 +97,8 @@ struct AgentSwitch: Equatable {
     var messages: UInt64?
 
     /// "Has a session, 12 new" or "Starts fresh, 212 messages"
-    /// (design/PRINCIPLES.md: tooltips are short).
-    var tooltip: String {
+    /// under the agent's name.
+    var summary: String {
         if hasSession { return "Has a session, \(messages ?? 0) new" }
         return messages.map { "Starts fresh, \($0) messages" } ?? "Starts fresh"
     }
@@ -129,6 +129,9 @@ extension ChatAgent {
         }
     }
 
+    /// Its mark says where it runs, not whose it is (agent-identity.md).
+    var symbol: String { "cloud" }
+
     static let all: [ChatAgent] = [.claudeCode, .codex]
 }
 
@@ -141,7 +144,7 @@ struct ModelChip: View {
     let models: [ChatAgent: [ChatModel]]
     let agents: [ChatAgent]
     /// In a running chat: what switching to each other agent does, for
-    /// the dot after its name and its tooltip.
+    /// the dot after its name and the line under it.
     var switching: [ChatAgent: AgentSwitch] = [:]
     /// A change waits for the next turn.
     var pending = false
@@ -151,34 +154,28 @@ struct ModelChip: View {
     var leavesToDevice = false
     let choose: (ModelChoice) -> Void
 
-    @State private var open = false
-
     private var current: [ChatModel] { models[choice.agent] ?? [] }
     private var unnamed: String { leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault }
     private var retired: Bool { choice.isRetired(in: current) }
 
     var body: some View {
         let effort = choice.shownEffort(in: current)
-        Button { open.toggle() } label: {
-            Chip(
-                text: retired ? "\(choice.model) is retired" : choice.name(in: current, unnamed: unnamed),
-                symbol: retired ? "exclamationmark.triangle" : pending ? "clock" : "cloud",
-                tone: retired ? .risk : .neutral, opensMenu: true,
-                detail: retired || effort.isEmpty ? nil : effort.capitalized)
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(choice.title(in: current, unnamed: unnamed))
-        .popover(isPresented: $open, arrowEdge: .top) {
+        ChipPicker(chip: Chip(
+            text: retired ? "\(choice.model) is retired" : choice.name(in: current, unnamed: unnamed),
+            symbol: retired ? "exclamationmark.triangle" : pending ? "clock" : choice.agent.symbol,
+            tone: retired ? .risk : .neutral, opensMenu: true,
+            detail: retired || effort.isEmpty ? nil : effort.capitalized)
+        ) { close in
             ModelColumns(
                 choice: choice, models: models, agents: agents, switching: switching,
                 leavesToDevice: leavesToDevice
             ) { picked, done in
                 choose(picked)
-                if done { open = false }
+                if done { close() }
             }
-            .presentationBackground(AitvarasTokens.Color.Surface.card)
         }
+        .help(help)
+        .accessibilityLabel(choice.title(in: current, unnamed: unnamed))
     }
 
     private var help: String {
@@ -212,114 +209,113 @@ struct ModelColumns: View {
         agent == choice.agent ? list.first { $0.id == choice.model } : nil
     }
 
-    static let columnWidth: CGFloat = 168
+    static let columnWidth: CGFloat = 196
+    static let effortWidth: CGFloat = 148
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .top, spacing: AitvarasTokens.Space.sm) {
             column("Agent") {
                 ForEach(agents, id: \.self) { item in
-                    row(selected: item == agent, help: switching[item]?.tooltip ?? "") {
+                    let session = switching[item]
+                    PickerRow(title: item.title, detail: session?.summary, selected: item == agent) {
                         browsing = item
-                    } label: {
-                        Text(item.title)
-                        if switching[item]?.hasSession == true {
+                    } icon: {
+                        PickerMark(symbol: item.symbol, selected: item == agent)
+                    } extra: {
+                        if session?.hasSession == true {
                             Circle()
                                 .fill(AitvarasTokens.Color.Text.secondary)
-                                .frame(width: 6, height: 6)
-                                .accessibilityLabel("Has a session")
+                                .frame(width: AitvarasTokens.Icon.badgeSm, height: AitvarasTokens.Icon.badgeSm)
                         }
                     }
                 }
             }
-            divider
             column("Model") {
                 if leavesToDevice || list.isEmpty {
-                    let title = leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault
-                    row(selected: agent == choice.agent && choice.model.isEmpty) {
+                    PickerRow(
+                        title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,
+                        selected: agent == choice.agent && choice.model.isEmpty
+                    ) {
                         choose(ModelChoice(agent: agent, model: "", effort: ""), true)
-                    } label: {
-                        Text(title)
-                    }
+                    } icon: { EmptyView() }
                 }
                 ForEach(list.filter { !$0.more }, id: \.id, content: modelRow)
                 let more = list.filter(\.more)
                 if !more.isEmpty {
-                    Text("More")
-                        .font(.aitvaras(.caption, weight: .medium))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                        .padding(.horizontal, AitvarasTokens.Space.sm)
-                        .padding(.top, AitvarasTokens.Space.sm)
+                    PickerTitle(text: "More").padding(.top, AitvarasTokens.Space.sm)
                     ForEach(more, id: \.id, content: modelRow)
                 }
             }
             if let picked, !picked.efforts.isEmpty {
-                divider
-                column("Effort") {
+                column("Effort", width: Self.effortWidth) {
                     let shown = choice.shownEffort(in: list)
-                    ForEach(picked.efforts, id: \.self) { effort in
-                        row(selected: effort == shown) {
+                    ForEach(Array(picked.efforts.enumerated()), id: \.element) { index, effort in
+                        PickerRow(
+                            title: effort.capitalized, detail: effort == picked.defaultEffort ? "Default" : nil,
+                            selected: effort == shown
+                        ) {
                             choose(ModelChoice(agent: choice.agent, model: choice.model, effort: effort), true)
-                        } label: {
-                            Text(effort.capitalized)
-                            if effort == picked.defaultEffort {
-                                Text("Default").foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                            }
+                        } icon: {
+                            EffortBars(level: index + 1, of: picked.efforts.count, selected: effort == shown)
                         }
                     }
                 }
             }
         }
-        .padding(AitvarasTokens.Space.sm)
-        .fixedSize()
     }
 
     private func modelRow(_ model: ChatModel) -> some View {
-        row(selected: agent == choice.agent && choice.model == model.id, help: model.description) {
+        PickerRow(
+            title: model.name, detail: model.shortDescription,
+            selected: agent == choice.agent && choice.model == model.id
+        ) {
             let base = choice.agent == agent ? choice : ModelChoice(agent: agent, model: "", effort: "")
             choose(base.with(model: model), model.efforts.isEmpty)
             browsing = nil
-        } label: {
-            Text(model.name)
-        }
+        } icon: { EmptyView() }
+            .help(model.description)
     }
 
-    private var divider: some View {
-        AitvarasTokens.Color.Line.separator
-            .frame(width: 1)
-            .padding(.vertical, AitvarasTokens.Space.xs)
-    }
-
-    private func column(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
+    private func column(
+        _ title: String, width: CGFloat = Self.columnWidth, @ViewBuilder rows: () -> some View
+    ) -> some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
-            Text(title)
-                .font(.aitvaras(.caption, weight: .medium))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .padding(.horizontal, AitvarasTokens.Space.sm)
-                .padding(.bottom, AitvarasTokens.Space.xs)
+            PickerTitle(text: title)
             rows()
         }
-        .frame(width: Self.columnWidth, alignment: .topLeading)
-        .padding(.horizontal, AitvarasTokens.Space.xs)
+        .frame(width: width, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
+}
 
-    private func row(
-        selected: Bool, help: String = "", action: @escaping () -> Void, @ViewBuilder label: () -> some View
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: AitvarasTokens.Space.s) {
-                label()
-                Spacer(minLength: 0)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
-                }
+extension ChatModel {
+    /// The CLI's description without the name some of them start it with
+    /// ("Opus 5 \u{B7} Most capable for complex work").
+    var shortDescription: String {
+        (description.components(separatedBy: " \u{B7} ").last ?? "").trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// An effort level as bars, more of them filled the higher it is.
+struct EffortBars: View {
+    let level: Int
+    let of: Int
+    var selected = false
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(1...max(of, 1), id: \.self) { bar in
+                Capsule()
+                    .fill(bar <= level ? filled : AnyShapeStyle(AitvarasTokens.Color.Fill.pressed))
+                    .frame(width: 3, height: 4 + 10 * CGFloat(bar) / CGFloat(max(of, 1)))
             }
-            .font(.aitvaras(.body))
         }
-        .buttonStyle(SidebarRowStyle(selected: selected))
-        .help(help)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .frame(width: PickerMetrics.mark, height: PickerMetrics.mark)
+        .accessibilityHidden(true)
+    }
+
+    private var filled: AnyShapeStyle {
+        AnyShapeStyle(selected ? AitvarasTokens.Color.State.running : AitvarasTokens.Color.Text.secondary)
     }
 }

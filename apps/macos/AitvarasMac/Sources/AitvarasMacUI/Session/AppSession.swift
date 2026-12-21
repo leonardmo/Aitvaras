@@ -28,6 +28,8 @@ public final class AppSession {
     public private(set) var activityRetentionRevision: UInt64 = 0
     /// What the main area shows.
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
+    /// What was open when Settings came up.
+    private var beforeSettings: SidebarSelection = .newChat(project: nil)
     /// The selected chat's transcript, while a chat is selected.
     public private(set) var openChat: OpenChat?
     /// The unsent message. It lives here, not in the composer, which makes
@@ -441,9 +443,21 @@ public final class AppSession {
     }
 
     /// Shows a chat, a new-chat composer, the activity log, the devices or the settings.
+    /// Back from Settings to what was open before, or to a new chat when
+    /// that is gone.
+    func leaveSettings() {
+        let gone = switch beforeSettings {
+        case .chat(let id, let place): summary(of: id, on: place) == nil
+        case .mirror(let id): mirror(id) == nil
+        case .newChat, .activity, .memory, .devices, .settings: false
+        }
+        select(gone ? .newChat(project: nil) : beforeSettings)
+    }
+
     public func select(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         find.close()
+        if selection.isSettings, !self.selection.isSettings { beforeSettings = self.selection }
         self.selection = selection
         attachmentPreview = nil
         let previous = openChat
@@ -1397,6 +1411,9 @@ public enum SidebarSelection: Hashable, Sendable {
     /// Paired devices, pairing, and each device's page and sign-ins.
     case devices
     case settings
+
+    /// Settings, whose pages take the sidebar's place.
+    var isSettings: Bool { self == .settings || self == .devices }
 }
 
 /// A chat row and the device that runs it.

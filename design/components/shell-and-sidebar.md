@@ -14,19 +14,22 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
   a capsule (22 pt) and keeps those corners when it opens. Its buttons and
   rows are inset by `space.sm` on every side and concentric with it (14 pt),
   which makes the icon buttons round. It holds
-  New chat, search and Show sidebar on top; Memory, Activity and Settings at
+  New chat, search and Show sidebar (with room for it) on top; Memory, Activity and Settings at
   the bottom. The content starts beside it; the window buttons sit on the
   content.
 - **Opening it.** The pointer on the bar opens it at once (no delay): its
-  right edge moves out in one motion with `spring.snappy`, without
+  right edge moves out in one motion with `spring.fold`, without
   overshooting, and uncovers the projects and chats beside the icons, which
   never move. Leaving it closes it after a short beat, but not while a name
   is typed in it. New project is the last row of its list.
-- **Show sidebar** (also ⌃⌘S) always brings the full sidebar back, whether
-  the user or a narrow window folded it: without room for it, the window
-  grows. Where it can't (full screen), the bar opens instead.
+- **Show sidebar** (also ⌃⌘S) is in the bar only while the window has room
+  for the full sidebar; it comes and goes as the window is resized. In a
+  narrower window the shortcut opens and closes the bar, and the user's
+  choice for a wide one stays.
+- **The window's size is the user's.** Nothing pressed inside the app changes
+  it.
 - **Folding.** Sidebar and bar are one element. Its edges, its corners and
-  the content beside it move together with `spring.snappy`; only what is
+  the content beside it move together with `spring.fold`; only what is
   inside fades. The same when it folds by itself and by hand. Under Reduce
   Motion nothing moves.
 - One **backdrop gradient** for the whole app, chosen in Settings > Appearance

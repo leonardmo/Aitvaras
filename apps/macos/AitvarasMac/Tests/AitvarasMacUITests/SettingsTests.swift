@@ -175,6 +175,21 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    /// Back leads to what was open before, also after going from page to
+    /// page, and never to a chat that is gone.
+    func testBackFromSettingsReturnsToWhatWasOpen() {
+        session.select(.memory)
+        session.select(.settings)
+        session.select(.devices)
+        session.leaveSettings()
+        XCTAssertEqual(session.selection, .memory)
+
+        session.select(.chat("gone"))
+        session.select(.settings)
+        session.leaveSettings()
+        XCTAssertEqual(session.selection, .newChat(project: nil))
+    }
+
     func testEveryPageRenders() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),

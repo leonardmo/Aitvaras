@@ -2,27 +2,22 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
-/// Settings, in the main window (⌘,), settings-and-empty-states.md: a
-/// sidebar that says where a setting applies, a search field on top, and
-/// one scrolling page. Every setting comes from the core's registry (#232).
+/// Settings, in the main window (⌘,), settings-and-empty-states.md: one
+/// scrolling page. The list of pages takes the sidebar's place meanwhile
+/// (`SettingsSidebar`). Every setting comes from the core's registry (#232).
 struct SettingsPane: View {
     @Bindable var session: AppSession
-    @State private var query = ""
 
     private var model: SettingsModel { session.settings }
 
     var body: some View {
         VStack(spacing: 0) {
             PaneHeader("Settings")
-            HStack(spacing: 0) {
-                SettingsSidebar(session: session, query: $query)
-                    .frame(width: 220)
-                ScrollView {
-                    page
-                        .frame(maxWidth: AitvarasTokens.Layout.settingsWidth, alignment: .leading)
-                        .padding(AitvarasTokens.Space.xl)
-                        .frame(maxWidth: .infinity)
-                }
+            ScrollView {
+                page
+                    .frame(maxWidth: AitvarasTokens.Layout.settingsWidth, alignment: .leading)
+                    .padding(AitvarasTokens.Space.xl)
+                    .frame(maxWidth: .infinity)
             }
         }
         .background(AitvarasTokens.Color.Surface.content)
@@ -78,17 +73,35 @@ struct SettingsPane: View {
     }
 }
 
-/// The sidebar: All devices, Devices, and search on top. While searching,
-/// the results take its place; a result jumps to its setting.
-private struct SettingsSidebar: View {
+/// The app's sidebar while Settings is open: Back, search, then All devices
+/// and Devices. While searching, the results take the pages' place; a
+/// result jumps to its setting.
+struct SettingsSidebar: View {
     @Bindable var session: AppSession
-    @Binding var query: String
+    let appearance: Appearance
+    /// In the open floating bar, whose icons stand in for the header.
+    var listOnly = false
+    @State private var query = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            TextField("Search", text: $query)
+            if !listOnly { SidebarHeader { SidebarButton(appearance: appearance) } }
+            Button {
+                query = ""
+                session.leaveSettings()
+            } label: {
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "chevron.left").frame(width: AitvarasTokens.Icon.frameMd)
+                    Text("Back").fontWeight(AitvarasTokens.FontWeight.medium)
+                }
+            }
+            .buttonStyle(SidebarRowStyle())
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+            // The header has its own height; no gap below it, as for New chat.
+            .padding(.top, listOnly ? AitvarasTokens.Space.sm : -AitvarasTokens.Space.sm)
+            TextField("Search settings", text: $query)
                 .textFieldStyle(.roundedBorder)
-                .padding([.horizontal, .top], AitvarasTokens.Space.md)
+                .padding(.horizontal, AitvarasTokens.Space.md)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     if query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -98,8 +111,15 @@ private struct SettingsSidebar: View {
                     }
                 }
                 .padding(.horizontal, AitvarasTokens.Space.sm)
+                .padding(.bottom, AitvarasTokens.Space.sm)
             }
+            .scrollIndicators(.never)
         }
+        // The bar stays open while something is searched in it.
+        .onChange(of: query.isEmpty) { _, empty in
+            if listOnly { appearance.holdFloating(!empty) }
+        }
+        .onDisappear { if listOnly { appearance.holdFloating(false) } }
     }
 
     @ViewBuilder private var pages: some View {
@@ -135,6 +155,7 @@ private struct SettingsSidebar: View {
                     session.lastError = "\(hit.title) is on \(hit.place). Open it there."
                 }
                 query = ""
+                appearance.endPeek()
             } label: {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(hit.title)
@@ -158,23 +179,20 @@ private struct SettingsSidebar: View {
         indent: Bool = false, dimmed: Bool = false
     ) -> some View {
         let selected = session.settings.location == location
-        return Button { session.settings.location = location } label: {
+        return Button {
+            session.settings.location = location
+            appearance.endPeek()
+        } label: {
             // Icons share one column, so every title starts at the same x.
-            Label {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Image(systemName: symbol).frame(width: AitvarasTokens.Icon.frameMd)
                 Text(title)
-            } icon: {
-                Image(systemName: symbol).frame(width: 20)
             }
-                .font(.system(size: AitvarasTokens.Text.body))
-                .foregroundStyle(dimmed ? AitvarasTokens.Color.Text.secondary : AitvarasTokens.Color.Text.primary)
-                .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
-                .padding(.leading, indent ? AitvarasTokens.Space.xl : AitvarasTokens.Space.sm)
-                .background(
-                    selected ? AitvarasTokens.Color.Surface.selection : .clear,
-                    in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
-                .contentShape(.rect)
+            .font(.system(size: AitvarasTokens.Text.body))
+            .foregroundStyle(dimmed ? AitvarasTokens.Color.Text.secondary : AitvarasTokens.Color.Text.primary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarRowStyle(
+            selected: selected, leading: indent ? AitvarasTokens.Space.xl : AitvarasTokens.Space.sm))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

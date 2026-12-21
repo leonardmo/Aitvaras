@@ -85,47 +85,45 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(window.contentView?.frame.size, NSWindow.minimumSize)
     }
 
-    /// The sidebar button always brings the full sidebar back, whoever
-    /// folded it: hidden by hand, by a narrow window, or by hand and then
-    /// narrowed. The window grows when there's no room.
-    func testTheSidebarButtonAlwaysBringsTheSidebarBack() {
+    /// With room the button shows and hides the sidebar. Without room there
+    /// is no button, the shortcut opens the bar, and the user's choice for a
+    /// wider window stays.
+    func testTheSidebarButtonFollowsTheWindowsRoom() {
         let needed = AitvarasTokens.Layout.sidebarWidth + AitvarasTokens.Layout.contentMinWidth
-        for (hidden, start) in [(true, 1100.0), (false, 740.0), (true, 740.0)] {
+        for shown in [true, false] {
             let appearance = Appearance(defaults: defaults) { _ in }
-            appearance.sidebarShown = !hidden
-            var width = start
-            appearance.growWindow = { width = max(width, $0); return true }
-            XCTAssertTrue(appearance.folds(windowWidth: width))
-            appearance.toggleSidebar(folded: true)
-            XCTAssertFalse(appearance.folds(windowWidth: width), "hidden \(hidden) at \(start)")
-            XCTAssertEqual(width, max(start, needed))
+            appearance.sidebarShown = shown
+            XCTAssertFalse(appearance.sidebarFits(windowWidth: needed - 1))
+            appearance.toggleSidebar(windowWidth: needed - 1)
+            XCTAssertTrue(appearance.peeking)
+            appearance.toggleSidebar(windowWidth: needed - 1)
             XCTAssertFalse(appearance.peeking)
-            appearance.toggleSidebar(folded: false)
-            XCTAssertTrue(appearance.folds(windowWidth: 5000))
+            XCTAssertEqual(appearance.sidebarShown, shown)
+
+            XCTAssertTrue(appearance.sidebarFits(windowWidth: needed))
+            XCTAssertEqual(appearance.folds(windowWidth: needed), !shown)
+            appearance.toggleSidebar(windowWidth: needed)
+            XCTAssertEqual(appearance.folds(windowWidth: needed), shown)
         }
-        // A window that can't grow opens the bar instead.
-        let appearance = Appearance(defaults: defaults) { _ in }
-        appearance.growWindow = { _ in false }
-        appearance.toggleSidebar(folded: true)
-        XCTAssertTrue(appearance.peeking)
-        appearance.endPeek()
     }
 
-    /// The real window grows to fit the sidebar.
-    func testTheSidebarButtonGrowsTheWindow() throws {
+    /// No button in the app changes the window's size.
+    func testTheSidebarButtonLeavesTheWindowAlone() {
         let appearance = Appearance(defaults: defaults) { _ in }
         let window = NSWindow.shell(title: "Test", content: WindowShell(appearance: appearance) {
             Color.clear
         } rail: { Color.clear } list: { Color.clear } content: { Color.clear })
         defer { window.close() }
         window.orderFront(nil)
-        window.setContentSize(NSWindow.minimumSize)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        let width = { window.contentView?.frame.width ?? 0 }
-        XCTAssertTrue(appearance.folds(windowWidth: width()))
-        try XCTSkipIf((window.screen?.visibleFrame.width ?? 0) < 1000, "needs a display with room")
-        appearance.toggleSidebar(folded: true)
-        XCTAssertFalse(appearance.folds(windowWidth: width()))
+        for width in [AitvarasTokens.Layout.windowMinWidth, 1000] {
+            window.setContentSize(NSSize(width: width, height: 600))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            let before = window.frame
+            appearance.toggleSidebar(windowWidth: width)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            XCTAssertEqual(window.frame, before)
+            appearance.endPeek()
+        }
     }
 
     /// The bar opens at once and closes when the pointer is elsewhere, also

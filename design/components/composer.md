@@ -92,16 +92,30 @@ breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
   (`composer.resize`, `spring.snappy`); the controls row stays attached to the
   bottom.
 
-## Chip menus
+## Pickers
 
-Glass menus above their chip. **Device:** this Mac and the paired ones, what
-each can run, offline ones greyed. **Model:** grouped by agent, then Effort.
-An agent (later each account) that already has a session in this chat has a
-small dot (6 pt, secondary text color) after its name; the one the chat runs
-on has none. Its tooltip says what switching does: "Has a session, 12 new"
-or "Starts fresh, 212 messages".
-**Mode:** each with one line saying what it does; Full access in the risk
-color. **Context pill:** the share used, what Aitvaras added, and Compact Now.
+Device, Model and Mode are one control. The **chip** is a solid capsule on the
+glass (`surface.raised`, `shadow.card`), its icon in a round tile concentric
+with it. The **panel** always opens above the chip and is opaque: `surface.card`
+with a breath of the app's backdrop, no lines inside.
+
+A **row** has an icon in a 26 pt tile, the name, one quieter line under it and a
+checkmark when chosen. The chosen row has `surface.selection`, and its tile the
+Dusk accent. A risky choice keeps the risk color. Arrow keys and Return work in
+the one-column panels.
+
+- **Device:** this Mac and the paired ones, each with the agents that answered on
+  it; offline ones greyed. In a git project also the Own worktree switch.
+- **Model:** columns for agent, model and effort. A model has the CLI's own
+  description, an effort level its bars. An agent (later each account) that
+  already has a session in this chat has a small dot (6 pt, secondary text color)
+  after its name; the one the chat runs on has none. The line under the name says
+  what switching does: "Has a session, 12 new" or "Starts fresh, 212 messages".
+- **Mode:** each with one line saying what it does; Full access in the risk
+  color, and while it runs its minutes and Add an Hour.
+
+The **context pill** and the **usage capsule** open upward on the same surface.
+Context: the share used, what Aitvaras added, and Compact Now.
 
 ## On top of the editor
 

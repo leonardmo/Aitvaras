@@ -13,8 +13,12 @@ struct SidebarView: View {
     static let recentChats = 5
 
     var body: some View {
-        SidebarContent(model: model, actions: actions, appearance: appearance) { project in
-            ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+        SettingsSwap(settings: session.selection.isSettings) {
+            SidebarContent(model: model, actions: actions, appearance: appearance) { project in
+                ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+            }
+        } pages: {
+            SettingsSidebar(session: session, appearance: appearance)
         }
         // For the projects' Worktrees menus.
         .task(id: session.projects.rows.filter { $0.storage == .git }.map(\.id)) {
@@ -24,8 +28,12 @@ struct SidebarView: View {
 
     /// What the open floating bar shows beside its icons.
     var list: some View {
-        SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true) { project in
-            ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+        SettingsSwap(settings: session.selection.isSettings) {
+            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true) { project in
+                ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+            }
+        } pages: {
+            SettingsSidebar(session: session, appearance: appearance, listOnly: true)
         }
     }
 
@@ -50,7 +58,11 @@ struct SidebarView: View {
 
     var actions: SidebarActions {
         SidebarActions(
-            select: { appearance.endPeek(); session.select($0) },
+            select: {
+                // The open bar shows the settings pages next.
+                if $0 != .settings { appearance.endPeek() }
+                session.select($0)
+            },
             openMatch: { appearance.endPeek(); session.openMatch($0, seq: $1) },
             createProject: { session.createProject(named: $0) },
             rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
@@ -175,6 +187,41 @@ extension SidebarModel {
     }
 }
 
+/// The chats, or the settings pages while Settings is open. The chats stay
+/// underneath, so their folders and scroll position are as they were.
+private struct SettingsSwap<Chats: View, Pages: View>: View {
+    let settings: Bool
+    @ViewBuilder let chats: Chats
+    @ViewBuilder let pages: Pages
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            chats
+                .opacity(settings ? 0 : 1)
+                .allowsHitTesting(!settings)
+                .accessibilityHidden(settings)
+            if settings { pages.transition(.opacity) }
+        }
+        .animation(
+            .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.fast), value: settings)
+    }
+}
+
+/// The line beside the window buttons, on top of the full sidebar.
+struct SidebarHeader<Buttons: View>: View {
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.xxs) {
+            Spacer()
+            buttons
+        }
+        .padding(.trailing, AitvarasTokens.Space.sm)
+        .frame(height: PaneHeader<EmptyView>.height)
+        .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
+    }
+}
+
 /// One line above the sidebar's icons with one button (DS4).
 struct SidebarNotice: Equatable {
     enum Kind: Equatable {
@@ -246,8 +293,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     }
 
     @ViewBuilder private var header: some View {
-        HStack(spacing: AitvarasTokens.Space.xxs) {
-            Spacer()
+        SidebarHeader {
             Button(action: actions.search) {
                 Image(systemName: "magnifyingglass").foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
@@ -256,8 +302,8 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             .accessibilityLabel("Search chats")
             SidebarButton(appearance: appearance)
         }
-        .frame(height: PaneHeader<EmptyView>.height)
-        .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
+        // It has its own padding.
+        .padding(.trailing, -AitvarasTokens.Space.sm)
 
         Button { actions.select(.newChat(project: nil)) } label: {
             HStack(spacing: AitvarasTokens.Space.sm) {

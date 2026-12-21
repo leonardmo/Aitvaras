@@ -84,9 +84,6 @@ final class Appearance {
         guard let view = self?.barView, let window = view.window else { return false }
         return view.bounds.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
-    @ObservationIgnored lazy var growWindow: (CGFloat) -> Bool = { [weak self] in
-        self?.growBarWindow(to: $0) ?? false
-    }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let setAppearance: (NSAppearance?) -> Void
@@ -160,17 +157,27 @@ final class Appearance {
     /// would get narrower than `layout.contentMinWidth`. Folding and
     /// unfolding happen at the same width, so it can't flicker.
     func folds(windowWidth: CGFloat) -> Bool {
-        !sidebarShown || windowWidth - sidebarWidth < AitvarasTokens.Layout.contentMinWidth
+        !sidebarShown || !sidebarFits(windowWidth: windowWidth)
     }
 
-    /// The sidebar button and ⌃⌘S: the full sidebar, or the bar. Without
-    /// room for the sidebar the window grows; where it can't (full screen,
-    /// a small display), the bar opens instead.
-    func toggleSidebar(folded: Bool) {
+    /// Whether the full sidebar has room; without it there is no Show
+    /// sidebar button. The window's size is the user's: nothing in the app
+    /// changes it.
+    func sidebarFits(windowWidth: CGFloat) -> Bool {
+        windowWidth - sidebarWidth >= AitvarasTokens.Layout.contentMinWidth
+    }
+
+    /// The sidebar button and ⌃⌘S: the full sidebar, or the bar. In a window
+    /// too narrow for the sidebar the shortcut opens and closes the bar, and
+    /// the user's choice for a wider one stays as it was.
+    func toggleSidebar(windowWidth: CGFloat) {
+        let open = peeking
         endPeek()
-        sidebarShown = folded
-        guard folded else { return }
-        if !growWindow(sidebarWidth + AitvarasTokens.Layout.contentMinWidth) { openFloating(visited: false) }
+        if sidebarFits(windowWidth: windowWidth) {
+            sidebarShown.toggle()
+        } else if !open {
+            openFloating(visited: false)
+        }
     }
 
     /// The pointer came onto the folded bar. It opens at once, so the icons
@@ -214,21 +221,6 @@ final class Appearance {
         peekTask?.cancel()
         peekTask = nil
         peeking = false
-    }
-
-    /// Widens the bar's window to `width`, on its screen. False if it can't.
-    private func growBarWindow(to width: CGFloat) -> Bool {
-        guard let window = barView?.window, let content = window.contentView else { return false }
-        let missing = width - content.frame.width
-        if missing <= 0 { return true }
-        guard !window.styleMask.contains(.fullScreen), let screen = window.screen?.visibleFrame,
-              window.frame.width + missing <= screen.width
-        else { return false }
-        var frame = window.frame
-        frame.size.width += missing
-        frame.origin.x = max(screen.minX, min(frame.origin.x, screen.maxX - frame.width))
-        window.setFrame(frame, display: true, animate: Motion.allowsMovement)
-        return true
     }
 
     func setSidebarWidth(_ width: CGFloat) {

@@ -10,6 +10,7 @@ struct SidebarRail: View {
     let actions: SidebarActions
     let appearance: Appearance
     @Environment(\.nestedRadius) private var radius
+    @Environment(\.shellWidth) private var width
 
     var body: some View {
         VStack(spacing: AitvarasTokens.Space.xs) {
@@ -17,7 +18,10 @@ struct SidebarRail: View {
                 actions.select(.newChat(project: nil))
             }
             icon("magnifyingglass", "Search chats (⇧⌘F)", action: actions.search)
-            icon("sidebar.left", "Show sidebar (⌃⌘S)") { appearance.toggleSidebar(folded: true) }
+            if appearance.sidebarFits(windowWidth: width) {
+                icon("sidebar.left", "Show sidebar (⌃⌘S)") { appearance.toggleSidebar(windowWidth: width) }
+                    .transition(.opacity)
+            }
             Spacer()
             icon("book", "Memory", on: selection == .memory) { actions.select(.memory) }
             icon("waveform.path.ecg", waiting > 0 ? "Activity: \(waiting) waiting" : "Activity",

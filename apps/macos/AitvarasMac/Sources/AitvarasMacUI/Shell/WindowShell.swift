@@ -35,9 +35,14 @@ struct WindowShell<Sidebar: View, Rail: View, List: View, Content: View>: View {
                 MorphingSidebar(appearance: appearance, folded: folded, sidebar: sidebar, rail: rail, list: list)
             }
             .environment(\.sidebarFolded, folded)
+            .environment(\.shellWidth, window.size.width)
             // Folding moves the sidebar's edge, the content and its header
             // together. Dragging the sidebar's width isn't animated.
-            .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: folded)
+            .animation(Motion.allowsMovement ? AitvarasTokens.Spring.fold : nil, value: folded)
+            // The bar's Show sidebar button comes and goes with the room.
+            .animation(
+                Motion.allowsMovement ? AitvarasTokens.Spring.fold : nil,
+                value: appearance.sidebarFits(windowWidth: window.size.width))
             .onChange(of: folded) { appearance.endPeek() }
         }
         .ignoresSafeArea()
@@ -111,7 +116,7 @@ private struct MorphingSidebar<Sidebar: View, Rail: View, List: View>: View {
         .contentShape(shape)
         .background { BarView(appearance: appearance) }
         .onHover { if $0 && folded { appearance.hoverFloating() } }
-        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: open)
+        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.fold : nil, value: open)
         .padding(.top, folded ? PaneHeader<EmptyView>.height : 0)
         .padding([.leading, .bottom], folded ? AitvarasTokens.Space.sm : 0)
     }
@@ -149,6 +154,8 @@ private struct BarView: NSViewRepresentable {
 extension EnvironmentValues {
     /// The sidebar is a rail (or open over the content from the rail).
     @Entry var sidebarFolded = false
+    /// The window's width: whether the full sidebar has room.
+    @Entry var shellWidth: CGFloat = 0
     /// The radius of rows and icon buttons, set by a container whose own
     /// corners ask for a concentric one.
     @Entry var nestedRadius = AitvarasTokens.Radius.sm
@@ -288,9 +295,10 @@ struct PaneTitle: View {
 struct SidebarButton: View {
     let appearance: Appearance
     @Environment(\.sidebarFolded) private var folded
+    @Environment(\.shellWidth) private var width
 
     var body: some View {
-        Button { appearance.toggleSidebar(folded: folded) } label: {
+        Button { appearance.toggleSidebar(windowWidth: width) } label: {
             Image(systemName: "sidebar.left").foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }
         .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))

@@ -41,12 +41,27 @@ struct Chip: View {
 
     private var height: CGFloat { small ? AitvarasTokens.Control.heightSm : AitvarasTokens.Control.heightMd }
 
+    private var side: CGFloat { small ? AitvarasTokens.Space.sm : 10 }
+    private let markInset = AitvarasTokens.Space.xs
+
     private var capsule: some View {
         HStack(spacing: AitvarasTokens.Space.s) {
             if let symbol {
-                Image(systemName: symbol)
-                    .foregroundStyle(dim)
-                    .accessibilityHidden(true)
+                if opensMenu {
+                    // In a round tile, concentric with the capsule.
+                    Image(systemName: symbol)
+                        .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
+                        .foregroundStyle(label)
+                        .frame(width: height - 2 * markInset, height: height - 2 * markInset)
+                        .background(
+                            tone == .risk ? AitvarasTokens.Color.Risk.fill : AitvarasTokens.Color.Surface.selection,
+                            in: .circle)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: symbol)
+                        .foregroundStyle(dim)
+                        .accessibilityHidden(true)
+                }
             }
             if symbol == nil || !labelHidden {
                 Text(text)
@@ -68,9 +83,13 @@ struct Chip: View {
         .foregroundStyle(label)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, small ? AitvarasTokens.Space.sm : 10)
+        .padding(.leading, opensMenu && symbol != nil ? markInset : side)
+        .padding(.trailing, side)
         .frame(height: height)
         .background(fill, in: .capsule)
+        // A picker's chip lies on the glass as a solid control.
+        .background(opensMenu ? AitvarasTokens.Color.Surface.raised : .clear, in: .capsule)
+        .tokenShadow(AitvarasTokens.Shadow.card, visible: opensMenu)
         .overlay {
             if tone == .on {
                 // Not a Capsule: its border gets stray lines at both ends.
@@ -92,7 +111,7 @@ struct Chip: View {
 
     private var fill: Color {
         switch tone {
-        case .neutral: AitvarasTokens.Color.Fill.secondary
+        case .neutral: opensMenu ? .clear : AitvarasTokens.Color.Fill.secondary
         case .risk: AitvarasTokens.Color.Risk.fill
         case .on: AitvarasTokens.Color.Surface.selection
         }

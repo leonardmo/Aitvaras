@@ -446,6 +446,7 @@ struct Composer: View {
     /// The open chat whose model changed during a turn: it applies next.
     @State private var pendingModel: String?
     @State private var showingUsage = false
+    @State private var showingContext = false
     /// "Work in a worktree" for a new chat; `nil` until the core suggested.
     @State private var worktree: Bool?
     /// The text's own height, and the one the user dragged the editor to.
@@ -504,22 +505,33 @@ struct Composer: View {
         let left = mode == .fullAccess ? openSummary?.fullAccessEndsMs.map(FullAccessClock.init) : nil
         return TimelineView(.everyMinute) { time in
             let minutes = left?.minutes(at: time.date)
-            ChipMenu(
+            ChipPicker(chip: Chip(
                 text: mode.title, symbol: pendingMode != nil && isWorking ? "clock" : mode.symbol,
-                tone: mode == .fullAccess ? .risk : .neutral,
+                tone: mode == .fullAccess ? .risk : .neutral, opensMenu: true,
                 detail: minutes.map { "\($0) min" },
-                detailColor: minutes.map { $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text }
-            ) {
-                ForEach([ChatMode.ask, .auto, .fullAccess], id: \.self) { choice in
-                    Toggle(isOn: Binding(get: { choice == mode }, set: { if $0 { changeMode(choice) } })) {
-                        Label(choice.title, systemImage: choice.symbol)
-                        Text(choice.explanation)
-                    }
-                }
-                if mode == .fullAccess, left != nil, let chat = session.openChat {
-                    Divider()
-                    Button("Add an Hour", systemImage: "plus.circle") {
-                        Task { await session.addFullAccessHour(for: chat) }
+                detailColor: minutes.map { $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text })
+            ) { close in
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                    PickerList(title: "Permissions", options: [ChatMode.ask, .auto, .fullAccess].map { choice in
+                        PickerOption(
+                            id: choice.title, symbol: choice.symbol, title: choice.title, detail: choice.explanation,
+                            selected: choice == mode, risk: choice == .fullAccess
+                        ) {
+                            if choice != mode { changeMode(choice) }
+                            close()
+                        }
+                    })
+                    if mode == .fullAccess, let minutes, let chat = session.openChat {
+                        HStack {
+                            Text("Ends in \(minutes) min")
+                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                .monospacedDigit()
+                            Spacer()
+                            Button("Add an Hour") { Task { await session.addFullAccessHour(for: chat) } }
+                                .buttonStyle(.aitvaras(.secondary, size: .sm))
+                        }
+                        .font(.aitvaras(.footnote))
+                        .padding(.horizontal, AitvarasTokens.Space.s)
                     }
                 }
             }
@@ -803,19 +815,10 @@ struct Composer: View {
                             agent: usage.agent == .codex ? "Codex" : "Claude", readings: readings, now: now)
                     }
                     if let context, let chat = session.openChat {
-                        MeterRow(
-                            name: "Context", value: Self.share(context).map(Self.percent) ?? "–",
-                            fraction: Self.share(context) ?? 0, gradient: AitvarasTokens.Gradient.dusk,
-                            note: "Aitvaras added \(context.addedBytes.formatted(.byteCount(style: .file))) since the last reset")
-                        if context.canCompact || context.compactQueued {
-                            compactButton(context, for: chat).buttonStyle(.aitvaras(.secondary))
-                        }
+                        contextDetails(context, for: chat)
                     }
                 }
-                .padding(AitvarasTokens.Space.lg)
-                .frame(width: 230)
-                // The system's own glass turns gray in a background window.
-                .presentationBackground(AitvarasTokens.Color.Surface.card)
+                .figuresPanel()
             }
     }
 
@@ -847,17 +850,28 @@ struct Composer: View {
     @ViewBuilder
     private var newChatChips: some View {
         // Always shown, "This Mac" too (DS26).
-        ChipMenu(text: session.name(of: runOn), symbol: deviceSymbol(runOn)) {
-            Section("Runs on") {
-                ForEach(places, id: \.self) { choice in
-                    Toggle(session.name(of: choice), isOn: Binding(
-                        get: { choice == runOn }, set: { if $0 { place = choice } }))
+        ChipPicker(chip: Chip(
+            text: session.name(of: runOn), symbol: deviceSymbol(runOn), opensMenu: true)
+        ) { close in
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                PickerList(title: "Runs on", options: places.map { choice in
+                    deviceOption(choice, selected: choice == runOn) {
+                        place = choice
+                        close()
+                    }
+                })
+                if offersWorktree {
+                    Toggle(isOn: Binding(get: { worktree == true }, set: { worktree = $0 })) {
+                        HStack(spacing: AitvarasTokens.Space.sm) {
+                            PickerMark(symbol: "arrow.triangle.branch")
+                            Text("Own worktree")
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .toggleStyle(.aitvaras)
+                    .padding(.horizontal, AitvarasTokens.Space.s)
+                    .frame(width: PickerMetrics.width)
                 }
-            }
-            if offersWorktree {
-                Divider()
-                Toggle("Own Worktree", isOn: Binding(
-                    get: { worktree == true }, set: { worktree = $0 }))
             }
         }
         .help("Runs on \(session.name(of: runOn))")
@@ -961,45 +975,59 @@ struct Composer: View {
     }
 
     private func deviceSymbol(_ place: Place) -> String {
-        place == .mac ? "laptopcomputer" : "server.rack"
+        place.deviceId.map { session.device($0)?.symbol ?? "server.rack" } ?? "laptopcomputer"
     }
 
-    /// The context pill; its menu says how much is used and compacts.
+    /// A device in the picker, with the agents that answered on it.
+    private func deviceOption(_ place: Place, selected: Bool, action: @escaping () -> Void) -> PickerOption {
+        let lists = session.agentModels(on: place)
+        let agents = ChatAgent.all.filter { lists[$0]?.isEmpty == false }.map(\.title).joined(separator: ", ")
+        let reachable = isReachable(place)
+        let status = place.deviceId.flatMap { session.device($0)?.row.status } ?? ""
+        return PickerOption(
+            id: place.deviceId ?? "mac", symbol: deviceSymbol(place), title: session.name(of: place),
+            detail: reachable && !agents.isEmpty ? agents : status, selected: selected, enabled: selected || reachable,
+            action: action)
+    }
+
+    /// The context pill; it opens how much is used and Compact Now.
     private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
-        let fraction = Self.share(gauge)
         let summary = Self.summary(gauge)
-        return Menu {
-            Section(summary) {
-                if let used = gauge.usedTokens, let window = gauge.windowTokens {
-                    Text("\(used.formatted()) of \(window.formatted()) tokens")
-                }
-                if gauge.addedBytes > 0 {
-                    Text("Aitvaras added \(gauge.addedBytes.formatted(.byteCount(style: .file))) since the last compaction.")
-                }
+        return Button { showingContext.toggle() } label: { ContextPill(used: Self.share(gauge) ?? 0) }
+            .buttonStyle(.plain)
+            .help(summary)
+            .accessibilityLabel(summary)
+            .popover(isPresented: $showingContext, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) { contextDetails(gauge, for: chat) }
+                    .figuresPanel()
             }
-            if gauge.canCompact || gauge.compactQueued {
-                compactButton(gauge, for: chat)
-            }
-        } label: {
-            ContextPill(used: fraction ?? 0)
+    }
+
+    @ViewBuilder
+    private func contextDetails(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
+        MeterRow(
+            name: "Context", value: Self.share(gauge).map(Self.percent) ?? "–",
+            fraction: Self.share(gauge) ?? 0, gradient: AitvarasTokens.Gradient.dusk,
+            note: "Aitvaras added \(gauge.addedBytes.formatted(.byteCount(style: .file))) since the last reset")
+        if gauge.canCompact || gauge.compactQueued {
+            compactButton(gauge, for: chat).buttonStyle(.aitvaras(.secondary))
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(summary)
-        .accessibilityLabel(summary)
     }
 
     /// Where the open chat runs; choosing another device moves it there.
     private func deviceChip(_ chat: OpenChat) -> some View {
         let targets = session.moveTargets(from: chat.place)
-        return ChipMenu(text: session.name(of: chat.place), symbol: deviceSymbol(chat.place)) {
-            Section("Move to") {
-                ForEach(targets, id: \.self) { target in
-                    Button(session.name(of: target)) { moving = target }
-                }
-            }
+        let offline = session.devices.filter { !$0.isOnline }.map { Place.device($0.id) }.filter { $0 != chat.place }
+        return ChipPicker(chip: Chip(
+            text: session.name(of: chat.place), symbol: deviceSymbol(chat.place), opensMenu: true)
+        ) { close in
+            PickerList(title: "Runs on", options: [chat.place].map { deviceOption($0, selected: true, action: close) }
+                + (targets + offline).map { target in
+                    deviceOption(target, selected: false) {
+                        close()
+                        moving = target
+                    }
+                })
         }
         .disabled(targets.isEmpty || isMoving || sending)
         .help(targets.isEmpty ? "Runs on \(session.name(of: chat.place))" : "Move to another device")

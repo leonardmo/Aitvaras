@@ -125,7 +125,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
 
     @objc func toggleSidebar(_ sender: Any?) {
         let width = window?.contentView?.bounds.width ?? NSWindow.defaultSize.width
-        Appearance.shared.toggleSidebar(folded: Appearance.shared.folds(windowWidth: width))
+        Appearance.shared.toggleSidebar(windowWidth: width)
     }
 
     private func showWindow(_ session: AppSession) {

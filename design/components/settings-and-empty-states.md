@@ -6,9 +6,11 @@ Catalog: sections "Settings" and "Empty states".
 
 - In the main window (⌘,), never a window of its own; `layout.settingsWidth`
   for the page body.
-- **Sidebar** with the same translucent material over the same app backdrop
-  as the main window; rows at `layout.rowHeight` with a glyph and label;
-  selected: `surface.selection`.
+- **One sidebar.** While Settings is open, its pages take the place of the
+  chats in the app's sidebar: Back (to what was open before), search, then the
+  pages, as rows at `layout.rowHeight` with a glyph and label; selected:
+  `surface.selection`. Folded, the floating bar opens with the same list. The
+  chats' folders and scroll position stay as they were.
 - **Page:** a title (`text.title2`), then groups. A group title in secondary
   footnote text, then a glass group (`surface.card`, `radius.lg`, rim light,
   hairline) with rows at least 44 pt high, divided by `line.separator`.
