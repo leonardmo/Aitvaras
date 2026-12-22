@@ -1604,7 +1604,10 @@ impl ChatService {
                     .into(),
             ));
         }
-        if record.status.is_active() && record.sandboxed() != wanted.sandboxed() {
+        // At its handover card the chat waits with no turn running: leaving
+        // Full access applies at once there, as in an idle chat.
+        let turn_runs = record.status.is_active() && !self.waits_at_card(&session, &record).await;
+        if turn_runs && record.sandboxed() != wanted.sandboxed() {
             // Into or out of Full access moves the sandbox, which the
             // running turn can't: the choice is kept and applies when the
             // turn has ended (`apply_next_mode`), whatever the app does
@@ -1624,7 +1627,7 @@ impl ChatService {
             .write(move |ctx| chats::set_mode(ctx, chat, mode))
             .await?;
         // A running turn keeps its mode.
-        if !self.record(chat).await?.status.is_active() {
+        if !turn_runs {
             session.set_tool_mode(mode);
         }
         Ok(())
@@ -1721,7 +1724,8 @@ impl ChatService {
                 continue;
             };
             // At its handover card a chat waits with no turn running.
-            let turn_runs = record.status.is_active() && !self.waits_at_card(&record).await;
+            let turn_runs =
+                record.status.is_active() && !self.waits_at_card(&session, &record).await;
             if turn_runs || record.status == ChatStatus::Moving {
                 continue;
             }
@@ -2590,7 +2594,7 @@ impl ChatService {
                 // too, or that turn would run in a Full access the user
                 // left at the card, or one whose time is over.
                 let turn_runs = match &record {
-                    Some(r) => r.status.is_active() && !self.waits_at_card(r).await,
+                    Some(r) => r.status.is_active() && !self.waits_at_card(session, r).await,
                     None => false,
                 };
                 // A mode that waited for the turn before.
