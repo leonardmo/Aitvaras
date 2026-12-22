@@ -9,8 +9,11 @@
 #
 # The record is two lines in the PR description, each on its own; the last of
 # each counts, and both must name the same commit:
-#   Review level: <standard|critical>, round <n>, up to <sha> (<model>), <why>
+#   Review level: <standard|critical>, round <n>, up to <sha>, <n> Must fix open (<model>), <why>
 #   Reviewed up to <sha>
+# A new level line withdraws every `Reviewed up to` above it, and one that
+# says a Must fix is open fails, so an earlier round's record can't stand in
+# for a later one of the same commit. (Older lines don't state the number.)
 # The level must be critical when the PR has the `security` label or touches a
 # path in .github/security-paths or in the `critical-paths` block of the
 # review-pr skill. (The paths are checked besides the label because the label
@@ -105,21 +108,24 @@ fi
 
 line='^[[:space:]]*Reviewed up to `?([0-9a-f]{7,40})`?[.]?[[:space:]]*$'
 level_line='^[[:space:]]*Review level: (standard|critical), round [0-9]+, up to `?([0-9a-f]{7,40})`?([^0-9a-zA-Z].*)?$'
-reviewed="" level="" level_sha="" level_text=""
+must_fix_part='^, ([0-9]+) Must fix open'
+reviewed="" level="" level_sha="" level_text="" must_fix=0
 while IFS= read -r text; do
     text=${text%$'\r'}
     if [[ "$text" =~ $line ]]; then reviewed=${BASH_REMATCH[1]}; fi
     if [[ "$text" =~ ^[[:space:]]*Review\ level: ]]; then
         # A last line that can't be read must not leave an older one counting.
-        level_text=$text level="" level_sha=""
+        level_text=$text level="" level_sha="" reviewed="" must_fix=0
         if [[ "$text" =~ $level_line ]]; then
             level=${BASH_REMATCH[1]} level_sha=${BASH_REMATCH[2]}
+            if [[ "${BASH_REMATCH[3]}" =~ $must_fix_part ]]; then must_fix=${BASH_REMATCH[1]}; fi
         fi
     fi
 done <<< "${PR_BODY:-}"
-[[ -n "$reviewed" ]] || fail "the PR description has no 'Reviewed up to <sha>' line"
+[[ "$must_fix" =~ ^0+$ ]] || fail "the last review round left $must_fix Must fix open"
+[[ -n "$reviewed" ]] || fail "the PR description has no 'Reviewed up to <sha>' line${level_text:+ below the last 'Review level' line}"
 [[ -n "$level_text" ]] || fail "the PR description has no 'Review level: …' line"
-[[ -n "$level" ]] || fail "the last 'Review level' line isn't 'Review level: <standard|critical>, round <n>, up to <sha> (<model>), <why>'"
+[[ -n "$level" ]] || fail "the last 'Review level' line isn't 'Review level: <standard|critical>, round <n>, up to <sha>, <n> Must fix open (<model>), <why>'"
 
 sha=$(resolve "$reviewed") || fail "the reviewed commit $reviewed isn't in this PR"
 git merge-base --is-ancestor "$sha" "$head" || fail "the reviewed commit $reviewed isn't in this PR (a rebase after the review? merge the base branch instead)"

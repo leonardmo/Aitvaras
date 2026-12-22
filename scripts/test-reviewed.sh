@@ -65,17 +65,28 @@ expect fail "the template's placeholder as level" "Review level: <standard or cr
 Reviewed up to $first"
 expect fail "an unknown level" "$(record "$first" light)"
 SAYS="isn't 'Review level" expect fail "an unreadable level line below a good one" "$(record "$first")
-Review level: critical, up to $first"
+Review level: critical, up to $first
+Reviewed up to $first"
 for tail in "" " (Opus 5.5 (allowed; critical level)), why" " (gpt), why" " (a) (b), why" " (no Must fix)"; do
     expect pass "level line ending in '$tail'" "Review level: critical, round 12, up to \`$first\`$tail
 Reviewed up to ${first:0:9}"
 done
+# The same commit can get a second round (a critical one after a standard one).
+# Its open Must fix must not pass on the first round's `Reviewed up to`.
+SAYS="no 'Reviewed up to" expect fail "a round with a Must fix below an older record" "$(record "$first")
+Review level: critical, round 1, up to $first (opus), a reason"
+SAYS="Must fix open" expect fail "a round with a Must fix above an older record" "Review level: critical, round 1, up to $first, 1 Must fix open (opus), a reason
+Reviewed up to $first"
+SAYS="Must fix open" expect fail "ten Must fixes" "Review level: critical, round 1, up to $first, 10 Must fix open (opus), a reason
+Reviewed up to $first"
+expect pass "no Must fix open" "Review level: critical, round 1, up to $first, 0 Must fix open (opus), a reason
+Reviewed up to $first"
 SAYS="critical review" LABELED=true expect fail "a standard review of a labeled PR" "$(record "$first")"
 LABELED=true expect pass "a critical review of a labeled PR" "$(record "$first" critical)"
 SAYS="PR_SECURITY" LABELED='' expect fail "the label isn't passed in" "$(record "$first" critical)"
 
 second=$(commit feature.txt two)
-SAYS="same, last round" expect fail "a newer round that still had a Must fix" "$(record "$first")
+SAYS="below the last 'Review level'" expect fail "a newer round that still had a Must fix" "$(record "$first")
 Review level: standard, round 2, up to $second (opus), a reason"
 SAYS="same, last round" expect fail "a review recorded for a later commit than its level" "Review level: standard, round 1, up to $first (opus)
 Reviewed up to $second"
@@ -199,7 +210,10 @@ real_git=$(command -v git)
 mkdir "$tmp/.git/bin"
 cat > "$tmp/.git/bin/git" <<'STUB'
 #!/usr/bin/env bash
-for arg in "$@"; do if [[ "$arg" == "$BREAK" ]]; then exit 128; fi; done
+for arg in "$@"; do
+    # BREAK=<argument>, or BREAK=last:<sha>: only calls that end with it.
+    if [[ "$arg" == "$BREAK" || "last:${*: -1}" == "$BREAK" ]]; then exit 128; fi
+done
 exec "$REAL_GIT" "$@"
 STUB
 chmod +x "$tmp/.git/bin/git"
@@ -209,6 +223,8 @@ broken_git nothing pass "the git stub alone changes nothing" "$(record "$kept")"
 for call in rev-list merge-tree diff-tree log diff merge-base; do
     broken_git "$call" fail "git $call fails" "$(record "$kept")"
 done
+# The second merge-base call, which asks whether the base holds the commit.
+SAYS="git failed" broken_git "last:$(git rev-parse main)" fail "git fails on the base branch check" "$(record "$kept")"
 SAYS="git failed" broken_git rev-list fail "git rev-list fails in Dependabot's PR" "Bumps a crate" "dependabot[bot]"
 
 # Paths that always need a critical review, from the skill and from
@@ -242,6 +258,10 @@ echo "no block" > "$copy/.claude/skills/review-pr/SKILL.md"
 SAYS="no critical-paths block" expect fail "the skill has no list" "$(record "$plain")"
 printf '```critical-paths\n^(\n```\n' > "$copy/.claude/skills/review-pr/SKILL.md"
 SAYS="isn't valid" expect fail "the skill's list is broken" "$(record "$plain")"
+cp "$(dirname "$real_check")/../.claude/skills/review-pr/SKILL.md" "$copy/.claude/skills/review-pr/"
+expect pass "the copied lists work" "$(record "$plain")"
+echo '^(' >> "$copy/.github/security-paths"
+SAYS="security-paths.sh failed" expect fail "a broken pattern in security-paths" "$(record "$plain")"
 check=$real_check
 
 [[ "$FAILED" -eq 0 ]] && echo "✓ review check tests passed"

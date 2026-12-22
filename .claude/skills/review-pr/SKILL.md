@@ -160,7 +160,7 @@ behavior, `privacy-auditor` without the files it is for).
 
 Record `BASE=$(git merge-base origin/main HEAD)` and `HEAD_SHA`, and read that one
 line, and only it, from the PR description:
-`Review level: <level>, round <n>, up to <sha> (<model>), <why>`. It is written
+`Review level: <level>, round <n>, up to <sha>, <n> Must fix open (<model>), <why>`. It is written
 after every completed round, so it says what has been read at which level.
 
 1. **This round's level:** critical if the line says critical, if the caller asks
@@ -242,7 +242,7 @@ Merge the reviewer's findings with yours, drop duplicates and anything in
 the "Dropped" grade, and keep to the AGENTS.md caps:
 
 ```
-Review level: <standard|critical>, round <n>, up to <HEAD_SHA> (<model that reviewed>), <why, in a few words>
+Review level: <standard|critical>, round <n>, up to <HEAD_SHA>, <n> Must fix open (<model that reviewed>), <why, in a few words>
 Must fix
 - core/…/claude.rs:1036 — <defect in one sentence>.
   Scenario: <input/state → result>.
@@ -259,9 +259,11 @@ Every Must fix carries a **Reproduce** line: the failing test someone
 writes first when fixing it. If nothing survived, say so in one line. Whoever
 owns the PR copies the `Review level` line into its description after **every**
 completed round, even with a Must fix open, so the next round knows what is
-left. The `Reviewed up
-to` line follows once no Must fix is open. Each goes on a line of its own, in
-exactly this form: CI reads the last of each and wants the same commit in both. Don't
+left, and removes the `Reviewed up to` line of an earlier round: it doesn't
+stand for this one, even on the same commit. A new `Reviewed up to` line goes
+below the level line once no Must fix is open. Each goes on a line of its own,
+in exactly this form: CI reads the last of each, wants the same commit in both
+and no Must fix open. Don't
 post to GitHub unless the maintainer asks; if they do, run the text through
 `scripts/check-privacy.sh --text` first. Remove the scratch worktree.
 
