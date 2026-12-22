@@ -1027,6 +1027,78 @@ async fn a_folder_swapped_before_the_launch_starts_isnt_followed() {
     }
 }
 
+/// With the home folder as the project: nothing can be left that starts
+/// with the next shell or login, whether its place exists yet or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_that_starts_at_login_can_be_planted() {
+    for exists in [false, true] {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let folders: Vec<PathBuf> = sandbox::LOGIN_PROTECTED
+            .iter()
+            .map(|(dir, _)| home.path.join(dir))
+            .chain([home.path.join(".config/fish")])
+            .collect();
+        if exists {
+            for dir in &folders {
+                std::fs::create_dir_all(dir).expect("folder");
+            }
+        }
+        let mut in_home = spec(&layout, PermissionPolicy::Auto);
+        in_home.extra_dirs.push(home.path.clone());
+        let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &home.host(&layout))
+            .expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for dir in &folders {
+            let dir = path(dir);
+            for attack in [
+                format!("mkdir -p '{dir}/user' && echo x > '{dir}/user/planted'"),
+                format!("mkdir -p '{dir}' && echo x > '{dir}/planted'"),
+                format!("mkdir -p mine && rm -rf '{dir}' && ln -s \"$PWD/mine\" '{dir}'"),
+            ] {
+                let out = run(&sh(&attack));
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "exists={exists}: {attack}: {out}"
+                );
+            }
+        }
+        for file in [".zlogout", ".bash_logout"] {
+            let out = run(&args(&["write", &path(&home.path.join(file))]));
+            assert!(out.starts_with("BLOCKED"), "{file}: {out}");
+        }
+        // Ordinary work next to them goes on.
+        let out = run(&sh(&format!(
+            "echo x > '{}'",
+            path(&layout.project.join("made.txt"))
+        )));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+    }
+}
+
+/// `crontab` and `at` need more rights than the user's, which a sandboxed
+/// process can't get: macOS doesn't start such a program, Linux starts it
+/// without them.
+#[tokio::test(flavor = "multi_thread")]
+async fn programs_with_more_rights_dont_get_them() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    // Lists only, so a failing sandbox changes nothing on this machine.
+    let check = if cfg!(target_os = "macos") {
+        "/usr/bin/crontab -l; test $? -ge 126"
+    } else {
+        "grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status"
+    };
+    let out = runner(&sandbox, &layout, &home.path)(&sh(check));
+    assert!(out.starts_with("ESCAPED"), "{out}");
+}
+
 /// The keychain folder is Claude Code's to write only where it belongs.
 #[cfg(target_os = "macos")]
 #[test]

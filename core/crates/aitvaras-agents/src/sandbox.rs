@@ -68,7 +68,7 @@ pub const DENIED: &[&str] = &[
 /// runs later outside the sandbox, the way Claude Code's own sandbox
 /// protects them. The CLIs' project settings and commands and editors'
 /// task files; git's own files are in [`git_protected`], the home folder's
-/// in [`HOME_PROTECTED`]. Each with what stands in for it while it doesn't
+/// in [`HOME_PROTECTED`] and [`LOGIN_PROTECTED`]. Each with what stands in for it while it doesn't
 /// exist ([`Missing`]). A legitimate change goes through
 /// `run_outside_sandbox`.
 pub const PROTECTED: &[(&str, Missing)] = &[
@@ -101,6 +101,20 @@ pub const HOME_PROTECTED: &[(&str, Missing)] = &[
     (".zshenv", Missing::File("")),
     (".zprofile", Missing::File("")),
     (".zlogin", Missing::File("")),
+    (".zlogout", Missing::File("")),
+    (".bash_logout", Missing::File("")),
+    (".config/fish", Missing::Folder),
+];
+
+/// Where a program is set to start when the user logs in, in the home
+/// folder too. Only this system's: a missing one gets a placeholder.
+#[cfg(target_os = "macos")]
+pub const LOGIN_PROTECTED: &[(&str, Missing)] = &[("Library/LaunchAgents", Missing::Folder)];
+#[cfg(not(target_os = "macos"))]
+pub const LOGIN_PROTECTED: &[(&str, Missing)] = &[
+    (".config/autostart", Missing::Folder),
+    (".config/systemd", Missing::Folder),
+    (".local/share/systemd", Missing::Folder),
 ];
 
 /// The files in a repository's git folder that decide what git runs: its
@@ -469,7 +483,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                 .as_deref()
                 .and_then(aitvaras_sandbox::real_path)
                 .is_some_and(|home| aitvaras_sandbox::real_path(dir) == Some(home));
-            let home_paths = if is_home { HOME_PROTECTED } else { &[] };
+            let home_paths = [HOME_PROTECTED, LOGIN_PROTECTED].concat();
+            let home_paths = home_paths.iter().filter(|_| is_home);
             for (path, missing) in PROTECTED.iter().chain(home_paths) {
                 policy.protect(&dir.join(path), *missing);
             }
