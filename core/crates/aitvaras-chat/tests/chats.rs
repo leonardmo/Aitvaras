@@ -2414,6 +2414,17 @@ async fn ended_full_access_never_starts_a_turn() {
 
 /// A chat with a turn running outside the sandbox, in Full access since
 /// just before it.
+/// The turn end the adapters report when the CLI dies during a turn; the
+/// exit follows it.
+fn crashed_turn() -> AgentEvent {
+    AgentEvent::TurnEnded {
+        inputs: vec![],
+        outcome: aitvaras_agents::TurnOutcome::Failed(aitvaras_agents::FailureKind::Crashed),
+        without_answer: false,
+        fork_point: None,
+    }
+}
+
 async fn running_outside(fake: &Arc<FakeLauncher>, s: &Setup) -> (ChatId, Arc<common::FakeAgent>) {
     use aitvaras_model::Mode;
     let chat = s
@@ -2627,6 +2638,8 @@ async fn a_waiting_full_access_is_dropped_when_its_turn_crashed() {
         .await;
     s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
     assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+    // As the adapters report a CLI that died during a turn.
+    fake.latest().emit(crashed_turn());
     fake.latest().emit(AgentEvent::Exited {
         failure: Some(aitvaras_agents::FailureKind::Crashed),
     });
@@ -2649,6 +2662,8 @@ async fn a_waiting_ask_applies_before_the_next_turn_after_a_crash() {
     let s = setup(fake.clone()).await;
     let (chat, outside) = running_outside(&fake, &s).await;
     s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    // As the adapters report a CLI that died during a turn.
+    outside.emit(crashed_turn());
     outside.emit(AgentEvent::Exited {
         failure: Some(aitvaras_agents::FailureKind::Crashed),
     });
@@ -2679,6 +2694,39 @@ async fn an_ended_agents_last_events_leave_the_new_turn_alone() {
     outside.end_turn();
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     assert!(s.chat(chat).status.is_active(), "{:?}", s.chat(chat).status);
+}
+
+/// A waiting Full access is dropped before a turn the CLI starts itself:
+/// the chat stays in Ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clis_own_turn_drops_a_waiting_full_access() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+    // As after a Stop the CLI didn't take: no TurnEnded, the process lives.
+    s.store
+        .write(move |ctx| aitvaras_store::chats::set_status(ctx, chat, ChatStatus::Stopped, None))
+        .await
+        .unwrap();
+    fake.latest().emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    s.wait_until("the choice is gone", |s| {
+        s.chat(chat).mode_next.is_none().then_some(())
+    })
+    .await;
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).full_access_until_ms, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
