@@ -674,10 +674,18 @@ command comes with something they can judge.
   `plugins/data`. Inside the sandbox the CLI loads the plugins in place
   and its marketplace sync fails; marketplaces and plugins update when it
   runs outside. Codex's `plugins` and the checkouts it copies plugins from
-  (`.tmp`) are read-only the same way. What the CLIs rewrite in ordinary
-  use stays writable: Claude Code's `.claude.json` (its MCP servers are
-  switched off per launch; the variables in its `env` are a known gap,
-  #396). Its copy of an organization's managed settings
+  (`.tmp`) are read-only the same way. Three files that the CLIs rewrite
+  outside the sandbox are read-only inside it as well (#396), and both CLIs
+  run without writing them: Claude Code's `.claude.json` (it applies the
+  `env` in it to itself), `.config.json` (which it reads instead, if there)
+  and Codex's `models_cache.json` (every model's base instructions). Before
+  every start of a CLI, a sign-in, status check or sign-out included,
+  Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
+  second unless it is empty, and empties the third. If it can't, the CLI
+  doesn't start. That is all that holds in container mode, and on Linux
+  once a CLI outside the sandbox has replaced such a file: an agent running
+  at that moment could plant something between the clean-up and the CLI's
+  first read. Claude Code's copy of an organization's managed settings
   (`remote-settings.json`) is read-only, because its hooks run; inside the
   sandbox Claude Code fetches them each time, and when it can't, the
   organization's restrictions don't apply to that launch (Aitvaras's own

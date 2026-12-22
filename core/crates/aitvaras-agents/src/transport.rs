@@ -32,6 +32,10 @@ pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 pub enum TransportError {
     #[error("could not start the CLI: {0}")]
     Spawn(std::io::Error),
+    /// The CLI's home holds something that can't be cleaned
+    /// ([`crate::cli_home`]).
+    #[error("{0}")]
+    Home(std::io::Error),
     #[error("{0}")]
     Sandbox(#[from] SandboxError),
     #[error("i/o: {0}")]
@@ -109,6 +113,7 @@ pub struct Prepared {
 impl Prepared {
     /// Call inside a Tokio runtime (the proxy runs on it).
     pub fn new(spec: &ProcessSpec) -> Result<Self, TransportError> {
+        crate::cli_home::clean(&spec.env).map_err(TransportError::Home)?;
         let mut env = spec.env.clone();
         let mut program = spec.program.clone();
         let mut args = spec.args.clone();
