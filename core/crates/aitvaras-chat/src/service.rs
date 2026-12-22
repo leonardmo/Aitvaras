@@ -563,7 +563,8 @@ impl ChatService {
         let _ = self.attachments.set(Attachments::guarded(root, guard));
     }
 
-    /// Where attachments are kept.
+    /// Where attachments are kept. Before [`Self::set_attachments`] no file
+    /// can be attached (`Attachments::new`).
     pub fn attachments(&self) -> &Attachments {
         self.attachments
             .get_or_init(|| Attachments::new(self.workspace.with_file_name("attachments")))
