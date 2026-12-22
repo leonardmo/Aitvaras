@@ -951,11 +951,80 @@ async fn a_move_after_the_turn_goes_before_the_queue() {
     eventually(|| server.owns(&chat)).await;
     assert!(!mac.owns(&chat));
     assert_eq!(agent.sent().len(), 1, "the queued message didn't run here");
+    // It was next: it goes on there, once, without anyone asking.
+    let there = server.launcher.latest().await;
+    eventually(|| there.sent().len() == 1).await;
+    assert_eq!(there.sent(), ["Then add tests"]);
+    eventually(|| {
+        server
+            .store()
+            .read(|conn| turns::queue(conn, id))
+            .is_ok_and(|queue| queue.is_empty())
+    })
+    .await;
+    there.end_turn();
+    eventually(|| server.status(&chat) == Some(chats::ChatStatus::Idle)).await;
+    assert_eq!(there.sent().len(), 1, "sent once");
+    assert_eq!(server.launcher.launched(), 1);
+}
+
+/// #434: the same with the agent's preparation turn. A message queued
+/// while the agent prepares doesn't start a turn between the preparation
+/// and the Move; it goes on where the chat arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_queued_during_the_preparation_moves_along() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Preparing);
+    eventually(|| agent.sent().len() == 2).await;
+    mac.core
+        .send_message(&chat, "Then add tests")
+        .await
+        .unwrap();
+
+    agent.emit(message("m2", "Committed everything."));
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+    assert_eq!(agent.sent().len(), 2, "no turn between them");
+    let there = server.launcher.latest().await;
+    eventually(|| there.sent().len() == 1).await;
+    assert_eq!(there.sent(), ["Then add tests"]);
+}
+
+/// #434: only a queue that was next goes on by itself. A chat whose last
+/// turn failed keeps its queued message waiting on the source, so it
+/// waits where the chat arrives too: nothing starts there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_chats_queue_waits_where_it_arrives() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let id: ChatId = chat.parse().unwrap();
+    mac.store()
+        .write(move |ctx| {
+            turns::enqueue(ctx, id, "Then add tests")?;
+            chats::set_status(ctx, id, chats::ChatStatus::Failed, None)
+        })
+        .await
+        .unwrap();
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(server.launcher.launched(), 0, "nothing started");
     let queue = server.store().read(|conn| turns::queue(conn, id)).unwrap();
-    assert_eq!(
-        queue.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(),
-        ["Then add tests"]
-    );
+    assert_eq!(queue.len(), 1);
 }
 
 /// #434: when the Move that waited for the turn doesn't happen, the queue

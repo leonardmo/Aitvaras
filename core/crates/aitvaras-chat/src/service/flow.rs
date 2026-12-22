@@ -352,7 +352,6 @@ impl ChatService {
         }
     }
 
-    /// Sends the next queued message if the chat is idle (not paused).
     /// Keeps the chat's queue from starting its next message until the
     /// hold is dropped: for a Move that waits for the running turn, which
     /// goes before the queue (devices-and-sync.md, "Move"). `None` while
@@ -365,6 +364,13 @@ impl ChatService {
         })
     }
 
+    /// Lets the chat's queue go on: for a chat that arrived by a Move whose
+    /// queue was next on the source. Paused and held as everywhere.
+    pub fn start_queue(self: &Arc<Self>, chat: ChatId) {
+        self.kick_queue(chat);
+    }
+
+    /// Sends the next queued message if the chat is idle (not paused).
     pub(super) fn kick_queue(self: &Arc<Self>, chat: ChatId) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {

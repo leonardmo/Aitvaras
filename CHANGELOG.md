@@ -72,7 +72,7 @@ Notable changes per release. The format follows
   that turn in the middle.
 - "Move when this turn ends" didn't happen when a message was queued: the
   queue started the next turn first. The Move goes first now, and the queue
-  moves along.
+  moves along and goes on where the chat arrives.
 
 ## [0.1.0] - 2026-12-21
 

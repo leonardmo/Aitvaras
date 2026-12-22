@@ -873,6 +873,17 @@ impl Mover {
         }
         let differences = self.accept(&checked, &options, &to_name)?;
 
+        // Whether the queue would go on here now: idle, nothing paused, a
+        // message ready. Only a Move that held the queue back finds that.
+        let queue_next = self
+            .read(move |conn| {
+                let idle = chats::get(conn, chat)?
+                    .is_some_and(|r| r.status == ChatStatus::Idle && !r.automation_paused);
+                Ok(idle
+                    && !turns::queue_paused(conn, chat)?
+                    && turns::next_ready(conn, chat)?.is_some())
+            })
+            .await?;
         let id = Uuid::new_v4();
         let frozen = core.chats().freeze(chat, id, &to.to_hex()).await?;
         match self
@@ -885,6 +896,7 @@ impl Mover {
                 options,
                 differences,
                 &checked.git_have,
+                queue_next,
             )
             .await
         {
@@ -972,6 +984,7 @@ impl Mover {
         options: MoveOptions,
         differences: Option<FolderDifferences>,
         git_have: &[String],
+        queue_next: bool,
     ) -> Result<(), CoreError> {
         let rows = core.chats().export_rows(frozen.id).await?;
         // The queue and wake-ups move with the chat (chat.md, "Queue",
@@ -1113,6 +1126,7 @@ impl Mover {
             queue,
             wakeups,
             automation_paused: frozen.automation_paused,
+            queue_next,
         };
         let digest = offer_digest(&offer);
         let (done, mut ended) = watch::channel(None);
@@ -2023,6 +2037,14 @@ impl Mover {
                 .collect(),
         };
         if self.own(id, recovered_as, note, Some(carried)).await {
+            // The queue was next on the source: it goes on here. A paused
+            // chat stays paused, and a recovered copy waits for the user.
+            if offer.queue_next
+                && recovered_as.is_none()
+                && let (Some(chat), Ok(core)) = (chat, self.core())
+            {
+                core.chats().start_queue(chat);
+            }
             let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
             if recovered_as.is_some()
                 && let (Some(chat), Ok(core)) = (chat, self.core())
