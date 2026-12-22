@@ -286,8 +286,8 @@ const MAX_OUTPUT_LINES: usize = 400;
 
 /// Starts the CLI's login.
 pub fn start(command: &LoginCommand) -> std::io::Result<LoginSession> {
-    if command.cli.agent().is_some() {
-        crate::cli_home::clean(&command.env)?;
+    if let Some(kind) = command.cli.agent() {
+        crate::cli_home::clean_for(kind, &command.env)?;
     }
     std::fs::create_dir_all(&command.scratch)?;
     #[cfg(unix)]

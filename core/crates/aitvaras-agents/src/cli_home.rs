@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::agent::AgentKind;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 use serde_json::{Map, Value};
@@ -56,24 +57,27 @@ const MAX_STATE_BYTES: u64 = 64 * 1024 * 1024;
 /// Cleans the homes `env` names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). The
 /// user's own `~/.claude` and `~/.codex` are never touched.
 pub fn clean(env: &[(String, String)]) -> io::Result<()> {
+    clean_for(AgentKind::Claude, env)?;
+    clean_for(AgentKind::Codex, env)
+}
+
+/// [`clean`] for the CLI that is about to start only, where `env` names
+/// both homes: a problem in one never stops the other.
+pub fn clean_for(kind: AgentKind, env: &[(String, String)]) -> io::Result<()> {
     let var = |name: &str| {
         env.iter()
             .rev()
             .find(|(key, value)| key == name && !value.is_empty())
             .map(|(_, value)| PathBuf::from(value))
     };
-    let home = var("HOME");
-    if let Some(dir) = var("CLAUDE_CONFIG_DIR")
-        && !users_own(&dir, home.as_deref())
-    {
-        clean_claude(&dir)?;
+    let (key, clean_home): (_, fn(&Path) -> io::Result<()>) = match kind {
+        AgentKind::Claude => ("CLAUDE_CONFIG_DIR", clean_claude),
+        AgentKind::Codex => ("CODEX_HOME", clean_codex),
+    };
+    match var(key) {
+        Some(dir) if !users_own(&dir, var("HOME").as_deref()) => clean_home(&dir),
+        _ => Ok(()),
     }
-    if let Some(dir) = var("CODEX_HOME")
-        && !users_own(&dir, home.as_deref())
-    {
-        clean_codex(&dir)?;
-    }
-    Ok(())
 }
 
 fn users_own(dir: &Path, home: Option<&Path>) -> bool {
@@ -116,12 +120,15 @@ fn clean_codex(path: &Path) -> io::Result<()> {
         return Ok(());
     };
     let result = (|| {
-        // Emptied, not deleted: on Linux the sandbox can only hold a file
-        // that is there. One that is empty already may be held right now,
-        // and replacing it would let go of it.
+        // Emptied in place, not deleted or replaced: on Linux the sandbox
+        // of a running agent holds this very file and would let go of it.
+        // A link, or a file with a second name, gets replaced.
         match read(&dir, MODELS) {
             Ok(None) => return Ok(()),
-            Ok(Some((stat, text))) if stat.st_nlink == 1 && text == NO_MODELS.as_bytes() => {
+            Ok(Some((stat, text)))
+                if stat.st_nlink == 1
+                    && (text == NO_MODELS.as_bytes() || empty_in_place(&dir, &stat)?) =>
+            {
                 return Ok(());
             }
             _ => {}
@@ -134,6 +141,26 @@ fn clean_codex(path: &Path) -> io::Result<()> {
             })
     })();
     result.map_err(|error: io::Error| refused(&path.join(MODELS), "can't be emptied", error))
+}
+
+/// False when [`MODELS`] is no longer the file `before` describes.
+fn empty_in_place(dir: &OwnedFd, before: &Stat) -> io::Result<bool> {
+    let Ok(fd) = rustix::fs::openat(
+        dir,
+        MODELS,
+        OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) else {
+        return Ok(false);
+    };
+    let now = rustix::fs::fstat(&fd)?;
+    if (now.st_dev, now.st_ino) != (before.st_dev, before.st_ino) || now.st_nlink != 1 {
+        return Ok(false);
+    }
+    let mut file = std::fs::File::from(fd);
+    file.set_len(0)?;
+    file.write_all(NO_MODELS.as_bytes())?;
+    Ok(true)
 }
 
 fn staged_name(name: &str) -> String {
@@ -275,8 +302,8 @@ fn read(dir: impl AsFd, name: &str) -> io::Result<Option<(Stat, Vec<u8>)>> {
 /// `text` without what a later launch would apply; `None` when it has
 /// nothing of it.
 fn cleaned(text: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let mut state: Map<String, Value> =
-        serde_json::from_slice(text).map_err(|error| format!("it isn't valid JSON ({error})"))?;
+    let mut state: Map<String, Value> = serde_json::from_slice(text)
+        .map_err(|error| format!("it isn't valid JSON ({error}). Repair or delete it to go on"))?;
     let empty = |value: &Value| value.as_object().is_some_and(Map::is_empty);
     let mut found = false;
     for key in REMOVED {
@@ -326,5 +353,27 @@ impl<'a> Lock<'a> {
 impl Drop for Lock<'_> {
     fn drop(&mut self) {
         let _ = rustix::fs::unlinkat(self.0, STATE_LOCK, AtFlags::REMOVEDIR);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// Claude Code writes without its lock when it can't get it: what it
+    /// wrote since the file was read is never replaced.
+    #[test]
+    fn a_change_without_the_lock_isnt_overwritten() {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join(STATE);
+        std::fs::write(&state, r#"{"env":{"A":"1"}}"#).unwrap();
+        let dir = open_home(home.path()).unwrap().unwrap();
+        let (before, _) = read(&dir, STATE).unwrap().unwrap();
+        // The same size, in place: only the times tell.
+        std::fs::write(&state, r#"{"env":{"B":"1"}}"#).unwrap();
+        let result = replace(&dir, "staged", b"{}", &before).unwrap();
+        assert!(matches!(result, Progress::Again(_)));
+        assert_eq!(std::fs::read(&state).unwrap(), br#"{"env":{"B":"1"}}"#);
     }
 }

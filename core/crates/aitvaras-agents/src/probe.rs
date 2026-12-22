@@ -72,7 +72,7 @@ pub async fn probe(
     let Some(program) = program else {
         return SetupState::Missing;
     };
-    if let Err(error) = crate::cli_home::clean(env) {
+    if let Err(error) = crate::cli_home::clean_for(kind, env) {
         return SetupState::Unusable {
             reason: error.to_string(),
         };

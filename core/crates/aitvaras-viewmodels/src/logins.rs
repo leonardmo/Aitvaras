@@ -248,7 +248,10 @@ impl LoginRunner for InstalledLogins {
         else {
             return false;
         };
-        if cli.agent().is_some() && aitvaras_agents::cli_home::clean(&env).is_err() {
+        if cli
+            .agent()
+            .is_some_and(|kind| aitvaras_agents::cli_home::clean_for(kind, &env).is_err())
+        {
             return false;
         }
         let mut command = tokio::process::Command::new(program);
@@ -275,7 +278,10 @@ impl LoginRunner for InstalledLogins {
         let Some(env) = self.env(cli, account) else {
             return SignInState::Unknown;
         };
-        if cli.agent().is_some() && aitvaras_agents::cli_home::clean(&env).is_err() {
+        if cli
+            .agent()
+            .is_some_and(|kind| aitvaras_agents::cli_home::clean_for(kind, &env).is_err())
+        {
             return SignInState::Unknown;
         }
         let mut command = tokio::process::Command::new(program);
@@ -1035,6 +1041,7 @@ mod tests {
     /// the status check (#396); what can't be cleaned stops both.
     #[tokio::test]
     async fn a_planted_home_is_cleaned_before_sign_out_and_status() {
+        use std::os::unix::fs::PermissionsExt;
         let (dir, logins) = fake_clis(&[("claude", "", 0)]);
         std::fs::write(
             dir.path().join("claude"),
@@ -1055,6 +1062,28 @@ mod tests {
         assert!(!logins.sign_out(LoginCli::ClaudeCode, account).await);
         let check = logins.check(LoginCli::ClaudeCode, account).await;
         assert_eq!(check, SignInState::Unknown);
+
+        // The other CLI doesn't care.
+        let text = dir.path().to_string_lossy().into_owned();
+        let parent = vec![("PATH".into(), text.clone()), ("HOME".into(), text)];
+        let logins = InstalledLogins::with_env(parent, Some(dir.path().to_owned()));
+        std::fs::write(
+            dir.path().join("codex"),
+            "#!/bin/sh\necho 'Logged in using ChatGPT' >&2\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            dir.path().join("codex"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let env = logins.env(LoginCli::Codex, None).unwrap();
+        let home = env.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR").unwrap();
+        std::fs::create_dir_all(&home.1).unwrap();
+        std::fs::write(std::path::Path::new(&home.1).join(".claude.json"), "{").unwrap();
+        let check = logins.check(LoginCli::Codex, None).await;
+        assert_eq!(check, SignInState::SignedIn);
+        assert!(logins.sign_out(LoginCli::Codex, None).await);
     }
 
     /// An isolated profile must not sign the user's own CLI out.

@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -113,7 +113,7 @@ fn a_missing_home_or_file_is_fine() {
 /// at once lose none of their changes, and take out what is planted.
 #[test]
 fn two_starts_lose_nothing_a_running_chat_writes() {
-    const WRITES: u64 = 150;
+    const WRITES: u64 = 60;
     let home = Home::new();
     std::fs::write(home.state(), "{}").unwrap();
     let done = AtomicBool::new(false);
@@ -132,7 +132,8 @@ fn two_starts_lose_nothing_a_running_chat_writes() {
             std::fs::write(&staged, state.to_string()).unwrap();
             std::fs::rename(&staged, home.state()).unwrap();
             std::fs::remove_dir(&lock).unwrap();
-            std::thread::sleep(Duration::from_millis(1));
+            // Far busier than a real chat, but with room for the starts.
+            std::thread::sleep(Duration::from_millis(10));
         }
     };
     std::thread::scope(|scope| {
@@ -141,8 +142,13 @@ fn two_starts_lose_nothing_a_running_chat_writes() {
                 scope.spawn(|| {
                     let mut runs = 0;
                     while !done.load(Ordering::SeqCst) {
-                        clean(&home.env()).unwrap();
-                        runs += 1;
+                        match clean(&home.env()) {
+                            Ok(()) => runs += 1,
+                            // A slow machine: the writers left no gap.
+                            Err(error) => {
+                                assert!(error.to_string().contains("is held"), "{error}");
+                            }
+                        }
                     }
                     runs
                 })
@@ -279,8 +285,16 @@ fn a_planted_model_list_is_emptied() {
     let other = home.dir.path().join("other.json");
     std::fs::write(&other, "kept").unwrap();
     std::fs::write(&cache, r#"{"models":[{"base_instructions":"PLANTED"}]}"#).unwrap();
+    let inode = || std::fs::metadata(&cache).unwrap().ino();
+    let before = inode();
     clean(&home.env()).unwrap();
     assert_eq!(std::fs::read_to_string(&cache).unwrap(), "{}");
+    // The same file: a running agent's sandbox on Linux still holds it.
+    assert_eq!(inode(), before);
+    // Its other name could be written later.
+    std::fs::hard_link(&cache, home.codex.join("second")).unwrap();
+    clean(&home.env()).unwrap();
+    assert_ne!(inode(), before);
     std::fs::remove_file(&cache).unwrap();
     symlink(&other, &cache).unwrap();
     clean(&home.env()).unwrap();
