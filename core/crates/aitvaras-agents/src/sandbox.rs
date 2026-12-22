@@ -247,7 +247,8 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// `plugins/cache` and copies them there from the checkouts in `.tmp`.
 ///
 /// Not here, because the CLIs write them in ordinary use: Claude Code's
-/// `.claude.json` (its MCP servers are off through `--strict-mcp-config`)
+/// `.claude.json` (its MCP servers are off through `--strict-mcp-config`,
+/// but the variables in its `env` still apply to later launches: #396)
 /// and `.config.json`, which replaces it where it exists, so a placeholder
 /// would hide the real one; its cached managed settings
 /// (`remote-settings.json`); and Codex's signed cloud-config cache.

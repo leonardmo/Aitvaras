@@ -674,7 +674,8 @@ command comes with something they can judge.
   runs outside. Codex's `plugins` and the checkouts it copies plugins from
   (`.tmp`) are read-only the same way. What the CLIs rewrite in ordinary
   use stays writable: Claude Code's `.claude.json` (its MCP servers are
-  switched off per launch) and its cache of an organization's managed
+  switched off per launch; the variables in its `env` are a known gap,
+  #396) and its cache of an organization's managed
   settings. A protected path symlinked elsewhere is protected at its
   target, and one that is a symlink to nothing yet is protected as a whole,
   so its target can't be created. They can't be written, created, replaced, moved

@@ -94,16 +94,19 @@ can change them; a new volume gets them from the image. Agents won't run
 otherwise, and probe names the file. To change a setting, edit it as
 root (`docker exec -u root aitvarasd ...`). **After updating from an image
 that locked fewer of them** (an existing volume keeps its own contents),
-agents won't run until you prepare the rest as root. This keeps what is
-there and creates what is missing; look at what it lists first, because
-an agent could have written it while it wasn't locked:
+agents won't run until you prepare the rest as root. First list what is
+there, because an agent could have written it while it wasn't locked:
 
 ```sh
-docker exec -u root aitvarasd sh -c 'cd /var/lib/aitvarasd/.aitvaras && find claude/rules claude/workflows claude/output-styles claude/hooks claude/loop.md codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md codex/agents codex/plugins codex/.tmp -type f 2>/dev/null'
+docker exec -u root aitvarasd sh -c 'cd /var/lib/aitvarasd/.aitvaras && find claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks claude/loop.md codex/skills codex/agents codex/plugins codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md ! -type d 2>/dev/null'
 ```
 
+Delete what you don't know, then prepare them. This keeps the rest,
+creates what is missing, empties `codex/.tmp` (Codex's downloads) and stops
+at a path that is a link, which must be deleted first:
+
 ```sh
-docker exec -u root aitvarasd sh -c 'set -e; cd /var/lib/aitvarasd/.aitvaras; for d in claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks codex/skills codex/agents codex/plugins codex/.tmp; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done; [ -e codex/hooks.json ] || echo "{}" > codex/hooks.json; for f in claude/loop.md codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md; do touch "$f"; chown root:root "$f"; chmod 0644 "$f"; done'
+docker exec -u root aitvarasd sh -c 'set -e; cd /var/lib/aitvarasd/.aitvaras; dirs="claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks codex/skills codex/agents codex/plugins codex/.tmp"; files="claude/loop.md codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md"; for p in $dirs $files; do if [ -L "$p" ]; then echo "$p is a link; delete it first"; exit 1; fi; done; rm -rf codex/.tmp; for d in $dirs; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done; [ -e codex/hooks.json ] || echo "{}" > codex/hooks.json; for f in $files; do touch "$f"; chown root:root "$f"; chmod 0644 "$f"; done'
 ```
 
 Everything inside them must be root's too (a CLI may have created
