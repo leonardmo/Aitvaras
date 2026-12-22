@@ -1211,6 +1211,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // Set by `inherited_git_variables_never_point_a_move_at_another_repository`.
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .output()
         .unwrap();
     assert!(
@@ -1363,6 +1367,63 @@ async fn a_git_chat_into_an_existing_clone_never_overwrites_its_branch() {
         .await
         .unwrap_err();
     assert!(mac.owns(&second) && mac.status(&second) == Some(chats::ChatStatus::Idle));
+}
+
+/// Every file below `dir` with its content.
+fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+    found
+}
+
+/// Started from a git hook or a repository's tooling, the app inherits
+/// variables that point git at that repository (#228). Whole Moves run in a
+/// child process that has them, since a test can't change its own
+/// environment safely.
+#[test]
+fn inherited_git_variables_never_point_a_move_at_another_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]);
+    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-q", "-m", "theirs"]);
+    let before = files(&other);
+    let common = other.join(".git");
+    let objects = common.join("objects");
+    let all = [
+        ("GIT_COMMON_DIR", &common),
+        ("GIT_OBJECT_DIRECTORY", &objects),
+        ("GIT_ALTERNATE_OBJECT_DIRECTORIES", &objects),
+    ];
+    // Together, and each alone: one could hide what another does.
+    for variables in [&all[..], &all[..1], &all[1..2], &all[2..]] {
+        for moves in [
+            "a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder",
+            "a_git_chat_into_an_existing_clone_never_overwrites_its_branch",
+        ] {
+            let out = Command::new(std::env::current_exe().unwrap())
+                .args([moves, "--exact"])
+                .envs(variables.iter().copied())
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            // Untouched first: a failed Move may have written there too.
+            assert!(files(&other) == before, "{variables:?} {moves}: {text}");
+            assert!(
+                out.status.success() && text.contains("1 passed"),
+                "{variables:?} {moves}: {text}"
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

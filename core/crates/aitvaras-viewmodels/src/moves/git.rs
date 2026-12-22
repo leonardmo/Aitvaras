@@ -13,6 +13,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use aitvaras_chat::git::command as git;
 use tokio::process::Command;
 
 /// The ref a bundle carries: `refs/aitvaras/moves/<move>`.
@@ -68,26 +69,6 @@ pub(crate) enum Folder {
     Repo { clean: bool },
     /// Something else: files, or a folder inside a repository.
     Other,
-}
-
-fn git(dir: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .current_dir(dir)
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-        ])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS", "")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .kill_on_drop(true);
-    command
 }
 
 async fn run(mut command: Command, what: &str) -> Result<String, GitError> {
