@@ -56,6 +56,9 @@ Notable changes per release. The format follows
 - Codex asked for a sign-in while its status was still being read.
 - **Security:** closed ways for an agent, on macOS and on Linux servers, to
   read or write what the sandbox denies. 0.1.0 is affected; update.
+- With the home folder as the project, an agent can't change macOS's
+  `LaunchAgents`, Linux's autostart and systemd user units, or fish's
+  startup files.
 - A project opened below `/System/Volumes/Data` can be written in the sandbox.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.
