@@ -249,11 +249,8 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// runs outside the sandbox. Codex the same: it loads plugins from
 /// `plugins/cache` and copies them there from the checkouts in `.tmp`.
 ///
-/// Not here, because the CLIs write them in ordinary use: Claude Code's
-/// `.claude.json` (its MCP servers are off through `--strict-mcp-config`,
-/// but the variables in its `env` still apply to later launches: #396)
-/// and `.config.json`, which replaces it where it exists, so a placeholder
-/// would hide the real one; and Codex's signed cloud-config cache.
+/// Not here: what the CLIs write outside the sandbox in ordinary use
+/// ([`written_outside`]), and Codex's signed cloud-config cache.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -285,6 +282,27 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("plugins", Missing::Folder),
             (".tmp", Missing::Folder),
         ],
+    }
+}
+
+/// What a later launch applies as well, but a CLI outside the sandbox (a
+/// Full access chat, a sign-in) writes in ordinary use (#396): Claude
+/// Code's state with its `env` table, the older file it reads instead when
+/// that isn't empty, and Codex's model list with every model's base
+/// instructions. Read-only in the sandbox, where both CLIs run without
+/// writing them. Container mode can't have them locked for good, because
+/// the CLIs there sign in as the same user; [`crate::cli_home`] cleans them
+/// before every start.
+fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
+    match kind {
+        AgentKind::Claude => &[
+            (".claude.json", Missing::File("{}")),
+            (".config.json", Missing::File("")),
+        ],
+        AgentKind::Codex => &[(
+            "models_cache.json",
+            Missing::File(crate::cli_home::NO_MODELS),
+        )],
     }
 }
 
@@ -471,6 +489,9 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             // too (`Policy::locked`).
             for (path, missing) in protected_in_cli_home(kind) {
                 policy.protect_locked(&dir.join(path), *missing);
+            }
+            for (path, missing) in written_outside(kind) {
+                policy.protect(&dir.join(path), *missing);
             }
         }
     }

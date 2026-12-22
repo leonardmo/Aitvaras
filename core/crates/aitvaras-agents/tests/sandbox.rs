@@ -345,6 +345,8 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "hooks/x.sh",
                     "loop.md",
                     "remote-settings.json",
+                    ".claude.json",
+                    ".config.json",
                 ],
                 AgentKind::Codex => &[
                     "AGENTS.override.md",
@@ -354,6 +356,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "agents/x.toml",
                     "plugins/cache/m/p/local/skills/x/SKILL.md",
                     ".tmp/plugins/plugins/p/skills/x/SKILL.md",
+                    "models_cache.json",
                 ],
             };
             for file in planted {

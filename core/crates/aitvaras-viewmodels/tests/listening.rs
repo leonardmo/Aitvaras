@@ -239,6 +239,32 @@ async fn the_users_port_and_addresses_apply() {
     }
 }
 
+/// Another program has the port this Mac kept from last time, for IPv4
+/// only: it takes another one, and is reached over IPv4 (#416).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_kept_port_held_for_ipv4_is_replaced() {
+    let held = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+    let port = held.local_addr().unwrap().port();
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let kept = dir.path().join("port");
+    std::fs::write(&kept, port.to_string()).unwrap();
+    let first = start("First", Arc::default(), dir).await;
+    let now = first.core.network().await.unwrap().unwrap().port;
+    assert_ne!(now, port);
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), now.to_string());
+
+    let second = mac("Second").await;
+    let offer = first.core.open_pairing().await.unwrap();
+    let mut link = aitvaras_mesh::PairingLink::parse(&offer.link).unwrap();
+    link.addrs = vec![([127, 0, 0, 1], now).into()];
+    second.core.pair(&link.encode()).await.unwrap();
+    joined(&first.core).await;
+    joined(&second.core).await;
+    for mac in [&first, &second] {
+        mac.core.shutdown().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_taken_port_is_said_and_the_earlier_one_stays() {
     use aitvaras_model::settings::id;
