@@ -235,7 +235,7 @@
 .ph-orb::before { background: var(--color-fill-secondary); }
 .ph-orb::after { background: linear-gradient(135deg, var(--color-accent-primary)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--palette-neutral-0) 35%, transparent); transition: opacity var(--fade); }
 .ph-orb > span { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; opacity: 0; transition: opacity var(--duration-fast) var(--easing-out); }
-.ph-orb > .o-new { color: var(--color-accent-mark); }
+.o-new .dmask { background: linear-gradient(135deg, var(--color-accent-mark)); }
 [data-view="home"] .o-new, :is([data-view="chat"], [data-view="start"]):not([data-running]) .o-send, :is([data-view="chat"], [data-view="start"])[data-running][data-text] .o-send, :is([data-view="chat"], [data-view="start"])[data-running]:not([data-text]) .o-stop { opacity: 1; }
 :is([data-view="chat"], [data-view="start"]) .ph-orb { right: calc(var(--edge) + 6px); bottom: calc(var(--dock-b) + 6px); width: var(--control-touch); height: var(--control-touch); box-shadow: 0 0 0 transparent; }
 :is([data-view="chat"], [data-view="start"]):not([data-text]) .ph-orb { color: var(--color-text-tertiary) !important; } :is([data-view="chat"], [data-view="start"]):not([data-text]) .ph-orb::after { opacity: 0; }

@@ -41,6 +41,7 @@ export function ratio(a, b) {
 // TEXT = 4.5 (body text), ICON = 3 (icons, badges, large text).
 const TEXT = 4.5;
 const ICON = 3;
+const MARK_END = 2.3;
 const BLURRED_TEXT_COVER = 0.35;
 
 function pairs(get, mode) {
@@ -106,7 +107,14 @@ function pairs(get, mode) {
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {
     list.push([`text.onAccent on accent.primary stop ${i}`, get('color.text.onAccent'), [content, s.color], TEXT]);
-    list.push([`accent.mark on accent.primary stop ${i}`, get('color.accent.mark'), [content, s.color], ICON]);
+  }
+  // The dragon on the phone's round button: both gradients run the same way,
+  // and the mark covers the middle 40% of the button's. Its middle carries the
+  // shape and meets ICON; the snout may be hotter, down to MARK_END.
+  const mix = (a, b, t) => { const [x, y] = [parseColor(a), parseColor(b)]; return `rgba(${x.map((v, i) => v + (y[i] - v) * t).join(',')})`; };
+  const [mark, fill] = ['color.accent.mark', 'color.accent.primary'].map((k) => get(k).map((s) => s.color));
+  for (const [name, t, min] of [['start', 0, ICON], ['middle', 0.5, ICON], ['end', 1, MARK_END]]) {
+    list.push([`accent.mark ${name} on accent.primary`, mix(mark[0], mark.at(-1), t), [content, mix(fill[0], fill.at(-1), 0.3 + 0.4 * t)], min]);
   }
   for (const state of ['running', 'needsYou', 'finished', 'failed', 'stopped']) {
     list.push([`state.${state} on surface.content`, get(`color.state.${state}`), [content], ICON]);

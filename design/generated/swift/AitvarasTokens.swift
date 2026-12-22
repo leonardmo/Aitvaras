@@ -30,8 +30,6 @@ public enum AitvarasTokens {
             public static let deep = SwiftUI.Color.token(0.1765, 0.4, 0.8235, 1)
             public static let deepIndigo = SwiftUI.Color.token(0.3137, 0.2824, 0.8745, 1)
             public static let light = SwiftUI.Color.token(0.5098, 0.6667, 1, 1)
-            /// The dragon mark on an accent fill.
-            public static let lilac = SwiftUI.Color.token(0.8353, 0.7608, 1, 1)
         }
         public enum Ember {
             public static let amber = SwiftUI.Color.token(0.9922, 0.7255, 0.2824, 1)
@@ -420,7 +418,11 @@ public enum AitvarasTokens {
             public static let finishedTint = SwiftUI.Color.token(light: (0.0902, 0.6, 0.3098, 0.07), dark: (0.2392, 0.8392, 0.549, 0.08))
         }
         public enum Accent {
-            public static let mark = SwiftUI.Color.token(0.8353, 0.7608, 1, 1)
+            /// The dragon mark on accent.primary.
+            public static let mark = SwiftUI.Gradient(stops: [
+                .init(color: SwiftUI.Color.token(1, 0.8157, 0.9686, 1), location: 0.1),
+                .init(color: SwiftUI.Color.token(1, 0.4902, 0.7922, 1), location: 0.85),
+            ])
             public static let primary = SwiftUI.Gradient(stops: [
                 .init(color: SwiftUI.Color.token(0.1843, 0.4196, 0.8667, 1), location: 0),
                 .init(color: SwiftUI.Color.token(0.3333, 0.3137, 0.902, 1), location: 1),

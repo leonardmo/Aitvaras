@@ -142,7 +142,18 @@
     },
     "accent": {
       "mark": {
-        "$value": "{palette.dusk.lilac}"
+        "$type": "gradient",
+        "$description": "The dragon mark on accent.primary.",
+        "$value": [
+          {
+            "color": "#FFD0F7",
+            "position": 0.1
+          },
+          {
+            "color": "#FF7DCA",
+            "position": 0.85
+          }
+        ]
       },
       "primary": {
         "$type": "gradient",

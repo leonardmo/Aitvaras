@@ -41,8 +41,6 @@ object AitvarasTokens {
             val deep = ComposeColor(0xFF2D66D2)
             val deepIndigo = ComposeColor(0xFF5048DF)
             val light = ComposeColor(0xFF82AAFF)
-            /** The dragon mark on an accent fill. */
-            val lilac = ComposeColor(0xFFD5C2FF)
         }
         object Ember {
             val amber = ComposeColor(0xFFFDB948)
@@ -423,7 +421,11 @@ object AitvarasTokens {
             val finishedTint = Adaptive(ComposeColor(0x1217994F), ComposeColor(0x143DD68C))
         }
         object Accent {
-            val mark = Adaptive(ComposeColor(0xFFD5C2FF), ComposeColor(0xFFD5C2FF))
+            /** The dragon mark on accent.primary. */
+            val mark = Adaptive(
+                listOf(0.1f to ComposeColor(0xFFFFD0F7), 0.85f to ComposeColor(0xFFFF7DCA)),
+                listOf(0.1f to ComposeColor(0xFFFFD0F7), 0.85f to ComposeColor(0xFFFF7DCA)),
+            )
             val primary = Adaptive(
                 listOf(0f to ComposeColor(0xFF2F6BDD), 1f to ComposeColor(0xFF5550E6)),
                 listOf(0f to ComposeColor(0xFF2F6BDD), 1f to ComposeColor(0xFF5550E6)),

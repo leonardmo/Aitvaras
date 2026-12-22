@@ -8,7 +8,6 @@
   --palette-dusk-deep: #2D66D2;
   --palette-dusk-deep-indigo: #5048DF;
   --palette-dusk-light: #82AAFF;
-  --palette-dusk-lilac: #D5C2FF;
   --palette-ember-amber: #FDB948;
   --palette-ember-orange: #FB7418;
   --palette-ember-red: #E0222A;
@@ -207,7 +206,7 @@
   --color-state-needs-you-card: rgba(255, 196, 77, 0.13);
   --color-state-needs-you-card-end: rgba(245, 166, 61, 0.06);
   --color-state-finished-tint: rgba(23, 153, 79, 0.07);
-  --color-accent-mark: #D5C2FF;
+  --color-accent-mark: #FFD0F7 10%, #FF7DCA 85%;
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #D1242A;
@@ -256,7 +255,7 @@
   --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
   --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
   --color-state-finished-tint: rgba(61, 214, 140, 0.08);
-  --color-accent-mark: #D5C2FF;
+  --color-accent-mark: #FFD0F7 10%, #FF7DCA 85%;
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #FF6B6F;
@@ -306,7 +305,7 @@
     --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
     --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
     --color-state-finished-tint: rgba(61, 214, 140, 0.08);
-    --color-accent-mark: #D5C2FF;
+    --color-accent-mark: #FFD0F7 10%, #FF7DCA 85%;
     --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
     --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
     --color-accent-destructive: #FF6B6F;
