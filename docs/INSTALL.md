@@ -85,7 +85,8 @@ keychain again however the run ends. Your data in
 backs it up itself before a new version updates it. A copy from before
 the rename (`Aitvaras Next.app`) is replaced the same way: its version,
 certificate and update key are checked like the installed copy's, and its
-folder is removed after the new one is in place. Run it again in the
+folder is removed after the new one is in place. With copies under both
+names installed, it stops and asks you to remove the one you don't use. Run it again in the
 same checkout, or any other, to update: it builds incrementally in
 `~/Library/Caches/Aitvaras/install-mac`, so after a small change it takes
 a few minutes. The first time, quit the app yourself when it asks (v0.1.0

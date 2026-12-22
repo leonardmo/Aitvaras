@@ -2610,3 +2610,99 @@ async fn a_waiting_mode_applies_at_the_turns_end_and_can_be_taken_back() {
     .await;
     assert!(s.chat(chat).full_access_until_ms.is_some());
 }
+
+/// Full access chosen during a turn that then crashed doesn't start later
+/// on its own: the next turn stays in the sandbox and the choice is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_full_access_is_dropped_when_its_turn_crashed() {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+    fake.latest().emit(AgentEvent::Exited {
+        failure: Some(aitvaras_agents::FailureKind::Crashed),
+    });
+    s.wait_until("failed", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    assert!(fake.modes.lock().unwrap()[1].sandboxed());
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).mode_next, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_ask_applies_before_the_next_turn_after_a_crash() {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    outside.emit(AgentEvent::Exited {
+        failure: Some(aitvaras_agents::FailureKind::Crashed),
+    });
+    s.wait_until("failed", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("relaunch", |_| (fake.launched() == 3).then_some(()))
+        .await;
+    assert!(fake.modes.lock().unwrap()[2].sandboxed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_agents_last_events_leave_the_new_turn_alone() {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.send(chat, "/compact").await.unwrap();
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    outside.end_turn();
+    s.wait_until("relaunch", |_| (fake.launched() == 3).then_some(()))
+        .await;
+    let inside = fake.latest();
+    s.wait_until("compact", |_| (inside.sent() == ["/compact"]).then_some(()))
+        .await;
+    outside.end_turn();
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(s.chat(chat).status.is_active(), "{:?}", s.chat(chat).status);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clis_own_turn_runs_in_a_waiting_ask_not_in_full_access() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    // As after a Stop the CLI didn't take: no TurnEnded, the process lives.
+    s.store
+        .write(move |ctx| aitvaras_store::chats::set_status(ctx, chat, ChatStatus::Stopped, None))
+        .await
+        .unwrap();
+    outside.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "outside still runs"
+    );
+    assert_ne!(s.chat(chat).status, ChatStatus::Running);
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+}

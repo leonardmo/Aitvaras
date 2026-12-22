@@ -216,6 +216,9 @@ install() {
         [ -d "$copy" ] || continue
         [ "$(plist_get "$copy" CFBundleIdentifier)" = "$bundle_id" ] \
             || die "$copy is another app, not this one ($bundle_id). Move it away first; nothing was installed."
+        # Both would be replaced, and only one can be checked against.
+        [ -z "$existing" ] \
+            || die "Both $old_installed and $installed are installed. Remove the one you don't use, then run this again; nothing was installed."
         existing=$copy
     done
     local current=

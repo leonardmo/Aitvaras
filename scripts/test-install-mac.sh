@@ -368,6 +368,15 @@ run_install "$kc_a"
 kill -0 "$old_pid" 2>/dev/null && fail "the running old-name copy wasn't quit"
 ok "an old-name copy is upgraded with its key, certificate and version checked, and quit first"
 
+# Copies under both names: only one could be checked, so neither is replaced.
+install_old 1.2.3
+ditto "$installed" "$old_named"
+run_install "$kc_a"
+[ "$status" != 0 ] && grep -q "Remove the one you don't use" <<< "$out" \
+    && [ -d "$old_named" ] && [ "$(installed_build)" = 1.2.3 ] \
+    || { echo "$out" >&2; fail "copies under both names were replaced"; }
+ok "copies under both names are left alone"
+
 say "another app with the same name"
 # The frozen Swift app installs as Aitvaras.app too. It is never replaced.
 rm -rf "$apps"; mkdir -p "$apps"

@@ -228,7 +228,9 @@ issues from that app that are still wanted.
   turn, and the composer shows it as pending until then (D14). The core
   keeps the pending mode with the chat and applies it when the turn has
   ended, before anything queued or a turn the CLI starts itself runs, so
-  it holds whichever chat or device is open then.
+  it holds whichever chat or device is open then. Full access applies
+  only at the end of the turn it was chosen in: if that turn crashed, the
+  choice is dropped, while a waiting Ask or Auto still applies.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the

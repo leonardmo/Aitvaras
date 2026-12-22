@@ -1112,7 +1112,7 @@ impl ChatService {
     ) -> Result<(), ChatError> {
         // A mode chosen during the turn before applies first; no turn
         // starts in Full access after its time is up.
-        let record = self.apply_next_mode(&session, record).await?;
+        let record = self.apply_next_mode(&session, record, false).await?;
         let record = self.end_ended_full_access(&session, record).await?;
         // Moved into the chat's folder by now (`start_turn`).
         let attachments = match &start.attachments {
@@ -1554,9 +1554,10 @@ impl ChatService {
 
     /// The user chose a mode for the chat (Ask / Auto / Full access). It
     /// applies from the next turn; a running turn keeps its mode. New chats
-    /// in the project start in it. Leaving Full access in the user's chat
-    /// is refused while a turn runs ([`ChatError::Busy`]) and ends the idle
-    /// agent outside the sandbox at once.
+    /// in the project start in it. Into or out of Full access moves the
+    /// sandbox: while a turn runs the choice waits for its end
+    /// (`apply_next_mode`); in an idle chat, leaving ends the agent outside
+    /// the sandbox at once.
     pub async fn set_mode(&self, chat: ChatId, mode: Mode) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
@@ -1599,15 +1600,25 @@ impl ChatService {
 
     /// A mode chosen during the turn before applies: leaving Full access
     /// ends the agent outside the sandbox first. Called with the chat idle
-    /// and its `sending` lock held.
+    /// and its `sending` lock held. Full access applies only at the end of
+    /// the turn it was chosen in (`at_end`): one left waiting by a crash
+    /// or a restart is dropped, so it can't start later on its own.
     async fn apply_next_mode(
         &self,
         session: &Session,
         record: ChatRecord,
+        at_end: bool,
     ) -> Result<ChatRecord, ChatError> {
         let Some(mode) = record.mode_next else {
             return Ok(record);
         };
+        if mode == Mode::FullAccess && !at_end {
+            let chat = record.id;
+            self.store
+                .write(move |ctx| chats::set_mode_next(ctx, chat, None))
+                .await?;
+            return self.record(chat).await;
+        }
         let wanted = LaunchMode {
             mode,
             user_started: record.user_started,
@@ -2493,7 +2504,7 @@ impl ChatService {
                 if let Some(waiting) = record.clone().filter(|r| !r.status.is_active())
                     && waiting.mode_next.is_some()
                 {
-                    record = self.apply_next_mode(session, waiting).await.ok();
+                    record = self.apply_next_mode(session, waiting, false).await.ok();
                 }
                 // Leaving Full access ended this process: its turn doesn't run.
                 let retired = session
@@ -2728,7 +2739,7 @@ impl ChatService {
                 }
                 // A mode that waited for this turn's end.
                 if let Ok(record) = self.record(chat).await {
-                    let _ = self.apply_next_mode(session, record).await;
+                    let _ = self.apply_next_mode(session, record, true).await;
                 }
                 if queued {
                     let result = match self.record(chat).await {
