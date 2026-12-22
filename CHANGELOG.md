@@ -23,6 +23,14 @@ Notable changes per release. The format follows
 - **Reachable on and Port** for each device, **Update on its own**, and
   notification settings.
 
+### Security
+
+- An agent can no longer plant rules, workflows, hooks, subagents, plugins or
+  an `AGENTS.override.md` in its CLI's home for later launches to load.
+  Files planted before the update stay: look through `~/.aitvaras/claude` and
+  `~/.aitvaras/codex`. An existing server volume must also be prepared once
+  ([deploy/README.md](deploy/README.md)).
+
 ### Fixed
 
 - Package installs work in the sandbox, with caches of the project's own.
