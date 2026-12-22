@@ -122,11 +122,15 @@ fn use_test_helper() {
 }
 
 async fn run_in(sandbox: &SandboxSpec, layout: &Layout, home: &Path, args: &[String]) -> String {
+    run_at(sandbox, &layout.project, home, args).await
+}
+
+async fn run_at(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
     use_test_helper();
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
         args: args.to_vec(),
-        cwd: layout.project.clone(),
+        cwd: cwd.to_owned(),
         env: vec![
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("HOME".into(), home.to_string_lossy().into_owned()),
@@ -1242,6 +1246,32 @@ async fn a_denied_file_can_change_while_an_agent_runs() {
     );
 }
 
+/// The working folder is a writable folder inside another one: what is
+/// protected in it is protected under its relative path too.
+#[tokio::test(flavor = "multi_thread")]
+async fn relative_paths_dont_get_around_the_protection() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let inner = layout.project.join("sub/inner");
+    std::fs::create_dir_all(inner.join(".claude/skills")).expect("skills");
+    std::fs::write(inner.join(".mcp.json"), "{}").expect("mcp");
+    let mut launch = spec(&layout, PermissionPolicy::Auto);
+    launch.cwd = inner.clone();
+    launch.extra_dirs.push(layout.project.clone());
+    let sandbox =
+        sandbox::for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
+    for (command, open) in [
+        ("echo x > made.txt", true),
+        ("echo x > .mcp.json", false),
+        ("echo x > .claude/skills/planted", false),
+        ("mv .claude moved", false),
+    ] {
+        let out = run_at(&sandbox, &inner, &home.path, &sh(command)).await;
+        assert_eq!(out.starts_with("ESCAPED"), open, "{command}: {out}");
+        assert_eq!(out.starts_with("BLOCKED"), !open, "{command}: {out}");
+    }
+}
+
 /// A denied file that the user's own programs keep replacing while
 /// launches start (a CLI saving its state) doesn't stop them.
 #[cfg(target_os = "linux")]
@@ -1256,13 +1286,17 @@ async fn a_denied_file_replaced_during_setup_doesnt_stop_a_launch() {
         &home.host(&layout),
     )
     .expect("sandboxed");
-    let (file, new) = (home.path.join(".npmrc"), home.path.join("new"));
+    // Written where the agent can't read it: a file it can read stays
+    // readable under its new name (D31).
+    let (file, new) = (home.path.join(".npmrc"), home.path.join(".ssh/new"));
     let done = AtomicBool::new(false);
     let failed = std::thread::scope(|scope| {
         scope.spawn(|| {
             while !done.load(Ordering::Relaxed) {
                 std::fs::write(&new, "secret").expect("new");
                 std::fs::rename(&new, &file).expect("replace");
+                // Far more often than any program saves, but not nonstop.
+                std::thread::sleep(std::time::Duration::from_micros(500));
             }
         });
         let mut run = runner(&sandbox, &layout, &home.path);
@@ -1295,6 +1329,8 @@ async fn a_mount_below_a_denied_folder_is_closed_too() {
         command
     };
     if !unshare("true", &[]).status().is_ok_and(|s| s.success()) {
+        // `scripts/ci-sandbox-profile.sh` allows them there.
+        assert!(std::env::var_os("CI").is_none(), "no user namespaces in CI");
         eprintln!("skipped: no user namespaces here");
         return;
     }

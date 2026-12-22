@@ -450,7 +450,11 @@ fn close(path: &Path) -> std::io::Result<()> {
             // can't be changed from here either.
             Err(_) => return Ok(()),
             Ok(_) if tries == 20 => return Err(error),
-            Ok(_) => tries += 1,
+            // Longer each time, 21 ms at most in all.
+            Ok(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_micros(100) * tries);
+            }
         }
     }
 }
