@@ -44,10 +44,14 @@ pub fn list(conn: &Connection, me: &str) -> Result<Vec<Access>, StoreError> {
 }
 
 /// Whether `by` may let `device` use this one (or no longer): the user says
-/// it on a device with a screen. A device speaks for itself only if there
-/// was never another one with a screen: any device can remove the others,
-/// so a removed one still counts. `by` is `None` for the user at this
+/// it on a device with a screen. `by` is `None` for the user at this
 /// device.
+///
+/// Any device can remove the others, and the last screen left lets in new
+/// ones alone (D9). So that a hacked device can't use either to help
+/// itself, only devices that may use this one can allow any once a screen
+/// was removed, and a device speaks for itself only if there was never
+/// another screen.
 pub fn may_change(
     conn: &Connection,
     by: Option<&str>,
@@ -66,12 +70,20 @@ pub fn may_change(
     if role(by) != Some(Some(DeviceRole::Screen)) {
         return Ok(false);
     }
-    if !allow || !by.eq_ignore_ascii_case(device) {
+    if !allow || may_use(conn, by)? {
         return Ok(true);
     }
-    Ok(!accepted::rows(conn)?.iter().any(|other| {
-        !other.mesh_id.eq_ignore_ascii_case(by) && other.role != Some(DeviceRole::Server)
-    }))
+    let itself = by.eq_ignore_ascii_case(device);
+    for other in accepted::rows(conn)? {
+        let screen = other.role != Some(DeviceRole::Server);
+        if screen
+            && !other.mesh_id.eq_ignore_ascii_case(by)
+            && (itself || devices::standing(conn, &other.mesh_id)? == Standing::Removed)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl WriteCtx<'_> {
@@ -91,7 +103,7 @@ impl WriteCtx<'_> {
         }
         if !may_change(self.conn(), by, &id, allow)? {
             return Err(StoreError::Refused(
-                "allow it on that device itself, or on another one with a screen",
+                "allow it on that device itself, or on another one with a screen that may use it",
             ));
         }
         let changed = if allow {

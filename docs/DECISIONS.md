@@ -1129,10 +1129,11 @@ background process, or a job that runs on a schedule or a trigger.
 - **Who can switch it on:** the user at the device itself (`aitvarasd allow
   <device id>` on a server), or on another device with a screen, after Touch
   ID or the password there. A device can do it for itself only if there was
-  never another one with a screen. Any device can remove the others, so a
-  removed one still counts here, which is stricter than letting one in (D9):
-  a hacked device can't help itself. A server never can. Any device with a
-  screen can switch it off.
+  never another one with a screen, and once one was removed, only devices
+  that may use this one can allow others. That is stricter than letting one
+  in (D9): any device can remove the others and then let in a second key, so
+  otherwise a hacked one could help itself. A server never can. Any device
+  with a screen can switch it off.
 - **The used device decides.** It keeps the list in its own database, never in
   the synced log, and checks it for every request. What a device without the
   yes still gets is a short list in one place in the code, plus the reports

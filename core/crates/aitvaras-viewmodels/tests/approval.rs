@@ -2197,3 +2197,44 @@ async fn removing_the_other_screens_doesnt_let_a_device_allow_itself() {
         .unwrap();
     assert!(may(&phone, &server).await);
 }
+
+/// One step further: the last screen lets in a key of its own (D9), and
+/// that one is "another device with a screen". Neither gets in, in either
+/// order; a device that may use the server can still allow others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_key_doesnt_let_a_device_in_either() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let allow = async |by: &Peer, device: &Peer| {
+        by.core
+            .on(&server.id())
+            .unwrap()
+            .set_access(&device.id(), true)
+            .await
+    };
+    phone.core.unpair(&mac.id()).await.unwrap();
+    eventually(async || {
+        server.catch_up().await;
+        server.standing(&mac) == Standing::Removed
+    })
+    .await;
+    let second = peer(&net, "Second").await;
+    phone.core.pair(&second.link()).await.unwrap();
+    joined(&second.core).await;
+    eventually(async || {
+        server.catch_up().await;
+        server.accepts(&second)
+    })
+    .await;
+    assert!(allow(&phone, &second).await.is_err());
+    assert!(allow(&second, &phone).await.is_err());
+    assert!(!may(&second, &server).await && !may(&phone, &server).await);
+
+    server
+        .core
+        .set_device_access(&phone.id(), true, None)
+        .await
+        .unwrap();
+    allow(&phone, &second).await.unwrap();
+    assert!(may(&second, &server).await);
+}

@@ -167,7 +167,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   the switch says so. On a server, `aitvarasd allow <device id>` does the
   same; it is the way in when the only other device with a screen is gone.
   A worker the user started on a device still reports back to its chat here,
-  also when that device may not use this one.
+  also when that device may not use this one. That holds on the device the
+  worker was started from: if the chat moves to another one, that one has to
+  allow the worker's device for more reports to arrive.
 
 ## Capabilities and the mesh
 
