@@ -106,6 +106,7 @@ function pairs(get, mode) {
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {
     list.push([`text.onAccent on accent.primary stop ${i}`, get('color.text.onAccent'), [content, s.color], TEXT]);
+    list.push([`accent.mark on accent.primary stop ${i}`, get('color.accent.mark'), [content, s.color], ICON]);
   }
   for (const state of ['running', 'needsYou', 'finished', 'failed', 'stopped']) {
     list.push([`state.${state} on surface.content`, get(`color.state.${state}`), [content], ICON]);

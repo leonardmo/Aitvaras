@@ -141,6 +141,9 @@
       }
     },
     "accent": {
+      "mark": {
+        "$value": "{palette.dusk.lilac}"
+      },
       "primary": {
         "$type": "gradient",
         "$value": [

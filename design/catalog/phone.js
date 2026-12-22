@@ -60,7 +60,7 @@ const dock = ({ mode = 'auto', text = '', placeholder = 'Message', waiting = 2, 
       </div>
       <div class="ph-find"><button class="ph-attach" data-ph="home" title="Close" aria-label="Close">${ic('x')}</button><span class="ph-query">${search || '<span class="ph-ph">Search chats</span>'}</span></div>
     </div>
-    <button class="ph-orb" data-ph="orb" title="Aitvaras" aria-label="Aitvaras: ask, or start something"><span class="o-new">${plainMark(38)}</span><span class="o-send">${ic('arrowUp', 22)}</span><span class="o-stop">${ic('stop', 18)}</span></button>
+    <button class="ph-orb" data-ph="orb" title="Aitvaras" aria-label="Aitvaras: ask, or start something"><span class="o-new">${plainMark(34)}</span><span class="o-send">${ic('arrowUp', 22)}</span><span class="o-stop">${ic('stop', 18)}</span></button>
   </div>`;
 
 const keyboard = () => `<div class="ph-keys" aria-hidden="true">${['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((r, i) => `<div>${i === 2 ? '<i class="wide">⇧</i>' : ''}${[...r].map((c) => `<i>${c}</i>`).join('')}${i === 2 ? '<i class="wide">⌫</i>' : ''}</div>`).join('')}<div><i class="wide">?123</i><i>,</i><i class="space"></i><i>.</i><i class="wide">↵</i></div></div>`;

@@ -20,6 +20,10 @@
       },
       "light": {
         "$value": "#82AAFF"
+      },
+      "lilac": {
+        "$value": "#D5C2FF",
+        "$description": "The dragon mark on an accent fill."
       }
     },
     "ember": {
