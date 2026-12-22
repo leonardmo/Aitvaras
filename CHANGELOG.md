@@ -7,6 +7,8 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - **Agents per device:** add, rename and remove agents and several accounts of
