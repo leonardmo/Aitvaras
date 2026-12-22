@@ -14,7 +14,7 @@ let d; // the catalog's helpers, set by addPhone
 
 export const phoneGroups = [
   ['Try it', ['phone']],
-  ['Screens', ['phone-home', 'phone-start', 'phone-aitvaras', 'phone-chat', 'phone-asks', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices']],
+  ['Screens', ['phone-home', 'phone-button', 'phone-start', 'phone-aitvaras', 'phone-chat', 'phone-asks', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices']],
   ['Around the app', ['phone-system', 'phone-rules']],
   ['Later', ['phone-later']],
 ];
@@ -252,6 +252,10 @@ export function addPhone(helpers) {
     () => home({ caption: 'A device is away', note: 'Its chats stay readable as copies, and dim', waiting: 0, body: `<button class="ph-notice">${ic('cloud', 18)}<span>Mac is offline since 8:15</span></button>${folder('Website', [chatRow('sync'), chatRow('notes', { dim: true, doing: 'Copy from Mac', time: '2 h' }), chatRow('branch', { dim: true, doing: 'Copy from Mac' })])}${folder('Garden planner', [chatRow('week'), chatRow('script', { dim: true, doing: 'Copy from Mac', time: '5 h' })])}` }),
     () => phone(`<div class="ph-place" data-place="chats"><div class="ph-hits"><div class="group-title">Chats</div>${chatRow('sync')}<div class="group-title">Messages</div>${[['bug', 'Fix flaky sync test', 'On slow runners the <mark>merge</mark> takes longer, so…', '14:02'], ['branch', 'Branch cleanup', 'Delete the branches that are <mark>merge</mark>d into main?', 'Sun'], ['terminal', 'Migrate build script', '…waits for the <mark>merge</mark> queue before it…', 'Dec 12']].map(([g, t, x, w]) => `<button class="ph-row">${glyph(g)}<span class="ph-text"><b>${t}</b><span>${x}</span></span><span class="ph-time num">${w}</span></button>`).join('')}</div></div>${dock({ search: 'merge<i class="ph-caret"></i>' })}${keyboard()}`, { caption: 'Search', note: 'The bar becomes the field, at your thumb', attrs: 'data-view="find" data-place="chats" data-keys' }),
     () => home({ caption: 'No chats yet', waiting: 0, body: `<div class="ph-empty"><h2>No chats yet</h2><p>Press the dragon to start one, or start it on your Mac. It shows up on both.</p></div>` })));
+
+  section('phone-button', 'Two ways to color the button', 'Both use only what the design already has. Everywhere else in the catalog the button wears the first one.', () => set(
+    () => home({ caption: 'Ember backdrop', note: 'The peach and coral of the Ember backdrop, in light and dark' }),
+    () => home({ caption: 'See-through', note: 'The dragon is a hole, so the backdrop shows in it. Dark, it gets faint', cls: 'is-cut' })));
 
   section('phone-start', 'The Aitvaras button', 'One button for everything you want done. It opens a page with one field: what you write goes to Aitvaras, or to a new chat in the project you pick below. The field also finds chats, projects and places, so it is the quick way to anywhere.', () => set(
     () => start('aitvaras', { caption: 'Ask, or start something', note: 'Meeting and Talk join once they exist' }),

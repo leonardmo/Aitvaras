@@ -418,11 +418,6 @@ public enum AitvarasTokens {
             public static let finishedTint = SwiftUI.Color.token(light: (0.0902, 0.6, 0.3098, 0.07), dark: (0.2392, 0.8392, 0.549, 0.08))
         }
         public enum Accent {
-            /// The dragon mark on accent.primary.
-            public static let mark = SwiftUI.Gradient(stops: [
-                .init(color: SwiftUI.Color.token(1, 0.8157, 0.9686, 1), location: 0.1),
-                .init(color: SwiftUI.Color.token(1, 0.4902, 0.7922, 1), location: 0.85),
-            ])
             public static let primary = SwiftUI.Gradient(stops: [
                 .init(color: SwiftUI.Color.token(0.1843, 0.4196, 0.8667, 1), location: 0),
                 .init(color: SwiftUI.Color.token(0.3333, 0.3137, 0.902, 1), location: 1),

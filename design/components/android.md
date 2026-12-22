@@ -23,8 +23,8 @@ top. The first one is a working model of the app.
   content fades out beneath.
 - **The Aitvaras button** is the round Dusk button beside it, with the head
   cut of the dragon mark (the one cut to a circle, 34 dp) in the
-  bright pink gradient `accent.mark`, light at the mane and hot at the snout,
-  not in ember. Send's arrow stays white. The button opens the
+  peach to coral of the Ember backdrop (`backdrop.ember`), whichever backdrop
+  is picked. Send's arrow stays white. The button opens the
   start page (below) from every place.
 - **One piece of glass.** When a chat opens, the capsule gets wider and becomes
   the composer, and the Aitvaras button becomes Send inside it (`phone.openChat`). For
