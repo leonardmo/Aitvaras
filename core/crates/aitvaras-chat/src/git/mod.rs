@@ -71,7 +71,7 @@ impl Git {
     /// Finding the repository is the one command that runs before the
     /// lock: `rev-parse` only reads and takes no git lock.
     pub async fn open(&self, folder: &Path) -> Result<Repo, GitError> {
-        let mut command = git(folder);
+        let mut command = command(folder);
         command.args([
             "rev-parse",
             "--path-format=absolute",
@@ -141,7 +141,7 @@ impl Repo {
 
     /// A git command in `dir`, which must belong to this repository.
     fn command(&self, dir: &Path) -> Command {
-        git(dir)
+        command(dir)
     }
 
     async fn read(&self, dir: &Path, args: &[&str], what: &str) -> Result<String, GitError> {
@@ -186,7 +186,8 @@ impl Repo {
 
 /// A git command with Aitvaras's fixed options: no hooks, no fsmonitor, no
 /// prompts, and nothing from the environment that points git elsewhere.
-fn git(dir: &Path) -> Command {
+/// Moves run theirs from here too, so the two can't drift apart (#228).
+pub fn command(dir: &Path) -> Command {
     let mut command = git_with_hooks(dir);
     command.args(["-c", "core.hooksPath=/dev/null"]);
     command

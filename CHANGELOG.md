@@ -7,6 +7,13 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A release becomes the latest one only when both the Mac app and the server
+  are uploaded, so update checks can't fail on half a release.
+- A server built from a checkout says so in its version (0.1.0+7) instead of
+  reporting the release's.
+
 ## [0.1.0] - 2026-12-21
 
 The first build of the rewrite (M1): a Rust core with a native Mac app
