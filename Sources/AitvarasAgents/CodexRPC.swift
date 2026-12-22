@@ -24,6 +24,14 @@ actor CodexRun: AgentRun {
     private var compactRequested = false
     private var compactionReported = false
     private var closed = false
+    /// The wire fails its waiting requests before it reports the disconnect,
+    /// so a turn can end on a dead wire while `closed` is still false.
+    var isClosed: Bool {
+        get async {
+            if closed { return true }
+            return await wire.failureReport != nil
+        }
+    }
     private var requests: [AgentRequestID: AgentRequest] = [:]
     private struct HookRequest {
         let continuation: CheckedContinuation<JSONValue, Never>

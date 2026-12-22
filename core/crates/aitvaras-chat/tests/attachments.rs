@@ -733,3 +733,60 @@ async fn startup_keeps_arriving_move_files_and_removes_unowned_folders() {
     );
     assert!(attachments.original(orphan, &gone).is_none());
 }
+
+/// The state folder can be configured under another path than the one the
+/// system reports for its files (#248): another case or Unicode form, or
+/// below the data volume. What it holds is refused all the same.
+#[cfg(target_os = "macos")]
+#[test]
+fn nothing_comes_from_a_denied_folder_spelled_another_way() {
+    use aitvaras_agents::sandbox::Host;
+    use aitvaras_chat::attachments::Attachments;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let state = home.join("Zust\u{e4}nde");
+    std::fs::create_dir_all(state.join("Projects")).unwrap();
+    std::fs::create_dir_all(home.join(".SSH")).unwrap();
+    std::fs::write(state.join("core.sqlite"), b"memory").unwrap();
+    std::fs::write(state.join("Projects/draft.md"), b"draft").unwrap();
+    std::fs::write(home.join(".SSH/key"), b"key").unwrap();
+    for given in [
+        home.join("zust\u{e4}nde"),
+        home.join("Zusta\u{308}nde"),
+        Path::new("/System/Volumes/Data").join(state.strip_prefix("/").unwrap()),
+    ] {
+        let mut guard = Host {
+            home: Some(home.clone()),
+            deny: vec![given.clone()],
+            ..Host::default()
+        };
+        guard.read.push(given.join("projects"));
+        let store = Attachments::guarded(home.join("attachments"), guard);
+        for path in [
+            state.join("core.sqlite"),
+            given.join("core.sqlite"),
+            home.join(".SSH/key"),
+            home.join(".ssh/key"),
+        ] {
+            let error = store.stage_file(&path).unwrap_err().to_string();
+            assert!(error.contains("agents may not read"), "{path:?}: {error}");
+        }
+        store.stage_file(&state.join("Projects/draft.md")).unwrap();
+    }
+}
+
+/// A store nobody told what agents may not read takes no file at all.
+#[test]
+fn a_store_without_a_guard_takes_no_files() {
+    use aitvaras_chat::attachments::Attachments;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("plan.md");
+    std::fs::write(&file, b"plan").unwrap();
+    let store = Attachments::new(dir.path().join("attachments"));
+    let error = store.stage_file(&file).unwrap_err().to_string();
+    assert!(error.contains("agents may not read"), "{error}");
+    // What the app itself hands over has no path to guard.
+    store.stage_data("shot.txt", b"pasted").unwrap();
+}

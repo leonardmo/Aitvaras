@@ -21,6 +21,8 @@ public actor AgentSessionManager {
         var followups: [AgentInput] = []
         var sendingFollowup = false
         var stopping = false
+        /// The turn ended with its transport, whose stream has yet to finish.
+        var transportClosed = false
         var automatic: UUID?
         var accountID: String?
         var usageLimit: AgentUsageLimit?
@@ -459,7 +461,7 @@ public actor AgentSessionManager {
         let revision = try (provider == .claude || provider == .local)
             ? mcpPolicy.snapshot(directory: configuration.directory, projectID: configuration.projectID).status.revision : nil
         let setupMatches = old?.coordinator?.mcpSetup.map { $0.revision == revision } ?? true
-        let canReuse = session.usesThreadContext && old?.session == session && old?.projectID == configuration.projectID
+        let canReuse = session.usesThreadContext && old?.transportClosed != true && old?.session == session && old?.projectID == configuration.projectID
             && old?.permissions == configuration.permissions && setupMatches
         let token = canReuse ? old!.token : UUID()
         old?.idle?.cancel()
@@ -605,7 +607,13 @@ public actor AgentSessionManager {
         if case .message(let id, let role, let text) = incoming.kind, let session = incoming.scope.session {
             event = .init(scope: incoming.scope, kind: .message(id: session.canonicalMessageID(id, turnID: incoming.scope.turnID), role: role, text: text))
         }
+        // A crash ends the turn first and the event stream a moment later. Ask
+        // before touching any state: once the stopped turn is visible, Continue
+        // or the queue may start, and must not reuse the dead transport.
+        var transportClosed = false
+        if case .turnEnded = event.kind { transportClosed = await live[chatID]?.coordinator?.isClosed == true }
         guard let slot = live[chatID], slot.token == token, slot.coordinator?.id == event.scope.runID else { return }
+        if transportClosed { live[chatID]?.transportClosed = true }
         let hadPendingApproval = states[chatID]?.pendingCards.isEmpty == false
         if case .claudeCommandResult(let nativeID, let command, let output) = event.kind {
             guard let input = event.scope.inputID, UUID(uuidString: nativeID) == input,

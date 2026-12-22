@@ -295,3 +295,67 @@ fn the_self_test_passes_in_container_mode() {
     use_test_helper();
     aitvaras_sandbox::self_test_as(true).unwrap();
 }
+
+/// A denied folder stays closed under every spelling of its path (#248),
+/// and the project carved out of it stays usable. Seatbelt itself matches
+/// any case and Unicode form, but a rule below the data volume's mount
+/// point matches nothing, so the policy has to resolve that one.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_denied_folder_spelled_another_way_stays_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let state = root.join("Zust\u{e4}nde");
+    std::fs::create_dir_all(state.join("Projects/General")).unwrap();
+    for file in [
+        "Zust\u{e4}nde/Key",
+        "Zust\u{e4}nde/Projects/General/a.md",
+        "open",
+    ] {
+        std::fs::write(root.join(file), "content").unwrap();
+    }
+    let names = ["Zust\u{e4}nde", "ZUST\u{c4}NDE", "zusta\u{308}nde"];
+    let data = std::path::Path::new("/System/Volumes/Data").join(state.strip_prefix("/").unwrap());
+    let ruled: Vec<_> = names.iter().map(|n| root.join(n)).chain([data]).collect();
+    for ruled in &ruled {
+        let mut policy = aitvaras_sandbox::Policy::new();
+        policy.deny_read(ruled);
+        policy.write_dir(&root.join("zust\u{e4}nde/projects/general"));
+        let run = |policy: &aitvaras_sandbox::Policy, script: &str| {
+            let (program, args) = aitvaras_sandbox::wrap(
+                policy,
+                std::path::Path::new("/bin/sh"),
+                &["-c".into(), script.into()],
+            )
+            .unwrap();
+            std::process::Command::new(program)
+                .args(args)
+                .current_dir("/")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        let root = root.display();
+        assert!(run(&policy, &format!("cat '{root}/open'")), "control");
+        for used in [format!("{root}"), format!("/System/Volumes/Data{root}")] {
+            for name in names {
+                assert!(
+                    !run(&policy, &format!("cat '{used}/{name}/key'")),
+                    "denied as {ruled:?}, read as {used}/{name}"
+                );
+            }
+        }
+        for used in names {
+            let general = format!("{root}/{used}/projects/general");
+            assert!(
+                run(
+                    &policy,
+                    &format!("cat '{general}/a.md' && echo x > '{general}/b.md'")
+                ),
+                "denied as {ruled:?}, project used as {used:?}"
+            );
+            assert!(!run(&policy, &format!("echo x > '{root}/{used}/Key'")));
+        }
+    }
+}
