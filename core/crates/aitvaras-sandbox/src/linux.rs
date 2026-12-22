@@ -20,6 +20,8 @@
 //!   `deploy/apparmor/aitvaras-sandbox`) the launch is refused. Landlock
 //!   and seccomp then forbid any further mount, so nothing below can undo
 //!   it.
+//! - **Denied paths** are mounted read-only the same way, because Landlock
+//!   doesn't cover changes to a file's permissions.
 //! - **Container mode** (`Policy::container`, the server image): the
 //!   namespaces are skipped, because Docker's default confinement refuses
 //!   them; everything else below applies unchanged.
@@ -248,9 +250,6 @@ pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
 /// entered the namespaces.
 #[allow(unsafe_code)]
 fn protect(policy: &Policy) -> Result<bool, SandboxError> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
     // Landlock keeps a writable folder in place unless the one around it is
     // writable too.
     let mut pins: Vec<PathBuf> = policy
@@ -282,7 +281,8 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             leaves.push(path.clone());
         }
     }
-    if pins.is_empty() && leaves.is_empty() && links.is_empty() {
+    let closed = closed_parts(policy);
+    if pins.is_empty() && leaves.is_empty() && links.is_empty() && closed.is_empty() {
         return Ok(false);
     }
     let restricted = |what: &str, error: std::io::Error| {
@@ -323,98 +323,176 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
                 std::io::Error::last_os_error(),
             ));
         }
-        let c_path = |path: &Path| {
-            CString::new(path.as_os_str().as_bytes())
-                .map_err(|_| SandboxError::Policy(format!("{} has a NUL byte", path.display())))
-        };
-        let bind = |path: &Path| -> Result<(), SandboxError> {
-            let c = c_path(path)?;
-            if libc::mount(
-                c.as_ptr(),
-                c.as_ptr(),
-                std::ptr::null(),
-                libc::MS_BIND | libc::MS_REC,
-                std::ptr::null(),
-            ) != 0
-            {
-                return Err(restricted("bind mount", std::io::Error::last_os_error()));
-            }
-            Ok(())
-        };
         // Outer folders first, so a later mount below one isn't hidden.
         pins.sort_by_key(|dir| dir.components().count());
         for dir in &pins {
-            bind(dir)?;
+            mount_over_itself(dir, None).map_err(|error| restricted("folder mount", error))?;
         }
+        // A folder inside may have a mount of its own that stays writable.
         for path in &leaves {
-            bind(path)?;
-            let c = c_path(path)?;
-            // A remount must keep the flags the mount already has (nosuid,
-            // nodev, …); the kernel locks them in a user namespace.
-            let mut stat: libc::statvfs = std::mem::zeroed();
-            if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
-                return Err(restricted("statvfs", std::io::Error::last_os_error()));
-            }
-            let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
-            for (st, ms) in [
-                (libc::ST_NOSUID, libc::MS_NOSUID),
-                (libc::ST_NODEV, libc::MS_NODEV),
-                (libc::ST_NOEXEC, libc::MS_NOEXEC),
-                (libc::ST_NOATIME, libc::MS_NOATIME),
-                (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
-                (libc::ST_RELATIME, libc::MS_RELATIME),
-            ] {
-                if stat.f_flag & st != 0 {
-                    flags |= ms;
-                }
-            }
-            if libc::mount(
-                std::ptr::null(),
-                c.as_ptr(),
-                std::ptr::null(),
-                flags,
-                std::ptr::null(),
-            ) != 0
-            {
-                return Err(restricted(
-                    "read-only remount",
-                    std::io::Error::last_os_error(),
-                ));
-            }
+            mount_over_itself(path, Some(Below::AsItIs))
+                .map_err(|error| restricted("read-only mount", error))?;
         }
-        // A symlink can't be remounted read-only (it has nothing to write);
-        // mounted over itself it can no longer be removed or replaced.
-        // Only the newer mount calls can take a symlink itself.
+        // A symlink has nothing to write; mounted over itself it can no
+        // longer be removed or replaced.
         for link in &links {
-            let c = c_path(link)?;
-            let tree = libc::syscall(
-                libc::SYS_open_tree,
-                libc::AT_FDCWD,
-                c.as_ptr(),
-                libc::OPEN_TREE_CLONE | libc::AT_SYMLINK_NOFOLLOW as libc::c_uint,
-            );
-            let Ok(tree) = libc::c_int::try_from(tree) else {
-                return Err(restricted("open_tree", std::io::Error::last_os_error()));
-            };
-            if tree < 0 {
-                return Err(restricted("open_tree", std::io::Error::last_os_error()));
-            }
-            let moved = libc::syscall(
-                libc::SYS_move_mount,
-                tree,
-                c"".as_ptr(),
-                libc::AT_FDCWD,
-                c.as_ptr(),
-                libc::MOVE_MOUNT_F_EMPTY_PATH,
-            );
-            let error = std::io::Error::last_os_error();
-            libc::close(tree);
-            if moved != 0 {
-                return Err(restricted("symlink mount", error));
-            }
+            mount_over_itself(link, None).map_err(|error| restricted("symlink mount", error))?;
+        }
+        // Last, so each takes the mounts below it along.
+        for path in &closed {
+            close(path).map_err(|error| {
+                SandboxError::Unavailable(format!("can't close {}: {error}", path.display()))
+            })?;
+        }
+        // A working folder that now lies below a mount is still the one
+        // under it, and so would every relative path be.
+        if let Ok(cwd) = std::env::current_dir() {
+            std::env::set_current_dir(cwd)
+                .map_err(|error| restricted("the working folder", error))?;
         }
     }
     Ok(true)
+}
+
+/// What a read-only mount does to the mounts below it.
+#[derive(Clone, Copy, PartialEq)]
+enum Below {
+    ReadOnly,
+    AsItIs,
+}
+
+/// The kernel's `struct mount_attr`.
+#[repr(C)]
+struct MountAttr {
+    set: u64,
+    clear: u64,
+    propagation: u64,
+    userns_fd: u64,
+}
+
+/// Mounts `path` over itself, a symlink as itself: the copy gets its
+/// options before it is in place, so there is no moment without them, and
+/// whatever was swapped in at the path isn't followed.
+#[allow(unsafe_code)]
+fn mount_over_itself(path: &Path, read_only: Option<Below>) -> std::io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    const MOUNT_ATTR_RDONLY: u64 = 1;
+    let last = std::io::Error::last_os_error;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: plain syscalls; every pointer is a NUL-terminated string or
+    // a struct that outlives its call, and the descriptor is owned here.
+    unsafe {
+        let tree = libc::syscall(
+            libc::SYS_open_tree,
+            libc::AT_FDCWD,
+            c.as_ptr(),
+            libc::OPEN_TREE_CLONE
+                | libc::OPEN_TREE_CLOEXEC
+                | (libc::AT_SYMLINK_NOFOLLOW | libc::AT_RECURSIVE) as libc::c_uint,
+        );
+        let tree = match libc::c_int::try_from(tree) {
+            Ok(tree) if tree >= 0 => OwnedFd::from_raw_fd(tree),
+            _ => return Err(last()),
+        };
+        if let Some(below) = read_only {
+            let attr = MountAttr {
+                set: MOUNT_ATTR_RDONLY,
+                clear: 0,
+                propagation: 0,
+                userns_fd: 0,
+            };
+            let recursive = if below == Below::ReadOnly {
+                libc::AT_RECURSIVE
+            } else {
+                0
+            };
+            if libc::syscall(
+                libc::SYS_mount_setattr,
+                tree.as_raw_fd(),
+                c"".as_ptr(),
+                (libc::AT_EMPTY_PATH | recursive) as libc::c_uint,
+                &attr,
+                std::mem::size_of::<MountAttr>(),
+            ) != 0
+            {
+                return Err(last());
+            }
+        }
+        if libc::syscall(
+            libc::SYS_move_mount,
+            tree.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_FDCWD,
+            c.as_ptr(),
+            libc::MOVE_MOUNT_F_EMPTY_PATH,
+        ) != 0
+        {
+            return Err(last());
+        }
+    }
+    Ok(())
+}
+
+/// Mounts a denied path read-only with everything below it. The user's own
+/// programs may replace or delete it at that moment: then it's tried again,
+/// and one that is gone needs no mount.
+fn close(path: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        let error = match mount_over_itself(path, Some(Below::ReadOnly)) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        match std::fs::symlink_metadata(path) {
+            // Gone, or in a folder this user can't open: its permissions
+            // can't be changed from here either.
+            Err(_) => return Ok(()),
+            Ok(_) if tries == 20 => return Err(error),
+            // Longer each time, 21 ms at most in all.
+            Ok(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_micros(100) * tries);
+            }
+        }
+    }
+}
+
+/// The denied paths to mount read-only: Landlock has no rule for changing a
+/// file's permissions, which would open it to the machine's other users. A
+/// denied folder with writable ones inside is taken apart around them: with
+/// a mount of their own, nothing could be hard-linked between them and
+/// another folder (a package cache and the project).
+fn closed_parts(policy: &Policy) -> Vec<PathBuf> {
+    fn add(path: &Path, writable: &[&PathBuf], parts: &mut Vec<PathBuf>) {
+        if writable.iter().any(|own| own.as_path() == path) {
+            return;
+        }
+        if !writable.iter().any(|own| own.starts_with(path)) {
+            if !parts.iter().any(|part| part == path) {
+                parts.push(path.to_path_buf());
+            }
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            // A link's own permissions mean nothing.
+            if entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
+                add(&entry.path(), writable, parts);
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    for denied in &policy.deny_read {
+        if std::fs::symlink_metadata(denied).is_ok_and(|meta| !meta.is_symlink()) {
+            let writable: Vec<&PathBuf> = policy.carved_out(denied).collect();
+            add(denied, &writable, &mut parts);
+        }
+    }
+    parts
 }
 
 /// Whether `dir` lies inside a protected folder, with no writable one in
@@ -595,6 +673,10 @@ fn split(dir: &Path, deny: &[PathBuf], readable: &mut Vec<PathBuf>, listable: &m
     }
 }
 
+/// `open_tree_attr` (Linux 6.15), which `libc` doesn't name yet: the same
+/// number on every architecture.
+const SYS_OPEN_TREE_ATTR: libc::c_long = 467;
+
 fn seccomp() -> Result<(), SandboxError> {
     let fail =
         |error: &dyn std::fmt::Display| SandboxError::Unavailable(format!("seccomp: {error}"));
@@ -663,6 +745,7 @@ fn seccomp() -> Result<(), SandboxError> {
         libc::SYS_fsmount,
         libc::SYS_fspick,
         libc::SYS_mount_setattr,
+        SYS_OPEN_TREE_ATTR,
     ] {
         rules.insert(always, Vec::new());
     }
@@ -683,6 +766,34 @@ fn seccomp() -> Result<(), SandboxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_denied_folder_is_closed_around_what_is_writable_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for sub in [
+            "state/caches/own",
+            "state/caches/other",
+            "state/chats",
+            "key",
+        ] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        std::fs::write(root.join("state/db"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("key"), root.join("state/link")).unwrap();
+        let mut policy = Policy::new();
+        policy
+            .write_dir(&root.join("state/caches/own"))
+            .deny_read(&root.join("state"))
+            .deny_read(&root.join("key"))
+            .deny_read(&root.join("missing"));
+        let mut parts = closed_parts(&policy);
+        parts.sort();
+        let mut wanted =
+            ["key", "state/caches/other", "state/chats", "state/db"].map(|part| root.join(part));
+        wanted.sort();
+        assert_eq!(parts, wanted);
+    }
 
     #[test]
     fn only_a_writable_folder_inside_a_protected_one_needs_its_mounts() {
