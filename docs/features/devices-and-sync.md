@@ -385,7 +385,10 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
 - **Move.** Both devices online, the chat idle. A chat moves at most 32
   times, as many handovers as its mirrors carry; after that a Move is
   refused with a reason. While a turn runs, the
-  action reads "Move when this turn ends"; a waiting card must be answered
+  action reads "Move when this turn ends", and the Move then goes before
+  the chat's queue: a message queued meanwhile doesn't start another turn
+  here, it moves along. If that Move doesn't happen, the queue goes on
+  after its notice. A waiting card must be answered
   first. That includes the handover card of a message held over budget
   (chat.md), also when its summary failed and the chat itself no longer
   works: the card would not arrive with the message. While that card's

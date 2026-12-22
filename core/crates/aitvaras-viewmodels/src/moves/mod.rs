@@ -698,9 +698,14 @@ impl Mover {
                 "A Move of this chat is already waiting for a turn to end.",
             ));
         }
+        // The Move goes before the queue: a queued message doesn't start
+        // the next turn when this one (or the preparation) ends, it moves
+        // along. If the Move doesn't happen, the queue goes on.
+        let hold = self.core()?.chats().hold_queue(chat);
         let mover = Arc::clone(self);
         let task = tokio::spawn(async move {
             let _waiting = Waiting(Arc::clone(&mover), chat);
+            let _hold = hold;
             if running && mover.turn_end(chat).await.is_none() {
                 return;
             }

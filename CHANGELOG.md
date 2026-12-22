@@ -67,6 +67,9 @@ Notable changes per release. The format follows
 - A chat could be moved while a message waited for its handover card after a
   failed summary; the message arrived without its card. The card is answered
   first now.
+- "Move when this turn ends" didn't happen when a message was queued: the
+  queue started the next turn first. The Move goes first now, and the queue
+  moves along.
 
 ## [0.1.0] - 2026-12-21
 
