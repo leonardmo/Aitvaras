@@ -905,6 +905,8 @@ mod tests {
             tool("Bash", "succeeded", "ls a, b"),
             json!({"row": "tool", "call": "n", "name": "Read", "input": {}, "state": "succeeded", "output": ""}),
             file("Read", "a  b, c.md"),
+            json!({"row": "tool", "call": "nb", "name": "NotebookEdit", "state": "succeeded",
+                "output": "", "input": {"notebook_path": "a, b.ipynb"}}),
         ];
         let panel = place(&rows, false)[&1].activity.clone().unwrap();
         let files: Vec<&[String]> = panel.entries.iter().map(|e| e.files.as_slice()).collect();
@@ -915,7 +917,20 @@ mod tests {
         assert!(files[4].is_empty(), "a Read without a path");
         assert_eq!(files[5], ["a  b, c.md"], "the path itself, not the line");
         assert_eq!(panel.entries[5].text, "a b, c.md");
-        assert_eq!(panel.files, 2, "the Read doesn't count as an edit");
+        assert_eq!(files[6], ["a, b.ipynb"], "a notebook is a file too");
+        assert_eq!(panel.files, 3, "the Reads don't count as edits");
+    }
+
+    /// A peer from before entries had files sends none.
+    #[test]
+    fn an_entry_without_files_has_none() {
+        let entry: ActivityEntry = serde_json::from_value(json!({
+            "seq": 1, "at": null, "kind": "edit", "name": "Edit", "text": "a.rs",
+            "state": "succeeded", "detail": ""
+        }))
+        .unwrap();
+        assert!(entry.files.is_empty());
+        assert_eq!(entry.text, "a.rs");
     }
 
     #[test]
