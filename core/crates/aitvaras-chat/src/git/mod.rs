@@ -184,6 +184,33 @@ impl Repo {
     }
 }
 
+/// Git's variables that belong to one repository (`git rev-parse
+/// --local-env-vars`): inherited, they would point a command at another
+/// one, or change what this one seems to hold. The `GIT_CONFIG…` ones are
+/// the user's own settings and stay.
+const OF_ONE_REPOSITORY: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+];
+
+/// `command` (git, or a `gh` or `glab` that runs it) without [`OF_ONE_REPOSITORY`].
+fn in_its_folder(command: &mut Command) -> &mut Command {
+    for name in OF_ONE_REPOSITORY {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// A git command with Aitvaras's fixed options: no hooks, no fsmonitor, no
 /// prompts, and nothing from the environment that points git elsewhere.
 /// Moves run theirs from here too, so the two can't drift apart (#228).
@@ -197,7 +224,7 @@ pub fn command(dir: &Path) -> Command {
 /// run them as `git` would.
 fn git_with_hooks(dir: &Path) -> Command {
     let mut command = Command::new("git");
-    command
+    in_its_folder(&mut command)
         .current_dir(dir)
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -205,12 +232,6 @@ fn git_with_hooks(dir: &Path) -> Command {
         .env("SSH_ASKPASS", "")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env_remove("GIT_EXTERNAL_DIFF")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
@@ -268,9 +289,11 @@ fn object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The canonical path, or the path itself when it doesn't exist.
+/// The path the sandbox's rules know `path` by, or the path itself when it
+/// doesn't exist. Whether agents could write something is judged by it, so
+/// it must be the sandbox's own function (#389).
 pub fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    aitvaras_sandbox::real_path(path).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// A pathspec that matches exactly `path` (relative to the checkout),
@@ -293,6 +316,29 @@ fn literal(path: &str) -> Result<String, GitError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Git itself lists the variables that belong to one repository. The
+    /// `GIT_CONFIG…` ones are the user's own settings, like `~/.gitconfig`,
+    /// and stay; Aitvaras's `-c` options win over them.
+    #[test]
+    fn no_variable_of_another_repository_is_passed_on() {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .output()
+            .unwrap();
+        let command = command(Path::new("/"));
+        let removed: Vec<_> = command
+            .as_std()
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        for name in String::from_utf8(out.stdout).unwrap().lines() {
+            if !name.starts_with("GIT_CONFIG") {
+                assert!(removed.iter().any(|r| r == name), "{name}");
+            }
+        }
+    }
 
     #[test]
     fn literal_pathspecs_stay_in_the_checkout() {

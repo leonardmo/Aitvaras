@@ -214,6 +214,7 @@ async fn codex_thread_keeps_the_gateway_and_drops_the_rest() {
             "mcp_servers": {
                 "tracker": { "enabled": false },
                 "aitvaras": {
+                    "enabled": true,
                     "command": "/opt/aitvaras/aitvaras-mcp",
                     "args": ["--socket", "/tmp/gateway.sock"],
                     "env_vars": ["AITVARAS_MCP_TOKEN", "AITVARAS_MCP_PROXY"],
@@ -330,6 +331,18 @@ async fn codex_drops_a_home_server_with_the_gateways_name_without_a_gateway() {
         assert_eq!(servers[0].name, "aitvaras");
         assert_eq!(servers[0].origin, McpOrigin::Cli);
     }
+}
+
+/// A server the home itself calls `aitvaras` and has switched off doesn't
+/// switch the gateway off: Codex merges the two (#390).
+#[test]
+fn codex_switches_the_gateway_on_whatever_the_home_says() {
+    let args = codex::arguments(&spec(PermissionPolicy::Auto, McpReach::default()));
+    assert!(
+        args.iter()
+            .any(|arg| arg == "mcp_servers.aitvaras.enabled=true"),
+        "{args:?}"
+    );
 }
 
 #[test]

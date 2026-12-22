@@ -507,6 +507,7 @@ fn stdio_transport(
     environment: &Environment,
 ) -> Result<TokioChildProcess, UpstreamError> {
     let mut cmd = tokio::process::Command::new(command);
+    aitvaras_sandbox::spawn::default_signals(cmd.as_std_mut());
     cmd.args(args).current_dir(&key.cwd).env_clear();
     for (name, value) in std::env::vars() {
         if INHERITED.contains(&name.as_str()) || name.starts_with("LC_") {
@@ -640,6 +641,32 @@ mod tests {
             http_transport(&server.definition, url, headers, &resolved),
             Err(UpstreamError::InvalidHttp)
         ));
+    }
+
+    /// A signal Aitvaras ignores works in a tool server (#378).
+    #[tokio::test]
+    async fn an_ignored_signal_works_in_a_tool_server() {
+        use aitvaras_sandbox::spawn::{IGNORED_SCRIPT, ignore_signals};
+        use rmcp::transport::Transport;
+        ignore_signals();
+        let dir = tempfile::tempdir().expect("folder");
+        let key = Key {
+            server: Uuid::nil(),
+            cwd: dir.path().to_path_buf(),
+        };
+        let args = ["-c".to_owned(), format!("({IGNORED_SCRIPT}) > ignored")];
+        let environment = Environment {
+            vars: Vec::new(),
+            credentials: Vec::new(),
+            digest: [0; 32],
+        };
+        let mut transport =
+            stdio_transport("/bin/sh", &args, &key, &environment).expect("the server starts");
+        // Its output ends with it.
+        let message = Transport::<RoleClient>::receive(&mut transport).await;
+        assert!(message.is_none());
+        let ignored = std::fs::read_to_string(dir.path().join("ignored")).expect("it ran");
+        assert_eq!(ignored, "", "still ignored");
     }
 
     #[test]

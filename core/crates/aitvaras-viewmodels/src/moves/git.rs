@@ -116,10 +116,8 @@ async fn top(folder: &Path) -> Option<PathBuf> {
 }
 
 fn same(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
+    let real = aitvaras_sandbox::real_path;
+    real(a).is_some_and(|a| real(b) == Some(a))
 }
 
 /// Removes a user name and password from a remote URL; scp-like

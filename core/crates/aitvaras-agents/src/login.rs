@@ -26,6 +26,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+use aitvaras_sandbox::spawn::default_signals;
+
 use crate::AgentKind;
 use crate::launch;
 
@@ -308,6 +310,7 @@ pub fn start(command: &LoginCommand) -> std::io::Result<LoginSession> {
     let _ = std::fs::remove_file(&handoff);
 
     let mut child = Command::new(&command.program);
+    default_signals(child.as_std_mut());
     child
         .args(&command.args)
         .env_clear()

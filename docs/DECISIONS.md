@@ -679,7 +679,9 @@ command comes with something they can judge.
   switched off per launch; the variables in its `env` are a known gap,
   #396). Its copy of an organization's managed settings
   (`remote-settings.json`) is read-only, because its hooks run; inside the
-  sandbox Claude Code fetches them each time. A protected path symlinked elsewhere is protected at its
+  sandbox Claude Code fetches them each time, and when it can't, the
+  organization's restrictions don't apply to that launch (Aitvaras's own
+  sandbox and policy still do). A protected path symlinked elsewhere is protected at its
   target, and one that is a symlink to nothing yet is protected as a whole,
   so its target can't be created. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as

@@ -449,8 +449,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             let is_home = host
                 .home
                 .as_deref()
-                .and_then(|home| home.canonicalize().ok())
-                .is_some_and(|home| dir.canonicalize().is_ok_and(|dir| dir == home));
+                .and_then(aitvaras_sandbox::real_path)
+                .is_some_and(|home| aitvaras_sandbox::real_path(dir) == Some(home));
             let home_paths = if is_home { HOME_PROTECTED } else { &[] };
             for (path, missing) in PROTECTED.iter().chain(home_paths) {
                 policy.protect(&dir.join(path), *missing);
@@ -509,7 +509,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         for extra in MODE_HOSTS.iter().chain(REGISTRY_HOSTS) {
             hosts.add(extra);
         }
-        if let Some(caches) = host.caches.as_ref().and_then(|c| c.canonicalize().ok()) {
+        if let Some(caches) = host.caches.as_deref().and_then(aitvaras_sandbox::real_path) {
             policy.write_dir(&caches);
             env = CACHE_ENV
                 .iter()
@@ -663,9 +663,7 @@ const USER_CLI: &[&str] = &[".claude", ".claude.json", ".codex"];
 /// Refuses a CLI the launch couldn't run: one installed in a folder no
 /// agent may read, such as Claude Code's old installer's `~/.claude/local`.
 pub fn program_reachable(sandbox: &SandboxSpec, program: &Path) -> Result<(), String> {
-    let real = program
-        .canonicalize()
-        .unwrap_or_else(|_| program.to_path_buf());
+    let real = aitvaras_sandbox::real_path(program).unwrap_or_else(|| program.to_path_buf());
     if sandbox.policy.is_read_denied(&real) {
         let folder = real.parent().unwrap_or(&real);
         return Err(format!(
@@ -1218,6 +1216,42 @@ mod tests {
                 sandbox.policy.protect.contains(&f.home.join(path)),
                 "{path}"
             );
+        }
+    }
+
+    /// The home folder and a project keep their rules when they are opened
+    /// below macOS's data volume, whichever of the two is (#389).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_opened_below_the_data_volume_gets_the_same_policy() {
+        let f = fixture();
+        std::fs::create_dir_all(f.project.join(".git")).unwrap();
+        let on_data =
+            |path: &Path| Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap());
+        for project in [&f.home, &f.project] {
+            let policy = |home: PathBuf, cwd: PathBuf| {
+                let mut spec = spec(&f, PermissionPolicy::Auto);
+                spec.cwd = cwd;
+                let host = Host {
+                    home: Some(home),
+                    ..host(&f)
+                };
+                for_launch(AgentKind::Claude, &spec, &host).unwrap().policy
+            };
+            let usual = policy(f.home.clone(), project.clone());
+            assert!(usual.write_dirs.contains(project));
+            assert_eq!(
+                usual.protect.contains(&project.join(".zshrc")),
+                *project == f.home
+            );
+            for (home, cwd) in [
+                (f.home.clone(), on_data(project)),
+                (on_data(&f.home), project.clone()),
+                (on_data(&f.home), on_data(project)),
+            ] {
+                let other = policy(home.clone(), cwd.clone());
+                assert_eq!(other, usual, "home {home:?}, project {cwd:?}");
+            }
         }
     }
 

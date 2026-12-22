@@ -18,6 +18,7 @@ use aitvaras_agents::login::{self, Callback, LoginCli, LoginCommand, LoginEvent,
 use aitvaras_agents::probe::{self, SetupState};
 use aitvaras_chat::Backend;
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_sandbox::spawn::default_signals;
 use aitvaras_store::accounts::Account;
 use aitvaras_store::{Change, Store};
 use async_trait::async_trait;
@@ -247,7 +248,9 @@ impl LoginRunner for InstalledLogins {
         else {
             return false;
         };
-        let status = tokio::process::Command::new(program)
+        let mut command = tokio::process::Command::new(program);
+        default_signals(command.as_std_mut());
+        let status = command
             .args(args)
             .env_clear()
             .envs(env)
@@ -269,7 +272,9 @@ impl LoginRunner for InstalledLogins {
         let Some(env) = self.env(cli, account) else {
             return SignInState::Unknown;
         };
-        let output = tokio::process::Command::new(program)
+        let mut command = tokio::process::Command::new(program);
+        default_signals(command.as_std_mut());
+        let output = command
             .args(cli.status_args())
             .env_clear()
             .envs(env)
@@ -998,6 +1003,25 @@ mod tests {
         assert_eq!(
             logins.check(LoginCli::GitHub, None).await,
             SignInState::SignedOut
+        );
+    }
+
+    /// A signal Aitvaras ignores works in the CLI and what it runs, for
+    /// the sign-out and the status check (#378).
+    #[tokio::test]
+    async fn an_ignored_signal_works_in_sign_out_and_status() {
+        use aitvaras_sandbox::spawn::{IGNORED_SCRIPT, ignore_signals};
+        ignore_signals();
+        let (dir, logins) = fake_clis(&[("codex", "", 0)]);
+        std::fs::write(
+            dir.path().join("codex"),
+            format!("#!/bin/sh\n[ -z \"$({IGNORED_SCRIPT})\" ] || exit 1\necho 'Logged in using ChatGPT' >&2\n"),
+        )
+        .unwrap();
+        assert!(logins.sign_out(LoginCli::Codex, None).await, "sign-out");
+        assert_eq!(
+            logins.check(LoginCli::Codex, None).await,
+            SignInState::SignedIn
         );
     }
 

@@ -180,3 +180,21 @@ fn versions() {
     );
     assert_eq!(parse_version("version 7"), None);
 }
+
+/// A signal Aitvaras ignores works in the CLI and what it runs (#378).
+#[tokio::test]
+async fn an_ignored_signal_works_in_the_probe() {
+    aitvaras_sandbox::spawn::ignore_signals();
+    let ignored = aitvaras_sandbox::spawn::IGNORED_SCRIPT;
+    // Answers only where no signal is ignored.
+    let fake = Fake::new(
+        "c-signals",
+        &format!(
+            r#"[ -z "$({ignored})" ] || exit 1
+            case "$1" in --version) echo '2.1.350 (Claude Code)';;
+            auth) echo '{{"loggedIn":true,"authMethod":"claude.ai"}}';; esac"#
+        ),
+    );
+    let state = probe(AgentKind::Claude, Some(&fake.path()), &[]).await;
+    assert!(matches!(state, SetupState::Ready { .. }), "{state:?}");
+}
