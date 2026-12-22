@@ -107,8 +107,15 @@ pub struct Attachments {
 }
 
 impl Attachments {
+    /// Without a guard: for the stored files only. It can't tell which
+    /// files agents may not read, so [`Attachments::stage_file`] refuses
+    /// every one.
     pub fn new(root: PathBuf) -> Self {
-        Self::guarded(root, Host::default())
+        let everything = Host {
+            deny: vec![PathBuf::from("/")],
+            ..Host::default()
+        };
+        Self::guarded(root, everything)
     }
 
     /// Refuses files from what `guard` denies agents, as the launcher's

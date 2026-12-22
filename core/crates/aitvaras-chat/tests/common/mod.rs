@@ -108,6 +108,7 @@ async fn reopen_at(
         dir.path().join("workspace"),
         inputs.clone(),
     );
+    service.set_attachments(dir.path().join("attachments"), Default::default());
     service.recover().await.unwrap();
     Setup {
         service,
