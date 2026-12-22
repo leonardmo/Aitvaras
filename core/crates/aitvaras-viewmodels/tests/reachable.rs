@@ -247,6 +247,14 @@ async fn a_new_mac_that_showed_its_link_hears_the_answer() {
     let new_id = new.id.clone();
     let device = shown(&second.core, &code).await;
 
+    // The old socket keeps its port in this process, so the first comes
+    // back on a new one the second doesn't know. It then has to dial the
+    // second itself, and so must have heard where that one listens.
+    eventually("the first knows the way to the second", || {
+        !first.addrs(&second).is_empty()
+    })
+    .await;
+
     // The first restarts (sleep, an update): the connection is gone.
     let (name, keys, dir) = (first.name, first.keys.clone(), first.dir.clone());
     first.core.shutdown().await;
