@@ -20,6 +20,7 @@ mod memory;
 mod mesh;
 mod offline;
 mod pairing;
+mod port;
 mod quic;
 mod secrets;
 mod signing;
@@ -36,6 +37,7 @@ pub use mesh::{
     Signature,
 };
 pub use pairing::{PAIRING_WINDOW, PairingLink};
+pub use port::is_port_free;
 pub use quic::{QuicConfig, QuicMesh, QuicStats};
 pub use secrets::{FileSecretStore, MemorySecretStore, SecretStore};
 pub use signing::verify;

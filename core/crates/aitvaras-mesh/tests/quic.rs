@@ -1024,6 +1024,43 @@ async fn only_the_chosen_addresses_answer() {
         .expect("pair");
 }
 
+/// macOS lets a socket for every network have a port another program holds
+/// for IPv4 only, which then gets what's meant for this device (#416).
+#[tokio::test]
+async fn a_port_held_for_ipv4_is_refused_and_a_free_one_answers_there() {
+    let all = |port: u16| SocketAddr::from(([0u16; 8], port));
+    let held = std::net::UdpSocket::bind(("0.0.0.0", 0)).expect("bind");
+    let port = held.local_addr().expect("addr").port();
+    let start = async |config| {
+        let id = DeviceIdentity::generate().expect("identity");
+        QuicMesh::start(id, TrustStore::new(), config).await
+    };
+    for config in [
+        QuicConfig::listener(all(port)),
+        QuicConfig::on_demand(all(port)),
+        QuicConfig::outgoing_only(all(port)),
+    ] {
+        assert!(matches!(start(config).await, Err(MeshError::Setup(_))));
+    }
+
+    let (mac, rx) = start(QuicConfig::listener(all(0))).await.expect("start");
+    let _seen = echo(rx);
+    let first = mac.port().expect("port");
+    assert!(mac.set_port(port).is_err(), "taken while it runs too");
+    assert_eq!(mac.port().expect("port"), first);
+    drop(held);
+    mac.set_port(port).expect("free now");
+    for port in [first, port] {
+        let (other, _rx) = phone().await;
+        let ipv4 = SocketAddr::from(([127, 0, 0, 1], port));
+        other
+            .pair(&mac.open_pairing(vec![ipv4]))
+            .await
+            .expect("reached over IPv4");
+    }
+    mac.close().await;
+}
+
 /// A new port answers at once and is the one others are told; the first
 /// one keeps answering for those that don't know it yet. Both follow
 /// listening and a new key, and a taken port changes nothing.
