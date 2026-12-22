@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Tests what a release run does to the GitHub Release and which versions
+# builds get (scripts/publish-release.sh, scripts/server-version.sh, the
+# conditions in the release workflows), with a stand-in for `gh`. Nothing
+# reaches GitHub. Runs in CI ("Privacy & commit hygiene").
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+FAILED=0
+ok() { echo "  ok    $1"; }
+wrong() { echo "  WRONG $1" >&2; FAILED=1; }
+is() { if [ "$2" = "$3" ]; then ok "$1"; else wrong "$1 (expected '$3', got '$2')"; fi; }
+
+mkdir "$tmp/bin" "$tmp/files"
+export STATE="$tmp/state.json" REPOSITORY=owner/repo GH_TOKEN=unused
+A=$(printf 'a%.0s' {1..40}) B=$(printf 'b%.0s' {1..40})
+
+# The part of gh the script uses, on a JSON file. An unknown call fails.
+# FAIL=<text>: a call whose arguments contain it fails.
+cat > "$tmp/bin/gh" <<'PY'
+#!/usr/bin/env python3
+import json, os, re, subprocess, sys
+args = sys.argv[1:]
+if os.environ.get("FAIL") and os.environ["FAIL"] in " ".join(args):
+    sys.exit("gh: made to fail")
+path = os.environ["STATE"]
+state = json.load(open(path))
+def save(): json.dump(state, open(path, "w"))
+if args[:2] == ["release", "upload"]:
+    names = [a for a in args[3:] if not a.startswith("--") and a != "owner/repo"]
+    found = [r for r in state["releases"] if r["tag_name"] == args[2]]
+    assert "--clobber" in args and found
+    if not state.get("lose_uploads"):
+        for n in map(os.path.basename, names):
+            found[0]["assets"] = [a for a in found[0]["assets"] if a["name"] != n] + [{"name": n, "state": "uploaded"}]
+    save(); sys.exit()
+assert args.pop(0) == "api", args
+method, fields, jq, url = "GET", {}, None, None
+while args:
+    a = args.pop(0)
+    if a == "--method": method = args.pop(0)
+    elif a in ("-f", "-F"):
+        k, v = args.pop(0).split("=", 1)
+        fields[k] = json.loads(v) if a == "-F" else v
+    elif a == "--jq": jq = args.pop(0)
+    elif a in ("--paginate", "--silent"): pass
+    else: assert url is None and not a.startswith("-"), a; url = a
+url = url.removeprefix("repos/owner/repo/").split("?")[0]
+if m := re.fullmatch(r"commits/tags/(.+)", url):
+    out = {"sha": state["tags"][m[1]]}
+elif url == "git/matching-refs/tags/v":
+    out = [{"ref": "refs/tags/" + t} for t in state["tags"]]
+elif url == "releases" and method == "POST":
+    assert fields["draft"] is True
+    out = dict(fields, id=max([r["id"] for r in state["releases"]], default=0) + 1, assets=[])
+    state["releases"].append(out); save()
+elif url == "releases":
+    out = state["releases"]
+elif m := re.fullmatch(r"releases/(\d+)(/assets)?", url):
+    r = next(r for r in state["releases"] if r["id"] == int(m[1]))
+    if method == "PATCH":
+        r.update(fields); save()
+        if fields.get("make_latest") == "true": state["latest"] = r["tag_name"]; save()
+    out = r["assets"] if m[2] else r
+else: sys.exit(f"gh: unexpected {method} {url}")
+if jq: sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(out), text=True).returncode)
+PY
+chmod +x "$tmp/bin/gh"
+export PATH="$tmp/bin:$PATH"
+
+files() { # <version> → server and mac
+    server=() mac=()
+    local n
+    for n in "aitvarasd-$1-linux-x86_64.tar.gz" "aitvarasd-$1-linux-aarch64.tar.gz" "aitvarasd_$1_amd64.deb" \
+        "aitvarasd_$1_arm64.deb" aitvarasd-update.json aitvarasd-update.json.sig; do server+=("$tmp/files/$n"); done
+    for n in "Aitvaras-$1-macos-arm64.zip" aitvaras-mac-appcast.xml; do mac+=("$tmp/files/$n"); done
+    for n in "${server[@]}" "${mac[@]}"; do echo x > "$n"; done
+}
+release() { # <id> <tag> <draft> [<body>]
+    jq -cn --argjson id "$1" --arg t "$2" --argjson d "$3" --arg b "${4:-}" \
+        '{id: $id, tag_name: $t, draft: $d, body: $b, assets: []}'
+}
+reset() { # <release>...: what GitHub has before
+    printf '%s\n' "$@" | jq -s --arg a "$A" --arg b "$B" \
+        '{releases: map(select(. != "")), latest: "v0.1.0", tags: {"v0.1.1": $a, "v0.2.0": $a, "v0.10.0": $a, "v0.3.0": $b}}' > "$STATE"
+}
+run() { # <tag> <file>...
+    local tag=$1; shift
+    out=$(TAG=$tag COMMIT=$A "$root/scripts/publish-release.sh" "$@" 2>&1) && status=0 || status=$?
+}
+state() { jq -r "$1" "$STATE"; }
+of() { state ".releases[] | select(.tag_name == \"$1\") | $2"; }
+refused() { # <description> <text>
+    if [ "$status" -ne 0 ] && [[ "$out" == *"$2"* ]]; then ok "$1"; else wrong "$1 ($status: $out)"; fi
+}
+first=$(release 1 v0.1.0 false)
+
+echo "publishing"
+files 0.2.0
+for order in "server mac" "mac server"; do
+    reset "$first"
+    for part in $order; do
+        if [ "$part" = server ]; then run v0.2.0 "${server[@]}"; else run v0.2.0 "${mac[@]}"; fi
+        is "$order: $part uploads" "$status" 0
+        if [ "$part" = "${order% *}" ]; then
+            is "$order: a draft after $part" "$(of v0.2.0 .draft)" true
+            is "$order: latest hasn't moved" "$(state .latest)" v0.1.0
+        fi
+    done
+    is "$order: public with both" "$(of v0.2.0 .draft)" false
+    is "$order: latest with both" "$(state .latest)" v0.2.0
+    is "$order: one release" "$(state '[.releases[] | select(.tag_name == "v0.2.0")] | length')" 1
+done
+run v0.2.0 "${server[@]}"
+refused "a published release isn't changed" "already published"
+
+reset "$first"
+run v0.2.0 "${mac[@]}"
+run v0.2.0 "${mac[@]}"
+is "a rerun of one platform stays a draft" "$status $(of v0.2.0 .draft)" "0 true"
+for skip in 0 1 2 3 4 5; do
+    reset "$first"
+    run v0.2.0 "${mac[@]}"
+    part=("${server[@]}"); unset "part[$skip]"
+    run v0.2.0 "${part[@]}"
+    is "still a draft without $(basename "${server[$skip]}")" "$(of v0.2.0 .draft)" true
+done
+reset "$first"
+run v0.2.0 "${server[@]}"
+run v0.2.0 "${mac[0]}"
+is "still a draft without the appcast" "$(of v0.2.0 .draft)" true
+reset "$first"
+run v0.2.0 "${mac[@]}"
+jq '(.releases[] | select(.draft) | .assets[0].state) = "starter"' "$STATE" > "$STATE.new" && mv "$STATE.new" "$STATE"
+run v0.2.0 "${server[@]}"
+is "an upload that broke off doesn't count" "$(of v0.2.0 .draft)" true
+reset "$first"
+old=$tmp/files/Aitvaras-Next-0.2.0-macos-arm64.zip; echo x > "$old"
+run v0.2.0 "$old" "${mac[1]}"
+run v0.2.0 "${server[@]}"
+is "the archive's name before the app's rename" "$(of v0.2.0 .draft)" false
+
+echo "older versions"
+reset "$first" "$(release 2 v0.2.0 false)"
+files 0.1.1
+run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"
+is "an older version is published" "$(of v0.1.1 .draft)" false
+is "but not as latest" "$(of v0.1.1 .make_latest)" false
+reset "$first" "$(release 2 v0.2.0 true)"
+run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"
+is "latest although a higher version is still a draft" "$(state .latest)" v0.1.1
+
+echo "image tags"
+image() { # <tag> <all tags> [<release>]
+    jq -n --arg t "$2" --argjson r "${3:-$first}" '{releases: [$r], tags: ($t / " " | map({(.): "x"}) | add)}' > "$STATE"
+    TAG=$1 "$root/scripts/publish-release.sh" --image-tags 2>&1 | paste -sd ' ' - || echo failed
+}
+is "the first version" "$(image v0.1.0 "v0.1.0" "$(release 1 v0.1.0 true)")" "0.1.0 latest"
+is "the highest version" "$(image v0.10.0 "v0.1.0 v0.9.0 v0.10.0")" "0.10.0 latest"
+is "an older version, the higher one maybe only a draft" "$(image v0.1.1 "v0.1.0 v0.1.1 v0.2.0")" 0.1.1
+is "a tag that isn't a release doesn't count" "$(image v0.2.0 "v0.1.0 v0.2.0 v3 v0.3.0-beta.1")" "0.2.0 latest"
+[[ "$(image v0.1.0 v0.1.0)" == *"already published"*failed ]] \
+    && ok "a published release's image isn't replaced" || wrong "a published release's image isn't replaced"
+[[ "$(FAIL=matching-refs image v0.2.0 v0.2.0)" == *"can't list the tags"*failed ]] \
+    && ok "an error isn't an answer" || wrong "an error isn't an answer"
+
+echo "refused"
+files 0.2.0
+reset "$first" "$(release 2 v0.2.0 true "made by hand")"
+run v0.2.0 "${server[@]}"
+refused "a leftover draft" "Delete the draft"
+is "and nothing went into it" "$(of v0.2.0 '.assets | length')" 0
+reset "$first" "$(release 2 v0.2.0 true "<!-- release-commit: $B -->")"
+run v0.2.0 "${server[@]}"
+refused "a draft of another commit" "Delete the draft"
+reset "$first" "$(release 2 v0.2.0 true)" "$(release 3 v0.2.0 true)"
+run v0.2.0 "${server[@]}"
+refused "two drafts for the tag" "more than one release"
+reset "$first"
+run v0.3.0 "${server[@]}"
+refused "a tag that moved after the run started" "tag v0.3.0 is at"
+run v0.2.0-beta.1 "${server[@]}"
+refused "a tag that isn't a release" "not a release tag"
+run v0.2.0 "$tmp/files/none"
+refused "a missing file" "missing or empty"
+jq '.lose_uploads = true' "$STATE" > "$STATE.new" && mv "$STATE.new" "$STATE"
+run v0.2.0 "${server[@]}"
+refused "files that didn't reach the draft" "didn't reach the draft"
+for call in commits/tags "releases?per_page" "--method POST" "release upload" "/assets" "--method PATCH"; do
+    reset "$first"
+    run v0.2.0 "${mac[@]}"
+    if [ "$call" = "--method POST" ]; then reset "$first"; fi
+    FAIL=$call run v0.2.0 "${server[@]}"
+    is "gh fails at '$call'" "$([ "$status" -ne 0 ] && echo failed) $(state .latest)" "failed v0.1.0"
+done
+
+echo "versions (scripts/server-version.sh)"
+git() { command git -C "$tmp/repo" -c user.name=Test -c user.email=test@example.org "$@"; }
+command git init -q -b main "$tmp/repo"
+version() { (cd "$tmp/repo" && "$root/scripts/server-version.sh" 2>/dev/null) || echo none; }
+git commit -q --allow-empty -m one
+is "no release tag" "$(version)" none
+git tag v0.1.0
+is "on the tag" "$(version)" 0.1.0
+git commit -q --allow-empty -m two
+git commit -q --allow-empty -m three
+is "two commits later" "$(version)" 0.1.0+2
+if command -v dpkg > /dev/null; then
+    dpkg --compare-versions 0.1.0 lt 0.1.0+2 && dpkg --compare-versions 0.1.0+2 lt 0.1.1 \
+        && ok "dpkg sorts it between the releases" || wrong "dpkg sorts it between the releases"
+fi
+
+echo "workflows"
+# Every job that may write must need the push of a tag, never a manual run.
+for file in "$root"/.github/workflows/{mac,server}-release.yml; do
+    name=$(basename "$file")
+    while IFS='|' read -r job writes condition group; do
+        [ "$writes" = yes ] || continue
+        [[ "$condition" == *"github.event_name == 'push' && github.ref_type == 'tag'"* || "$name" == mac-release.yml ]] \
+            && ok "$name: $job runs only for a pushed tag" || wrong "$name: $job can publish from a manual run ($condition)"
+        [ "$job" != publish ] || is "$name: $job shares the draft's queue" "$group" 'publish-release-${{ github.ref_name }}'
+    done < <(awk '
+        function out() { if (job) print job "|" writes "|" cond "|" group }
+        /^jobs:/ { on = 1; next }
+        on && /^  [a-z_-]+:$/ { out(); job = $1; sub(":", "", job); writes = "no"; cond = group = "" }
+        on && /^    if: / { cond = $0 }
+        on && /^      group: / { group = $0; sub(/^      group: /, "", group) }
+        on && /^      [a-z-]+: write/ { writes = "yes" }
+        END { out() }' "$file")
+done
+workflow=$(sed 's/#.*//' "$root/.github/workflows/server-release.yml")
+is "server-release.yml: :latest comes only from --image-tags" "$(grep -c -- '--image-tags' <<< "$workflow") $(grep -c 'latest"\|:latest' <<< "$workflow" || true)" "1 0"
+is "server-release.yml: --image-tags comes before the first push" "$(grep -oE -- '--image-tags|docker push' <<< "$workflow" | head -n 1)" --image-tags
+is "server-release.yml: a manifest needs both halves of the key" "$(grep -c "HAS_SIGNING_KEY: .*secrets.UPDATE_SIGNING_KEY != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != ''" <<< "$workflow")" 1
+is "server-release.yml: one image job at a time, for all tags" "$(grep -c '^      group: publish-image$' <<< "$workflow")" 1
+is "server-release.yml: the files wait for the image" "$(awk '/^  publish:/ { on = 1 } on && /^    needs:/ { print; exit }' <<< "$workflow")" "    needs: [build, image]"
+is "mac-release.yml has no manual run" "$(sed 's/#.*//' "$root/.github/workflows/mac-release.yml" | grep -c workflow_dispatch || true)" 0
+
+[ "$FAILED" -eq 0 ] && echo "✓ release publishing tests passed"
+exit "$FAILED"
