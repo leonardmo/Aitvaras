@@ -493,8 +493,9 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
             let access = if path.is_dir() { all } else { all & file };
             rules.push((path, access));
         }
+        // Listed only: a rule covers everything below, the denied too.
         for path in listable {
-            rules.push((path, read));
+            rules.push((path, AccessFs::ReadDir.into()));
         }
     }
     let files = policy

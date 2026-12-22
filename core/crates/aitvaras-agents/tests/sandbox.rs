@@ -880,6 +880,21 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     );
     let out = run(&sh(&works));
     assert!(out.starts_with("ESCAPED"), "{out}");
+    for denied in [
+        home.path.join(".ssh/id_ed25519"),
+        home.path.join(".config/gh/hosts.yml"),
+        home.path.join(".npmrc"),
+        profile.join("Cookies"),
+    ] {
+        for verb in ["read", "write"] {
+            let out = run(&args(&[verb, &path(&denied)]));
+            assert!(
+                out.starts_with("BLOCKED"),
+                "{verb} {}: {out}",
+                denied.display()
+            );
+        }
+    }
     for attack in [
         format!("cd '{at}' && mv .config/gh g && cat g/hosts.yml"),
         format!("cd '{at}' && mv .config c && cat c/gh/hosts.yml"),
