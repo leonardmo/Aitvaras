@@ -664,7 +664,8 @@ command comes with something they can judge.
   Codex's command rules (`.codex/rules`, #251), and editors' task folders; in a project that is the home folder, git's and
   the shells' startup files too, and where the system looks for programs
   to start at login (`~/Library/LaunchAgents` on macOS; `~/.config/autostart`
-  and systemd's user units on Linux). In the CLI's home: what a later launch
+  and systemd's user units on Linux), and the files that links directly in
+  these folders, or one folder further down, lead to. In the CLI's home: what a later launch
   loads, its settings (which also enable plugins; the managed ones
   included), commands, subagents,
   skills, memory file, rules, workflows, output styles, hook scripts and

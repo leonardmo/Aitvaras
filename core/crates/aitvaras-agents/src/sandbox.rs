@@ -104,6 +104,7 @@ pub const HOME_PROTECTED: &[(&str, Missing)] = &[
     (".zlogout", Missing::File("")),
     (".bash_logout", Missing::File("")),
     (".config/fish", Missing::Folder),
+    (".local/share/fish", Missing::Folder),
 ];
 
 /// Where a program is set to start when the user logs in, in the home
@@ -140,6 +141,42 @@ const WORKTREE_CONTROL: &[(&str, Missing)] = &[
 /// At most this many folders are looked at below one `.git/modules` or
 /// `.git/worktrees`, so a planted tree can't hold up a launch.
 const MAX_GIT_FOLDERS: usize = 2_000;
+
+/// The same for [`protect_linked_files`], per folder.
+const MAX_LINKED_FILES: usize = 500;
+
+/// Files that dotfile managers link into the home folder's protected
+/// folders (`~/.config/fish/config.fish`): each is protected where it is,
+/// if that is in the home folder too.
+fn protect_linked_files(policy: &mut Policy, home: &Path) {
+    let Some(real_home) = aitvaras_sandbox::real_path(home) else {
+        return;
+    };
+    let entries = |folder: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(folder)
+            .into_iter()
+            .flat_map(|entries| entries.flatten().take(MAX_LINKED_FILES))
+            .map(|entry| entry.path())
+            .collect()
+    };
+    for (path, missing) in HOME_PROTECTED.iter().chain(LOGIN_PROTECTED) {
+        let Missing::Folder = missing else { continue };
+        for entry in entries(&home.join(path)) {
+            // One folder further down too: `systemd/user`, `fish/conf.d`.
+            let below = if entry.is_symlink() {
+                Vec::new()
+            } else {
+                entries(&entry)
+            };
+            for link in below.into_iter().chain([entry]) {
+                let inside = |to: PathBuf| to.starts_with(&real_home) && to != real_home;
+                if link.is_symlink() && aitvaras_sandbox::real_path(&link).is_some_and(inside) {
+                    policy.protect(&link, Missing::File(""));
+                }
+            }
+        }
+    }
+}
 
 /// A CLI folder in `folder` that is a symlink to nothing yet
 /// (`.claude -> ../shared` before `shared` exists): its own protected
@@ -487,6 +524,9 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             let home_paths = home_paths.iter().filter(|_| is_home);
             for (path, missing) in PROTECTED.iter().chain(home_paths) {
                 policy.protect(&dir.join(path), *missing);
+            }
+            if is_home {
+                protect_linked_files(&mut policy, dir);
             }
             protect_dangling_links(&mut policy, dir);
             // Repositories and CLI folders in subfolders aren't protected

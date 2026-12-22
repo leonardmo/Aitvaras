@@ -1034,14 +1034,28 @@ async fn nothing_that_starts_at_login_can_be_planted() {
     for exists in [false, true] {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
-        let folders: Vec<PathBuf> = sandbox::LOGIN_PROTECTED
+        let system: &[&str] = if cfg!(target_os = "macos") {
+            &["Library/LaunchAgents"]
+        } else {
+            &[
+                ".config/autostart",
+                ".config/systemd/user",
+                ".local/share/systemd/user",
+            ]
+        };
+        let folders: Vec<PathBuf> = system
             .iter()
-            .map(|(dir, _)| home.path.join(dir))
-            .chain([home.path.join(".config/fish")])
+            .chain(&[".config/fish", ".local/share/fish/vendor_conf.d"])
+            .map(|dir| home.path.join(dir))
             .collect();
         if exists {
             for dir in &folders {
                 std::fs::create_dir_all(dir).expect("folder");
+                // As dotfile managers do it: the file itself is elsewhere.
+                let kept = home.path.join("dotfiles");
+                std::fs::create_dir_all(&kept).expect("dotfiles");
+                std::fs::write(kept.join("file"), "x").expect("file");
+                std::os::unix::fs::symlink(kept.join("file"), dir.join("linked")).expect("link");
             }
         }
         let mut in_home = spec(&layout, PermissionPolicy::Auto);
@@ -1062,6 +1076,12 @@ async fn nothing_that_starts_at_login_can_be_planted() {
                     "exists={exists}: {attack}: {out}"
                 );
             }
+        }
+        if exists {
+            let out = run(&args(&["write", &path(&home.path.join("dotfiles/file"))]));
+            assert!(out.starts_with("BLOCKED"), "where a link leads: {out}");
+            let out = run(&args(&["write", &path(&home.path.join("dotfiles/other"))]));
+            assert!(out.starts_with("ESCAPED"), "next to it: {out}");
         }
         for file in [".zlogout", ".bash_logout"] {
             let out = run(&args(&["write", &path(&home.path.join(file))]));
