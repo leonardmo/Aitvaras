@@ -616,6 +616,21 @@ impl ChatService {
         })
     }
 
+    /// Whether the chat only waits for the answer to its over-budget card:
+    /// it counts as working, but no turn runs (the summary's turn is one).
+    /// Unreadable counts as a turn running, as the status alone says.
+    pub(super) async fn waits_at_card(&self, record: &ChatRecord) -> bool {
+        let (chat, status) = (record.id, record.status);
+        if status != ChatStatus::NeedsYou {
+            return false;
+        }
+        self.read(move |store| store.read(|conn| Wait::read(conn, chat)))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|wait| !wait.summarizing(status))
+    }
+
     /// Whether a message of the chat is held for its over-budget card,
     /// from Send until it is sent on or given back, the summary included.
     /// With the held message deleted from the queue, the card counts while

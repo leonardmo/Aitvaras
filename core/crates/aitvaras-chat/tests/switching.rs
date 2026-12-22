@@ -876,3 +876,102 @@ async fn two_accounts_of_one_agent_keep_their_own_sessions() {
     assert_eq!(fake.launched(), 3, "a removed account never launches");
     assert!(s.rows(chat).len() > 4, "its transcript stays");
 }
+
+/// A chat in Full access whose agent is alive outside the sandbox while a
+/// message waits for the handover card: the switch and the message both
+/// came during its last turn.
+async fn card_with_an_agent_outside(s: &Setup, fake: &FakeLauncher) -> (ChatId, Arc<FakeAgent>) {
+    let chat = long_chat(s, fake).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.service.send(chat, "outside").await.unwrap();
+    let outside = next_agent(s, fake, 2).await;
+    wait_sent(&outside, 1).await;
+    assert!(!s.chat(chat).sandboxed());
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    outside.end_turn();
+    idle(s, chat, ChatStatus::NeedsYou).await;
+    assert!(!outside.shut_down.load(Ordering::SeqCst), "still alive");
+    (chat, outside)
+}
+
+async fn shut_down(agent: &FakeAgent) -> bool {
+    // The shutdown is no store change, so `wait_until` could miss it.
+    for _ in 0..500 {
+        if agent.shut_down.load(Ordering::SeqCst) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// #412: the user left Full access at the card. A turn the old agent
+/// starts itself then (a scheduled wake-up) doesn't run outside the
+/// sandbox: the waiting mode applies first and ends that process.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_own_turn_at_the_card_doesnt_run_in_a_full_access_the_user_left() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    let (s, fake) = with_models().await;
+    let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+
+    outside.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+    });
+    assert!(shut_down(&outside).await, "the agent outside ends");
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (Mode::Ask, None));
+    assert_eq!(record.status, ChatStatus::NeedsYou, "the card stays");
+    assert_eq!(s.queue(chat).len(), 1, "and its message");
+    assert_eq!(fake.launched(), 2, "nothing starts in its place");
+}
+
+/// #412: Full access ran out while the card was open. The old agent's own
+/// turn doesn't run outside the sandbox, as in an idle chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_own_turn_at_the_card_doesnt_run_in_ended_full_access() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    let (s, fake) = with_models().await;
+    let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
+    s.clock.advance_ms(61 * 60_000);
+
+    outside.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    assert!(shut_down(&outside).await, "the agent outside ends");
+    let record = s.chat(chat);
+    assert!(record.sandboxed());
+    assert_eq!(record.full_access_until_ms, None);
+    assert_eq!(record.status, ChatStatus::NeedsYou, "the card stays");
+    assert_eq!(s.queue(chat).len(), 1, "and its message");
+    assert_eq!(fake.launched(), 2, "nothing starts in its place");
+}
+
+/// #412: the sweep ends Full access whose time is over at the open card
+/// too, and with it the agent outside the sandbox. The card and its
+/// message stay, and the message then runs inside.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sweep_ends_full_access_at_the_card() {
+    let (s, fake) = with_models().await;
+    let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
+    s.service.end_full_access_sweep().await;
+    assert!(!s.chat(chat).sandboxed(), "its time isn't over yet");
+    assert!(!outside.shut_down.load(Ordering::SeqCst));
+
+    s.clock.advance_ms(61 * 60_000);
+    s.service.end_full_access_sweep().await;
+    assert!(shut_down(&outside).await, "the agent outside ends");
+    let record = s.chat(chat);
+    assert!(record.sandboxed());
+    assert_eq!(record.full_access_until_ms, None);
+    assert_eq!(record.status, ChatStatus::NeedsYou, "the card stays");
+
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let codex = next_agent(&s, &fake, 3).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    assert!(s.chat(chat).sandboxed());
+}

@@ -1694,8 +1694,9 @@ impl ChatService {
         self.record(chat).await
     }
 
-    /// Ends Full access in idle chats whose time is up. A running turn
-    /// keeps it until it ends; the next turn can't start in it.
+    /// Ends Full access in chats whose time is up and where no turn runs
+    /// (idle, or waiting at the handover card). A running turn keeps it
+    /// until it ends; the next turn can't start in it.
     pub async fn end_full_access_sweep(&self) {
         let now = self.store.now_ms();
         let Ok(ended) = self
@@ -1719,7 +1720,9 @@ impl ChatService {
             let Ok(record) = self.record(chat).await else {
                 continue;
             };
-            if record.status.is_active() || record.status == ChatStatus::Moving {
+            // At its handover card a chat waits with no turn running.
+            let turn_runs = record.status.is_active() && !self.waits_at_card(&record).await;
+            if turn_runs || record.status == ChatStatus::Moving {
                 continue;
             }
             let _ = self.end_ended_full_access(&session, record).await;
@@ -2581,8 +2584,17 @@ impl ChatService {
             } => {
                 let _sending = session.sending.lock().await;
                 let mut record = self.record(chat).await.ok();
+                // Whether a turn runs that this start belongs to. A chat
+                // that only waits at its handover card has none (#412):
+                // what an idle chat does before an own turn happens there
+                // too, or that turn would run in a Full access the user
+                // left at the card, or one whose time is over.
+                let turn_runs = match &record {
+                    Some(r) => r.status.is_active() && !self.waits_at_card(r).await,
+                    None => false,
+                };
                 // A mode that waited for the turn before.
-                if let Some(waiting) = record.clone().filter(|r| !r.status.is_active())
+                if let Some(waiting) = record.clone().filter(|_| !turn_runs)
                     && waiting.mode_next.is_some()
                 {
                     record = self.apply_next_mode(session, waiting, false).await.ok();
@@ -2593,9 +2605,9 @@ impl ChatService {
                     .is_none_or(|current| !Arc::ptr_eq(&current, agent));
                 // Full access ran out between turns: the CLI's own turn
                 // doesn't run outside the sandbox either.
-                let ended = record.as_ref().is_some_and(|r| {
-                    r.full_access_ended(self.store.now_ms()) && !r.status.is_active()
-                });
+                let ended = record
+                    .as_ref()
+                    .is_some_and(|r| r.full_access_ended(self.store.now_ms()) && !turn_runs);
                 if ended {
                     if let Ok(Some(mode)) = self
                         .store
@@ -2614,7 +2626,7 @@ impl ChatService {
                 {
                     // Background activity can be reported inside an explicit
                     // Continue. Leave that user-initiated turn in control.
-                    if !record.is_some_and(|r| r.status.is_active()) {
+                    if !turn_runs {
                         session.stop_tool_calls();
                         lock(&session.hook_token).take();
                         lock(&session.tools).take();
