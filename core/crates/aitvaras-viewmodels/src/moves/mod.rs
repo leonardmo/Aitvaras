@@ -1059,7 +1059,14 @@ impl Mover {
             glyph: frozen.glyph.clone(),
             archived: frozen.archived,
             title_pending: frozen.title_pending,
-            mode: frozen.mode.into(),
+            // Full access doesn't travel: the chat arrives in the mode it
+            // would go back to here (Ask stays Ask).
+            mode: if frozen.mode == Mode::FullAccess {
+                frozen.mode_after_full_access()
+            } else {
+                frozen.mode
+            }
+            .into(),
             user_started: frozen.user_started,
             created_ms: frozen.created_ms,
             from_name: self.my_name(),

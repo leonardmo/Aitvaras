@@ -49,7 +49,9 @@ final class LaunchTests: XCTestCase {
         let before = try Data(contentsOf: database)
         let problem = await problem()
         XCTAssertEqual(problem?.title, "Aitvaras couldn't update your data")
-        XCTAssertEqual(problem?.text, "Your data was restored from the copy.")
+        XCTAssertEqual(
+            problem?.text.contains("so it was restored from the backup"), true,
+            "the core's own words: restoring can fail too")
         XCTAssertEqual(problem?.detail?.isEmpty, false, "what failed, for the code well")
         XCTAssertEqual(problem?.backups?.standardizedFileURL.path, backups.standardizedFileURL.path)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backups.path).count, 1)

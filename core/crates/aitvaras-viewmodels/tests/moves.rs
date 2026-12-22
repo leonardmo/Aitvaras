@@ -455,6 +455,33 @@ async fn linked(mac: &Peer, server: &Peer, project: &str) {
     }
 }
 
+/// Full access doesn't travel: an Ask chat moved while in it arrives in
+/// Ask, not in Auto.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_moved_in_full_access_arrives_in_the_mode_before_it() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    mac.core
+        .set_chat_mode(&chat, ChatMode::FullAccess)
+        .await
+        .unwrap();
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Moved);
+    eventually(|| server.owns(&chat)).await;
+    let record = server
+        .store()
+        .read(|conn| chats::get(conn, chat.parse().unwrap()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.mode, aitvaras_model::Mode::Ask);
+    assert_eq!(record.full_access_until_ms, None);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_linked_folder_chat_moves_with_its_mode_and_a_catch_up() {
     let (server, mac, _net, project) = pair().await;
