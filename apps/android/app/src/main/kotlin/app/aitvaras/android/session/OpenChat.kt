@@ -11,27 +11,59 @@ import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TranscriptPatch
 
 /**
- * The chat on screen: its transcript over the mesh, and what the user typed.
- * Closing it ends the subscription.
+ * The chat on screen: its transcript, and what the user typed. It comes over
+ * the mesh from [device], or without one from the read-only copy this phone
+ * keeps. Closing it ends the subscription.
  */
-class OpenChat(val id: String, val device: PairedDevice, main: CoroutineScope) {
+class OpenChat(val id: String, val device: PairedDevice?, private val session: Session, main: CoroutineScope) {
     private var subscription: WindowScreenSubscription? = null
     val transcript = Transcript { subscription?.setWindow(it) }
 
-    /** What isn't sent yet. Kept while the chat is open. */
-    var draft by mutableStateOf("")
+    /** The match to scroll to. A new object each time, so the same row can be asked for twice. */
+    var jump by mutableStateOf<Jump?>(null)
+        private set
+
+    class Jump(val seq: ULong)
+
+    val finder = ChatFinder(id, main, { seq ->
+        transcript.around(seq)
+        jump = Jump(seq)
+    }) { session.core.searchChats(it) }
+
+    /** The search field over the transcript is open. */
+    var finds by mutableStateOf(false)
+        private set
+
+    fun find(query: String = "", options: SearchIn = SearchIn(), first: ULong? = null) {
+        finds = true
+        if (query.isNotEmpty()) finder.ask(query, options, first)
+    }
+
+    fun endFind() {
+        finds = false
+        jump = null
+        finder.ask("")
+    }
+
+    /** What isn't sent yet. The session keeps it, also while the chat is closed. */
+    var draft: String
+        get() = session.drafts[id].orEmpty()
+        set(text) {
+            if (text.isEmpty()) session.drafts.remove(id) else session.drafts[id] = text
+        }
 
     /** A message is on its way; the field keeps its text until it arrived. */
     var sending by mutableStateOf(false)
         private set
 
-    fun send(session: Session) {
+    fun send() {
+        val core = device?.core ?: return
         val text = draft.trim()
         if (text.isEmpty() || sending) return
         sending = true
         session.act {
             try {
-                device.core.sendMessage(id, text)
+                core.sendMessage(id, text)
                 // What was typed meanwhile stays.
                 if (draft.trim() == text) draft = ""
                 transcript.toEnd()
@@ -44,14 +76,16 @@ class OpenChat(val id: String, val device: PairedDevice, main: CoroutineScope) {
     /** The answers put into a card, by the request that asked. */
     private val inputs = mutableMapOf<String, CardInputs>()
 
-    val summary: ChatSummary? get() = device.chats.rows.firstOrNull { it.id == id }
+    val summary: ChatSummary? get() = if (device != null) device.chat(id) else session.copy(id)?.chat
 
     init {
-        subscription = device.core.subscribeTranscript(id, Transcript.tail, object : TranscriptListener {
+        val listener = object : TranscriptListener {
             override fun onPatches(patches: List<TranscriptPatch>) {
                 main.launch { transcript.apply(patches) }
             }
-        })
+        }
+        subscription = if (device != null) device.core.subscribeTranscript(id, Transcript.tail, listener)
+        else session.core.subscribeMirrorTranscript(id, Transcript.tail, listener)
     }
 
     fun inputs(request: String): CardInputs = inputs.getOrPut(request) { CardInputs() }

@@ -56,10 +56,11 @@ val ChatAgent.title: String
 /** The panel under the transcript (composer.md; android.md, "Composer"). */
 @Composable
 fun Composer(session: Session, chat: OpenChat) {
+    val device = chat.device ?: return CopyBar(session, chat)
     val shape = RoundedCornerShape(T.Radius.lg)
     val live = chat.transcript.live
     val runs = live?.state?.runs == true
-    fun turn(action: TurnAction) = session.act { chat.device.core.turnAction(chat.id, action) }
+    fun turn(action: TurnAction) = session.act { device.core.turnAction(chat.id, action) }
     Column(
         Modifier.fillMaxWidth().padding(T.Space.sm).clip(shape).background(T.Color.Surface.card()).border(0.5.dp, T.Color.Line.separator(), shape)
             .padding(T.Space.md),
@@ -68,7 +69,7 @@ fun Composer(session: Session, chat: OpenChat) {
         if (chat.summary?.archived == true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("This chat is archived.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-                AitvarasButton("Unarchive") { session.act { chat.device.core.setChatArchived(chat.id, false) } }
+                AitvarasButton("Unarchive") { session.act { device.core.setChatArchived(chat.id, false) } }
             }
             return@Column
         }
@@ -95,10 +96,33 @@ fun Composer(session: Session, chat: OpenChat) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
             runSettings(session, chat)?.let { SettingsPill(it) }
             Spacer(Modifier.weight(1f))
-            if (runs) AitvarasButton("Stop") { session.act { chat.device.core.stopChat(chat.id) } }
+            if (runs) AitvarasButton("Stop") { session.act { device.core.stopChat(chat.id) } }
             if (!runs || chat.draft.isNotBlank()) {
-                AitvarasButton(if (runs) "Queue" else "Send", kind = ButtonKind.Primary, enabled = chat.draft.isNotBlank() && !chat.sending) { chat.send(session) }
+                AitvarasButton(if (runs) "Queue" else "Send", kind = ButtonKind.Primary, enabled = chat.draft.isNotBlank() && !chat.sending) { chat.send() }
             }
+        }
+    }
+}
+
+/** In place of the composer for a copy: whose it is, and what leads to the chat itself. */
+@Composable
+private fun CopyBar(session: Session, chat: OpenChat) {
+    val copy = session.copy(chat.id) ?: return
+    val owner = session.devices.firstOrNull { it.id == copy.owner }
+    val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
+    Row(
+        Modifier.fillMaxWidth().padding(T.Space.sm).clip(RoundedCornerShape(T.Radius.lg)).background(T.Color.Surface.card()).heightIn(min = T.Layout.rowHeightTouch)
+            .padding(horizontal = T.Space.lg, vertical = T.Space.sm),
+        horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.tertiary())
+        Text(
+            if (owner?.isOnline == true) "A copy. $name runs this chat." else "A copy. $name is offline.", Modifier.weight(1f),
+            color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+        )
+        if (owner?.isOnline == true) {
+            if (owner.isBlocked) AitvarasButton("Allow…") { session.showDevice(owner) }
+            else if (owner.chat(chat.id) != null) AitvarasButton("Open on $name", kind = ButtonKind.Primary) { session.open(owner, chat.id) }
         }
     }
 }

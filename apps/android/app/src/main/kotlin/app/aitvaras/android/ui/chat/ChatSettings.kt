@@ -74,10 +74,11 @@ fun runSettings(session: Session, chat: NewChat) = RunSettings(
 
 /** `null` until the chat's row has arrived. */
 fun runSettings(session: Session, chat: OpenChat): RunSettings? {
+    val device = chat.device ?: return null
     val row = chat.summary ?: return null
-    val core = chat.device.core
+    val core = device.core
     return RunSettings(
-        chat.device, emptyList(), row.agent, row.model, row.effort, row.mode, {},
+        device, emptyList(), row.agent, row.model, row.effort, row.mode, {},
         { session.act { core.setChatAgent(chat.id, it, "", "") } },
         { session.act { core.setChatModel(chat.id, it.id, if (row.effort in it.efforts) row.effort else "") } },
         { session.act { core.setChatModel(chat.id, row.model, it) } },

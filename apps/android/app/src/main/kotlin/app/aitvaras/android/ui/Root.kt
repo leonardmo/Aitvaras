@@ -45,6 +45,7 @@ import app.aitvaras.android.ui.activity.ActivityScreen
 import app.aitvaras.android.ui.chat.ChatScreen
 import app.aitvaras.android.ui.chats.ChatsScreen
 import app.aitvaras.android.ui.chats.NewChatScreen
+import app.aitvaras.android.ui.chats.SearchScreen
 import app.aitvaras.android.ui.memory.MemoryScreen
 import app.aitvaras.android.ui.pairing.PairingScreen
 import app.aitvaras.android.ui.settings.SettingsScreen
@@ -86,6 +87,7 @@ private fun Member(session: Session) {
     }
     session.chat?.let { return ChatScreen(session, it) }
     session.newChat?.let { return NewChatScreen(session, it) }
+    session.search?.let { return SearchScreen(session, it) }
     BackHandler(session.place != Place.Chats) { session.show(Place.Chats) }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {

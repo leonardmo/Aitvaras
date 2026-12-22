@@ -44,7 +44,7 @@ import uniffi.aitvaras_viewmodels.ChatState
 
 @Composable
 fun ChatsScreen(session: Session) {
-    val folders = chatFolders(session.projects.rows, session.devices.map { DeviceChats(it.row.id, it.row.name, it.chats.rows) })
+    val folders = chatFolders(session.projects.rows, session.allChats.filterNot { it.chat.archived })
     val closed = remember { mutableStateMapOf<String, Boolean>() }
     val everything = remember { mutableStateMapOf<String, Boolean>() }
     var menu by remember { mutableStateOf<ChatOnDevice?>(null) }
@@ -53,12 +53,13 @@ fun ChatsScreen(session: Session) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = T.Control.touch * 2)) {
         item(key = "title") {
             Row(
-                Modifier.padding(T.Space.lg),
+                Modifier.padding(start = T.Space.lg, end = T.Space.xs, top = T.Space.sm, bottom = T.Space.sm),
                 horizontalArrangement = Arrangement.spacedBy(T.Space.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Symbol(R.drawable.dragon_head, tint = T.Palette.Ember.orange, size = T.TextTouch.title1)
-                Text("Aitvaras", color = T.Color.Text.primary(), style = TypeRole.Title2.style(T.FontWeight.semibold))
+                Text("Aitvaras", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Title2.style(T.FontWeight.semibold))
+                IconAction(R.drawable.sym_search, "Search chats", onClick = session::startSearch)
             }
         }
         for (folder in folders) {
@@ -69,7 +70,7 @@ fun ChatsScreen(session: Session) {
             if (isClosed) continue
             val shown = if (everything[folder.id] == true) folder.chats else folder.recent
             items(shown, key = { "chat ${it.device} ${it.chat.id}" }) { row ->
-                ChatRow(row, { menu = row }) { session.devices.firstOrNull { it.id == row.device }?.let { session.open(it, row.chat.id) } }
+                ChatRow(row, { if (!row.copy) menu = row }) { session.open(row) }
             }
             if (folder.recent.size < folder.chats.size) item(key = "more ${folder.id}") {
                 val all = everything[folder.id] == true
@@ -102,12 +103,12 @@ private fun FolderRow(folder: ChatFolder, closed: Boolean, onNew: () -> Unit, on
             style = TypeRole.Body.style(T.FontWeight.semibold),
         )
         if (closed) folder.loudest?.let { StateDot(it) }
-        IconAction(R.drawable.sym_add, "New chat in ${folder.name}", onClick = onNew)
+        if (folder.id.isNotEmpty()) IconAction(R.drawable.sym_add, "New chat in ${folder.name}", onClick = onNew)
     }
 }
 
 @Composable
-private fun ChatRow(row: ChatOnDevice, onMenu: () -> Unit, onClick: () -> Unit) {
+fun ChatRow(row: ChatOnDevice, onMenu: () -> Unit, trailing: String = age(row.chat.updatedMs), onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(if (row.chat.state == ChatState.NEEDS_YOU) T.Color.State.needsYouRow() else Color.Transparent)
             .combinedClickable(onLongClickLabel = "Chat menu", onLongClick = onMenu, onClick = onClick).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.lg, vertical = T.Space.xs),
@@ -124,12 +125,12 @@ private fun ChatRow(row: ChatOnDevice, onMenu: () -> Unit, onClick: () -> Unit) 
                 style = TypeRole.Body.style(if (row.chat.unseen) T.FontWeight.semibold else T.FontWeight.regular),
             )
             Text(
-                row.deviceName, color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                row.deviceName + if (!row.online) ", offline" else if (row.copy) ", copy" else "", color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TypeRole.Footnote.style(),
             )
         }
         Text(
-            age(row.chat.updatedMs),
+            trailing,
             color = T.Color.Text.secondary(), style = TypeRole.Caption.style(),
         )
     }

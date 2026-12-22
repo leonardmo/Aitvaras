@@ -1,6 +1,7 @@
 package app.aitvaras.android.ui.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +16,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
 import app.aitvaras.android.session.OpenChat
@@ -34,27 +40,31 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.SearchField
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.chats.SearchOptions
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 
 @Composable
 fun ChatScreen(session: Session, chat: OpenChat) {
-    BackHandler { session.closeChat() }
+    BackHandler { if (chat.finds) chat.endFind() else session.closeChat() }
     val summary = chat.summary
     // What the user reads isn't news any more, also when it arrives while they look.
     LaunchedEffect(chat, summary?.unseen) {
-        if (summary?.unseen == true) session.act { chat.device.core.markChatSeen(chat.id) }
+        if (summary?.unseen == true) chat.device?.let { session.act { it.core.markChatSeen(chat.id) } }
     }
     val actions = remember(chat) { Actions(session, chat) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         Header(session, chat)
+        if (chat.finds) FindBar(chat)
         HorizontalDivider(color = T.Color.Line.separator())
         Box(Modifier.weight(1f)) { Rows(chat, actions) }
         Composer(session, chat)
@@ -82,10 +92,41 @@ private fun Header(session: Session, chat: OpenChat) {
                 if (name == null) "continued from another chat" else "continued from $name"
             }
             Text(
-                listOfNotNull(summary?.agentTitle, chat.device.row.name, from).joinToString(" · "), color = T.Color.Text.secondary(),
+                listOfNotNull(summary?.agentTitle, chat.device?.row?.name ?: session.copy(chat.id)?.ownerName, from).joinToString(" · "), color = T.Color.Text.secondary(),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
             )
         }
+        IconAction(R.drawable.sym_search, "Find in chat") { if (chat.finds) chat.endFind() else chat.find() }
+    }
+}
+
+/** Find in this chat: also in what isn't loaded. The text around the match shows here, as it can be inside a folded panel. */
+@Composable
+private fun FindBar(chat: OpenChat) {
+    val finder = chat.finder
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(chat) { if (finder.query.isEmpty()) focus.requestFocus() }
+    Column(Modifier.fillMaxWidth().padding(bottom = T.Space.sm)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).focusRequester(focus)) { SearchField(finder.query, "Find in chat") { finder.ask(it) } }
+            SearchOptions(finder)
+        }
+        if (finder.active) Row(Modifier.padding(start = T.Space.xl, end = T.Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    finder.problem ?: if (finder.searching && finder.rows.isEmpty()) "Searching…" else finder.position,
+                    color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(T.FontWeight.medium),
+                )
+                if (finder.excerpt.isNotEmpty()) Text(
+                    finder.excerpt, color = T.Color.Text.secondary(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
+                )
+            }
+            if (finder.rows.isNotEmpty()) {
+                IconAction(R.drawable.sym_expand_less, "Previous match") { finder.step(back = true) }
+                IconAction(R.drawable.sym_expand_more, "Next match") { finder.step(back = false) }
+            }
+        }
+        HorizontalDivider(Modifier.padding(top = T.Space.xs), color = T.Color.Line.separator())
     }
 }
 
@@ -106,6 +147,15 @@ private fun Rows(chat: OpenChat, actions: RowActions) {
     LaunchedEffect(rows, transcript.streaming, follows) {
         if (follows && !list.isScrollInProgress) list.scrollToItem(0)
     }
+    // A match in a folded panel shows at the row the panel hangs on, the nearest one before it.
+    val jump = chat.jump
+    val match = remember(rows, jump) { jump?.let { rows.firstOrNull { row -> row.seq <= jump.seq } }?.takeIf { transcript.rows.any { it.seq == jump.seq } } }
+    LaunchedEffect(jump, match?.seq) {
+        if (match == null) return@LaunchedEffect
+        follows = false
+        val above = if (transcript.streaming != null && transcript.newer == 0L) 1 else 0
+        list.scrollToItem(rows.indexOf(match) + above)
+    }
     LoadsMore(list, transcript, follows)
 
     if (transcript.hasLoaded && rows.isEmpty() && transcript.streaming == null) {
@@ -123,9 +173,13 @@ private fun Rows(chat: OpenChat, actions: RowActions) {
                 MarkdownView(streaming.committed + streaming.tail, T.Color.Text.primary())
             }
         }
-        items(rows, key = { it.seq.toLong() }) { TranscriptRowView(it, chat::inputs, actions) }
+        items(rows, key = { it.seq.toLong() }) { row ->
+            val marked = if (row.seq == match?.seq) Modifier.clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.selection()) else Modifier
+            Box(marked.fillMaxWidth()) { TranscriptRowView(row, chat::inputs, actions) }
+        }
     }
-    if (!follows) {
+    val away by remember(list, transcript) { derivedStateOf { !list.atEnd || transcript.newer > 0 } }
+    if (!follows && away) {
         Box(Modifier.fillMaxSize().padding(T.Space.md), contentAlignment = Alignment.BottomCenter) {
             AitvarasButton("Jump to latest") {
                 transcript.toEnd()
@@ -161,13 +215,17 @@ private fun LoadsMore(list: LazyListState, transcript: Transcript, follows: Bool
 private const val EDGE = 20uL
 
 private class Actions(private val session: Session, private val chat: OpenChat) : RowActions {
-    private val device get() = chat.device.core
+    /** Nothing in a copy can be answered. */
+    private fun ask(work: suspend (RemoteCore) -> Unit) {
+        val core = chat.device?.core ?: return
+        session.act { work(core) }
+    }
 
-    override fun approve(card: String, forProject: Boolean) = session.act { device.approve(card, forProject) }
-    override fun deny(card: String) = session.act { device.deny(card, null) }
-    override fun answerPlan(request: String, approve: Boolean) = session.act { device.answerPlan(chat.id, request, approve, null) }
-    override fun answerQuestions(request: String, answers: List<QuestionAnswer>) = session.act { device.answerQuestions(chat.id, request, answers) }
-    override fun cancelMessage(id: String) = session.act { device.cancelMessage(chat.id, id) }
+    override fun approve(card: String, forProject: Boolean) = ask { it.approve(card, forProject) }
+    override fun deny(card: String) = ask { it.deny(card, null) }
+    override fun answerPlan(request: String, approve: Boolean) = ask { it.answerPlan(chat.id, request, approve, null) }
+    override fun answerQuestions(request: String, answers: List<QuestionAnswer>) = ask { it.answerQuestions(chat.id, request, answers) }
+    override fun cancelMessage(id: String) = ask { it.cancelMessage(chat.id, id) }
 
     // Memories are synced, so this phone takes the change back itself.
     override fun undoMemory(change: MemoryUndoView) = session.act { session.core.undoMemoryChange(change.memoryId, change.changeId) }

@@ -7,6 +7,8 @@ import uniffi.aitvaras_viewmodels.ChatsPatch
 import uniffi.aitvaras_viewmodels.GrantRow
 import uniffi.aitvaras_viewmodels.MemoryPageRow
 import uniffi.aitvaras_viewmodels.MemoryPatch
+import uniffi.aitvaras_viewmodels.MirroredChat
+import uniffi.aitvaras_viewmodels.MirrorsPatch
 import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
@@ -55,4 +57,11 @@ fun PermissionsPatch.edit(): ListEdit<GrantRow> = when (this) {
     is PermissionsPatch.Insert -> ListEdit.Insert(index.toInt(), row)
     is PermissionsPatch.Remove -> ListEdit.Remove(index.toInt())
     is PermissionsPatch.Update -> ListEdit.Update(index.toInt(), row)
+}
+
+fun MirrorsPatch.edit(): ListEdit<MirroredChat> = when (this) {
+    is MirrorsPatch.Reset -> ListEdit.Reset(chats)
+    is MirrorsPatch.Insert -> ListEdit.Insert(index.toInt(), chat)
+    is MirrorsPatch.Remove -> ListEdit.Remove(index.toInt())
+    is MirrorsPatch.Update -> ListEdit.Update(index.toInt(), chat)
 }

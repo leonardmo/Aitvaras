@@ -1,12 +1,17 @@
 package app.aitvaras.android.session
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.ui.chats.ChatOnDevice
+import app.aitvaras.android.ui.chats.DeviceChats
+import app.aitvaras.android.ui.chats.mergedChats
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.aitvaras_ffi.AitvarasCore
@@ -37,6 +42,9 @@ import uniffi.aitvaras_viewmodels.GroupPatch
 import uniffi.aitvaras_viewmodels.GroupState
 import uniffi.aitvaras_viewmodels.GroupView
 import uniffi.aitvaras_viewmodels.KeyStoreException
+import uniffi.aitvaras_viewmodels.MirroredChat
+import uniffi.aitvaras_viewmodels.MirrorsListener
+import uniffi.aitvaras_viewmodels.MirrorsPatch
 import uniffi.aitvaras_viewmodels.OpenException
 import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
@@ -83,18 +91,71 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
 
     fun show(place: Place) {
         closeChat()
+        endSearch()
         settingsPage = null
         this.place = place
     }
 
-    fun open(device: PairedDevice, id: String) {
+    /** Opens a chat on [device], or without one the copy kept here. */
+    fun open(device: PairedDevice?, id: String) {
         if (chat?.id == id && chat?.device === device) return
         closeChat()
         try {
-            chat = OpenChat(id, device, main)
+            chat = OpenChat(id, device, this, main)
         } catch (error: Exception) {
             lastError = error.words()
         }
+    }
+
+    fun open(row: ChatOnDevice) {
+        open(if (row.copy) null else devices.firstOrNull { it.id == row.device } ?: return, row.chat.id)
+    }
+
+    /** Messages that aren't sent yet, by chat. */
+    val drafts = mutableStateMapOf<String, String>()
+
+    /** Other devices' chats kept on this phone, read-only. */
+    val copies = KeyedList<MirroredChat>()
+
+    fun copy(chat: String): MirroredChat? = copies.rows.firstOrNull { it.chat.id == chat }
+
+    /** Every chat this phone can show, newest first. */
+    val allChats: List<ChatOnDevice>
+        get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.isOnline) }, copies.rows)
+
+    /** The search over all chats, while it is open. It stays under a chat opened from it. */
+    var search by mutableStateOf<ChatFinder?>(null)
+        private set
+
+    fun startSearch() {
+        search = ChatFinder(null, main) { core.searchChats(it) }
+    }
+
+    fun endSearch() {
+        search = null
+    }
+
+    /**
+     * Keeps the open chat readable: the copy while its device is away, the
+     * chat itself once the device is back. A phone's connection drops for a
+     * moment all the time, so it waits before it goes to the copy.
+     */
+    private fun followChat() {
+        val open = chat ?: return
+        val live = devices.firstOrNull { it.isOnline && it.chat(open.id) != null }
+        if (open.device == null) {
+            if (live != null) reopen(live)
+        } else if (!open.device.isOnline) main.launch {
+            delay(AWAY_MS)
+            if (chat === open && !open.device.isOnline && copy(open.id) != null) reopen(null)
+        }
+    }
+
+    /** The same chat from elsewhere; an open search in it goes on. */
+    private fun reopen(device: PairedDevice?) {
+        val before = chat ?: return
+        open(device, before.id)
+        if (before.finds) chat?.find(before.finder.query, before.finder.options, before.finder.selected)
     }
 
     fun closeChat() {
@@ -114,7 +175,6 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
     /** What waits for the user on any device, with the device that asks. */
     val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.approvals.rows.map { WaitingCard(device, it) } }
 
-    /** Devices this phone can let in. */
     /** The link this phone shows to add a device. A one-time secret, so only in memory. */
     var pairingOffer by mutableStateOf<PairingOffer?>(null)
         private set
@@ -129,6 +189,7 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
         core.closePairing()
     }
 
+    /** Devices this phone can let in. */
     val devicesToLetIn: List<WaitingDevice> get() = group.waiting.filter { it.canApprove }
 
     /** The page of Settings that is open; none shows the list. */
@@ -171,12 +232,19 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
         subscriptions += core.subscribeProjects(object : ProjectsListener {
             override fun onPatches(patches: List<ProjectsPatch>) = deliver { projects.apply(patches.map { it.edit() }) }
         })
+        subscriptions += core.subscribeMirrors(object : MirrorsListener {
+            override fun onPatches(patches: List<MirrorsPatch>) = deliver {
+                copies.apply(patches.map { it.edit() })
+                followChat()
+            }
+        })
     }
 
     /** Whether the app is on screen. Nothing is news about the chat the user looks at. */
     var inFront = false
 
     private fun tell(device: PairedDevice, change: ChatNews) {
+        followChat()
         for (chat in change.settled) notifier.withdraw(device.id, chat)
         val on = settings.rows.firstOrNull { it.id == "device.notifications" }?.let { SettingValues.bool(it.valueJson) } ?: true
         if (!on) return
@@ -237,6 +305,7 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
         devicesLoaded = true
         openWanted()
         if (chat?.device?.row?.id in gone) closeChat()
+        followChat()
         for (id in gone) main.launch { known.getValue(id).close() }
     }
 
@@ -263,6 +332,8 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
     }
 
     companion object {
+        private const val AWAY_MS = 4_000L
+
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
         suspend fun open(database: File, notifier: PhoneNotifier, main: CoroutineScope): Session {
             val core = withContext(Dispatchers.IO) {
@@ -289,6 +360,8 @@ class PairedDevice(
     val settings = KeyedList<SettingRow>()
     var details by mutableStateOf<DeviceDetails?>(null)
         private set
+
+    fun chat(id: String): ChatSummary? = chats.rows.firstOrNull { it.id == id }
 
     val isOnline get() = row.link == DeviceLink.ONLINE
 
