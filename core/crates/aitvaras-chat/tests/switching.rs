@@ -487,6 +487,32 @@ async fn full_access_is_free_again_once_a_card_without_its_message_is_answered()
     assert_eq!((record.mode, record.mode_next), (Mode::FullAccess, None));
 }
 
+/// A second message queued behind the card was sent in the old mode too:
+/// with the held one deleted, it doesn't start outside the sandbox either.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_isnt_chosen_for_a_message_queued_behind_the_card() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "first").await.unwrap();
+    s.service.send(chat, "second").await.unwrap();
+    let held = s.queue(chat)[0].id;
+    s.service.delete_queued(chat, held).await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    s.wait_until("the card's answer", |s| {
+        (s.chat(chat).status != ChatStatus::NeedsYou).then_some(())
+    })
+    .await;
+    assert_eq!(s.queue(chat).len(), 1, "\"second\" waits for the summary");
+    let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+    assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
+    assert_eq!(s.chat(chat).mode_next, None);
+    assert!(s.chat(chat).sandboxed());
+}
+
 /// Leaving Full access while the card is open waits like during a turn and
 /// applies before the held message runs: that one starts sandboxed.
 #[tokio::test(flavor = "multi_thread")]

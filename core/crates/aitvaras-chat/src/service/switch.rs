@@ -618,22 +618,21 @@ impl ChatService {
 
     /// Whether a message of the chat is held for its over-budget card,
     /// from Send until it is sent on or given back, the summary included.
-    /// A card left open after its message was deleted from the queue counts
-    /// while it waits for its answer, and no longer after it.
+    /// With the held message deleted from the queue, the card counts while
+    /// it waits for its answer, and after it as long as anything is queued.
     pub(super) async fn held_for_handover(&self, record: &ChatRecord) -> Result<bool, ChatError> {
         let (chat, status) = (record.id, record.status);
         self.read(move |store| {
             store.read(|conn| {
-                let Some(wait) = Wait::read(conn, chat)? else {
+                if Wait::read(conn, chat)?.is_none() {
                     return Ok(false);
-                };
+                }
                 if status == ChatStatus::NeedsYou {
                     return Ok(true);
                 }
-                let queue = turns::queue(conn, chat)?;
-                Ok(wait
-                    .queued
-                    .is_some_and(|held| queue.iter().any(|queued| queued.id == held)))
+                // Whatever is queued was sent behind the card, in the
+                // old mode: all of it counts, not only the held message.
+                Ok(!turns::queue(conn, chat)?.is_empty())
             })
         })
         .await
