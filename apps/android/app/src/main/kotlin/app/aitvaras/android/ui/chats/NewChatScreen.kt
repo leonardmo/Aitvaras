@@ -39,11 +39,11 @@ import app.aitvaras.android.ui.ScreenTitle
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.chat.LineButton
 import app.aitvaras.android.ui.chat.SettingsPill
 import app.aitvaras.android.ui.chat.chatText
 import app.aitvaras.android.ui.chat.runSettings
 import app.aitvaras.tokens.AitvarasTokens as T
-import uniffi.aitvaras_viewmodels.DeviceLink
 
 /** A chat being written: its project, the first message, and the same settings as a running chat. */
 @Composable
@@ -72,10 +72,14 @@ fun NewChatScreen(session: Session, chat: NewChat) {
         val device = chat.device
         val problem = when {
             device == null -> "Pair a Mac or a server first. Agents don't run on the phone yet."
-            device.row.link != DeviceLink.ONLINE -> "${device.row.name} can't be reached now."
+            !device.isOnline -> "${device.row.name} can't be reached now."
+            device.isBlocked -> "${device.row.name} doesn't let this phone run chats yet."
             else -> null
         }
-        if (problem != null) Text(problem, Modifier.padding(horizontal = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        if (problem != null) Row(Modifier.padding(start = T.Space.lg, end = T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+            Text(problem, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            if (device != null && device.isOnline) LineButton("Allow…") { session.showDevice(device) }
+        }
         Row(Modifier.padding(T.Space.lg), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
             SettingsPill(runSettings(session, chat))
             Spacer(Modifier.weight(1f))

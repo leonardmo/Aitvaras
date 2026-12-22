@@ -23,7 +23,11 @@ import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.ChatsPatch
 import uniffi.aitvaras_viewmodels.CoreException
+import uniffi.aitvaras_viewmodels.DeviceDetails
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
+import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.DeviceListener
+import uniffi.aitvaras_viewmodels.DevicePatch
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DevicesPatch
@@ -78,6 +82,7 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
 
     fun show(place: Place) {
         closeChat()
+        settingsPage = null
         this.place = place
     }
 
@@ -111,8 +116,15 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
     /** Devices this phone can let in. */
     val devicesToLetIn: List<WaitingDevice> get() = group.waiting.filter { it.canApprove }
 
-    /** The devices agents run on that can be reached now. */
-    val agentDevices: List<PairedDevice> get() = devices.filter { it.row.mayUse != false }
+    /** The page of Settings that is open; none shows the list. */
+    var settingsPage by mutableStateOf<String?>(null)
+
+    /** Opens a device's page, where its access switch is. */
+    fun showDevice(device: PairedDevice) {
+        leaveNewChat()
+        show(Place.Settings)
+        settingsPage = device.id
+    }
 
     /** The new chat being written, while its screen is open. */
     var newChat by mutableStateOf<NewChat?>(null)
@@ -230,8 +242,23 @@ class PairedDevice(val core: RemoteCore, row: DeviceRow, private val main: Corou
     val chats = KeyedList<ChatSummary>()
     val approvals = KeyedList<ApprovalCardView>()
     val settings = KeyedList<SettingRow>()
+    var details by mutableStateOf<DeviceDetails?>(null)
+        private set
+
+    val isOnline get() = row.link == DeviceLink.ONLINE
+
+    /** It says that this phone may not use it (D35). Its page can say so a moment before its row does. */
+    val isBlocked get() = (row.mayUse ?: details?.mayUse) == false
+
+    /** This phone may run chats there now. */
+    val takesChats get() = isOnline && !isBlocked
 
     private val subscriptions = listOf(
+        core.subscribeDevice(object : DeviceListener {
+            override fun onPatches(patches: List<DevicePatch>) {
+                main.launch { for (patch in patches) if (patch is DevicePatch.Reset) details = patch.details }
+            }
+        }),
         core.subscribeSettings(object : SettingsListener {
             override fun onPatches(patches: List<SettingsPatch>) {
                 main.launch { settings.apply(patches.map { it.edit() }) }

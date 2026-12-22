@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
-import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.ProjectRow
@@ -36,7 +35,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** Another project brings its own defaults (settings-and-empty-states.md, "New chats"). */
     fun choose(project: ProjectRow) {
         this.project = project
-        device = preferred(session.agentDevices, project.runsOn, PairedDevice::id) { it.row.link == DeviceLink.ONLINE }
+        device = preferred(session.devices, project.runsOn, PairedDevice::id, PairedDevice::takesChats)
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
             if (this.project.id == project.id) use(defaults)
@@ -86,8 +85,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
          * The device a project's new chats run on; else one that can be
          * reached now. "This device" is a device with agents, never the phone.
          */
-        fun <D> preferred(devices: List<D>, runsOn: NewChatsRunOn?, id: (D) -> String, online: (D) -> Boolean): D? =
+        fun <D> preferred(devices: List<D>, runsOn: NewChatsRunOn?, id: (D) -> String, takesChats: (D) -> Boolean): D? =
             (runsOn as? NewChatsRunOn.Device)?.let { chosen -> devices.firstOrNull { id(it) == chosen.device } }
-                ?: devices.firstOrNull(online) ?: devices.firstOrNull()
+                ?: devices.firstOrNull(takesChats) ?: devices.firstOrNull()
     }
 }

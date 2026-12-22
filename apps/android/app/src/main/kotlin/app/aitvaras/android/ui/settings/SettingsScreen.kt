@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
@@ -46,6 +45,7 @@ import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.LineButton
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.SettingControl
@@ -60,11 +60,10 @@ import uniffi.aitvaras_viewmodels.WaitingDevice
  */
 @Composable
 fun SettingsScreen(session: Session) {
-    var page by rememberSaveable { mutableStateOf<String?>(null) }
-    val leave = { page = null }
-    BackHandler(page != null, leave)
-    when (val open = page) {
-        null -> Pages(session) { page = it }
+    val leave = { session.settingsPage = null }
+    BackHandler(session.settingsPage != null, leave)
+    when (val open = session.settingsPage) {
+        null -> Pages(session) { session.settingsPage = it }
         CHATS -> RegistryPage(session, "Chats", SettingsPage.CHATS, leave)
         PERMISSIONS -> Permissions(session, leave)
         PHONE -> RegistryPage(session, "This phone", SettingsPage.DEVICE, leave)
@@ -202,9 +201,14 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
             item { EmptyState("This device is no longer paired.") }
             return@LazyColumn
         }
-        val online = device.row.link == DeviceLink.ONLINE
+        val online = device.isOnline
         item { ListRow("Connection", device.row.status) }
         device.row.appVersion?.let { item { ListRow("Version", it) } }
+        val access = device.details?.access.orEmpty()
+        if (online && access.isNotEmpty()) {
+            item { GroupTitle("May use this device") }
+            items(access, key = { "access ${it.device}" }) { AccessSwitch(session, device, it) }
+        }
         // Appearance belongs to the screen in front of the user.
         val rows = device.settings.rows.filter {
             it.page != SettingsPage.APPEARANCE && (it.control is SettingControl.Toggle || it.control is SettingControl.Choice || it.control is SettingControl.Text)
@@ -228,6 +232,29 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
             },
             dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain) { unpairing = false } },
         )
+    }
+}
+
+/** Always or Never (D35). Turning it on needs the user's check; the used device decides. */
+@Composable
+private fun AccessSwitch(session: Session, device: PairedDevice, row: AccessRow) {
+    val activity = LocalActivity.current as? FragmentActivity ?: return
+    val mine = row.device == session.core.deviceId()
+    val hint = when {
+        row.allowed -> "Runs chats, changes settings and answers questions there."
+        row.canAllow -> "Syncs, and reads copies of chats."
+        else -> "Allow it on ${device.row.name} or on another device with a screen."
+    }
+    SwitchRow(if (mine) "This phone" else row.name, hint, row.allowed, row.allowed || row.canAllow) { allow ->
+        session.act {
+            val who = if (mine) "this phone" else "“${row.name}”"
+            val check = if (allow) activity.confirmUser("Let $who use “${device.row.name}”") else UserCheckResult.Confirmed
+            when (check) {
+                UserCheckResult.Confirmed -> device.core.setAccess(row.device, allow)
+                UserCheckResult.Cancelled -> {}
+                is UserCheckResult.Failed -> session.lastError = check.why
+            }
+        }
     }
 }
 

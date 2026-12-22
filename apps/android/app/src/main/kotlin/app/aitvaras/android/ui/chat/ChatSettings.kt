@@ -68,7 +68,7 @@ class RunSettings(
 )
 
 fun runSettings(session: Session, chat: NewChat) = RunSettings(
-    chat.device, session.agentDevices, chat.agent, chat.model, chat.effort, chat.mode,
+    chat.device, session.devices, chat.agent, chat.model, chat.effort, chat.mode,
     { chat.device = it }, { chat.choose(it) }, { chat.choose(it) }, { chat.effort = it }, { chat.mode = it },
 )
 
@@ -133,7 +133,7 @@ private fun SettingsSheet(settings: RunSettings, close: () -> Unit) {
                 }
                 ListRow("Permissions", settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
             }
-            Step.Device -> OptionList(settings.devices.map { Option(it.id, it.row.name, it.row.status) }, settings.device?.id) { id ->
+            Step.Device -> OptionList(settings.devices.map { Option(it.id, it.row.name, if (it.isOnline && it.isBlocked) "Not allowed" else it.row.status) }, settings.device?.id) { id ->
                 settings.devices.firstOrNull { it.id == id }?.let(settings.setDevice)
                 back()
             }
