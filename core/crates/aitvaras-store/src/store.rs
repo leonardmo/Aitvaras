@@ -361,6 +361,24 @@ impl Store {
         self.enqueue(f).map(drop)
     }
 
+    /// [`Store::write_detached`] that says how the write ended: `f` is
+    /// queued when this returns, and the returned future waits for its
+    /// commit. Dropping the future doesn't stop the write.
+    pub fn write_queued<T, F>(
+        &self,
+        f: F,
+    ) -> Result<impl Future<Output = Result<T, StoreError>> + Send + 'static, StoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut WriteCtx<'_>) -> Result<T, StoreError> + Send + 'static,
+    {
+        let reply = self.enqueue(f)?;
+        Ok(async move {
+            let value = reply.await.map_err(|_| StoreError::Closed)??;
+            downcast(value)
+        })
+    }
+
     fn enqueue<T, F>(&self, f: F) -> Result<oneshot::Receiver<JobResult>, StoreError>
     where
         T: Send + 'static,
