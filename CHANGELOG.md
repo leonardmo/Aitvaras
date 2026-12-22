@@ -11,6 +11,9 @@ Notable changes per release. The format follows
 
 - **Agents per device:** add, rename and remove agents and several accounts of
   one CLI. A fresh install starts with none.
+- **Accounts from the server's terminal:** `aitvarasd accounts` lists them,
+  `aitvarasd login` signs any of them in or adds one (`--add`), so a server
+  can be set up without the app.
 - **Project page:** New Project… and the project's settings are one page, with
   a folder per device.
 - **Linked projects:** a chat can read another project's files after one

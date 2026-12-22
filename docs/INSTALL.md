@@ -239,7 +239,11 @@ device:
 - **Server:** the same from the Mac (Devices, the server, Sign In): the
   server makes an approval card, you approve it, and its sign-in link
   opens on the Mac. Or, in a terminal on the server,
-  `aitvarasd login claude` and `aitvarasd login codex`.
+  `aitvarasd login claude` and `aitvarasd login codex`: they show the link,
+  which you can open on any device, and set the agent up if it isn't yet.
+  `aitvarasd login codex --add Work` adds another account,
+  `--account Work` signs that one in again, and `aitvarasd accounts` lists
+  them.
 
 Don't sign the server in by running `claude` or `codex` directly: they
 would use the wrong folder.
