@@ -20,8 +20,10 @@ fn bind(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
 /// program holds for IPv4 only (`0.0.0.0`), and IPv4 packets then go to that
 /// program: nothing would reach this device over IPv4, nor any answer to it
 /// (#416). Other systems refuse such a port. So the port is held for IPv4
-/// first and this device's own socket bound beside it; from then on macOS
-/// lets nobody else have it, so there is no moment in between.
+/// first and this device's own socket bound beside it, which leaves no
+/// moment in between: from then on another program's plain bind is refused.
+/// One that sets `SO_REUSEADDR` or `SO_REUSEPORT` can still take the port
+/// for a single address; macOS allows that, and nothing here can stop it.
 #[cfg(target_vendor = "apple")]
 fn bind(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
     use std::net::{Ipv4Addr, UdpSocket};
@@ -83,20 +85,23 @@ mod tests {
         assert!(!is_port_free(all(port)));
         drop(held);
         assert!(is_port_free(all(port)));
-        // Once it's this device's, nobody else gets it, for IPv4 either.
+        // Once it's this device's, a plain bind for IPv4 is refused too.
         let ours = bind(all(port)).expect("free");
         assert!(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).is_err());
         assert!(UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).is_err());
         drop(ours);
     }
 
-    /// With 150 of about 16,000 ports held, one of these would get a held
-    /// one all but surely if nothing looked.
+    /// With this many of about 16,000 ports held, one of these would get a
+    /// held one all but surely if nothing looked. Those held for IPv6 only
+    /// are free for IPv4, so it has to try another one.
     #[test]
-    fn the_system_never_picks_a_port_held_for_ipv4() {
-        let held: Vec<UdpSocket> = (0..150)
+    fn the_system_never_picks_a_held_port() {
+        let mut held: Vec<UdpSocket> = (0..100)
             .map(|_| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("bind"))
             .collect();
+        // None where IPv6 is off.
+        held.extend((0..100).filter_map(|_| UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).ok()));
         let ports: HashSet<u16> = held
             .iter()
             .map(|s| s.local_addr().expect("addr").port())

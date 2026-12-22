@@ -1024,9 +1024,6 @@ async fn only_the_chosen_addresses_answer() {
         .expect("pair");
 }
 
-/// A new port answers at once and is the one others are told; the first
-/// one keeps answering for those that don't know it yet. Both follow
-/// listening and a new key, and a taken port changes nothing.
 /// macOS lets a socket for every network have a port another program holds
 /// for IPv4 only, which then gets what's meant for this device (#416).
 #[tokio::test]
@@ -1064,6 +1061,9 @@ async fn a_port_held_for_ipv4_is_refused_and_a_free_one_answers_there() {
     mac.close().await;
 }
 
+/// A new port answers at once and is the one others are told; the first
+/// one keeps answering for those that don't know it yet. Both follow
+/// listening and a new key, and a taken port changes nothing.
 #[tokio::test]
 async fn a_new_port_answers_beside_the_first() {
     let id = DeviceIdentity::generate().expect("identity");
