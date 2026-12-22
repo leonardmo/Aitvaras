@@ -428,7 +428,7 @@ fn in_read_only(policy: &Policy, dir: &Path) -> bool {
             && !policy
                 .write_dirs
                 .iter()
-                .any(|own| own.starts_with(protected) && dir.starts_with(own))
+                .any(|own| own != protected && own.starts_with(protected) && dir.starts_with(own))
     })
 }
 
@@ -683,6 +683,22 @@ fn seccomp() -> Result<(), SandboxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_writable_folder_inside_a_protected_one_needs_its_mounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("kept/own/below")).unwrap();
+        let mut policy = Policy::new();
+        policy
+            .write_dir(&root)
+            .write_dir(&root.join("kept"))
+            .protect(&root.join("kept"), crate::Missing::Folder);
+        assert!(!in_read_only(&policy, &root.join("kept")));
+        assert!(in_read_only(&policy, &root.join("kept/own")));
+        policy.write_dir(&root.join("kept/own"));
+        assert!(!in_read_only(&policy, &root.join("kept/own/below")));
+    }
 
     /// Linux 6.7 to 6.11 (ABI 4 and 5) have no scopes: asking for them
     /// left the ruleset "partly enforced", and every launch failed there.

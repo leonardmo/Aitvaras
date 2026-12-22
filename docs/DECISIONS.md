@@ -665,7 +665,8 @@ command comes with something they can judge.
   the shells' startup files too, and where the system looks for programs
   to start at login (`~/Library/LaunchAgents` on macOS; `~/.config/autostart`
   and systemd's user units on Linux), and the files that links directly in
-  these folders, or one folder further down, lead to. In the CLI's home: what a later launch
+  these folders, or one folder further down, lead to within the home
+  folder. In the CLI's home: what a later launch
   loads, its settings (which also enable plugins; the managed ones
   included), commands, subagents,
   skills, memory file, rules, workflows, output styles, hook scripts and
@@ -705,7 +706,7 @@ command comes with something they can judge.
   sandbox Claude Code fetches them each time, and when it can't, the
   organization's restrictions don't apply to that launch (Aitvaras's own
   sandbox and policy still do). A protected path symlinked elsewhere is protected at its
-  target, and one that is a symlink to nothing yet is protected as a whole,
+  target (the links in between stay too), and one that is a symlink to nothing yet is protected as a whole,
   so its target can't be created. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,

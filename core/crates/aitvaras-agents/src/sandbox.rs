@@ -169,8 +169,11 @@ fn protect_linked_files(policy: &mut Policy, home: &Path) {
                 entries(&entry)
             };
             for link in below.into_iter().chain([entry]) {
-                let inside = |to: PathBuf| to.starts_with(&real_home) && to != real_home;
-                if link.is_symlink() && aitvaras_sandbox::real_path(&link).is_some_and(inside) {
+                let Ok(to) = std::fs::read_link(&link) else {
+                    continue;
+                };
+                let to = aitvaras_sandbox::real_or_later(&link.with_file_name("").join(to));
+                if to.starts_with(&real_home) && to != real_home {
                     policy.protect(&link, Missing::File(""));
                 }
             }

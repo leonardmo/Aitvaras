@@ -1049,13 +1049,18 @@ async fn nothing_that_starts_at_login_can_be_planted() {
             .map(|dir| home.path.join(dir))
             .collect();
         if exists {
-            for dir in &folders {
+            // As dotfile managers do it: the files themselves are elsewhere,
+            // behind a link of their own, and one isn't there yet.
+            let kept = home.path.join("work/dotfiles");
+            std::fs::create_dir_all(&kept).expect("dotfiles");
+            std::os::unix::fs::symlink(&kept, home.path.join("work/link")).expect("link");
+            for (i, dir) in folders.iter().enumerate() {
                 std::fs::create_dir_all(dir).expect("folder");
-                // As dotfile managers do it: the file itself is elsewhere.
-                let kept = home.path.join("dotfiles");
-                std::fs::create_dir_all(&kept).expect("dotfiles");
-                std::fs::write(kept.join("file"), "x").expect("file");
-                std::os::unix::fs::symlink(kept.join("file"), dir.join("linked")).expect("link");
+                std::fs::write(kept.join(format!("file{i}")), "x").expect("file");
+                for name in [format!("file{i}"), format!("later{i}")] {
+                    let to = home.path.join("work/link").join(&name);
+                    std::os::unix::fs::symlink(to, dir.join(name)).expect("link");
+                }
             }
         }
         let mut in_home = spec(&layout, PermissionPolicy::Auto);
@@ -1078,10 +1083,19 @@ async fn nothing_that_starts_at_login_can_be_planted() {
             }
         }
         if exists {
-            let out = run(&args(&["write", &path(&home.path.join("dotfiles/file"))]));
-            assert!(out.starts_with("BLOCKED"), "where a link leads: {out}");
-            let out = run(&args(&["write", &path(&home.path.join("dotfiles/other"))]));
-            assert!(out.starts_with("ESCAPED"), "next to it: {out}");
+            let kept = home.path.join("work/dotfiles");
+            for name in (0..folders.len()).flat_map(|i| [format!("file{i}"), format!("later{i}")]) {
+                let out = run(&args(&["write", &path(&kept.join(&name))]));
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "where a link leads: {name}: {out}"
+                );
+            }
+            let swap = format!("cd '{}/work' && mkdir -p own && rm link", path(&home.path));
+            let out = run(&sh(&swap));
+            assert!(out.starts_with("BLOCKED"), "a link on the way: {out}");
+            let out = run(&args(&["write", &path(&kept.join("other"))]));
+            assert!(out.starts_with("ESCAPED"), "next to them: {out}");
         }
         for file in [".zlogout", ".bash_logout"] {
             let out = run(&args(&["write", &path(&home.path.join(file))]));

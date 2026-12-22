@@ -73,7 +73,7 @@ pub struct Policy {
     /// ([`crate::locked::check`]), or the launch is refused.
     #[serde(default)]
     pub locked: Vec<PathBuf>,
-    /// What decides where a denied path leads: the links on its way, and
+    /// What decides where a denied or protected path leads: the links on its way, and
     /// its missing folders. In a writable folder such a link can't be
     /// removed or replaced, and (macOS) a missing folder can't be created,
     /// since a link could be. Linux leaves a folder around a denied path
@@ -189,11 +189,7 @@ impl Policy {
     /// Linux only knows existing paths. What decides where it leads is
     /// kept too ([`Policy::on_the_way`]).
     pub fn deny_read(&mut self, path: &Path) -> &mut Self {
-        for part in crate::real::on_the_way(path) {
-            if !self.on_the_way.contains(&part) {
-                self.on_the_way.push(part);
-            }
-        }
+        self.keep_the_way(path);
         // A link to something missing, such as a volume that isn't mounted,
         // is denied as itself and as its target. Links can lead in a circle.
         let mut next = Some(path.to_path_buf());
@@ -206,6 +202,14 @@ impl Policy {
             next = behind_dangling_link(&path);
         }
         self
+    }
+
+    fn keep_the_way(&mut self, path: &Path) {
+        for part in crate::real::on_the_way(path) {
+            if !self.on_the_way.contains(&part) {
+                self.on_the_way.push(part);
+            }
+        }
     }
 
     /// Keeps `dir` readable (and only readable) even inside a denied
@@ -224,11 +228,13 @@ impl Policy {
 
     /// Keeps `path` read-only even below a writable folder (see
     /// [`Policy::protect`]). A symlink is kept as itself (its folder
-    /// resolved), so it can't be swapped, and as its target. A path (or a
+    /// resolved), so it can't be swapped, and as its target, and so are the
+    /// links in between ([`Policy::on_the_way`]). A path (or a
     /// symlink's target) that doesn't exist gets its first missing part
     /// protected as well, with a placeholder that is `missing` when that
     /// part is the path itself and an empty folder otherwise.
     pub fn protect(&mut self, path: &Path, missing: Missing) -> &mut Self {
+        self.keep_the_way(path);
         let link = path
             .parent()
             .and_then(real_path)
