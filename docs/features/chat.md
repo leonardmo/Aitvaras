@@ -231,6 +231,11 @@ issues from that app that are still wanted.
   it holds whichever chat or device is open then. Full access applies
   only when the turn it was chosen in completed or was stopped: after a
   crash, a usage limit or a restart the choice is dropped, while a waiting Ask or Auto still applies.
+  While a message waits for its handover card (over budget, below), no turn
+  runs whose end could apply Full access, and the message was sent in the
+  old mode: choosing Full access then is refused with "Answer the card
+  first", so the composer never shows it as pending. Leaving Full access
+  there applies before the held message runs.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the

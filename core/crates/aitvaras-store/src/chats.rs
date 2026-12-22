@@ -530,6 +530,19 @@ pub fn set_mode_next(
     Ok(())
 }
 
+/// At startup: no Full access that waits survives a restart, whatever
+/// state its chat is left in.
+pub fn drop_all_waiting_full_access(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+    let dropped = ctx.conn().execute(
+        "UPDATE chats SET mode_next = NULL WHERE mode_next = ?1",
+        params![Mode::FullAccess.as_str()],
+    )?;
+    if dropped > 0 {
+        ctx.changed(Change::Chats);
+    }
+    Ok(())
+}
+
 /// Drops a Full access that waits ([`set_mode_next`]): its turn ended in a
 /// way that doesn't apply it, so no app says it comes next. Another
 /// waiting mode stays.
