@@ -71,17 +71,19 @@ class NewChat(private val session: Session, project: ProjectRow) {
     fun start() {
         val text = draft.trim()
         val target = device ?: return
+        val chosen = project
         if (text.isEmpty() || starting) return
         session.startingChat = true
         session.act {
             try {
-                val id = target.core.startChatWith(project.id, agent, text, mode, model.ifEmpty { null }, effort.ifEmpty { null }, account)
+                val id = target.core.startChatWith(chosen.id, agent, text, mode, model.ifEmpty { null }, effort.ifEmpty { null }, account)
                 if (draft.trim() == text) draft = ""
                 // Not over what the user went to meanwhile.
                 if (session.newChat === this@NewChat) {
                     session.leaveNewChat()
                     session.open(target, id)
                 }
+                session.remember(chosen.id, agent, model, effort, mode)
             } finally {
                 session.startingChat = false
             }

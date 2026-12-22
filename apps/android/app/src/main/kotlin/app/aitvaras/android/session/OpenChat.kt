@@ -76,9 +76,6 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         }
     }
 
-    /** The answers put into a card, by the request that asked. */
-    private val inputs = mutableMapOf<String, CardInputs>()
-
     val summary: ChatSummary? get() = if (device != null) device.chat(id) else session.copy(id)?.chat
 
     init {
@@ -91,7 +88,8 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         else session.core.subscribeMirrorTranscript(id, Transcript.tail, listener)
     }
 
-    fun inputs(request: String): CardInputs = inputs.getOrPut(request) { CardInputs() }
+    /** The session keeps them: the chat is opened anew when its device goes away and comes back. */
+    fun inputs(request: String): CardInputs = session.cardInputs(id, request)
 
     suspend fun close() {
         subscription?.end()

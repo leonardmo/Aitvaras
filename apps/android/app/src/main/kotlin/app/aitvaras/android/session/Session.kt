@@ -25,6 +25,8 @@ import uniffi.aitvaras_viewmodels.ActivityPatch
 import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ApprovalsListener
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.ChatsPatch
@@ -123,6 +125,11 @@ class Session(
 
     /** Messages that aren't sent yet, by chat. */
     val drafts = mutableStateMapOf<String, String>()
+
+    private val cardInputs = mutableMapOf<Pair<String, String>, CardInputs>()
+
+    /** What the user put into a card of [chat], by the request that asked. */
+    fun cardInputs(chat: String, request: String): CardInputs = cardInputs.getOrPut(chat to request) { CardInputs() }
 
     /** The first message of a chat that isn't started yet. */
     var newDraft by mutableStateOf("")
@@ -340,18 +347,27 @@ class Session(
         main.launch { work() }
     }
 
-    /** Reads the device key and connects to the paired devices. */
+    /** Connecting, or connected. */
+    private var connects = false
+
+    /** Reads the device key and connects to the paired devices. After a failure it can be called again. */
     suspend fun connect(keys: DeviceKeyStore, peers: File, name: String, version: String) {
+        if (connects) return
+        connects = true
         try {
             core.connectDevices(keys, peers.path, name, version)
         } catch (error: Exception) {
             devicesProblem = error.words()
+            connects = false
             return
         }
         devicesProblem = null
         subscriptions += core.subscribeGroup(object : GroupListener {
             override fun onPatches(patches: List<GroupPatch>) = deliver {
+                val before = group.waiting
                 for (patch in patches) if (patch is GroupPatch.Reset) group = patch.group
+                // Answered, here or on another device.
+                for (device in before) if (group.waiting.none { it.id == device.id }) notifier.withdrawWaiting(device.id)
                 if (!group.pairingOpen) pairingOffer = null
             }
         })
@@ -376,6 +392,11 @@ class Session(
         if (chat?.device?.row?.id in gone) closeChat()
         followChat()
         for (id in gone) main.launch { known.getValue(id).close() }
+    }
+
+    /** The user chose these for a chat of [project]: its next new chat starts with them. */
+    suspend fun remember(project: String, agent: ChatAgent? = null, model: String? = null, effort: String? = null, mode: ChatMode? = null) {
+        for ((setting, value) in Choices.values(agent, model, effort, mode)) core.rememberChatChoice(project, setting, value)
     }
 
     /** Runs an action and says so when it fails. */

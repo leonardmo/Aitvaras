@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -27,6 +29,7 @@ import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.words
+import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
@@ -35,6 +38,7 @@ import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
+import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
@@ -69,6 +73,9 @@ class RunSettings(
     val setMode: (ChatMode) -> Unit,
     /** The mode was chosen during the running turn and applies when it ends. */
     val modeWaits: Boolean = false,
+    /** When a running chat's Full access ends, and how to make it last longer. */
+    val fullAccessEndsMs: Long? = null,
+    val addHour: () -> Unit = {},
     /** Only the agent and its model, for a project's default. */
     val onlyAgent: Boolean = false,
 )
@@ -86,12 +93,52 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
     return RunSettings(
         device, (listOf(device) + session.moveTargets(device)).takeIf { it.size > 1 }.orEmpty(), row.agent, row.model, row.effort, row.pendingMode ?: row.mode,
         { if (it !== device) session.moving = MoveRequest(row, device, it) },
-        { session.act { core.setChatAgent(chat.id, it, "", "") } },
-        { session.act { core.setChatModel(chat.id, it.id, if (row.effort in it.efforts) row.effort else "") } },
-        { session.act { core.setChatModel(chat.id, row.model, it) } },
-        { session.act { core.setChatMode(chat.id, it) } },
+        {
+            session.act {
+                core.setChatAgent(chat.id, it, "", "")
+                session.remember(row.projectId, agent = it, model = "", effort = "")
+            }
+        },
+        {
+            session.act {
+                val effort = if (row.effort in it.efforts) row.effort else ""
+                core.setChatModel(chat.id, it.id, effort)
+                session.remember(row.projectId, row.agent, it.id, effort)
+            }
+        },
+        {
+            session.act {
+                core.setChatModel(chat.id, row.model, it)
+                session.remember(row.projectId, row.agent, row.model, it)
+            }
+        },
+        {
+            session.act {
+                core.setChatMode(chat.id, it)
+                session.remember(row.projectId, mode = it)
+            }
+        },
         modeWaits = row.pendingMode != null,
+        fullAccessEndsMs = row.fullAccessEndsMs?.toLong(),
+        addHour = { session.act { core.addFullAccessHour(chat.id) } },
     )
+}
+
+/** Whole minutes left, rounded up, never below 0. */
+fun minutesLeft(endsMs: Long, now: Long): Int = ((endsMs - now).coerceAtLeast(0) + 59_999).div(60_000).toInt()
+
+/** The minutes Full access has left, counting down; none while it isn't on or never ends. */
+@Composable
+private fun minutesLeft(settings: RunSettings): Int? {
+    val ends = settings.fullAccessEndsMs?.takeIf { settings.mode == ChatMode.FULL_ACCESS } ?: return null
+    var now by remember(ends) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(ends) {
+        while (now < ends) {
+            delay((ends - now - 1) % 60_000 + 1)
+            now = System.currentTimeMillis()
+        }
+    }
+    return minutesLeft(ends, now)
 }
 
 /** The composer's one settings control: it shows the agent and the mode, and opens the sheet. */
@@ -108,9 +155,12 @@ fun SettingsPill(settings: RunSettings, modifier: Modifier = Modifier) {
         val ink = if (risky) T.Color.Risk.text() else T.Color.Text.primary()
         Symbol(if (settings.modeWaits) R.drawable.sym_schedule else settings.mode.symbol, tint = ink, size = T.Icon.frameMd)
         Text(
-            listOfNotNull(settings.agent?.title, settings.mode.title).joinToString(", "), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TypeRole.Footnote.style(T.FontWeight.medium),
+            listOfNotNull(settings.agent?.title, settings.mode.title).joinToString(", "), Modifier.weight(1f, fill = false), color = ink, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(T.FontWeight.medium),
         )
+        minutesLeft(settings)?.let {
+            Text("$it min", color = if (it <= 5) T.Color.State.needsYou() else ink, maxLines = 1, style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
+        }
     }
     if (open) SettingsSheet(settings) { open = false }
 }
@@ -155,6 +205,7 @@ private fun SettingsSheet(settings: RunSettings, close: () -> Unit) {
                     ListRow("Effort", effortTitle(settings.effort.ifEmpty { model.defaultEffort.orEmpty() }), onClick = { step = Step.Effort }) { Opens() }
                 }
                 if (!settings.onlyAgent) ListRow("Permissions", if (settings.modeWaits) "${settings.mode.title} from the next turn" else settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
+                minutesLeft(settings)?.let { ListRow("Full access ends in $it min") { AitvarasButton("Add an Hour") { settings.addHour() } } }
             }
             Step.Device -> OptionList(settings.devices.map { Option(it.id, it.row.name, if (it.isOnline && it.isBlocked) "Not allowed" else it.row.status) }, settings.device?.id) { id ->
                 settings.devices.firstOrNull { it.id == id }?.let(settings.setDevice)

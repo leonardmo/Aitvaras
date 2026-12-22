@@ -1,6 +1,6 @@
 package app.aitvaras.android.session
 
-import uniffi.aitvaras_ffi.RemoteCore
+import uniffi.aitvaras_ffi.RemoteCoreInterface
 import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptRow
@@ -26,7 +26,8 @@ object Approvals {
     }
 }
 
-suspend fun RemoteCore.approve(card: ApprovalCardView, forProject: Boolean) = when (Approvals.reach(card, forProject)) {
+/** Sends exactly what the card says ([Approvals.reach]). */
+suspend fun RemoteCoreInterface.approve(card: ApprovalCardView, forProject: Boolean) = when (Approvals.reach(card, forProject)) {
     ApprovalReach.Once -> approve(card.id, false)
     ApprovalReach.Pair -> approvePair(card.id)
     ApprovalReach.Project -> approve(card.id, true)

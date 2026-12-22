@@ -41,8 +41,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
-import app.aitvaras.android.device.UserCheckResult
-import app.aitvaras.android.device.confirmUser
+import app.aitvaras.android.device.Trust
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
@@ -101,13 +100,9 @@ private fun ShowCode(session: Session, page: OpenPage) {
     Note("It works once, for 10 minutes.")
     AitvarasButton("Show Code…", Modifier.fillMaxWidth(), enabled = activity != null && session.devicesProblem == null) {
         session.act {
-            when (val check = activity!!.confirmUser("Show a code that adds a device")) {
-                UserCheckResult.Confirmed -> {
-                    session.showPairingCode()
-                    if (!page.isOpen) session.hidePairingCode()
-                }
-                UserCheckResult.Cancelled -> {}
-                is UserCheckResult.Failed -> session.lastError = check.why
+            Trust(activity!!) { session.lastError = it }.showCode {
+                session.showPairingCode()
+                if (!page.isOpen) session.hidePairingCode()
             }
         }
     }

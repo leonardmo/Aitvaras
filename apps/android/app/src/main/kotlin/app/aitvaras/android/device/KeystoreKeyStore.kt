@@ -23,6 +23,9 @@ interface SecretBox {
     fun open(sealed: ByteArray): ByteArray
 }
 
+/** The Keystore doesn't have the key any more, so what it encrypted is lost. */
+class KeyGone : Exception()
+
 /** AES-GCM with a key that never leaves the Android Keystore. */
 class KeystoreBox(private val alias: String) : SecretBox {
     private val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -48,7 +51,7 @@ class KeystoreBox(private val alias: String) : SecretBox {
     }
 
     override fun open(sealed: ByteArray): ByteArray {
-        val key = existing() ?: error("the key is gone from the Android Keystore")
+        val key = existing() ?: throw KeyGone()
         val ivSize = sealed[0].toInt()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 1, ivSize))
@@ -95,9 +98,13 @@ class KeystoreKeyStore(private val file: File, private val box: SecretBox) : Dev
     private fun <T> guarded(work: () -> T): T =
         try {
             work()
+        } catch (error: KeyGone) {
+            throw KeyStoreException.Unavailable(
+                "This phone lost its device key. Clear Aitvaras's storage in Android's settings, then pair the phone again. Your chats are on your other devices.",
+            )
         } catch (error: Exception) {
             // Never the cause's text: it could name what was being read.
-            throw KeyStoreException.Unavailable("This phone couldn't open its device key (${error.javaClass.simpleName}).")
+            throw KeyStoreException.Unavailable("This phone couldn't open its device key (${error.javaClass.simpleName}). Aitvaras tries again when you come back to it.")
         }
 
     private fun encode(values: Map<String, ByteArray>): ByteArray {

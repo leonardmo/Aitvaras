@@ -21,8 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.BuildConfig
 import app.aitvaras.android.R
-import app.aitvaras.android.device.UserCheckResult
-import app.aitvaras.android.device.confirmUser
+import app.aitvaras.android.device.Trust
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
@@ -239,12 +238,7 @@ private fun AccessSwitch(session: Session, device: PairedDevice, row: AccessRow)
     SwitchRow(if (mine) "This phone" else row.name, hint, row.allowed, row.allowed || row.canAllow) { allow ->
         session.act {
             val who = if (mine) "this phone" else "“${row.name}”"
-            val check = if (allow) activity.confirmUser("Let $who use “${device.row.name}”") else UserCheckResult.Confirmed
-            when (check) {
-                UserCheckResult.Confirmed -> device.core.setAccess(row.device, allow)
-                UserCheckResult.Cancelled -> {}
-                is UserCheckResult.Failed -> session.lastError = check.why
-            }
+            Trust(activity) { session.lastError = it }.setAccess(who, device.row.name, allow) { device.core.setAccess(row.device, allow) }
         }
     }
 }
@@ -271,11 +265,7 @@ fun JoinCard(session: Session, device: WaitingDevice) {
             if (device.canApprove) add(CardButton("Allow…", ButtonKind.Primary) {
                 session.act {
                     try {
-                        when (val check = activity!!.confirmUser("Let $name join your devices")) {
-                            UserCheckResult.Confirmed -> session.core.approveDevice(device.id, device.hasScreen)
-                            UserCheckResult.Cancelled -> {}
-                            is UserCheckResult.Failed -> session.lastError = check.why
-                        }
+                        Trust(activity!!) { session.lastError = it }.letIn(name) { session.core.approveDevice(device.id, device.hasScreen) }
                     } finally {
                         inputs.sent = false
                     }

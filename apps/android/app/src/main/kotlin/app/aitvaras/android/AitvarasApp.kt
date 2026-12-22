@@ -59,6 +59,8 @@ class AitvarasApp : Application() {
                 ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                     override fun onStart(owner: LifecycleOwner) {
                         opened.inFront = true
+                        // The Keystore may only have been busy, as after a restart.
+                        if (opened.devicesProblem != null) main.launch { connect(opened, state) }
                     }
 
                     override fun onStop(owner: LifecycleOwner) {
@@ -67,17 +69,19 @@ class AitvarasApp : Application() {
                 })
                 saved?.let(opened::restore)
                 wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
-                opened.connect(
-                    keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
-                    peers = File(state, "peers.json"),
-                    name = Build.MODEL,
-                    version = BuildConfig.VERSION_NAME,
-                )
+                connect(opened, state)
             } catch (error: Exception) {
                 problem = error.words()
             }
         }
     }
+
+    private suspend fun connect(session: Session, state: File) = session.connect(
+        keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
+        peers = File(state, "peers.json"),
+        name = Build.MODEL,
+        version = BuildConfig.VERSION_NAME,
+    )
 
     private suspend fun rememberLook() = snapshotFlow { if (session?.settings?.hasLoaded == true) look else null }.filterNotNull().distinctUntilChanged()
         .collect { remembered.edit().putString(LOOK, it.name.lowercase()).apply() }

@@ -43,6 +43,7 @@ import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
 import app.aitvaras.android.ui.chat.SettingsPill
 import app.aitvaras.android.ui.chat.ToolRow
+import app.aitvaras.android.ui.chat.UnsandboxedChip
 import app.aitvaras.android.ui.chat.UsagePill
 import app.aitvaras.android.ui.rememberField
 import org.junit.Assert.assertEquals
@@ -116,6 +117,13 @@ class LayoutTest {
         SwitchRow("Update on its own", "Installs verified updates: a Mac when you quit the app, a server when no chat is working.", true) {}
         ListRow("Copies of chats", "Read-only, for when the device that runs them is offline.", onClick = {}) { LineButton("Remove") {} }
         SettingsPill(RunSettings(null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {}))
+        SettingsPill(
+            RunSettings(
+                null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {},
+                fullAccessEndsMs = System.currentTimeMillis() + 3_590_000,
+            ),
+        )
+        UnsandboxedChip()
         UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false))
     }
 
@@ -175,6 +183,18 @@ class LayoutTest {
         compose.onNodeWithText("The reviewer would have stopped this: Deletes a file", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Show").assertExists()
         compose.onNodeWithText("the output", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun fullAccessSaysHowLongItLasts() {
+        val ends = System.currentTimeMillis() + 3_590_000
+        show(1f) {
+            for (mode in listOf(ChatMode.FULL_ACCESS, ChatMode.AUTO)) {
+                SettingsPill(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", mode, {}, {}, {}, {}, {}, fullAccessEndsMs = ends))
+            }
+        }
+        // Only the one that has it.
+        compose.onNodeWithText("60 min", useUnmergedTree = true).assertExists()
     }
 
     @Test

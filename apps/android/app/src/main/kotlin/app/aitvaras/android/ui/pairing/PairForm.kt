@@ -19,10 +19,9 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.fragment.app.FragmentActivity
-import app.aitvaras.android.device.UserCheckResult
+import app.aitvaras.android.device.Trust
 import app.aitvaras.android.device.ask
 import app.aitvaras.android.device.askForLocalNetwork
-import app.aitvaras.android.device.confirmUser
 import app.aitvaras.android.device.localNetworkAllowed
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasButton
@@ -66,25 +65,20 @@ class PairForm(private val session: Session, private val activity: FragmentActiv
 
     /** Whether the link was used up. The user may close the check and try again. */
     private suspend fun pairNow(link: String): Boolean {
-        when (val check = activity!!.confirmUser("Pair this phone with another device")) {
-            UserCheckResult.Confirmed -> {}
-            UserCheckResult.Cancelled -> return false
-            is UserCheckResult.Failed -> {
-                session.lastError = check.why
-                return false
+        var used = true
+        val confirmed = Trust(activity!!) { session.lastError = it }.pair {
+            // Pairing goes on without it: a device reached another way needs no permission.
+            val allowed = activity.askForLocalNetwork()
+            try {
+                session.core.pair(link)
+            } catch (error: CoreException) {
+                if (allowed) throw error
+                session.lastError = "Android doesn't let Aitvaras reach devices on your network. " +
+                    "Try again and allow it, or allow Nearby devices for Aitvaras in Android's settings."
+                used = false
             }
         }
-        // Pairing goes on without it: a device reached another way needs no permission.
-        val allowed = activity.askForLocalNetwork()
-        try {
-            session.core.pair(link)
-        } catch (error: CoreException) {
-            if (allowed) throw error
-            session.lastError = "Android doesn't let Aitvaras reach devices on your network. " +
-                "Try again and allow it, or allow Nearby devices for Aitvaras in Android's settings."
-            return false
-        }
-        return true
+        return confirmed && used
     }
 }
 

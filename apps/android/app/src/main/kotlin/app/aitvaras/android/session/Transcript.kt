@@ -93,7 +93,15 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
     }
 
     /** Follows the end again. */
-    fun toEnd() = ask(tail)
+    fun toEnd() {
+        if (asked !is WindowRequest.Tail) ask(tail)
+    }
+
+    /** Loads more of the newest rows, when those that are here don't fill the screen. */
+    fun fill() {
+        val rows = (asked as? WindowRequest.Tail)?.rows ?: return
+        if (hasOlder && this.rows.size >= rows.toInt() && rows < MOST) ask(WindowRequest.Tail(minOf(rows * 2u, MOST)))
+    }
 
     /** Loads the rows around [seq], to go there. */
     fun around(seq: ULong) = ask(WindowRequest.Around(seq, REACH, REACH))
@@ -123,6 +131,9 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
         val tail = WindowRequest.Tail(200u)
         private const val REACH = 150u
         private const val EDGE = 20uL
+
+        /** The core sends no more at once. */
+        private const val MOST = 2_000u
     }
 }
 

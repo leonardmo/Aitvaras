@@ -35,7 +35,10 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
 
     /** What this phone's own core says, such as a device that waits to join. */
     override fun post(notification: NotificationRequest) =
-        show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null)
+        show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null, locked = "News from your devices")
+
+    /** A device that asked to join doesn't wait any more. The core names the notification this way. */
+    fun withdrawWaiting(device: String) = manager.cancel("device-waiting-$device", 0)
 
     /** News of a chat on a paired device. */
     fun post(device: String, deviceName: String, chat: ChatSummary) {
@@ -46,18 +49,18 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
             else -> "Finished on $deviceName"
         }
         val open = Intent(context, MainActivity::class.java).putExtra(DEVICE, device).putExtra(CHAT, chat.id)
-        show(id(device, chat.id), if (chat.state == ChatState.NEEDS_YOU) NEEDS_YOU else CHATS, chat.title, text, open)
+        show(id(device, chat.id), if (chat.state == ChatState.NEEDS_YOU) NEEDS_YOU else CHATS, chat.title, text, open, if (chat.state == ChatState.NEEDS_YOU) "A chat needs you" else "News from a chat")
     }
 
     fun withdraw(device: String, chat: String) = manager.cancel(id(device, chat), 0)
 
-    private fun show(id: String, channel: String, title: String, text: String, open: Intent?) {
+    private fun show(id: String, channel: String, title: String, text: String, open: Intent?, locked: String) {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 33) return
         // One request code per subject, or Android would open the last chat from every notification.
         val tap = PendingIntent.getActivity(
             context, id.hashCode(), open ?: Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val hidden = builder(channel).setContentTitle(if (channel == NEEDS_YOU) "A chat needs you" else "News from a chat").build()
+        val hidden = builder(channel).setContentTitle(locked).build()
         manager.notify(
             id, 0,
             builder(channel).setContentTitle(title).setContentText(text).setContentIntent(tap).setAutoCancel(true)

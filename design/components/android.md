@@ -57,6 +57,7 @@ on-device agents (#110) is decided.
 
 - **Header:** back, glyph, title, and below it the agent and the device; then
   find in chat. The chats it continues or that continue it are links under it.
+  **Outside the sandbox** is a chip under the device, as long as it applies.
 - **No Changes view and no branch chip yet:** the files are on the device that
   runs the chat, and the Mac shows changes only for its own chats too.
 - **Transcript** uses the full width with `space.lg` at the sides. A long press
@@ -82,7 +83,9 @@ on-device agents (#110) is decided.
   (device, agent mark and mode as icons), the mini usage capsule, Send or Stop.
 - **The settings pill opens one sheet** with Device, Model and Permissions as
   rows; each opens its own list in the same sheet. The Mac's three model
-  columns become three steps: agent, model, effort.
+  columns become three steps: agent, model, effort. In Full access the pill
+  shows the minutes left, and the sheet says when it ends and has **Add an
+  Hour**.
 - Return makes a new line; Send is the button.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
   chip with its name, kind and size, pictures too. HEIC pictures become JPEG,
@@ -149,8 +152,8 @@ on-device agents (#110) is decided.
   and **Chats** (finished, failed, stopped).
 - A notification opens the chat. It never carries an Approve button: the user
   answers on the card, where everything the approval covers is visible.
-- It goes away once the chat no longer waits, and none comes for the chat that
-  is open on the screen.
+- It goes away once the chat no longer waits or the device was answered, and
+  none comes for the chat that is open on the screen.
 - They arrive while Android keeps the app running. Staying connected in the
   background is not decided yet.
 - On the lock screen a notification hides its text unless Android shows

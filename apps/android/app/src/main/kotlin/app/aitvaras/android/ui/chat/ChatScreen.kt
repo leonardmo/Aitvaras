@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
+import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
@@ -72,7 +73,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
         LinkedChats(session, chat)
         if (chat.finds) FindBar(chat)
         HorizontalDivider(color = T.Color.Line.separator())
-        Box(Modifier.weight(1f)) { Rows(chat, actions) }
+        Box(Modifier.weight(1f)) { Rows(chat.transcript, chat.jump, chat::inputs, actions) }
         chat.device?.let { DecisionCards(session, it, chat.id, chat.transcript, half) }
         Composer(session, chat)
     }
@@ -99,9 +100,20 @@ private fun Header(session: Session, chat: OpenChat) {
                 listOfNotNull(summary?.agentTitle, chat.device?.row?.name ?: session.copy(chat.id)?.ownerName).joinToString(" · "), color = T.Color.Text.secondary(),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
             )
+            if (summary?.sandboxed == false) UnsandboxedChip()
         }
         IconAction(R.drawable.sym_search, "Find in chat") { if (chat.finds) chat.endFind() else chat.find() }
     }
+}
+
+/** Full access in a chat the user started runs without Aitvaras's sandbox; the header always says so (D31). */
+@Composable
+internal fun UnsandboxedChip() = Row(
+    Modifier.padding(top = T.Space.xxs).clip(RoundedCornerShape(T.Radius.full)).background(T.Color.Risk.fill()).padding(horizontal = T.Space.sm, vertical = T.Space.xxs),
+    horizontalArrangement = Arrangement.spacedBy(T.Space.xs), verticalAlignment = Alignment.CenterVertically,
+) {
+    Symbol(R.drawable.sym_gpp_maybe, tint = T.Color.Risk.text(), size = T.Icon.frameSm)
+    Text("Outside the sandbox", color = T.Color.Risk.text(), style = TypeRole.Caption.style(T.FontWeight.medium))
 }
 
 /** The chat this one continues, and the ones that continue it. Tap opens them, when this phone has them. */
@@ -156,23 +168,25 @@ private fun FindBar(chat: OpenChat) {
 
 /** The transcript, newest at the bottom. It follows the end until the user scrolls away. */
 @Composable
-private fun Rows(chat: OpenChat, actions: RowActions) {
-    val transcript = chat.transcript
+internal fun Rows(transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions) {
     val list = rememberLazyListState()
-    var follows by remember(chat) { mutableStateOf(true) }
+    var follows by remember(transcript) { mutableStateOf(true) }
     val rows = remember(transcript.rows) { transcript.rows.filter { it.isShown }.asReversed() }
 
     // Only the user's own scrolling decides whether to follow.
     LaunchedEffect(list) {
         snapshotFlow { list.isScrollInProgress to list.atEnd }.collect { (scrolls, atEnd) ->
-            if (scrolls) follows = atEnd && transcript.newer == 0L
+            if (!scrolls) return@collect
+            val back = atEnd && transcript.newer == 0L
+            // The rows around the place the user came from would stop growing at some point.
+            if (back && !follows) transcript.toEnd()
+            follows = back
         }
     }
     LaunchedEffect(rows, transcript.streaming, follows) {
         if (follows && !list.isScrollInProgress) list.scrollToItem(0)
     }
     // A match in a folded panel shows at the row the panel hangs on, the nearest one before it.
-    val jump = chat.jump
     val match = remember(rows, jump) { jump?.let { rows.firstOrNull { row -> row.seq <= jump.seq } }?.takeIf { transcript.rows.any { it.seq == jump.seq } } }
     LaunchedEffect(jump, match?.seq) {
         if (match == null) return@LaunchedEffect
@@ -181,6 +195,7 @@ private fun Rows(chat: OpenChat, actions: RowActions) {
         list.scrollToItem(rows.indexOf(match) + above)
     }
     LoadsMore(list, transcript, follows)
+    FillsScreen(list, transcript, follows)
 
     if (transcript.hasLoaded && rows.isEmpty() && transcript.streaming == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -199,7 +214,7 @@ private fun Rows(chat: OpenChat, actions: RowActions) {
         }
         items(rows, key = { it.seq.toLong() }) { row ->
             val marked = if (row.seq == match?.seq) Modifier.clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.selection()) else Modifier
-            Box(marked.fillMaxWidth()) { TranscriptRowView(row, chat::inputs, actions) }
+            Box(marked.fillMaxWidth()) { TranscriptRowView(row, inputs, actions) }
         }
     }
     val away by remember(list, transcript) { derivedStateOf { !list.atEnd || transcript.newer > 0 } }
@@ -225,6 +240,24 @@ private fun LoadsMore(list: LazyListState, transcript: Transcript, follows: Bool
             // Also looked at again when more rows came, for a long folded turn.
             listOf(shown.minOrNull(), shown.maxOrNull(), transcript.rows.firstOrNull()?.seq, transcript.rows.lastOrNull()?.seq)
         }.collect { (oldest, newest) -> if (oldest != null && newest != null) transcript.scrolled(oldest, newest) }
+    }
+}
+
+/**
+ * Rows of a folded turn take no room, so the newest rows may not fill the
+ * screen, and then nobody could scroll to the ones before.
+ */
+@Composable
+private fun FillsScreen(list: LazyListState, transcript: Transcript, follows: Boolean) {
+    LaunchedEffect(list, transcript, follows) {
+        if (!follows) return@LaunchedEffect
+        snapshotFlow {
+            val layout = list.layoutInfo
+            val fits = layout.visibleItemsInfo.lastOrNull()?.index == layout.totalItemsCount - 1
+            // A layout of other rows than these says nothing about them.
+            val drawn = fits && layout.totalItemsCount == transcript.rows.count { it.isShown } + if (transcript.streaming != null) 1 else 0
+            drawn to transcript.rows.size
+        }.collect { (drawn, _) -> if (drawn) transcript.fill() }
     }
 }
 

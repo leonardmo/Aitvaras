@@ -20,6 +20,7 @@ class SignIns(private val session: Session, private val device: PairedDevice) {
     /** Why this phone can't take the browser's answer, by sign-in. */
     private val problems = mutableStateMapOf<String, String>()
     private val relaying = mutableSetOf<String>()
+    private val opening = mutableSetOf<String>()
 
     val rows: List<LoginRow> get() = device.details?.logins.orEmpty()
 
@@ -45,7 +46,10 @@ class SignIns(private val session: Session, private val device: PairedDevice) {
     suspend fun open(login: LoginRow, browse: (String) -> Unit) {
         val link = login.link?.takeIf(::isWebLink) ?: return
         val port = login.callbackPort
+        // A second tap while the first still opens the port would find it taken.
+        if (login.id in opening) return
         if (login.relaysCallback && port != null && login.id !in relaying) {
+            opening += login.id
             try {
                 device.core.relayLogin(login.id, port)
                 relaying += login.id
@@ -55,6 +59,8 @@ class SignIns(private val session: Session, private val device: PairedDevice) {
             } catch (error: Exception) {
                 problems[login.id] = error.words()
                 return
+            } finally {
+                opening -= login.id
             }
         }
         browse(link)
