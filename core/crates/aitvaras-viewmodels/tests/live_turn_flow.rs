@@ -1,7 +1,7 @@
 //! The live check of #202: a Claude Code chat and a Codex chat, with the
 //! real CLIs on the cheapest models, queue a message during a turn, pause
-//! the queue on Stop, Continue once from a double click, send the queued
-//! message after it, and Retry a stopped turn.
+//! the queue on Stop, Continue once from a double click with the queue still
+//! paused, send the queued message on Resume, and Retry a stopped turn.
 //!
 //! Usage limits and wake-ups can't be brought about on demand; recorded
 //! and scripted tests cover them (`aitvaras-chat/tests/turn_flow.rs`).
@@ -113,7 +113,8 @@ async fn turn_flow(agent: ChatAgent) {
     assert_eq!(queued(&mac, &chat), 1, "a stopped turn pauses the queue");
     assert_eq!(status(&mac, &chat), Some(ChatStatus::Stopped));
 
-    // A double-clicked Continue sends once; the queue goes on after it.
+    // A double-clicked Continue sends once and runs only that turn; the
+    // queue stays paused until Resume (#324).
     let after_seq = last_seq(&mac, &chat);
     let (a, b) = tokio::join!(
         mac.core
@@ -123,6 +124,15 @@ async fn turn_flow(agent: ChatAgent) {
     );
     a.unwrap();
     b.unwrap();
+    until("the continued turn ended", TURN * 2, || {
+        status(&mac, &chat) == Some(ChatStatus::Idle)
+    })
+    .await;
+    assert_eq!(queued(&mac, &chat), 1, "Continue leaves the queue paused");
+    mac.core
+        .turn_action(&chat, TurnAction::Resume)
+        .await
+        .unwrap();
     until("the queued message went out", TURN * 2, || {
         queued(&mac, &chat) == 0
             && status(&mac, &chat) == Some(ChatStatus::Idle)
