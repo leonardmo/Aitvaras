@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 
 /// The one path the kernel knows `path` by, or `None` when it doesn't
-/// exist.
-pub(crate) fn real_path(path: &Path) -> Option<PathBuf> {
+/// exist. Every path of a [`crate::Policy`] goes through it, so what is
+/// compared with one must too.
+pub fn real_path(path: &Path) -> Option<PathBuf> {
     let given = path.canonicalize().ok()?;
     #[cfg(target_os = "macos")]
     let given = macos::reported(&given);
