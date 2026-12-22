@@ -671,6 +671,16 @@ impl ChatService {
         if wait.summarizing(record.status) {
             return Err(ChatError::Busy);
         }
+        // A turn the old agent started itself is open (#425): the answer
+        // would end its process mid-turn, with what it asked and did. Held
+        // against a turn starting until the answer is stored.
+        let session = self.session(&record, parse_agent(record.running_agent())?);
+        let sending = Arc::clone(&session.sending).lock_owned().await;
+        if session.state.lock().await.edit_turn.is_some() {
+            return Err(ChatError::Invalid(
+                "The agent is still working. Answer the card when its turn has ended.".into(),
+            ));
+        }
         match answer {
             HandoverAnswer::Cancel => {
                 let queued = wait.queued;
@@ -690,6 +700,7 @@ impl ChatService {
                         Ok(item)
                     })
                     .await?;
+                drop(sending);
                 self.kick_queue(chat);
                 let Some(item) = taken else {
                     return Ok(None);
@@ -733,6 +744,7 @@ impl ChatService {
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
                     .await?;
+                drop(sending);
                 if let Err(error) = self
                     .send_note(chat, &summary_prompt(&titles.from, &titles.to))
                     .await
@@ -773,6 +785,7 @@ impl ChatService {
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
                     .await?;
+                drop(sending);
                 self.kick_queue(chat);
                 Ok(None)
             }
