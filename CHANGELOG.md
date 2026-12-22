@@ -48,6 +48,9 @@ Notable changes per release. The format follows
   It is now refused there with the reason.
 - A server that updates on its own no longer restarts while an agent sign-in
   is open.
+- While a handover card was open, the old agent could still start a turn of
+  its own outside the sandbox after the user had left Full access or its time
+  was over.
 - Codex asked for a sign-in while its status was still being read.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.

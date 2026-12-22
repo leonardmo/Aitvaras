@@ -235,8 +235,14 @@ issues from that app that are still wanted.
   in a sandboxed mode and never starts outside the sandbox: from Send until
   it is sent on or given back, also while its summary is written or after that failed, choosing
   Full access is refused with "Answer the card first", so the composer
-  never shows it as pending. Leaving Full access there applies before the
-  held message runs.
+  never shows it as pending.
+  At the open card no turn runs, so for Full access the chat counts as
+  idle: leaving Full access applies at once and ends the agent outside the
+  sandbox, and Full access whose time is over ends there like in an idle
+  chat, also right before a turn the old agent starts itself, which then
+  doesn't run. The card and its message stay. A turn the old agent did
+  start itself at the card, inside its time, is a running turn like any
+  other and keeps Full access until it ends, also while it asks the user.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the
