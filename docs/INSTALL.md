@@ -38,6 +38,11 @@ Update button; after each one, macOS asks once for your Mac password so
 the new version can open the keys the old one saved. Choose **Always
 Allow**.
 
+If you still have the app under its earlier name, `Aitvaras Next.app`
+(0.1.0), quit it and move it to the Trash before you open the new one. Keep
+only one copy: both are the same app to macOS and use the same data. Your
+data isn't in the app, so the new one goes on with it.
+
 ### Built yourself
 
 **The certificate, once.** Releases and your own builds are signed with
