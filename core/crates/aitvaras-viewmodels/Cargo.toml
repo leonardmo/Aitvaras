@@ -22,6 +22,7 @@ aitvaras-mesh.workspace = true
 aitvaras-model.workspace = true
 aitvaras-peer.workspace = true
 aitvaras-policy.workspace = true
+aitvaras-sandbox.workspace = true
 aitvaras-store.workspace = true
 aitvaras-sync.workspace = true
 aitvaras-tools.workspace = true
@@ -42,6 +43,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 imagesize = "0.15"
 
 [dev-dependencies]
+aitvaras-sandbox = { workspace = true, features = ["testing"] }
 aitvaras-testkit.workspace = true
 insta.workspace = true
 proptest.workspace = true
