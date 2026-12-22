@@ -5,6 +5,8 @@ import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsPatch
 import uniffi.aitvaras_viewmodels.GrantRow
+import uniffi.aitvaras_viewmodels.McpServerRow
+import uniffi.aitvaras_viewmodels.McpServersPatch
 import uniffi.aitvaras_viewmodels.MemoryPageRow
 import uniffi.aitvaras_viewmodels.MemoryPatch
 import uniffi.aitvaras_viewmodels.MirroredChat
@@ -64,4 +66,11 @@ fun MirrorsPatch.edit(): ListEdit<MirroredChat> = when (this) {
     is MirrorsPatch.Insert -> ListEdit.Insert(index.toInt(), chat)
     is MirrorsPatch.Remove -> ListEdit.Remove(index.toInt())
     is MirrorsPatch.Update -> ListEdit.Update(index.toInt(), chat)
+}
+
+fun McpServersPatch.edit(): ListEdit<McpServerRow> = when (this) {
+    is McpServersPatch.Reset -> ListEdit.Reset(rows)
+    is McpServersPatch.Insert -> ListEdit.Insert(index.toInt(), row)
+    is McpServersPatch.Remove -> ListEdit.Remove(index.toInt())
+    is McpServersPatch.Update -> ListEdit.Update(index.toInt(), row)
 }

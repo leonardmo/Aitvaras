@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
+import app.aitvaras.android.session.AgentChoice
+import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
@@ -54,7 +56,7 @@ val ChatMode.symbol: Int
 /** Where and how a chat runs, for one that runs and for one being written. */
 class RunSettings(
     val device: PairedDevice?,
-    /** The devices to choose from; empty when the chat has its place. */
+    /** The devices to choose from; for a chat that runs, choosing another one moves it. */
     val devices: List<PairedDevice>,
     val agent: ChatAgent?,
     val model: String,
@@ -65,6 +67,8 @@ class RunSettings(
     val setModel: (ChatModel) -> Unit,
     val setEffort: (String) -> Unit,
     val setMode: (ChatMode) -> Unit,
+    /** Only the agent and its model, for a project's default. */
+    val onlyAgent: Boolean = false,
 )
 
 fun runSettings(session: Session, chat: NewChat) = RunSettings(
@@ -78,7 +82,8 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
     val row = chat.summary ?: return null
     val core = device.core
     return RunSettings(
-        device, emptyList(), row.agent, row.model, row.effort, row.mode, {},
+        device, (listOf(device) + session.moveTargets(device)).takeIf { it.size > 1 }.orEmpty(), row.agent, row.model, row.effort, row.mode,
+        { if (it !== device) session.moving = MoveRequest(row, device, it) },
         { session.act { core.setChatAgent(chat.id, it, "", "") } },
         { session.act { core.setChatModel(chat.id, it.id, if (row.effort in it.efforts) row.effort else "") } },
         { session.act { core.setChatModel(chat.id, row.model, it) } },
@@ -107,6 +112,20 @@ fun SettingsPill(settings: RunSettings, modifier: Modifier = Modifier) {
     if (open) SettingsSheet(settings) { open = false }
 }
 
+/** The agent, model and effort new chats of a project start with. The models are those of [device]. */
+@Composable
+fun AgentSheet(device: PairedDevice?, chosen: AgentChoice?, close: () -> Unit, set: (AgentChoice) -> Unit) {
+    val choice = chosen ?: AgentChoice(ChatAgent.CLAUDE_CODE)
+    SettingsSheet(
+        RunSettings(
+            device, emptyList(), chosen?.agent, choice.model, choice.effort, ChatMode.ASK, {},
+            { set(AgentChoice(it)) }, { set(choice.copy(model = it.id, effort = if (choice.effort in it.efforts) choice.effort else "")) },
+            { set(choice.copy(effort = it)) }, {}, onlyAgent = true,
+        ),
+        close,
+    )
+}
+
 private enum class Step(val title: String) { Device("Device"), Agent("Agent"), Model("Model"), Effort("Effort"), Permissions("Permissions") }
 
 /** One sheet: a row per setting, each opening its list in the same sheet. */
@@ -123,20 +142,20 @@ private fun SettingsSheet(settings: RunSettings, close: () -> Unit) {
     fun back() {
         step = null
     }
-    Sheet(step?.title ?: "Chat settings", { if (step == null) close() else back() }) {
+    Sheet(step?.title ?: if (settings.onlyAgent) "Agent" else "Chat settings", { if (step == null) close() else back() }) {
         when (step) {
             null -> Column {
-                ListRow("Device", settings.device?.row?.name ?: "None", onClick = if (settings.devices.isEmpty()) null else ({ step = Step.Device })) { if (settings.devices.isNotEmpty()) Opens() }
+                if (!settings.onlyAgent) ListRow("Device", settings.device?.row?.name ?: "None", onClick = if (settings.devices.isEmpty()) null else ({ step = Step.Device })) { if (settings.devices.isNotEmpty()) Opens() }
                 ListRow("Agent", settings.agent?.title ?: "None", onClick = { step = Step.Agent }) { Opens() }
                 ListRow("Model", model?.name ?: settings.model.ifEmpty { "Agent's default" }, onClick = { step = Step.Model }) { Opens() }
                 if (model?.efforts?.isNotEmpty() == true) {
                     ListRow("Effort", effortTitle(settings.effort.ifEmpty { model.defaultEffort.orEmpty() }), onClick = { step = Step.Effort }) { Opens() }
                 }
-                ListRow("Permissions", settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
+                if (!settings.onlyAgent) ListRow("Permissions", settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
             }
             Step.Device -> OptionList(settings.devices.map { Option(it.id, it.row.name, if (it.isOnline && it.isBlocked) "Not allowed" else it.row.status) }, settings.device?.id) { id ->
                 settings.devices.firstOrNull { it.id == id }?.let(settings.setDevice)
-                back()
+                close()
             }
             Step.Agent -> OptionList(ChatAgent.entries.map { Option<ChatAgent?>(it, it.title) }, settings.agent) {
                 if (it != null && it != settings.agent) settings.setAgent(it)

@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +38,7 @@ import app.aitvaras.android.ui.ScreenTitle
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.Symbol
+import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chat.AskCard
 import app.aitvaras.android.ui.chat.CardButton
@@ -70,6 +70,7 @@ fun SettingsScreen(session: Session) {
         PHONE -> RegistryPage(session, "This phone", SettingsPage.DEVICE, leave)
         APPEARANCE -> RegistryPage(session, "Appearance", SettingsPage.APPEARANCE, leave)
         ADD_DEVICE -> AddDevicePage(session, leave)
+        SERVERS -> ServersPage(session, leave)
         else -> DevicePage(session, session.devices.firstOrNull { it.id == open }, leave)
     }
 }
@@ -78,6 +79,7 @@ private const val CHATS = "chats"
 private const val PERMISSIONS = "permissions"
 private const val PHONE = "phone"
 private const val APPEARANCE = "appearance"
+private const val SERVERS = "servers"
 private const val ADD_DEVICE = "add-device"
 
 @Composable
@@ -89,6 +91,7 @@ private fun Pages(session: Session, open: (String) -> Unit) = LazyColumn(Modifie
     item { GroupTitle("All devices") }
     item { ListRow("Chats", symbol = R.drawable.sym_chat, onClick = { open(CHATS) }) { Opens() } }
     item { ListRow("Permissions", symbol = R.drawable.sym_verified, onClick = { open(PERMISSIONS) }) { Opens() } }
+    item { ListRow("MCP servers", symbol = R.drawable.sym_extension, onClick = { open(SERVERS) }) { Opens() } }
     item { GroupTitle("Devices") }
     item { ListRow("This phone", symbol = R.drawable.sym_mobile, onClick = { open(PHONE) }) { Opens() } }
     items(session.devices, key = { it.id }) { device ->
@@ -157,7 +160,7 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
         is SettingControl.Text -> {
             val value = SettingValues.string(row.valueJson).orEmpty()
             ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Value(value.ifEmpty { "Default" }) }
-            if (open) TextDialog(row, value, control.maxLength.toInt(), { open = false }) { change(SettingValues.quoted(it)) }
+            if (open) TextDialog(row.name, value, control.maxLength.toInt(), "Agent's default", close = { open = false }) { change(SettingValues.quoted(it)) }
         }
         else -> {}
     }
@@ -165,23 +168,6 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
 
 @Composable
 private fun Value(text: String) = Text(text, color = T.Color.Text.secondary(), style = TypeRole.Body.style())
-
-@Composable
-private fun TextDialog(row: SettingRow, value: String, limit: Int, close: () -> Unit, change: (String) -> Unit) {
-    var text by remember { mutableStateOf(value) }
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(row.name, style = TypeRole.Title3.style(T.FontWeight.semibold)) },
-        text = { OutlinedTextField(text, { text = it.take(limit) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Agent's default") }) },
-        confirmButton = {
-            AitvarasButton("Save", kind = ButtonKind.Primary) {
-                close()
-                if (text.trim() != value) change(text.trim())
-            }
-        },
-        dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain, onClick = close) },
-    )
-}
 
 @Composable
 private fun Permissions(session: Session, back: () -> Unit) = LazyColumn(Modifier.fillMaxSize()) {
@@ -208,6 +194,7 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         val online = device.isOnline
         item { ListRow("Connection", device.row.status) }
         device.row.appVersion?.let { item { ListRow("Version", it) } }
+        if (device.takesChats) item(key = "agents") { AgentRows(session, device) }
         val access = device.details?.access.orEmpty()
         if (online && access.isNotEmpty()) {
             item { GroupTitle("May use this device") }

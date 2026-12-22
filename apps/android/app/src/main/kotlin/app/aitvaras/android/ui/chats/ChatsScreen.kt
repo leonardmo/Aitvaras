@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
@@ -48,6 +50,7 @@ fun ChatsScreen(session: Session) {
     val closed = remember { mutableStateMapOf<String, Boolean>() }
     val everything = remember { mutableStateMapOf<String, Boolean>() }
     var menu by remember { mutableStateOf<ChatOnDevice?>(null) }
+    var projectMenu by remember { mutableStateOf<ChatFolder?>(null) }
     Box(Modifier.fillMaxSize()) {
     // The last rows stay clear of the New chat button.
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = T.Control.touch * 2)) {
@@ -65,7 +68,7 @@ fun ChatsScreen(session: Session) {
         for (folder in folders) {
             val isClosed = closed[folder.id] ?: false
             item(key = "project ${folder.id}") {
-                FolderRow(folder, isClosed, { session.startNewChat(folder.id) }) { closed[folder.id] = !isClosed }
+                FolderRow(folder, isClosed, { session.startNewChat(folder.id) }, { projectMenu = folder }) { closed[folder.id] = !isClosed }
             }
             if (isClosed) continue
             val shown = if (everything[folder.id] == true) folder.chats else folder.recent
@@ -77,6 +80,7 @@ fun ChatsScreen(session: Session) {
                 Box(Modifier.padding(horizontal = T.Space.sm)) { LineButton(if (all) "Show less" else "Show more") { everything[folder.id] = !all } }
             }
         }
+        item(key = "new project") { Box(Modifier.padding(horizontal = T.Space.sm)) { LineButton("New project…") { session.projectActions.startNew() } } }
     }
     Row(
         Modifier.align(Alignment.BottomEnd).padding(T.Space.lg).clip(RoundedCornerShape(T.Radius.full)).background(T.Color.Accent.primary().horizontal())
@@ -87,13 +91,25 @@ fun ChatsScreen(session: Session) {
         Text("New chat", color = T.Color.Text.onAccent(), style = TypeRole.Body.style(T.FontWeight.semibold))
     }
     }
+    projectMenu?.takeIf { it.id.isNotEmpty() }?.let { folder ->
+        Sheet(folder.name, { projectMenu = null }) {
+            ListRow("New chat", symbol = R.drawable.sym_edit_square, onClick = {
+                projectMenu = null
+                session.startNewChat(folder.id)
+            })
+            ListRow("Project settings", symbol = R.drawable.sym_settings, onClick = {
+                projectMenu = null
+                session.projectActions.open(folder.id)
+            })
+        }
+    }
     menu?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
 }
 
 @Composable
-private fun FolderRow(folder: ChatFolder, closed: Boolean, onNew: () -> Unit, onToggle: () -> Unit) {
+private fun FolderRow(folder: ChatFolder, closed: Boolean, onNew: () -> Unit, onMenu: () -> Unit, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = T.Control.touch).padding(start = T.Space.lg, end = T.Space.xs),
+        Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Project menu", onLongClick = onMenu, onClick = onToggle).heightIn(min = T.Control.touch).padding(start = T.Space.lg, end = T.Space.xs),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {

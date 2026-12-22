@@ -43,6 +43,9 @@ import uniffi.aitvaras_viewmodels.GroupPatch
 import uniffi.aitvaras_viewmodels.GroupState
 import uniffi.aitvaras_viewmodels.GroupView
 import uniffi.aitvaras_viewmodels.KeyStoreException
+import uniffi.aitvaras_viewmodels.McpServerRow
+import uniffi.aitvaras_viewmodels.McpServersListener
+import uniffi.aitvaras_viewmodels.McpServersPatch
 import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.MirrorsListener
 import uniffi.aitvaras_viewmodels.MirrorsPatch
@@ -95,6 +98,7 @@ class Session(
     fun show(place: Place) {
         closeChat()
         endSearch()
+        projectActions.close()
         settingsPage = null
         this.place = place
     }
@@ -182,6 +186,27 @@ class Session(
 
     /** The "Always allow" grants, on every device. */
     val grants = KeyedList<GrantRow>()
+
+    /** The MCP servers, the same on every device. */
+    val servers = KeyedList<McpServerRow>()
+    val projectActions = ProjectActions(this, main)
+
+    /** A chat the user is about to move to another device. */
+    var moving by mutableStateOf<MoveRequest?>(null)
+
+    fun moveTargets(from: PairedDevice): List<PairedDevice> = devices.filter { it !== from && it.takesChats }
+
+    /** Opens the moved chat on its new device as soon as its row is there. */
+    fun follow(move: MoveRequest) = main.launch {
+        repeat(100) {
+            if (move.to.chat(move.chat.id) != null) {
+                if (chat?.id == move.chat.id) open(move.to, move.chat.id)
+                return@launch
+            }
+            delay(100)
+        }
+    }
+
     val memories = Memories(core, main)
     private var activitySubscription: WindowScreenSubscription? = null
     val activity = ActivityLog { activitySubscription?.setWindow(it) }
@@ -239,6 +264,9 @@ class Session(
         })
         subscriptions += core.subscribePermissions(object : PermissionsListener {
             override fun onPatches(patches: List<PermissionsPatch>) = deliver { grants.apply(patches.map { it.edit() }) }
+        })
+        subscriptions += core.subscribeMcpServers(object : McpServersListener {
+            override fun onPatches(patches: List<McpServersPatch>) = deliver { servers.apply(patches.map { it.edit() }) }
         })
         activitySubscription = core.subscribeActivity(ActivityLog.tail, object : ActivityListener {
             override fun onPatches(patches: List<ActivityPatch>) = deliver { activity.apply(patches) }
@@ -364,6 +392,9 @@ class Session(
 /** An approval card and the device it waits on. */
 data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)
 
+/** A chat about to move from one device to another. */
+class MoveRequest(val chat: ChatSummary, val from: PairedDevice, val to: PairedDevice)
+
 /** A paired device and the screens it serves over the mesh. */
 class PairedDevice(
     val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope, private val tell: (PairedDevice, ChatNews) -> Unit,
@@ -373,10 +404,17 @@ class PairedDevice(
     val chats = KeyedList<ChatSummary>()
     val approvals = KeyedList<ApprovalCardView>()
     val settings = KeyedList<SettingRow>()
+    val projects = KeyedList<ProjectRow>()
     var details by mutableStateOf<DeviceDetails?>(null)
         private set
 
     fun chat(id: String): ChatSummary? = chats.rows.firstOrNull { it.id == id }
+
+    /** The project as that device has it, with its folder there. */
+    fun project(id: String): ProjectRow? = projects.rows.firstOrNull { it.id == id }
+
+    private var signIns: SignIns? = null
+    fun signIns(session: Session) = signIns ?: SignIns(session, this).also { signIns = it }
 
     val isOnline get() = row.link == DeviceLink.ONLINE
 
@@ -406,6 +444,11 @@ class PairedDevice(
                     // The first list is where things stand, not news.
                     if (known) tell(this@PairedDevice, ChatNews.between(before, chats.rows))
                 }
+            }
+        }),
+        core.subscribeProjects(object : ProjectsListener {
+            override fun onPatches(patches: List<ProjectsPatch>) {
+                main.launch { projects.apply(patches.map { it.edit() }) }
             }
         }),
         core.subscribeApprovals(object : ApprovalsListener {

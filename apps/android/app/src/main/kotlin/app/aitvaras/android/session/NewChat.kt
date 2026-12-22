@@ -35,12 +35,15 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** Another project brings its own defaults (settings-and-empty-states.md, "New chats"). */
     fun choose(project: ProjectRow) {
         this.project = project
-        device = preferred(session.devices, project.runsOn, PairedDevice::id, PairedDevice::takesChats)
+        device = preferred(session.devices.sortedByDescending { hasFolder(it) }, project.runsOn, PairedDevice::id, PairedDevice::takesChats)
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
             if (this.project.id == project.id) use(defaults)
         }
     }
+
+    /** General has its own folder everywhere. */
+    fun hasFolder(device: PairedDevice) = project.isGeneral || device.project(project.id)?.folder != null
 
     private fun use(defaults: NewChatDefaultsView) {
         agent = if (defaults.agent == "codex") ChatAgent.CODEX else ChatAgent.CLAUDE_CODE
