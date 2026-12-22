@@ -2191,9 +2191,14 @@ impl ChatService {
             model: record.running_model().0,
             effort: record.running_model().1,
         };
-        let launch_cwd = tokio::fs::canonicalize(&cwd)
+        // As the sandbox knows it: the hook guard and the overlap warnings
+        // compare with it.
+        let folder = cwd.clone();
+        let launch_cwd = tokio::task::spawn_blocking(move || aitvaras_sandbox::real_path(&folder))
             .await
-            .map_err(|error| error.to_string())?;
+            .ok()
+            .flatten()
+            .ok_or_else(|| format!("{} can't be opened.", cwd.display()))?;
         if !self.launch_folders.read().await.contains(&launch_cwd) {
             self.launch_folders.write().await.insert(launch_cwd.clone());
         }
@@ -2233,7 +2238,7 @@ impl ChatService {
         *lock(&session.launched) = Some(mode);
         *lock(&session.launched_model) = Some(record.running_model());
         *lock(&session.launched_instructions) = instructions;
-        *lock(&session.cwd) = Some(cwd.clone());
+        *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
         let service = Arc::clone(self);

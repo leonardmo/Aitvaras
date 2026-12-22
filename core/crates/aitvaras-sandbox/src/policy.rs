@@ -142,7 +142,8 @@ impl Policy {
 
     /// Allows writing in `dir`. A folder that doesn't exist is skipped:
     /// a rule for a path that appears later could be a symlink planted to
-    /// widen it.
+    /// widen it. It is allowed, like every path here, under the path the
+    /// kernel reports ([`crate::real_path`]).
     pub fn write_dir(&mut self, dir: &Path) -> &mut Self {
         if let Some(real) = real_path(dir)
             && real.is_dir()
@@ -209,7 +210,7 @@ impl Policy {
             .and_then(real_path)
             .zip(path.file_name())
             .map(|(parent, name)| parent.join(name))
-            .unwrap_or_else(|| path.to_path_buf());
+            .unwrap_or_else(|| real_or_later(path));
         let real = resolve_leaf(path);
         let mut entries: Vec<PathBuf> = std::iter::once(link).chain(real).collect();
         let target = match std::fs::read_link(path) {
@@ -247,7 +248,7 @@ impl Policy {
             .and_then(real_path)
             .zip(path.file_name())
             .map(|(parent, name)| parent.join(name))
-            .unwrap_or_else(|| path.to_path_buf());
+            .unwrap_or_else(|| real_or_later(path));
         if !self.locked.contains(&link) {
             self.locked.push(link);
         }

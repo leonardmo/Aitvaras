@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
 
-use super::{GitError, Repo, failed, output};
+use super::{GitError, Repo, failed, in_its_folder, output};
 
 /// Longest title and description, in bytes.
 const MAX_TITLE_BYTES: usize = 256;
@@ -126,10 +126,13 @@ impl Forge {
                 command
             }
         };
-        command
+        in_its_folder(&mut command)
             .current_dir(dir)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("NO_COLOR", "1")
+            // Another repository than the folder's.
+            .env_remove("GH_REPO")
+            .env_remove("GITLAB_REPO")
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         let out = output(command, kind.cli())

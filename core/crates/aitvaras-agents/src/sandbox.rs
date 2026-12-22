@@ -1234,6 +1234,42 @@ mod tests {
         }
     }
 
+    /// The home folder and a project keep their rules when they are opened
+    /// below macOS's data volume, whichever of the two is (#389).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_opened_below_the_data_volume_gets_the_same_policy() {
+        let f = fixture();
+        std::fs::create_dir_all(f.project.join(".git")).unwrap();
+        let on_data =
+            |path: &Path| Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap());
+        for project in [&f.home, &f.project] {
+            let policy = |home: PathBuf, cwd: PathBuf| {
+                let mut spec = spec(&f, PermissionPolicy::Auto);
+                spec.cwd = cwd;
+                let host = Host {
+                    home: Some(home),
+                    ..host(&f)
+                };
+                for_launch(AgentKind::Claude, &spec, &host).unwrap().policy
+            };
+            let usual = policy(f.home.clone(), project.clone());
+            assert!(usual.write_dirs.contains(project));
+            assert_eq!(
+                usual.protect.contains(&project.join(".zshrc")),
+                *project == f.home
+            );
+            for (home, cwd) in [
+                (f.home.clone(), on_data(project)),
+                (on_data(&f.home), project.clone()),
+                (on_data(&f.home), on_data(project)),
+            ] {
+                let other = policy(home.clone(), cwd.clone());
+                assert_eq!(other, usual, "home {home:?}, project {cwd:?}");
+            }
+        }
+    }
+
     #[test]
     fn only_the_project_folder_itself_is_protected_not_its_subfolders() {
         let f = fixture();

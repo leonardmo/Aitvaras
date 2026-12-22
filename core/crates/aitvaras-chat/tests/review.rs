@@ -123,8 +123,13 @@ async fn a_block_is_a_card_with_the_reviewers_reason() {
 #[tokio::test(flavor = "multi_thread")]
 async fn reads_edits_in_the_folder_and_the_fixed_list_never_wait_for_it() {
     let (s, fake, _chat, agent) = chat(Mode::Auto, Says::Block).await;
-    // The chat's folder as the session has it (not canonicalized).
-    let folder = s.dir.path().join("workspace/general");
+    // The folder the agent starts in, as it names it.
+    let folder = s
+        .dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("workspace/general");
     // A read and an edit in the folder run at once.
     request(&agent, "r1", "Bash", json!({ "command": "ls -la" }));
     request(
@@ -441,7 +446,12 @@ async fn full_access_warns_about_what_the_reviewer_would_have_stopped() {
 async fn full_access_reviews_only_changes_and_says_nothing_when_allowed() {
     let (s, fake, chat, agent) = chat(Mode::FullAccess, Says::Allow).await;
     started(&agent, "t1", "Bash", json!({ "command": "ls" }));
-    let folder = s.dir.path().join("workspace/general");
+    let folder = s
+        .dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("workspace/general");
     started(
         &agent,
         "t2",

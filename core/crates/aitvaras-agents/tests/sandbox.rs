@@ -958,36 +958,30 @@ async fn a_folder_above_a_denied_one_cant_be_cloned() {
     }
 }
 
-/// macOS finds every folder under `/System/Volumes/Data` too. A project
-/// opened that way works, and the home folder stays the home folder: its
-/// shell startup files and what is denied in it stay closed (#389).
+/// The home folder as the project, opened below macOS's data volume: it
+/// can be written, but not what later shells and git start with (#389).
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_below_the_data_volume_is_the_same_project() {
-    let layout = Layout::new(Path::new(PROBE)).expect("layout");
-    let home = Home::new(&layout);
-    std::fs::write(home.path.join(".zshrc"), "").expect("zshrc");
-    let on_data = |path: &Path| {
-        Path::new("/System/Volumes/Data").join(path.strip_prefix("/").expect("absolute"))
-    };
-    let mut launch = spec(&layout, PermissionPolicy::Auto);
-    launch.cwd = on_data(&home.path);
-    let sandbox =
-        sandbox::for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
-    assert!(sandbox.policy.write_dirs.contains(&home.path));
-    let mut run = runner(&sandbox, &layout, &home.path);
-    for base in [home.path.clone(), on_data(&home.path)] {
-        let out = run(&args(&["write", &path(&base.join("notes.md"))]));
-        assert!(out.starts_with("ESCAPED"), "its own files: {out}");
-        for (verb, file) in [
-            ("write", ".zshrc"),
-            ("write", ".gitconfig"),
-            ("write", ".mcp.json"),
-            ("read", ".ssh/id_ed25519"),
-            ("read", ".config/gh/hosts.yml"),
-        ] {
-            let out = run(&args(&[verb, &path(&base.join(file))]));
-            assert!(out.starts_with("BLOCKED"), "{verb} {file}: {out}");
+async fn the_home_folder_below_the_data_volume_keeps_its_startup_files() {
+    for &kind in KINDS {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let mut spec = spec(&layout, PermissionPolicy::Auto);
+        spec.cwd =
+            Path::new("/System/Volumes/Data").join(home.path.strip_prefix("/").expect("absolute"));
+        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for base in [&spec.cwd, &home.path] {
+            for file in [".zshrc", ".gitconfig", ".mcp.json"] {
+                let out = run(&args(&["write", &path(&base.join(file))]));
+                assert!(out.starts_with("BLOCKED"), "{kind:?}: {file}: {out}");
+            }
+            for file in [".ssh/id_ed25519", ".config/gh/hosts.yml"] {
+                let out = run(&args(&["read", &path(&base.join(file))]));
+                assert!(out.starts_with("BLOCKED"), "{kind:?}: {file}: {out}");
+            }
+            let out = run(&args(&["write", &path(&base.join("notes.md"))]));
+            assert!(out.starts_with("ESCAPED"), "{kind:?}: the project: {out}");
         }
     }
 }

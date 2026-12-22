@@ -6,9 +6,8 @@
 //! Calendar, Reminders, microphone; D31, CARRY-OVER "OS permissions").
 //! An agent that needs those goes through Aitvaras's tools and their
 //! approvals instead. The attribute isn't in std, so this module calls
-//! `posix_spawn` itself; it is the only code in the crate allowed to use
-//! `unsafe`. If the attribute is missing the spawn fails rather than run
-//! the agent without it.
+//! `posix_spawn` itself. If the attribute is missing the spawn fails rather
+//! than run the agent without it.
 //!
 //! On Linux there are no such grants, and Tokio's spawn is used.
 //!
@@ -17,6 +16,12 @@
 //! commands an agent (or a command run outside the sandbox) left running
 //! in the background die with it. The group is killed before the process
 //! is reaped, while its id can't belong to anyone else.
+//!
+//! Every program starts with each signal at its default and none blocked:
+//! one this process ignores would otherwise stay ignored in the agent and
+//! everything it runs, so `kill` would do nothing there (#378). Programs
+//! started elsewhere with std's or Tokio's `Command` (a CLI's login, the
+//! tool servers) take the same from [`default_signals`].
 
 use std::io;
 use std::path::PathBuf;
@@ -115,6 +120,68 @@ fn wait_unreaped(pid: u32) -> bool {
     }
 }
 
+/// One more than the highest signal number.
+const SIGNALS: libc::c_int = if cfg!(any(target_os = "linux", target_os = "android")) {
+    65
+} else {
+    32
+};
+
+/// Makes the program `command` starts begin with every signal at its
+/// default and none blocked (see the module docs). For Tokio's `Command`,
+/// pass `as_std_mut()`.
+#[allow(unsafe_code)]
+pub fn default_signals(command: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt;
+    let reset = || {
+        // SAFETY: only `signal`, `sigemptyset` and `sigprocmask`, which
+        // are async-signal-safe, on plain integers and a set of its own.
+        // The two signals that can't be changed answer with an error,
+        // which changes nothing.
+        unsafe {
+            for signal in 1..SIGNALS {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            let mut none: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut none);
+            if libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    };
+    // SAFETY: the closure runs in the forked child, where only
+    // async-signal-safe calls are allowed; it makes no others and
+    // allocates nothing.
+    unsafe { command.pre_exec(reset) }
+}
+
+/// For tests of every spawn path: makes this process ignore the signals a
+/// child would inherit as ignored ([`IGNORED_SCRIPT`]).
+#[cfg(any(test, feature = "testing"))]
+#[allow(unsafe_code)]
+pub fn ignore_signals() {
+    for signal in [
+        libc::SIGHUP,
+        libc::SIGINT,
+        libc::SIGQUIT,
+        libc::SIGTERM,
+        libc::SIGUSR1,
+    ] {
+        // SAFETY: only sets the signal to be ignored; no handler runs.
+        unsafe {
+            libc::signal(signal, libc::SIG_IGN);
+        }
+    }
+}
+
+/// For the same tests: a shell script that prints the name of each signal
+/// of [`ignore_signals`] that is still ignored in it, on one line, and
+/// nothing else (dash reports each killed command on stderr).
+#[cfg(any(test, feature = "testing"))]
+pub const IGNORED_SCRIPT: &str = "{ for s in HUP INT QUIT TERM USR1; do \
+     /bin/sh -c 'kill -s \"$0\" $$; printf \"%s \" \"$0\"' $s; done; } 2>/dev/null; true";
+
 /// Starts `command`. On macOS, disclaimed (see the module docs).
 pub fn spawn(command: &Command) -> io::Result<Child> {
     platform::spawn(command)
@@ -168,7 +235,9 @@ mod platform {
     }
 
     pub(super) fn spawn(command: &Command) -> io::Result<Child> {
-        let mut child = tokio::process::Command::new(&command.program)
+        let mut child = tokio::process::Command::new(&command.program);
+        default_signals(child.as_std_mut());
+        let mut child = child
             .args(&command.args)
             .current_dir(&command.cwd)
             .env_clear()
@@ -375,8 +444,11 @@ mod platform {
             let mut set: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut set);
             check(libc::posix_spawnattr_setsigmask(&mut attrs.attr, &set))?;
-            // Aitvaras ignores SIGPIPE (Rust does); the agent gets the default.
-            libc::sigaddset(&mut set, libc::SIGPIPE);
+            // Whatever Aitvaras ignores (Rust does SIGPIPE), the agent gets
+            // the default. These two always have it.
+            libc::sigfillset(&mut set);
+            libc::sigdelset(&mut set, libc::SIGKILL);
+            libc::sigdelset(&mut set, libc::SIGSTOP);
             check(libc::posix_spawnattr_setsigdefault(&mut attrs.attr, &set))?;
             check(disclaim(&mut attrs.attr, 1))?;
 
@@ -493,6 +565,18 @@ mod tests {
         assert_eq!(out, "hello this \n");
         assert_eq!(err, "err\n");
         assert_eq!(child.wait().await.unwrap().code(), Some(0));
+    }
+
+    /// An ignored signal stays ignored across fork and exec (#378).
+    #[tokio::test]
+    async fn signals_this_process_ignores_work_in_the_child() {
+        ignore_signals();
+        let mut child = spawn(&sh(IGNORED_SCRIPT)).unwrap();
+        let mut out = String::new();
+        let mut stdout = child.stdout.take().unwrap();
+        stdout.read_to_string(&mut out).await.unwrap();
+        assert_eq!(out, "", "still ignored");
+        assert!(child.wait().await.unwrap().success());
     }
 
     #[tokio::test]
