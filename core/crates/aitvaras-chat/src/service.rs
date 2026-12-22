@@ -1618,8 +1618,9 @@ impl ChatService {
     /// A mode chosen during the turn before applies: leaving Full access
     /// ends the agent outside the sandbox first. Called with the chat idle
     /// and its `sending` lock held. Full access applies only at the end of
-    /// the turn it was chosen in (`at_end`): one left waiting by a crash
-    /// or a restart is dropped, so it can't start later on its own.
+    /// the turn it was chosen in, when that turn completed or was stopped
+    /// (`at_end`): one left waiting by a crash, a limit or a restart is
+    /// dropped, so it can't start later on its own.
     async fn apply_next_mode(
         &self,
         session: &Session,
@@ -2797,9 +2798,12 @@ impl ChatService {
                 if let Some(window) = reported {
                     self.remember_window(session, window).await;
                 }
-                // A mode that waited for this turn's end.
+                // A mode that waited for this turn's end. Full access only
+                // after an end the user saw coming (done, or their Stop):
+                // a crash or a limit reports an end too.
+                let at_end = matches!(outcome, TurnOutcome::Completed | TurnOutcome::Interrupted);
                 if let Ok(record) = self.record(chat).await {
-                    let _ = self.apply_next_mode(session, record, true).await;
+                    let _ = self.apply_next_mode(session, record, at_end).await;
                 }
                 if queued {
                     let result = match self.record(chat).await {

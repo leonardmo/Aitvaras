@@ -1062,9 +1062,10 @@ impl Mover {
             // A mode waiting for a turn's end counts. Full access doesn't
             // travel: the chat arrives in the mode it would go back to
             // here (Ask stays Ask).
-            mode: match frozen.mode_next.unwrap_or(frozen.mode) {
-                Mode::FullAccess => frozen.mode_after_full_access(),
-                mode => mode,
+            mode: match (frozen.mode_next, frozen.mode) {
+                (Some(next), _) if next != Mode::FullAccess => next,
+                (_, Mode::FullAccess) => frozen.mode_after_full_access(),
+                (_, mode) => mode,
             }
             .into(),
             user_started: frozen.user_started,

@@ -244,6 +244,17 @@ mod tests {
         }
     }
 
+    /// A 0.1.0 device doesn't say whether this one may use it; it may.
+    #[test]
+    fn a_device_from_before_access_lets_this_one_use_it() {
+        let details: DeviceDetails = serde_json::from_value(serde_json::json!({
+            "name": "Server", "appVersion": "0.1.0", "update": {"state": "upToDate"},
+            "tools": [], "clis": [], "logins": [],
+        }))
+        .unwrap();
+        assert!(details.may_use);
+    }
+
     #[test]
     fn devices_sync_through_a_server_only_while_it_is_online() {
         let rows = |server| {
