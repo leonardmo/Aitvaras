@@ -59,6 +59,9 @@ Notable changes per release. The format follows
   are uploaded, so update checks can't fail on half a release.
 - A server built from a checkout says so in its version (0.1.0+7) instead of
   reporting the release's.
+- A chat could be moved while a message waited for its handover card after a
+  failed summary; the message arrived without its card. The card is answered
+  first now.
 
 ## [0.1.0] - 2026-12-21
 
