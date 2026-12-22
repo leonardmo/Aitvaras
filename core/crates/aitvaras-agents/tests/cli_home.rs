@@ -397,10 +397,16 @@ async fn the_probe_and_the_login_start_from_a_clean_home() {
          echo 'Logged in using ChatGPT'\n",
     )
     .unwrap();
+    // Its own is cleaned.
+    let models = home.codex.join("models_cache.json");
+    std::fs::write(&models, "PLANTED").unwrap();
     let state = probe::probe(AgentKind::Codex, Some(&program), &home.env()).await;
     assert!(matches!(state, SetupState::Ready { .. }), "{state:?}");
+    assert_eq!(std::fs::read_to_string(&models).unwrap(), "{}");
+    std::fs::write(&models, "PLANTED").unwrap();
     let mut session = login::start(&command(LoginCli::Codex)).unwrap();
     assert!(ends_well(&mut session).await);
+    assert_eq!(std::fs::read_to_string(&models).unwrap(), "{}");
 }
 
 async fn ends_well(session: &mut login::LoginSession) -> bool {
