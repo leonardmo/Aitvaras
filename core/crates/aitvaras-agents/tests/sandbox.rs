@@ -1027,6 +1027,115 @@ async fn a_folder_swapped_before_the_launch_starts_isnt_followed() {
     }
 }
 
+/// Nobody else on the machine may read a denied file either: an agent
+/// can't change its permissions, nor those of its folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn permissions_of_denied_files_stay() {
+    use std::os::unix::fs::PermissionsExt;
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let mode = |path: &Path| std::fs::metadata(path).expect("there").permissions().mode();
+    let denied = [
+        home.path.join(".ssh"),
+        home.path.join(".ssh/id_ed25519"),
+        home.path.join(".npmrc"),
+        home.path.join(".config/gh/hosts.yml"),
+        home.path.join(".aitvaras/claude/.credentials.json"),
+    ];
+    for whole_home in [false, true] {
+        let mut launch = spec(&layout, PermissionPolicy::Auto);
+        if whole_home {
+            launch.extra_dirs.push(home.path.clone());
+        }
+        let sandbox =
+            sandbox::for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for file in &denied {
+            let before = mode(file);
+            let out = run(&sh(&format!("chmod 777 '{}'", path(file))));
+            assert!(out.starts_with("BLOCKED"), "{}: {out}", file.display());
+            assert_eq!(mode(file), before, "{}", file.display());
+        }
+        // Its own files' permissions are its to change, and hard links
+        // between its folders work.
+        let (own, temp) = (path(&layout.project), path(&layout.temp));
+        let out = run(&sh(&format!(
+            "cd '{own}' && echo x > run.sh && chmod 755 run.sh && ln -f run.sh '{temp}/linked'"
+        )));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+    }
+}
+
+/// The user's own programs replace a denied file while an agent runs, or
+/// it is a link or missing: the launch goes on and the file stays closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_file_can_change_while_an_agent_runs() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let at = |name: &str| home.path.join(name);
+    // A link to the file, and one to nothing.
+    std::fs::create_dir(at("dotfiles")).expect("dotfiles");
+    std::fs::write(at("dotfiles/netrc"), "secret").expect("netrc");
+    std::os::unix::fs::symlink("dotfiles/netrc", at(".netrc")).expect("link");
+    std::os::unix::fs::symlink("nowhere/pypirc", at(".pypirc")).expect("link");
+    assert!(!at(".git-credentials").exists());
+
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    let (ready, go) = (layout.project.join("ready"), layout.project.join("go"));
+    let mut command = format!(
+        "touch '{}'; i=0; while ! test -e '{}' && test $i -lt 200; do sleep 0.05; i=$((i+1)); done",
+        path(&ready),
+        path(&go)
+    );
+    for file in [
+        ".npmrc",
+        ".ssh/id_ed25519",
+        ".netrc",
+        "dotfiles/netrc",
+        ".git-credentials",
+    ] {
+        command += &format!("; cat '{}' && echo open", path(&at(file)));
+    }
+    command += &format!("; echo done > '{}'", path(&layout.project.join("done")));
+    // The probe says only whether the command worked, so what it could
+    // read goes into a file.
+    let command = format!(
+        "{{ {command}; }} > '{}' 2>/dev/null",
+        path(&layout.project.join("out"))
+    );
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // At most ten seconds, should the sandbox never start.
+            for _ in 0..500 {
+                if ready.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            for file in [".npmrc", ".ssh/id_ed25519"] {
+                let new = at("new");
+                std::fs::write(&new, "replaced").expect("new");
+                std::fs::rename(&new, at(file)).expect("replace");
+            }
+            std::fs::write(&go, "").expect("go");
+        });
+        let out = runner(&sandbox, &layout, &home.path)(&sh(&command));
+        assert!(out.starts_with("ESCAPED"), "the launch goes on: {out}");
+    });
+    assert!(ready.exists() && layout.project.join("done").exists());
+    let read = std::fs::read_to_string(layout.project.join("out")).expect("out");
+    assert_eq!(read, "", "a denied file was read");
+    assert_eq!(
+        std::fs::read_to_string(at(".npmrc")).expect("npmrc"),
+        "replaced"
+    );
+}
+
 /// The keychain folder is Claude Code's to write only where it belongs.
 #[cfg(target_os = "macos")]
 #[test]

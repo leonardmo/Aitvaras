@@ -20,6 +20,8 @@
 //!   `deploy/apparmor/aitvaras-sandbox`) the launch is refused. Landlock
 //!   and seccomp then forbid any further mount, so nothing below can undo
 //!   it.
+//! - **Denied paths** are mounted read-only the same way, because Landlock
+//!   doesn't cover changes to a file's permissions.
 //! - **Container mode** (`Policy::container`, the server image): the
 //!   namespaces are skipped, because Docker's default confinement refuses
 //!   them; everything else below applies unchanged.
@@ -282,7 +284,8 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             leaves.push(path.clone());
         }
     }
-    if pins.is_empty() && leaves.is_empty() && links.is_empty() {
+    let closed = closed_parts(policy);
+    if pins.is_empty() && leaves.is_empty() && links.is_empty() && closed.is_empty() {
         return Ok(false);
     }
     let restricted = |what: &str, error: std::io::Error| {
@@ -346,8 +349,7 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
         for dir in &pins {
             bind(dir)?;
         }
-        for path in &leaves {
-            bind(path)?;
+        let read_only = |path: &Path| -> Result<(), SandboxError> {
             let c = c_path(path)?;
             // A remount must keep the flags the mount already has (nosuid,
             // nodev, …); the kernel locks them in a user namespace.
@@ -381,6 +383,11 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
                     std::io::Error::last_os_error(),
                 ));
             }
+            Ok(())
+        };
+        for path in &leaves {
+            bind(path)?;
+            read_only(path)?;
         }
         // A symlink can't be remounted read-only (it has nothing to write);
         // mounted over itself it can no longer be removed or replaced.
@@ -413,8 +420,54 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
                 return Err(restricted("symlink mount", error));
             }
         }
+        // Last, so each takes the mounts below it along.
+        for path in &closed {
+            // Deleted since, or in a folder that isn't this user's: then
+            // its permissions can't be changed either.
+            if std::fs::symlink_metadata(path).is_err() {
+                continue;
+            }
+            bind(path)?;
+            read_only(path)?;
+        }
     }
     Ok(true)
+}
+
+/// The denied paths to mount read-only: Landlock has no rule for changing a
+/// file's permissions, which would open it to the machine's other users. A
+/// denied folder with writable ones inside is taken apart around them: with
+/// a mount of their own, nothing could be hard-linked between them and
+/// another folder (a package cache and the project).
+fn closed_parts(policy: &Policy) -> Vec<PathBuf> {
+    fn add(path: &Path, writable: &[&PathBuf], parts: &mut Vec<PathBuf>) {
+        if writable.iter().any(|own| own.as_path() == path) {
+            return;
+        }
+        if !writable.iter().any(|own| own.starts_with(path)) {
+            if !parts.iter().any(|part| part == path) {
+                parts.push(path.to_path_buf());
+            }
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            // A link's own permissions mean nothing.
+            if entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
+                add(&entry.path(), writable, parts);
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    for denied in &policy.deny_read {
+        if std::fs::symlink_metadata(denied).is_ok_and(|meta| !meta.is_symlink()) {
+            let writable: Vec<&PathBuf> = policy.carved_out(denied).collect();
+            add(denied, &writable, &mut parts);
+        }
+    }
+    parts
 }
 
 /// The scopes to ask for on a kernel with Landlock ABI `abi`: only what
@@ -668,6 +721,34 @@ fn seccomp() -> Result<(), SandboxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_denied_folder_is_closed_around_what_is_writable_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for sub in [
+            "state/caches/own",
+            "state/caches/other",
+            "state/chats",
+            "key",
+        ] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        std::fs::write(root.join("state/db"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("key"), root.join("state/link")).unwrap();
+        let mut policy = Policy::new();
+        policy
+            .write_dir(&root.join("state/caches/own"))
+            .deny_read(&root.join("state"))
+            .deny_read(&root.join("key"))
+            .deny_read(&root.join("missing"));
+        let mut parts = closed_parts(&policy);
+        parts.sort();
+        let mut wanted =
+            ["key", "state/caches/other", "state/chats", "state/db"].map(|part| root.join(part));
+        wanted.sort();
+        assert_eq!(parts, wanted);
+    }
 
     /// Linux 6.7 to 6.11 (ABI 4 and 5) have no scopes: asking for them
     /// left the ruleset "partly enforced", and every launch failed there.

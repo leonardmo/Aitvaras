@@ -638,7 +638,12 @@ command comes with something they can judge.
   names can be listed, never its contents (Landlock rules cover whole
   trees, and `ls ~` has to keep working), and a folder on the way to a
   denied path inside a project gets no new files directly in it. Linux
-  allows only TCP among IP sockets (no MPTCP or SCTP, which would get
+  has no Landlock rule for changing a file's permissions, so the helper
+  mounts denied paths read-only: an agent can't open a key to the machine's
+  other users. It can still change the permissions of the user's other files,
+  those it may read anyway, of a denied file that another program puts in
+  place while it runs, and in container mode of every denied one.
+  Linux allows only TCP among IP sockets (no MPTCP or SCTP, which would get
   past Landlock). No sandbox reaches a Unix socket, on any platform (one
   on the D-Bus session bus would be a way out): the MCP gateway is reached
   through the launch's proxy, which tunnels a reserved name to its socket,
