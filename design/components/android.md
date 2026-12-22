@@ -84,6 +84,10 @@ on-device agents (#110) is decided.
   Paste Link still works, and the screen says how to allow it.
 - Before the phone pairs, or lets another device in, Android asks for the
   fingerprint, face or screen lock, each time.
+- **Local network:** Android 17 blocks an app from devices on the same network
+  until the user allows it. Aitvaras asks right after the user check, before it
+  pairs. Without it, pairing says how to allow it, and Chats shows a notice
+  line with **Allow**, because every device would only look offline.
 - **Waiting for the OK** shows the devices that can give it, the short code,
   and Stop Waiting.
 

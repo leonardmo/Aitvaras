@@ -27,13 +27,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.R
 import app.aitvaras.android.device.UserCheckResult
+import app.aitvaras.android.device.askForLocalNetwork
 import app.aitvaras.android.device.confirmUser
+import app.aitvaras.android.device.localNetworkAllowed
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.GroupState
 
 @Composable
@@ -63,6 +66,8 @@ private fun Unpaired(session: Session, removed: GroupState.Removed?) {
             else -> "Open Add device in Aitvaras on your Mac, or run “aitvarasd pair” on your server, then paste the link here."
         },
     )
+    // Android's own question talks about nearby devices and their position.
+    if (activity?.localNetworkAllowed() == false) Body("Android will ask about nearby devices. Aitvaras only connects to the ones you pair.")
     session.devicesProblem?.let { Body(it) }
     OutlinedTextField(
         link, { link = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Pairing link") }, singleLine = true,
@@ -79,7 +84,17 @@ private fun Unpaired(session: Session, removed: GroupState.Removed?) {
         session.act {
             try {
                 when (val check = activity!!.confirmUser("Pair this phone")) {
-                    UserCheckResult.Confirmed -> session.core.pair(link.trim())
+                    UserCheckResult.Confirmed -> {
+                        // Pairing goes on without it: a device reached another way needs no permission.
+                        val allowed = activity.askForLocalNetwork()
+                        try {
+                            session.core.pair(link.trim())
+                        } catch (error: CoreException) {
+                            if (allowed) throw error
+                            session.lastError = "Android doesn't let Aitvaras reach devices on your network. " +
+                                "Press Pair again and allow it, or allow Nearby devices for Aitvaras in Android's settings."
+                        }
+                    }
                     UserCheckResult.Cancelled -> {}
                     is UserCheckResult.Failed -> session.lastError = check.why
                 }
