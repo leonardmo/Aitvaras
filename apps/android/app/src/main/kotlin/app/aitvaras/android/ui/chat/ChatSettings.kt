@@ -154,11 +154,13 @@ fun SettingsPill(settings: RunSettings, modifier: Modifier = Modifier) {
     ) {
         val ink = if (risky) T.Color.Risk.text() else T.Color.Text.primary()
         Symbol(if (settings.modeWaits) R.drawable.sym_schedule else settings.mode.symbol, tint = ink, size = T.Icon.frameMd)
+        val left = minutesLeft(settings)
         Text(
-            listOfNotNull(settings.agent?.title, settings.mode.title).joinToString(", "), Modifier.weight(1f, fill = false), color = ink, maxLines = 2,
+            // Next to the minutes there is no room for both, and the header names the agent.
+            listOfNotNull(settings.agent?.title.takeIf { left == null }, settings.mode.title).joinToString(", "), Modifier.weight(1f, fill = false), color = ink, maxLines = 2,
             overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(T.FontWeight.medium),
         )
-        minutesLeft(settings)?.let {
+        left?.let {
             Text("$it min", color = if (it <= 5) T.Color.State.needsYou() else ink, maxLines = 1, style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
         }
     }

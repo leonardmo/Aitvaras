@@ -84,7 +84,7 @@ on-device agents (#110) is decided.
 - **The settings pill opens one sheet** with Device, Model and Permissions as
   rows; each opens its own list in the same sheet. The Mac's three model
   columns become three steps: agent, model, effort. In Full access the pill
-  shows the minutes left, and the sheet says when it ends and has **Add an
+  shows the minutes left in place of the agent, and the sheet says when it ends and has **Add an
   Hour**.
 - Return makes a new line; Send is the button.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
