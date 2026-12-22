@@ -60,7 +60,8 @@ on-device agents (#110) is decided.
 - **No Changes view and no branch chip yet:** the files are on the device that
   runs the chat, and the Mac shows changes only for its own chats too.
 - **Transcript** uses the full width with `space.lg` at the sides. A long press
-  selects text; Copy message is in the row's menu.
+  selects text inside one message, not across rows as on the Mac; Copy message
+  is in the row's menu.
 - **Wide content** (tables, code) scrolls sideways inside its own block, never
   the page.
 - **Cards** (approval, plan, questions, proposal, worker) are as wide as the

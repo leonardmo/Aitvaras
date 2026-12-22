@@ -33,7 +33,6 @@ import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.chat.AskCard
-import app.aitvaras.android.ui.rememberField
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.FileChip
@@ -43,7 +42,9 @@ import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
 import app.aitvaras.android.ui.chat.SettingsPill
+import app.aitvaras.android.ui.chat.ToolRow
 import app.aitvaras.android.ui.chat.UsagePill
+import app.aitvaras.android.ui.rememberField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -57,6 +58,8 @@ import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ContextGauge
 import uniffi.aitvaras_viewmodels.QuestionOptionView
 import uniffi.aitvaras_viewmodels.QuestionView
+import uniffi.aitvaras_viewmodels.ToolRowState
+import uniffi.aitvaras_viewmodels.TranscriptItem
 
 /** android.md: buttons are at least 48 dp high, and nothing is cut off at 200% text, on a small phone. */
 @RunWith(RobolectricTestRunner::class)
@@ -162,6 +165,16 @@ class LayoutTest {
         compose.runOnIdle { draft.value = "Plant" }
         compose.onNode(hasSetTextAction()).performTextInput(" it")
         assertEquals("Plant it", draft.value)
+    }
+
+    @Test
+    fun theReviewersNoteShowsWithoutOpeningTheRow() {
+        show(1f) {
+            ToolRow(TranscriptItem.Tool("Bash", "rm notes.txt", ToolRowState.SUCCEEDED, null, "the output", false, emptyList(), flagged = "Deletes a file"))
+        }
+        compose.onNodeWithText("The reviewer would have stopped this: Deletes a file", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Show").assertExists()
+        compose.onNodeWithText("the output", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

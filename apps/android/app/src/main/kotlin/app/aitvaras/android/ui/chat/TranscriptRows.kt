@@ -241,9 +241,9 @@ private fun Opens(@DrawableRes symbol: Int, text: String, content: @Composable (
 }
 
 @Composable
-private fun ToolRow(item: TranscriptItem.Tool) {
+internal fun ToolRow(item: TranscriptItem.Tool) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val opens = item.output.isNotEmpty() || !item.reason.isNullOrEmpty() || item.flagged != null
+    val opens = item.output.isNotEmpty() || !item.reason.isNullOrEmpty()
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.code()).padding(horizontal = T.Space.md, vertical = T.Space.xs),
     ) {
@@ -252,8 +252,9 @@ private fun ToolRow(item: TranscriptItem.Tool) {
             if (opens) LineButton(if (open) "Hide" else "Show") { open = !open }
         }
         Warnings(item.warnings)
+        // Never behind Show: the call already ran, and this is the only sign of it.
+        item.flagged?.let { RiskLine(R.drawable.sym_visibility, "The reviewer would have stopped this: $it", "The reviewer would have stopped this: $it") }
         if (open) {
-            item.flagged?.let { RiskLine(R.drawable.sym_visibility, "The reviewer would have stopped this: $it", "The reviewer would have stopped this: $it") }
             item.reason?.takeIf { it.isNotEmpty() }?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
             if (item.output.isNotEmpty()) SelectionContainer { CodeBlock((if (item.outputCut) "…\n" else "") + item.output, color = T.Color.Text.secondary()) }
         }
