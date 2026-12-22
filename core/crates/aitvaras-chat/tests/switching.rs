@@ -435,6 +435,31 @@ async fn full_access_isnt_chosen_while_the_card_is_open() {
     .await;
 }
 
+/// While the old agent writes the summary a turn runs, but the held message
+/// comes right after it: Full access chosen then would start with a message
+/// sent in the old mode, so it is refused as at the card itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_isnt_chosen_while_the_summary_is_written() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    let before = s.chat(chat).mode;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    s.wait_until("the summary turn", |s| {
+        (s.chat(chat).status == ChatStatus::Running).then_some(())
+    })
+    .await;
+
+    let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+    assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (before, None));
+}
+
 /// Leaving Full access while the card is open waits like during a turn and
 /// applies before the held message runs: that one starts sandboxed.
 #[tokio::test(flavor = "multi_thread")]

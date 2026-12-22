@@ -616,14 +616,13 @@ impl ChatService {
         })
     }
 
-    /// Whether the chat waits on the over-budget card with no turn
-    /// running: a message is held, and no summary for it is being written.
-    pub(super) async fn held_for_handover(&self, record: &ChatRecord) -> Result<bool, ChatError> {
-        let (chat, status) = (record.id, record.status);
+    /// Whether a message of the chat is held for its over-budget card,
+    /// from Send until it is sent on or given back, the summary included.
+    pub(super) async fn held_for_handover(&self, chat: ChatId) -> Result<bool, ChatError> {
         let wait = self
             .read(move |store| store.read(|conn| Wait::read(conn, chat)))
             .await?;
-        Ok(wait.is_some_and(|wait| !wait.summarizing(status)))
+        Ok(wait.is_some())
     }
 
     /// The user's answer to the over-budget card. Cancel returns the
