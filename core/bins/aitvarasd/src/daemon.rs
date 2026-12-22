@@ -349,12 +349,10 @@ async fn tick(interval: &mut Option<tokio::time::Interval>) {
 /// Whether the service can listen on `port`: one that's taken must not keep
 /// it from starting.
 fn is_free(listen: Option<std::net::IpAddr>, port: u16) -> bool {
+    let free = |ip| aitvaras_mesh::is_port_free(SocketAddr::new(ip, port));
     match listen {
-        Some(ip) => std::net::UdpSocket::bind((ip, port)).is_ok(),
-        None => {
-            std::net::UdpSocket::bind(("::", port)).is_ok()
-                || std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok()
-        }
+        Some(ip) => free(ip),
+        None => free([0u16; 8].into()) || free([0u8; 4].into()),
     }
 }
 
@@ -369,7 +367,7 @@ async fn start_mesh(
     let v6 = SocketAddr::from(([0u16; 8], port));
     let bind = if let Some(ip) = listen {
         SocketAddr::new(ip, port)
-    } else if std::net::UdpSocket::bind(v6).is_ok() {
+    } else if aitvaras_mesh::is_port_free(v6) {
         v6
     } else {
         SocketAddr::from(([0u8; 4], port))

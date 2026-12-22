@@ -4602,7 +4602,7 @@ fn kept_port(file: &std::path::Path, chosen: Option<u16>) -> std::net::SocketAdd
     chosen
         .into_iter()
         .chain(kept)
-        .find(|port| std::net::UdpSocket::bind(any(*port)).is_ok())
+        .find(|port| aitvaras_mesh::is_port_free(any(*port)))
         .map_or_else(|| any(0), any)
 }
 
@@ -4691,6 +4691,10 @@ mod tests {
         assert_eq!(kept_port(&file, None).port(), 0, "taken");
         drop(taken);
         assert_eq!(kept_port(&file, None).port(), port);
+        let taken = std::net::UdpSocket::bind(("0.0.0.0", port)).expect("bind");
+        assert_eq!(kept_port(&file, None).port(), 0, "taken for IPv4 only");
+        assert_eq!(kept_port(&file, Some(port)).port(), 0, "the chosen one too");
+        drop(taken);
         std::fs::write(&file, "70000").expect("write");
         assert_eq!(kept_port(&file, None).port(), 0, "garbage");
     }

@@ -24,7 +24,7 @@ use crate::offline::OfflineTracker;
 use crate::pairing::{EXPORTER_LABEL, PairingState, Role, proof, verify_proof};
 use crate::{
     CONNECT_TIMEOUT, DeviceId, DeviceIdentity, Dismissal, Farewell, Incoming, MAX_MESSAGE_BYTES,
-    Mesh, MeshError, PairingError, PairingLink, TrustStore, local_addresses, tls,
+    Mesh, MeshError, PairingError, PairingLink, TrustStore, local_addresses, port, tls,
 };
 
 const KIND_REQUEST: u8 = 0;
@@ -291,13 +291,11 @@ impl QuicMesh {
     ) -> Result<(Self, mpsc::Receiver<Incoming>), MeshError> {
         let pairing = PairingState::default();
         let transport = Arc::new(transport_config());
-        let endpoint = if config.listen {
-            let server = server_config(&identity, &trust, &pairing, &transport)?;
-            Endpoint::server(server, config.bind)
-        } else {
-            Endpoint::client(config.bind)
-        }
-        .map_err(setup_err)?;
+        let server = config
+            .listen
+            .then(|| server_config(&identity, &trust, &pairing, &transport))
+            .transpose()?;
+        let endpoint = port::endpoint(server, config.bind).map_err(setup_err)?;
 
         let (tx, rx) = mpsc::channel(INBOX);
         let inner = Arc::new(Inner {
@@ -462,7 +460,7 @@ impl QuicMesh {
             })
             .transpose()?;
         let ip = inner.endpoint.local_addr().map_err(setup_err)?.ip();
-        let endpoint = Endpoint::client(SocketAddr::new(ip, port)).map_err(setup_err)?;
+        let endpoint = port::endpoint(None, SocketAddr::new(ip, port)).map_err(setup_err)?;
         endpoint.set_server_config(server);
         tokio::spawn(accept_loop(endpoint.clone(), Arc::downgrade(inner)));
         added.push(endpoint);

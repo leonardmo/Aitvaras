@@ -36,6 +36,8 @@ Notable changes per release. The format follows
 - Package installs work in the sandbox, with caches of the project's own.
 - Server chats failed on kernels with an older Landlock, and no model could be
   picked there.
+- A Mac could end up on a port another program already used for IPv4, and
+  then no device reached it there. It now takes another port.
 - An agent that ended without a word left the chat "working"; it now says
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
