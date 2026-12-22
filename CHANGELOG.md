@@ -34,8 +34,9 @@ Notable changes per release. The format follows
   ([deploy/README.md](deploy/README.md)).
 - Closed ways for an agent, on macOS and on Linux servers, to read or write
   what the sandbox denies. 0.1.0 is affected; update. The update can't undo a
-  read: if agents worked on content you don't trust, replace tokens that were
-  stored as files below `~/.config`, such as the GitHub CLI's.
+  read: if agents worked on content you don't trust, replace keys and tokens
+  that were stored as files anywhere in your home folder, such as the GitHub
+  CLI's, Cargo's and Docker's, and SSH keys without a passphrase.
 - With the home folder as the project, an agent can't change macOS's
   `LaunchAgents`, Linux's autostart and systemd user units, or fish's
   startup files. If a chat used the home folder as its project before, look
@@ -49,10 +50,12 @@ Notable changes per release. The format follows
 
 - **Full access ends by itself:** after the time in Settings, and the chat goes
   back to the mode it had. A chat left in Full access by 0.1.0 goes back to
-  Auto at its next turn.
+  Auto after the update.
 - The Mac app is now called **Aitvaras** instead of "Aitvaras Next" and keeps
-  its data. The earlier Swift app has the same name: see
-  [docs/INSTALL.md](docs/INSTALL.md) before you replace it.
+  its data. After an update from inside the app, its file may still be called
+  `Aitvaras Next.app`; keep only one copy. The earlier Swift app has the same
+  name as the new one: see [docs/INSTALL.md](docs/INSTALL.md) before you
+  replace it.
 
 ### Fixed
 
