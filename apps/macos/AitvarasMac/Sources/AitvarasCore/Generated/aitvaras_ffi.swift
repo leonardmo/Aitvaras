@@ -4895,8 +4895,10 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     /**
      * Starts a chat there with a model and effort from
      * [`Self::agent_models`]; `None` takes that device's own choice.
+     * `worktree` and the files staged here (`attachments`) need a device
+     * that knows them; an older one refuses.
      */
-    func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, model: String?, effort: String?, account: String?) async throws  -> String
+    func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, model: String?, effort: String?, account: String?, worktree: Bool, attachments: [String]) async throws  -> String
     
     /**
      * Asks that device to sign `cli` in; its approval card waits there.
@@ -5647,13 +5649,15 @@ open func startChatInMode(projectId: String, agent: ChatAgent, text: String, mod
     /**
      * Starts a chat there with a model and effort from
      * [`Self::agent_models`]; `None` takes that device's own choice.
+     * `worktree` and the files staged here (`attachments`) need a device
+     * that knows them; an older one refuses.
      */
-open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, model: String?, effort: String?, account: String? = nil)async throws  -> String  {
+open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, model: String?, effort: String?, account: String? = nil, worktree: Bool = false, attachments: [String] = [])async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterOptionString.lower(model),FfiConverterOptionString.lower(effort),FfiConverterOptionString.lower(account)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterOptionString.lower(model),FfiConverterOptionString.lower(effort),FfiConverterOptionString.lower(account),FfiConverterBool.lower(worktree),FfiConverterSequenceString.lower(attachments)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -7348,7 +7352,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_in_mode() != 9516) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_with() != 63393) {
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_with() != 22402) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_login() != 17208) {

@@ -29,7 +29,8 @@ use super::devices::DeviceLink;
 use super::wire::{
     Action, AppMessage, AttachmentChunk, AttachmentRequest, OfferedAttachment, PartInfo, Reply,
 };
-use crate::{Core, CoreError};
+use crate::accounts::AgentPick;
+use crate::{ChatMode, Core, CoreError};
 
 pub(crate) const CHUNK: usize = 512 * 1024;
 pub(crate) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -359,7 +360,7 @@ impl RemoteClient {
     ) -> Result<(), CoreError> {
         let (attachments, files) = prepared;
         let client = self.clone();
-        audit(core, READ_TOOL, chat, None, device, async move {
+        audit(core, READ_TOOL, Some(chat), None, device, async move {
             let transfer = Uuid::new_v4();
             client
                 .attachment_offers
@@ -386,6 +387,178 @@ impl RemoteClient {
         })
         .await
     }
+}
+
+/// A chat to start on another device, as the user set it up.
+pub(crate) struct NewChat {
+    pub project: String,
+    pub agent: AgentPick,
+    pub text: String,
+    pub mode: Option<ChatMode>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub worktree: bool,
+}
+
+impl NewChat {
+    fn action(self, transfer: Uuid, attachments: Vec<OfferedAttachment>) -> Action {
+        Action::StartChatWithOptions {
+            project: self.project,
+            agent: self.agent.agent,
+            text: self.text,
+            mode: self.mode,
+            model: self.model,
+            effort: self.effort,
+            account: self.agent.account,
+            worktree: self.worktree,
+            transfer,
+            attachments,
+        }
+    }
+
+    async fn start(self, core: &Core, attachments: &[String]) -> Result<String, CoreError> {
+        core.start_chat_with(
+            &self.project,
+            self.agent,
+            &self.text,
+            self.mode,
+            self.worktree,
+            attachments,
+            self.model,
+            self.effort,
+        )
+        .await
+    }
+}
+
+impl RemoteClient {
+    /// Starts a chat on `device` with this device's staged files `ids`.
+    /// They stay staged unless the chat exists there afterwards.
+    pub(crate) async fn start_with_options(
+        self: &Arc<Self>,
+        core: &Core,
+        device: DeviceId,
+        chat: NewChat,
+        ids: Vec<Uuid>,
+    ) -> Result<String, CoreError> {
+        validate_text(&chat.text)?;
+        let started = |reply| match reply {
+            Reply::Created { id } => Ok(id),
+            _ => Err(invalid("The other device sent an unexpected answer.")),
+        };
+        if ids.is_empty() {
+            let action = chat.action(Uuid::nil(), Vec::new());
+            return started(self.act(device, action).await?);
+        }
+        let project = crate::core::project_id(&chat.project)?;
+        let store = core.chats().attachments().clone();
+        let (attachments, files) = prepare_files(&store, &ids, None).await?;
+        let client = self.clone();
+        let id = audit(core, READ_TOOL, None, Some(project), device, async move {
+            let transfer = Uuid::new_v4();
+            client
+                .attachment_offers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(transfer, SendOffer { device, files });
+            let _offered = StopOffering(&client.attachment_offers, transfer);
+            started(
+                client
+                    .act(device, chat.action(transfer, attachments))
+                    .await?,
+            )
+        })
+        .await?;
+        discard_staged(store, ids).await;
+        Ok(id)
+    }
+}
+
+/// The other side of [`RemoteClient::start_with_options`]: fetches the files,
+/// then starts the chat as if the user had done it here.
+pub(super) async fn receive_start(
+    core: &Arc<Core>,
+    mesh: Arc<dyn Mesh>,
+    from: DeviceId,
+    chat: NewChat,
+    transfer: Uuid,
+    attachments: Vec<OfferedAttachment>,
+) -> Result<String, CoreError> {
+    validate_text(&chat.text)?;
+    if attachments.is_empty() {
+        return chat.start(core, &[]).await;
+    }
+    validate_offer(&attachments)?;
+    peer_allowed(core.store(), from).await?;
+    let project = crate::core::project_id(&chat.project)?;
+    let _slot = receive_slot(core)?;
+    let receiver = core.clone();
+    audit(core, WRITE_TOOL, None, Some(project), from, async move {
+        let staged = fetch_offered(&receiver, mesh, from, transfer, attachments).await?;
+        // The user may have withdrawn it while the files arrived.
+        peer_allowed(receiver.store(), from).await?;
+        let ids: Vec<String> = staged.ids.iter().map(Uuid::to_string).collect();
+        chat.start(&receiver, &ids).await
+    })
+    .await
+}
+
+fn receive_slot(core: &Core) -> Result<tokio::sync::SemaphorePermit<'_>, CoreError> {
+    core.attachment_receives
+        .try_acquire()
+        .map_err(|_| invalid("Too many attachments are arriving. Try again shortly."))
+}
+
+/// Fetches and checks every offered file. They are discarded again unless a
+/// message takes them.
+async fn fetch_offered(
+    core: &Core,
+    mesh: Arc<dyn Mesh>,
+    from: DeviceId,
+    transfer: Uuid,
+    attachments: Vec<OfferedAttachment>,
+) -> Result<Staged, CoreError> {
+    let store = core.chats().attachments().clone();
+    let scratch = Scratch(
+        store
+            .root()
+            .join("incoming")
+            .join(Uuid::new_v4().to_string()),
+    );
+    let mut staged = Staged {
+        store,
+        ids: Vec::new(),
+    };
+    let deadline = tokio::time::Instant::now() + TRANSFER_TIMEOUT;
+    for attachment in attachments {
+        let path = scratch.0.join(attachment.id.to_string());
+        tokio::time::timeout_at(
+            deadline,
+            download_file(&path, &attachment.info, MAX_FILE_BYTES, |offset| {
+                call(
+                    mesh.clone(),
+                    from,
+                    AppMessage::StagedAttachmentChunk {
+                        transfer,
+                        attachment: attachment.id,
+                        offset,
+                    },
+                )
+            }),
+        )
+        .await
+        .map_err(|_| invalid("The attachments did not arrive in time."))??;
+        let store = staged.store.clone();
+        let stored = on_disk(move || {
+            let file = std::fs::File::open(path).map_err(file_error)?;
+            store
+                .stage_download(&attachment.name, file)
+                .map_err(|e| invalid(e.to_string()))
+        })
+        .await?;
+        staged.ids.push(stored.id);
+    }
+    Ok(staged)
 }
 
 type OfferedFiles = HashMap<Uuid, (PathBuf, u64)>;
@@ -489,10 +662,7 @@ pub(super) async fn receive_send(
     if record.archived || record.status == chats::ChatStatus::Moving {
         return Err(invalid("This chat is archived or moving."));
     }
-    let _slot = core
-        .attachment_receives
-        .try_acquire()
-        .map_err(|_| invalid("Too many attachments are arriving. Try again shortly."))?;
+    let _slot = receive_slot(core)?;
     // A caller cannot consume a delivery ID chosen by a different device
     // or chat. Retries with the same staged IDs use the same delivery ID.
     let mut hash = Sha256::new();
@@ -510,50 +680,11 @@ pub(super) async fn receive_send(
     audit(
         core,
         WRITE_TOOL,
-        chat,
+        Some(chat),
         Some(record.project),
         from,
         async move {
-            let store = receiver.chats().attachments().clone();
-            let scratch = Scratch(
-                store
-                    .root()
-                    .join("incoming")
-                    .join(Uuid::new_v4().to_string()),
-            );
-            let mut staged = Staged {
-                store,
-                ids: Vec::new(),
-            };
-            let deadline = tokio::time::Instant::now() + TRANSFER_TIMEOUT;
-            for attachment in attachments {
-                let path = scratch.0.join(attachment.id.to_string());
-                tokio::time::timeout_at(
-                    deadline,
-                    download_file(&path, &attachment.info, MAX_FILE_BYTES, |offset| {
-                        call(
-                            mesh.clone(),
-                            from,
-                            AppMessage::StagedAttachmentChunk {
-                                transfer,
-                                attachment: attachment.id,
-                                offset,
-                            },
-                        )
-                    }),
-                )
-                .await
-                .map_err(|_| invalid("The attachments did not arrive in time."))??;
-                let store = staged.store.clone();
-                let stored = on_disk(move || {
-                    let file = std::fs::File::open(path).map_err(file_error)?;
-                    store
-                        .stage_download(&attachment.name, file)
-                        .map_err(|e| invalid(e.to_string()))
-                })
-                .await?;
-                staged.ids.push(stored.id);
-            }
+            let staged = fetch_offered(&receiver, mesh, from, transfer, attachments).await?;
             peer_allowed(receiver.store(), from).await?;
             receiver
                 .chats()
@@ -647,33 +778,40 @@ pub(crate) async fn serve_chat(
         return file_chunk(&path, bytes, chunk.offset).await;
     }
     let read_leases = core.attachment_reads.clone();
-    audit(core, READ_TOOL, chat, Some(project), from, async move {
-        let info = file_info(&path, MAX_FILE_BYTES).await?;
-        if info.bytes != bytes {
-            return Err(invalid("The attachment no longer matches the transcript."));
-        }
-        let lease = Uuid::new_v4();
-        let mut leases = read_leases.lock().unwrap_or_else(|e| e.into_inner());
-        let now = tokio::time::Instant::now();
-        leases.retain(|_, lease| lease.expires > now);
-        if leases.len() >= MAX_READ_LEASES
-            && let Some(oldest) = leases
-                .iter()
-                .min_by_key(|(_, lease)| lease.expires)
-                .map(|(&id, _)| id)
-        {
-            leases.remove(&oldest);
-        }
-        leases.insert(
-            lease,
-            ReadLease {
-                from,
-                request,
-                expires: now + TRANSFER_TIMEOUT,
-            },
-        );
-        Ok(Reply::AttachmentInfo { lease, name, info })
-    })
+    audit(
+        core,
+        READ_TOOL,
+        Some(chat),
+        Some(project),
+        from,
+        async move {
+            let info = file_info(&path, MAX_FILE_BYTES).await?;
+            if info.bytes != bytes {
+                return Err(invalid("The attachment no longer matches the transcript."));
+            }
+            let lease = Uuid::new_v4();
+            let mut leases = read_leases.lock().unwrap_or_else(|e| e.into_inner());
+            let now = tokio::time::Instant::now();
+            leases.retain(|_, lease| lease.expires > now);
+            if leases.len() >= MAX_READ_LEASES
+                && let Some(oldest) = leases
+                    .iter()
+                    .min_by_key(|(_, lease)| lease.expires)
+                    .map(|(&id, _)| id)
+            {
+                leases.remove(&oldest);
+            }
+            leases.insert(
+                lease,
+                ReadLease {
+                    from,
+                    request,
+                    expires: now + TRANSFER_TIMEOUT,
+                },
+            );
+            Ok(Reply::AttachmentInfo { lease, name, info })
+        },
+    )
     .await
 }
 
@@ -786,7 +924,7 @@ pub(crate) async fn open_remote(
         .ok_or_else(|| CoreError::not_found("device"))?;
     let root = store.root().to_owned();
     let mesh = client.mesh.clone();
-    audit(&core, WRITE_TOOL, chat, None, owner, async move {
+    audit(&core, WRITE_TOOL, Some(chat), None, owner, async move {
         let scratch = Scratch(root.join("incoming").join(Uuid::new_v4().to_string()));
         let temp = scratch.0.join(name);
         tokio::time::timeout(
@@ -814,7 +952,7 @@ pub(crate) async fn open_remote(
 async fn audit<T: Send + 'static>(
     core: &Core,
     name: &str,
-    chat: ChatId,
+    chat: Option<ChatId>,
     project: Option<ProjectId>,
     peer: DeviceId,
     operation: impl Future<Output = Result<T, CoreError>> + Send + 'static,
@@ -856,7 +994,7 @@ async fn audit<T: Send + 'static>(
                 input: serde_json::Value::Null,
                 project,
                 provenance: Provenance {
-                    chat: Some(chat),
+                    chat,
                     input: Some(format!("attachment transfer with device {}", peer.to_hex())),
                     trigger: Trigger::User,
                     ..Provenance::default()

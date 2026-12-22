@@ -219,6 +219,7 @@ async fn peer_with(
                     incoming.reply(serde_json::to_vec(&reply).unwrap());
                 } else if matches!(intercept, Intercept::Before17)
                     && (body.contains("\"startChatWithModel\"")
+                        || body.contains("\"startChatWithOptions\"")
                         || body.contains("\"setChatModel\""))
                 {
                     let refused = Response::Error {
@@ -2015,6 +2016,8 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
             ChatAgent::ClaudeCode,
             "Hello",
             None,
+            false,
+            &[],
             Some("small-1".into()),
             None,
         )
@@ -2055,6 +2058,8 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
                     ChatAgent::ClaudeCode,
                     "Hi",
                     None,
+                    false,
+                    &[],
                     Some(model.into()),
                     Some(effort.into()),
                 )
@@ -2097,7 +2102,7 @@ async fn an_older_device_still_starts_chats_without_a_model() {
         async move {
             let agent = ChatAgent::ClaudeCode;
             remote
-                .start_chat_with(&general(), agent, "Hello", mode, model, None)
+                .start_chat_with(&general(), agent, "Hello", mode, false, &[], model, None)
                 .await
         }
     };
@@ -2108,7 +2113,226 @@ async fn an_older_device_still_starts_chats_without_a_model() {
 
     assert!(start(None, Some("big-1")).await.is_err());
     assert!(remote.set_chat_model(&chat, "big-1", "").await.is_err());
+    // Without the worktree or the file it wouldn't be what the user asked for.
+    let (project, agent) = (general(), ChatAgent::ClaudeCode);
+    let new = remote.start_chat_with(&project, agent, "Hello", None, true, &[], None, None);
+    assert!(new.await.is_err());
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec());
+    let file = file.await.unwrap();
+    let ids = std::slice::from_ref(&file.id);
+    let new = remote.start_chat_with(&project, agent, "Hello", None, false, ids, None, None);
+    assert!(new.await.is_err());
+    assert!(Path::new(&file.path.unwrap()).is_file());
     assert_eq!(server.launcher.launched(), 2);
+}
+
+/// Paths of every file that lies in `dir` or below it.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let paths = entries.map(|entry| entry.unwrap().path());
+    let nested = paths.map(|path| {
+        if path.is_dir() {
+            files_below(&path)
+        } else {
+            vec![path]
+        }
+    });
+    nested.flatten().collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_starts_on_the_server_in_its_own_worktree_with_a_file_from_the_mac() {
+    use aitvaras_viewmodels::TranscriptItem;
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let root = server.dir.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.name", "Alex"],
+        &["config", "user.email", "alex@example.org"],
+        &["config", "commit.gpgSign", "false"],
+        &["add", "."],
+        &["commit", "-q", "-m", "First"],
+    ] {
+        let git = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status();
+        assert!(git.unwrap().success(), "git {args:?}");
+    }
+    let project = server.core.create_project("Site").await.unwrap().id;
+    let core = &server.core;
+    core.set_project_storage(&project, aitvaras_viewmodels::ProjectStorage::Git)
+        .await
+        .unwrap();
+    core.set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    core.set_project_worktree_root(&project, Some(root.join("wt").to_string_lossy().into()))
+        .await
+        .unwrap();
+
+    // More than one mesh message.
+    let bytes = vec![b'a'; 1_100_000];
+    let staged = mac
+        .core
+        .stage_attachment_data("notes.txt", bytes.clone())
+        .await
+        .unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat_with(
+            &project,
+            ChatAgent::ClaudeCode,
+            "Read it",
+            Some(ChatMode::Ask),
+            true,
+            std::slice::from_ref(&staged.id),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(|row| row.worktree.is_some()))
+        .await;
+    let row = chats.get(&chat).unwrap();
+    assert_eq!(row.mode, ChatMode::Ask);
+    assert!(row.worktree.unwrap().branch.starts_with("aitvaras/chat-"));
+
+    let seen = TranscriptMirror::new();
+    let _seen = core
+        .subscribe_transcript(&chat, TAIL, seen.clone())
+        .unwrap();
+    let sent = || match seen.window().rows.first().map(|row| row.item.clone()) {
+        Some(TranscriptItem::User {
+            text, attachments, ..
+        }) if text == "Read it" => attachments.first().cloned(),
+        _ => None,
+    };
+    seen.deliveries.until(|| sent().is_some()).await;
+    let there = sent().unwrap();
+    assert_eq!(there.name, "notes.txt");
+    assert_eq!(std::fs::read(there.path.unwrap()).unwrap(), bytes);
+    assert!(!Path::new(&staged.path.unwrap()).exists(), "it went along");
+    // Both ends log the file (D14).
+    for (peer, tool) in [
+        (&mac, "chat.attachment.share"),
+        (&server, "chat.attachment.receive"),
+    ] {
+        let log = peer
+            .core
+            .store()
+            .read(|conn| aitvaras_store::activity::range(conn, 1, i64::MAX as u64))
+            .unwrap();
+        assert!(log.iter().any(|entry| entry.tool == tool), "{tool}");
+    }
+}
+
+/// What can't start leaves nothing behind there, and the file here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_that_is_refused_keeps_the_file_and_leaves_no_chat() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let staged = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    let start = |project: String, worktree, model: Option<&str>| {
+        let (remote, id, model) = (remote.clone(), staged.id.clone(), model.map(str::to_owned));
+        async move {
+            let agent = ChatAgent::ClaudeCode;
+            remote
+                .start_chat_with(&project, agent, "Hi", None, worktree, &[id], model, None)
+                .await
+        }
+    };
+    let nowhere = uuid::Uuid::from_u128(7).to_string();
+    // General has no worktrees, the project isn't there, the model isn't listed.
+    assert!(start(general(), true, None).await.is_err());
+    assert!(start(nowhere, false, None).await.is_err());
+    assert!(start(general(), false, Some("--yolo")).await.is_err());
+
+    // Withdrawn access: refused before a byte is asked for (D35).
+    let fetched = || {
+        let log = server
+            .core
+            .store()
+            .read(|conn| aitvaras_store::activity::range(conn, 1, i64::MAX as u64))
+            .unwrap();
+        log.iter()
+            .filter(|entry| entry.tool == "chat.attachment.receive")
+            .count()
+    };
+    let before = fetched();
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert!(start(general(), false, None).await.is_err());
+    assert_eq!(fetched(), before);
+
+    assert_eq!(server.launcher.launched(), 0);
+    assert!(Path::new(&staged.path.unwrap()).is_file());
+    let attachments = server.dir.path().join("attachments");
+    eventually("the server drops what it fetched", || {
+        files_below(&attachments).is_empty()
+    })
+    .await;
+}
+
+/// The offer ends with its call: sending the same request again fetches
+/// nothing and starts no second chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replayed_start_with_files_starts_nothing() {
+    use aitvaras_viewmodels::remote::wire::{Action, AppMessage, OfferedAttachment, PartInfo};
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let action = Action::StartChatWithOptions {
+        project: general(),
+        agent: ChatAgent::ClaudeCode,
+        text: "Hello".into(),
+        mode: None,
+        model: None,
+        effort: None,
+        account: None,
+        worktree: false,
+        transfer: uuid::Uuid::from_u128(9),
+        attachments: vec![OfferedAttachment {
+            id: uuid::Uuid::from_u128(10),
+            name: "notes.txt".into(),
+            info: PartInfo {
+                bytes: 5,
+                sha256: String::new(),
+            },
+        }],
+    };
+    let body = serde_json::to_value(AppMessage::Action { action }).unwrap();
+    let body = Envelope::new(Request::App { body }).encode();
+    let answer = mac
+        .mesh
+        .request(device(1), body, Duration::from_secs(5))
+        .await
+        .unwrap();
+    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
+    let refused = match answer.body {
+        Response::Error { .. } => true,
+        Response::App { body } => body["type"] != "created",
+        _ => false,
+    };
+    assert!(refused);
+    assert_eq!(server.launcher.launched(), 0);
 }
 
 /// What an owner answers to an action from a newer version: an error, and
@@ -3203,6 +3427,8 @@ async fn a_devices_agents_are_managed_from_another_one() {
             aitvaras_viewmodels::AgentPick::new(ChatAgent::ClaudeCode, Some(work.id.clone())),
             "Hello",
             None,
+            false,
+            &[],
             None,
             None,
         )

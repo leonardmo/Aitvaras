@@ -468,7 +468,8 @@ impl RemoteClient {
                 action: Action::PreviewMove { .. },
             } => MOVE_MARGIN,
             AppMessage::Action {
-                action: Action::SendMessageWithAttachments { .. },
+                action:
+                    Action::SendMessageWithAttachments { .. } | Action::StartChatWithOptions { .. },
             } => super::attachments::TRANSFER_TIMEOUT + CALL_DEADLINE,
             AppMessage::Action {
                 action: Action::ReviewProposalServer { .. },

@@ -1547,8 +1547,10 @@ impl RemoteCore {
 
     /// Starts a chat there with a model and effort from
     /// [`Self::agent_models`]; `None` takes that device's own choice.
+    /// `worktree` and the files staged here (`attachments`) need a device
+    /// that knows them; an older one refuses.
     #[allow(clippy::too_many_arguments)]
-    #[uniffi::method(default(account = None))]
+    #[uniffi::method(default(account = None, worktree = false, attachments = []))]
     pub async fn start_chat_with(
         &self,
         project_id: String,
@@ -1558,6 +1560,8 @@ impl RemoteCore {
         model: Option<String>,
         effort: Option<String>,
         account: Option<String>,
+        worktree: bool,
+        attachments: Vec<String>,
     ) -> Result<String, CoreError> {
         let client = self.remote.clone();
         self.run(async move {
@@ -1567,6 +1571,8 @@ impl RemoteCore {
                     AgentPick::new(agent, account),
                     &text,
                     mode,
+                    worktree,
+                    &attachments,
                     model,
                     effort,
                 )

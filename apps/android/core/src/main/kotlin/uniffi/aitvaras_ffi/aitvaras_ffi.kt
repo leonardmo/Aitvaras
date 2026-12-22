@@ -1826,7 +1826,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_in_mode(`ptr`: Long,`projectId`: RustBuffer.ByValue,`agent`: RustBufferChatAgent.ByValue,`text`: RustBuffer.ByValue,`mode`: RustBufferChatMode.ByValue,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(`ptr`: Long,`projectId`: RustBuffer.ByValue,`agent`: RustBufferChatAgent.ByValue,`text`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(`ptr`: Long,`projectId`: RustBuffer.ByValue,`agent`: RustBufferChatAgent.ByValue,`text`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,`worktree`: Byte,`attachments`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_start_login(`ptr`: Long,`cli`: RustBufferSignInCli.ByValue,`account`: RustBuffer.ByValue,
     ): Long
@@ -2496,7 +2496,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_in_mode() and 0xFFFF) != 9516) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_with() and 0xFFFF) != 63393) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_with() and 0xFFFF) != 22402) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_start_login() and 0xFFFF) != 17208) {
@@ -9147,8 +9147,10 @@ public interface RemoteCoreInterface {
     /**
      * Starts a chat there with a model and effort from
      * [`Self::agent_models`]; `None` takes that device's own choice.
+     * `worktree` and the files staged here (`attachments`) need a device
+     * that knows them; an older one refuses.
      */
-    suspend fun `startChatWith`(`projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String? = null): kotlin.String
+    suspend fun `startChatWith`(`projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String? = null, `worktree`: kotlin.Boolean = false, `attachments`: List<kotlin.String> = listOf()): kotlin.String
     
     /**
      * Asks that device to sign `cli` in; its approval card waits there.
@@ -10263,10 +10265,12 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     /**
      * Starts a chat there with a model and effort from
      * [`Self::agent_models`]; `None` takes that device's own choice.
+     * `worktree` and the files staged here (`attachments`) need a device
+     * that knows them; an older one refuses.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `startChatWith`(`projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String?) : kotlin.String {
+    override suspend fun `startChatWith`(`projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String?, `worktree`: kotlin.Boolean, `attachments`: List<kotlin.String>) : kotlin.String {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(
@@ -10279,6 +10283,8 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         FfiConverterOptionalString.lower(`model`),
         FfiConverterOptionalString.lower(`effort`),
         FfiConverterOptionalString.lower(`account`),
+        FfiConverterBoolean.lower(`worktree`),
+        FfiConverterSequenceString.lower(`attachments`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
