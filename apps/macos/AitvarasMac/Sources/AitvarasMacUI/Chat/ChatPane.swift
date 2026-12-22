@@ -191,45 +191,44 @@ struct ChatPane: View {
         return session.openChat?.place ?? .mac
     }
 
-    /// " · on <device>" for a chat a paired device runs.
+    /// ", on <device>" for a chat a paired device runs.
     private var whereSuffix: String {
-        if let mirror = openMirror { return " · on \(session.ownerName(of: mirror))" }
+        if let mirror = openMirror { return ", on \(session.ownerName(of: mirror))" }
         guard let place = session.openChat?.place, place != .mac else { return "" }
-        return " · on \(session.name(of: place))"
+        return ", on \(session.name(of: place))"
     }
 
     private var header: some View {
         PaneHeader {
             if let summary {
                 GlyphIcon(name: summary.glyph, state: DotState(summary.state))
-                PaneTitle(title: summary.title, detail: "\(summary.agentTitle) · \(projectName)\(whereSuffix)")
+                PaneTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)")
+                if let worktree = summary.worktree, !worktree.gone {
+                    Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
+                        .help("Own worktree: \(worktree.path)")
+                }
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
+                if !summary.sandboxed {
+                    UnsandboxedBadge()
+                }
                 if hasChanges {
-                    Picker("View", selection: Binding(
+                    let view = Binding(
                         get: { showingChanges },
-                        set: { show in
+                        set: { (show: Bool) in
                             if show, changes?.chat != session.openChat?.id, let chat = session.openChat {
                                 changes = ChangesModel(chat: chat.id, core: session.core)
                             }
                             showingChanges = show
                         })
-                    ) {
-                        Text("Chat").tag(false)
-                        Text("Changes").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("The chat, or the files it changed (⌘⇧C)")
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
-                }
-                if let worktree = summary.worktree, !worktree.gone {
-                    Chip(text: worktree.branch, symbol: "arrow.triangle.branch")
-                        .help("This chat works in its own worktree: \(worktree.path)")
-                }
-                if !summary.sandboxed {
-                    UnsandboxedBadge()
+                    SegmentedControl(label: "View", options: [(false, "Chat"), (true, "Changes")], selection: view)
+                        .fixedSize()
+                        .help("⌘⇧C")
+                        .background {
+                            Button("Switch View") { view.wrappedValue.toggle() }
+                                .keyboardShortcut("c", modifiers: [.command, .shift])
+                                .hidden()
+                        }
                 }
             } else {
                 PaneTitle(title: "New chat", detail: projectName)
@@ -239,14 +238,13 @@ struct ChatPane: View {
     }
 
     private var emptyTranscript: some View {
-        VStack {
-            Spacer()
-            Text(projectUnavailable ? "No messages in this chat." : "Ask Claude Code or Codex to do something in \(projectName).")
-                .font(.system(size: AitvarasTokens.Text.body))
-                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            Spacer()
+        Group {
+            if projectUnavailable {
+                EmptyState(title: "No messages", look: .gray)
+            } else {
+                EmptyState(title: "What should happen in \(projectName)?")
+            }
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -274,7 +272,7 @@ private struct ChatLinks: View {
             } label: {
                 Label("\(label) \(target.title)", systemImage: icon)
             }
-            .buttonStyle(.link)
+            .buttonStyle(.aitvaras(.plain, size: .sm))
             .font(.system(size: AitvarasTokens.Text.footnote))
             .lineLimit(1)
             .help("Open the linked chat")
@@ -284,7 +282,7 @@ private struct ChatLinks: View {
                 .font(.system(size: AitvarasTokens.Text.footnote))
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                 .lineLimit(1)
-                .help("The linked chat isn't on this Mac and no copy of it is kept here")
+                .help("Not on this Mac")
         }
     }
 }
@@ -312,7 +310,7 @@ private struct MirrorBar: View {
                 Button("Open on \(owner)") {
                     session.select(.chat(mirror.chat.id, on: .device(mirror.owner)))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.aitvaras(.primary))
             } else {
                 Button {
                     continuing = true
@@ -329,9 +327,9 @@ private struct MirrorBar: View {
                         Label("Continue Here", systemImage: "arrow.turn.down.right")
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.aitvaras(.primary))
                 .disabled(continuing)
-                .help("Start a new chat on this Mac from this copy. The original stays on \(owner); nothing merges.")
+                .help("A new chat here from this copy. The original stays on \(owner).")
             }
         }
         .composerBar()
@@ -364,7 +362,7 @@ private struct ArchivedBar: View {
             if keptWorktree != nil {
                 Button("Remove Worktree", action: removeWorktree)
                     .buttonStyle(.aitvaras(.destructive))
-                    .help("Removes the folder; its branch stays. Files only it has are lost.")
+                    .help("The branch stays. Files only the folder has are lost.")
             }
             Button("Unarchive", action: unarchive)
                 .buttonStyle(.aitvaras(.secondary))
@@ -398,7 +396,7 @@ private struct TranscriptArea: View {
     private var follow: TranscriptFollowState { chat.transcript.state }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottom) {
             TranscriptListView(controller: chat.transcript, bottomInset: bottomInset)
                 .padding(.top, AitvarasTokens.Space.sm)
             if !follow.isFollowing {
@@ -408,7 +406,7 @@ private struct TranscriptArea: View {
                     .transition(.opacity)
             }
         }
-        .animation(AitvarasTokens.Spring.snappy, value: follow.isFollowing)
+        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .linear(duration: AitvarasTokens.Duration.fast), value: follow.isFollowing)
     }
 }
 
@@ -438,6 +436,9 @@ struct Composer: View {
     @State private var sending = false
     @State private var requestingCompaction = false
     @State private var draftMode: ChatMode?
+    /// A change into or out of Full access the core keeps until the turn
+    /// has ended (DS9). The core holds it, so it survives leaving the chat.
+    private var pendingMode: ChatMode? { openSummary?.pendingMode }
     @State private var settingMode = false
     /// The model the user picked for a new chat (#282).
     @State private var draftChoice: ModelChoice?
@@ -446,6 +447,7 @@ struct Composer: View {
     /// The open chat whose model changed during a turn: it applies next.
     @State private var pendingModel: String?
     @State private var showingUsage = false
+    @State private var showingContext = false
     /// "Work in a worktree" for a new chat; `nil` until the core suggested.
     @State private var worktree: Bool?
     /// The text's own height, and the one the user dragged the editor to.
@@ -494,18 +496,55 @@ struct Composer: View {
         return selectedMode != nil
     }
 
+    /// The mode the chip shows: one waiting for the turn to end, else the chat's.
+    private var shownMode: ChatMode { pendingMode ?? selectedMode ?? .auto }
+
     private var modePicker: some View {
-        let mode = selectedMode ?? .auto
-        return ChipMenu(text: mode.title, symbol: mode.symbol, tone: mode == .fullAccess ? .risk : .neutral) {
-            ForEach([ChatMode.ask, .auto, .fullAccess], id: \.self) { choice in
-                Toggle(isOn: Binding(get: { choice == mode }, set: { if $0 { changeMode(choice) } })) {
-                    Text(choice.title)
-                    Text(choice.explanation)
+        let mode = shownMode
+        // Full access counts down (DS8); a change into or out of it waits
+        // for the running turn (DS9).
+        let left = mode == .fullAccess ? openSummary?.fullAccessEndsMs.map(FullAccessClock.init) : nil
+        return TimelineView(.everyMinute) { time in
+            let minutes = left?.minutes(at: time.date)
+            ChipPicker(chip: Chip(
+                text: mode.title, symbol: pendingMode != nil ? "clock" : mode.symbol,
+                tone: mode == .fullAccess ? .risk : .neutral, opensMenu: true,
+                detail: minutes.map { "\($0) min" },
+                detailColor: minutes.map { $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text })
+            ) { close in
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+                    PickerList(title: "Permissions", options: [ChatMode.ask, .auto, .fullAccess].map { choice in
+                        PickerOption(
+                            id: choice.title, symbol: choice.symbol, title: choice.title, detail: choice.explanation,
+                            selected: choice == mode, risk: choice == .fullAccess
+                        ) {
+                            if choice != mode { changeMode(choice) }
+                            close()
+                        }
+                    })
+                    if mode == .fullAccess, let minutes, let chat = session.openChat {
+                        HStack {
+                            Text("Ends in \(minutes) min")
+                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                .monospacedDigit()
+                            Spacer()
+                            Button("Add an Hour") { Task { await session.addFullAccessHour(for: chat) } }
+                                .buttonStyle(.aitvaras(.secondary, size: .sm))
+                        }
+                        .font(.aitvaras(.footnote))
+                        .padding(.horizontal, AitvarasTokens.Space.s)
+                    }
                 }
             }
+            .help(modeHelp(mode, minutes: minutes))
         }
-        .help("\(mode.title): \(mode.explanation)")
-        .disabled(selectedMode == nil || sending || settingMode || (isWorking && openSummary?.sandboxed == false))
+        .disabled(selectedMode == nil || sending || settingMode)
+    }
+
+    private func modeHelp(_ mode: ChatMode, minutes: Int?) -> String {
+        if pendingMode != nil { return "\(mode.title) from the next turn" }
+        if let minutes { return "Full access ends in \(minutes) min" }
+        return mode.explanation
     }
 
     private func changeMode(_ mode: ChatMode) {
@@ -513,6 +552,8 @@ struct Composer: View {
             draftMode = mode
             return
         }
+        // Into or out of Full access moves the sandbox, which only a new
+        // turn can do: the core keeps the choice until this one ended (DS9).
         settingMode = true
         Task {
             await session.setMode(mode, for: chat)
@@ -605,11 +646,12 @@ struct Composer: View {
                         Image(systemName: "paperclip").font(.system(size: AitvarasTokens.Text.body))
                     }
                     .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-                    .help("Attach files (or paste, or drop them on the chat)")
+                    .help("Attach files")
                     .accessibilityLabel("Attach files")
                     // The Model chip's lists, once per run (#282); here,
                     // because the chip itself is hidden until they arrive.
                     .task { await session.loadAgentModels() }
+                } chips: {
                     if let chat = session.openChat {
                         deviceChip(chat)
                         openModelChip(chat)
@@ -665,6 +707,9 @@ struct Composer: View {
         .composerPlace()
         .onChange(of: barHeight, initial: true) { chromeHeight = max(0, barHeight - editorHeight) }
         .onAppear { focusRequest += 1 }
+        .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
+            noteContextSize()
+        }
         .onChange(of: session.selection) {
             draftMode = nil
             clearAppliedModel()
@@ -673,11 +718,18 @@ struct Composer: View {
         // Another device has its own models.
         .onChange(of: runOn) { draftMode = nil; draftChoice = nil }
         .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
-        .onChange(of: isWorking) { clearAppliedModel() }
+        .onChange(of: isWorking) {
+            clearAppliedModel()
+        }
         .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
             worktree = nil
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
             worktree = await session.suggestsWorktree(in: id)
+        }
+        .onChange(of: session.pendingMove, initial: true) {
+            guard let destination = session.pendingMove, session.openChat != nil else { return }
+            session.pendingMove = nil
+            moving = destination
         }
         .sheet(item: Binding(get: { moving.map(MoveRequest.init) }, set: { moving = $0?.place })) { request in
             if let chat = session.openChat {
@@ -748,19 +800,10 @@ struct Composer: View {
                             agent: usage.agent == .codex ? "Codex" : "Claude", readings: readings, now: now)
                     }
                     if let context, let chat = session.openChat {
-                        MeterRow(
-                            name: "Context", value: Self.share(context).map(Self.percent) ?? "–",
-                            fraction: Self.share(context) ?? 0, gradient: AitvarasTokens.Gradient.dusk,
-                            note: "Aitvaras added \(context.addedBytes.formatted(.byteCount(style: .file))) since the last reset")
-                        if context.canCompact || context.compactQueued {
-                            compactButton(context, for: chat).buttonStyle(.aitvaras(.secondary))
-                        }
+                        contextDetails(context, for: chat)
                     }
                 }
-                .padding(AitvarasTokens.Space.lg)
-                .frame(width: 230)
-                // The system's own glass turns gray in a background window.
-                .presentationBackground(AitvarasTokens.Color.Surface.card)
+                .figuresPanel()
             }
     }
 
@@ -791,22 +834,38 @@ struct Composer: View {
     /// A new chat's device and agent.
     @ViewBuilder
     private var newChatChips: some View {
-        if places.count > 1 {
-            ChipMenu(text: session.name(of: runOn), symbol: deviceSymbol(runOn)) {
-                ForEach(places, id: \.self) { choice in
-                    Button(session.name(of: choice)) { place = choice }
+        // Always shown, "This Mac" too (DS26).
+        ChipPicker(chip: Chip(
+            text: session.name(of: runOn), symbol: deviceSymbol(runOn), opensMenu: true)
+        ) { close in
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+                PickerList(title: "Runs on", options: places.map { choice in
+                    deviceOption(choice, selected: choice == runOn) {
+                        place = choice
+                        close()
+                    }
+                })
+                if offersWorktree {
+                    Toggle(isOn: Binding(get: { worktree == true }, set: { worktree = $0 })) {
+                        HStack(spacing: AitvarasTokens.Space.s) {
+                            PickerMark(symbol: "arrow.triangle.branch")
+                            Text("Own worktree")
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .toggleStyle(.aitvaras)
+                    .padding(.horizontal, AitvarasTokens.Space.s)
                 }
             }
-            .help("Which device runs this chat")
-        } else if runOn != .mac {
-            Chip(text: session.name(of: runOn), symbol: deviceSymbol(runOn))
-                .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
         }
+        .help("Runs on \(session.name(of: runOn))")
         // The lists of the device that runs the chat; another device's
         // come from its last status report.
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all,
-            leavesToDevice: runOn != .mac
+            usage: usageReadings(ChatAgent.all, on: runOn), problems: agentProblems(on: runOn),
+            sizes: contextSizes(ChatAgent.all, on: runOn), leavesToDevice: runOn != .mac,
+            opened: { checkAgents(on: runOn) }
         ) { choice in
             agent = choice.agent
             agentPicked = true
@@ -823,14 +882,7 @@ struct Composer: View {
             if !agentPicked { agent = chosen.agent }
         }
         if offersWorktree {
-            Button { worktree = !(worktree ?? false) } label: {
-                Chip(text: "Own worktree", symbol: "arrow.triangle.branch", tone: worktree == true ? .on : .neutral)
-            }
-            .buttonStyle(.plain)
-            .help(worktree == true
-                ? "Works in its own worktree and branch, beside the checkout. Click to work in the checkout."
-                : "Works in the project's checkout. Click to give it its own worktree and branch.")
-            .accessibilityAddTraits(worktree == true ? .isSelected : [])
+            WorktreeChip(on: worktree == true) { worktree = !(worktree ?? false) }
         }
     }
 
@@ -877,6 +929,44 @@ struct Composer: View {
         if !isWorking, pendingModel == session.openChat?.id { pendingModel = nil }
     }
 
+    /// What each agent has used of its limits on `place`, for the model picker.
+    private func usageReadings(_ agents: [ChatAgent], on place: Place) -> [ChatAgent: [UsageReading]] {
+        let now = Date()
+        return Dictionary(uniqueKeysWithValues: agents.compactMap { agent in
+            session.usage(of: agent, on: place).map { (agent, UsageReading.readings($0, now: now)) }
+        })
+    }
+
+    /// Agents the chat's device reported as not installed or signed out.
+    private func agentProblems(on place: Place) -> [ChatAgent: String] {
+        var out: [ChatAgent: String] = [:]
+        for row in session.signIn(on: place) {
+            let agent: ChatAgent? = switch row.cli {
+            case .claudeCode: .claudeCode
+            case .codex: .codex
+            case .gitHub: nil
+            }
+            if let agent, let problem = ChatAgent.problem(row.state) { out[agent] = problem }
+        }
+        return out
+    }
+
+    private func contextSizes(_ agents: [ChatAgent], on place: Place) -> [ChatAgent: [String: UInt64]] {
+        let lists = session.agentModels(on: place)
+        return Dictionary(uniqueKeysWithValues: agents.map { agent in
+            (agent, Dictionary(uniqueKeysWithValues: (lists[agent] ?? []).compactMap { model in
+                session.contextSizes.size(of: model.id, agent: agent).map { (model.id, $0) }
+            }))
+        })
+    }
+
+    /// The open chat's turn said how large its model's context is.
+    private func noteContextSize() {
+        guard let window = session.openChat?.transcript.state.live.context?.windowTokens,
+              let summary = openSummary, let agent = summary.agent else { return }
+        session.contextSizes.note(window, model: summary.model, agent: agent)
+    }
+
     private func openModelChip(_ chat: OpenChat) -> some View {
         Group {
             if let open = openChoice(chat) {
@@ -886,7 +976,10 @@ struct Composer: View {
                     switching: AgentSwitch.of(
                         agents, running: live?.handover?.from ?? open.choice.agent,
                         sessions: live?.sessions ?? [], handover: live?.handover),
-                    pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place)
+                    usage: usageReadings(agents, on: chat.place), problems: agentProblems(on: chat.place),
+                    sizes: contextSizes(agents, on: chat.place),
+                    pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
+                    opened: { checkAgents(on: chat.place) }
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
@@ -898,6 +991,13 @@ struct Composer: View {
     }
 
     /// Another device's lists as its last status report has them.
+    /// The model picker opened. Only then, not when the composer appears:
+    /// the sign-in check runs the CLIs.
+    private func checkAgents(on place: Place) {
+        refreshModels(on: place)
+        if place == .mac { Task { await session.refreshSignIn() } }
+    }
+
     private func refreshModels(on place: Place) {
         if let id = place.deviceId { session.device(id)?.refreshModels() }
     }
@@ -909,50 +1009,62 @@ struct Composer: View {
     }
 
     private func deviceSymbol(_ place: Place) -> String {
-        place == .mac ? "laptopcomputer" : "server.rack"
+        place.deviceId.map { session.device($0)?.symbol ?? "server.rack" } ?? "laptopcomputer"
     }
 
-    /// The context pill; its menu says how much is used and compacts.
+    /// A device in the picker, with the agents that answered on it.
+    private func deviceOption(_ place: Place, selected: Bool, action: @escaping () -> Void) -> PickerOption {
+        let lists = session.agentModels(on: place)
+        let agents = ChatAgent.all.filter { lists[$0]?.isEmpty == false }.map(\.title).joined(separator: ", ")
+        let reachable = isReachable(place)
+        let status = place.deviceId.flatMap { session.device($0)?.row.status } ?? ""
+        return PickerOption(
+            id: place.deviceId ?? "mac", symbol: deviceSymbol(place), title: session.name(of: place),
+            detail: reachable && !agents.isEmpty ? agents : status, selected: selected, enabled: selected || reachable,
+            action: action)
+    }
+
+    /// The context pill; it opens how much is used and Compact Now.
     private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
-        let fraction = Self.share(gauge)
         let summary = Self.summary(gauge)
-        return Menu {
-            Section(summary) {
-                if let used = gauge.usedTokens, let window = gauge.windowTokens {
-                    Text("\(used.formatted()) of \(window.formatted()) tokens")
-                }
-                if gauge.addedBytes > 0 {
-                    Text("Aitvaras added \(gauge.addedBytes.formatted()) bytes since the last reset")
-                }
+        return Button { showingContext.toggle() } label: { ContextPill(used: Self.share(gauge) ?? 0) }
+            .buttonStyle(.plain)
+            .help(summary)
+            .accessibilityLabel(summary)
+            .popover(isPresented: $showingContext, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) { contextDetails(gauge, for: chat) }
+                    .figuresPanel()
             }
-            if gauge.canCompact || gauge.compactQueued {
-                compactButton(gauge, for: chat)
-            }
-        } label: {
-            ContextPill(used: fraction ?? 0)
+    }
+
+    @ViewBuilder
+    private func contextDetails(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
+        MeterRow(
+            name: "Context", value: Self.share(gauge).map(Self.percent) ?? "–",
+            fraction: Self.share(gauge) ?? 0, gradient: AitvarasTokens.Gradient.dusk,
+            note: "Aitvaras added \(gauge.addedBytes.formatted(.byteCount(style: .file))) since the last reset")
+        if gauge.canCompact || gauge.compactQueued {
+            compactButton(gauge, for: chat).buttonStyle(.aitvaras(.secondary))
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(summary)
-        .accessibilityLabel(summary)
     }
 
     /// Where the open chat runs; choosing another device moves it there.
     private func deviceChip(_ chat: OpenChat) -> some View {
         let targets = session.moveTargets(from: chat.place)
-        return ChipMenu(text: session.name(of: chat.place), symbol: deviceSymbol(chat.place)) {
-            Section("Move to") {
-                ForEach(targets, id: \.self) { target in
-                    Button(session.name(of: target)) { moving = target }
-                }
-            }
+        let offline = session.devices.filter { !$0.isOnline }.map { Place.device($0.id) }.filter { $0 != chat.place }
+        return ChipPicker(chip: Chip(
+            text: session.name(of: chat.place), symbol: deviceSymbol(chat.place), opensMenu: true)
+        ) { close in
+            PickerList(title: "Runs on", options: [chat.place].map { deviceOption($0, selected: true, action: close) }
+                + (targets + offline).map { target in
+                    deviceOption(target, selected: false) {
+                        close()
+                        moving = target
+                    }
+                })
         }
         .disabled(targets.isEmpty || isMoving || sending)
-        .help(targets.isEmpty
-            ? "Runs on \(session.name(of: chat.place)); no other device is online"
-            : "Runs on \(session.name(of: chat.place)). Choose another device to move the chat there.")
+        .help(targets.isEmpty ? "Runs on \(session.name(of: chat.place))" : "Move to another device")
     }
 
     private func send() {
@@ -994,12 +1106,42 @@ struct Composer: View {
     }
 }
 
+/// "Own worktree" for a new chat in a git project; in the compact pill it
+/// is a switch in the Device menu instead (L4).
+private struct WorktreeChip: View {
+    let on: Bool
+    let toggle: () -> Void
+    @Environment(\.chipInPill) private var inPill
+
+    var body: some View {
+        if !inPill {
+            Button(action: toggle) {
+                Chip(text: "Own worktree", symbol: "arrow.triangle.branch", tone: on ? .on : .neutral)
+            }
+            .buttonStyle(.plain)
+            .help(on ? "Own worktree and branch" : "Works in the checkout")
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
+    }
+}
+
+/// Minutes left of Full access.
+struct FullAccessClock: Equatable {
+    let endsMs: UInt64
+
+    /// Whole minutes left, rounded up, never below 0.
+    func minutes(at date: Date) -> Int {
+        let left = Double(endsMs) / 1000 - date.timeIntervalSince1970
+        return max(0, Int((left / 60).rounded(.up)))
+    }
+}
+
 /// Full access in a chat the user started runs without Aitvaras's sandbox;
 /// the header always says so (D31).
 struct UnsandboxedBadge: View {
     var body: some View {
-        Chip(text: "Outside the sandbox", symbol: "lock.open", tone: .risk)
-            .help("Full access: this chat's agent runs with your full access to files and network, without Aitvaras's sandbox. It applies from the next message.")
+        Chip(text: "Outside the sandbox", symbol: "exclamationmark.shield", tone: .risk, small: true)
+            .help("Runs without the sandbox, with your access to files and network")
             .accessibilityLabel("Full access, outside the sandbox")
     }
 }

@@ -8,7 +8,8 @@ import XCTest
 @MainActor
 final class ShellTests: XCTestCase {
     private var defaults = UserDefaults()
-    private let suite = "ShellTests"
+    /// Its own per process: parallel test runs share nothing.
+    private let suite = "ShellTests-\(ProcessInfo.processInfo.processIdentifier)"
 
     override func setUp() async throws {
         defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -55,6 +56,94 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(appearance.sidebarWidth, AitvarasTokens.Layout.sidebarWidthMin)
         appearance.setSidebarWidth(5000)
         XCTAssertEqual(appearance.sidebarWidth, AitvarasTokens.Layout.sidebarWidth * 1.5)
+    }
+
+    /// L1/L2: the sidebar folds into the rail when the content would get
+    /// narrower than its minimum, and unfolds at the same width.
+    func testTheSidebarFoldsWhereTheContentWouldGetTooNarrow() {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        let edge = appearance.sidebarWidth + AitvarasTokens.Layout.contentMinWidth
+        XCTAssertFalse(appearance.folds(windowWidth: edge))
+        XCTAssertTrue(appearance.folds(windowWidth: edge - 1))
+        XCTAssertTrue(appearance.folds(windowWidth: AitvarasTokens.Layout.windowMinWidth))
+        // The window's minimum still fits the rail and the content.
+        XCTAssertGreaterThanOrEqual(
+            AitvarasTokens.Layout.windowMinWidth,
+            AitvarasTokens.Layout.railWidth + AitvarasTokens.Layout.contentMinWidth - 1)
+        appearance.sidebarShown = false
+        XCTAssertTrue(appearance.folds(windowWidth: 5000))
+    }
+
+    /// The minimum holds once the window is on screen, where SwiftUI's
+    /// hosting controller resets `contentMinSize` to zero.
+    func testTheShownWindowKeepsItsMinimumSize() {
+        let window = NSWindow.shell(title: "Test", content: PaneHeader("Test").frame(maxHeight: .infinity))
+        defer { window.close() }
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        window.setContentSize(NSSize(width: 300, height: 200))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(window.contentView?.frame.size, NSWindow.minimumSize)
+    }
+
+    /// With room the button shows and hides the sidebar. Without room there
+    /// is no button, the shortcut opens the bar, and the user's choice for a
+    /// wider window stays.
+    func testTheSidebarButtonFollowsTheWindowsRoom() {
+        let needed = AitvarasTokens.Layout.sidebarWidth + AitvarasTokens.Layout.contentMinWidth
+        for shown in [true, false] {
+            let appearance = Appearance(defaults: defaults) { _ in }
+            appearance.sidebarShown = shown
+            XCTAssertFalse(appearance.sidebarFits(windowWidth: needed - 1))
+            appearance.toggleSidebar(windowWidth: needed - 1)
+            XCTAssertTrue(appearance.peeking)
+            appearance.toggleSidebar(windowWidth: needed - 1)
+            XCTAssertFalse(appearance.peeking)
+            XCTAssertEqual(appearance.sidebarShown, shown)
+
+            XCTAssertTrue(appearance.sidebarFits(windowWidth: needed))
+            XCTAssertEqual(appearance.folds(windowWidth: needed), !shown)
+            appearance.toggleSidebar(windowWidth: needed)
+            XCTAssertEqual(appearance.folds(windowWidth: needed), shown)
+        }
+    }
+
+    /// No button in the app changes the window's size.
+    func testTheSidebarButtonLeavesTheWindowAlone() {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        let window = NSWindow.shell(title: "Test", content: WindowShell(appearance: appearance) {
+            Color.clear
+        } rail: { Color.clear } list: { Color.clear } content: { Color.clear })
+        defer { window.close() }
+        window.orderFront(nil)
+        for width in [AitvarasTokens.Layout.windowMinWidth, 1000] {
+            window.setContentSize(NSSize(width: width, height: 600))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            let before = window.frame
+            appearance.toggleSidebar(windowWidth: width)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            XCTAssertEqual(window.frame, before)
+            appearance.endPeek()
+        }
+    }
+
+    /// The bar opens at once and closes when the pointer is elsewhere, also
+    /// when no exit event came; not while a name is typed in it.
+    func testTheOpenBarFollowsThePointer() async throws {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        var inside = true
+        appearance.pointerOnBar = { inside }
+        appearance.hoverFloating()
+        XCTAssertTrue(appearance.peeking)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(appearance.peeking)
+        appearance.holdFloating(true)
+        inside = false
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(appearance.peeking, "a name is being typed")
+        appearance.holdFloating(false)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(appearance.peeking)
     }
 
     func testTheChatTextSizeStepsWithinItsRangeAndIsKept() {

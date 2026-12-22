@@ -1719,7 +1719,6 @@ async fn a_new_mode_applies_at_the_next_turn() {
 /// idle unsandboxed agent at once rather than at the next message.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_full_access_ends_the_unsandboxed_agent_at_once() {
-    use aitvaras_chat::ChatError;
     use aitvaras_model::Mode;
     use std::sync::atomic::Ordering;
 
@@ -1744,16 +1743,17 @@ async fn leaving_full_access_ends_the_unsandboxed_agent_at_once() {
     s.wait_until("the message", |_| (outside.sent().len() == 1).then_some(()))
         .await;
 
-    // Into the sandbox while the turn runs outside it: refused.
-    assert!(matches!(
-        s.service.set_mode(chat, Mode::Auto).await,
-        Err(ChatError::Busy)
-    ));
-    // Ask is also inside.
-    assert!(matches!(
-        s.service.set_mode(chat, Mode::Ask).await,
-        Err(ChatError::Busy)
-    ));
+    // Into the sandbox while the turn runs outside it: the choice waits
+    // for the turn, and the badge stays meanwhile. Ask is also inside.
+    for inside in [Mode::Auto, Mode::Ask] {
+        s.service.set_mode(chat, inside).await.unwrap();
+        assert_eq!(s.chat(chat).mode, Mode::FullAccess);
+        assert!(!s.chat(chat).sandboxed());
+        assert_eq!(s.chat(chat).mode_next, Some(inside));
+    }
+    assert!(!outside.shut_down.load(Ordering::SeqCst));
+    // Taken back: the turn's end changes nothing.
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
     outside.end_turn();
     s.finish_turn(chat, None).await;
     assert!(!outside.shut_down.load(Ordering::SeqCst));
@@ -2063,6 +2063,31 @@ async fn archived_chats_keep_their_history_and_can_be_reopened() {
         && entry.provenance.trigger == Trigger::User));
 }
 
+/// The user picks a chat's glyph from the set; anything else is refused,
+/// and the change is logged as the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_picks_a_glyph_from_the_set() {
+    let s = setup(ReplayLauncher::new(CLAUDE, "plain")).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, sent_text(CLAUDE, "plain", 0))
+        .await
+        .unwrap();
+    s.finish_turn(chat, None).await;
+    s.service.set_glyph(chat, "database").await.unwrap();
+    assert_eq!(s.chat(chat).glyph, "database");
+    assert!(s.service.set_glyph(chat, "not-a-glyph").await.is_err());
+    assert!(s.service.set_glyph(chat, "").await.is_err());
+    assert_eq!(
+        s.chat(chat).glyph,
+        "database",
+        "a refused glyph changes nothing"
+    );
+    assert!(s.entries().iter().any(|entry| entry.tool == "chat.glyph"
+        && entry.provenance.chat == Some(chat)
+        && entry.provenance.trigger == Trigger::User));
+}
+
 /// A command that only reads is answered without a card, even in Ask
 /// (D14); one that changes something still gets one.
 #[tokio::test(flavor = "multi_thread")]
@@ -2322,4 +2347,469 @@ async fn find_omits_thinking_around_redacted_calls_and_approvals() {
             })
             .unwrap();
     }
+}
+
+/// DS8: once Full access's time is up, no turn starts in it: the next one
+/// runs in the earlier mode, inside the sandbox, after the agent outside it
+/// ended. The sweep ends it in an idle chat too, and Add an Hour holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ended_full_access_never_starts_a_turn() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+    const MINUTE: u64 = 60_000;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.service.send(chat, "outside").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let outside = fake.latest();
+    assert!(!fake.modes.lock().unwrap()[1].sandboxed());
+    s.wait_until("the message", |_| (outside.sent().len() == 1).then_some(()))
+        .await;
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+
+    // Add an Hour, then let both hours pass.
+    s.service.add_full_access_hour(chat).await.unwrap();
+    s.clock.advance_ms(61 * MINUTE);
+    assert_eq!(s.chat(chat).mode, Mode::FullAccess, "the added hour holds");
+    s.clock.advance_ms(60 * MINUTE);
+
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("the sandboxed relaunch", |_| {
+        (fake.launched() == 3).then_some(())
+    })
+    .await;
+    let mode = fake.modes.lock().unwrap()[2];
+    assert_eq!(mode.mode, Mode::Ask, "back to the mode before Full access");
+    assert!(mode.sandboxed());
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the agent outside ended"
+    );
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).full_access_until_ms, None);
+    // Outside Full access, Add an Hour is refused.
+    assert!(s.service.add_full_access_hour(chat).await.is_err());
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+
+    // Idle when it ends: the sweep puts it back without a message.
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.clock.advance_ms(60 * MINUTE);
+    s.service.end_full_access_sweep().await;
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+}
+
+/// A chat with a turn running outside the sandbox, in Full access since
+/// just before it.
+/// The turn end the adapters report when the CLI dies during a turn; the
+/// exit follows it.
+fn crashed_turn() -> AgentEvent {
+    AgentEvent::TurnEnded {
+        inputs: vec![],
+        outcome: aitvaras_agents::TurnOutcome::Failed(aitvaras_agents::FailureKind::Crashed),
+        without_answer: false,
+        fork_point: None,
+    }
+}
+
+async fn running_outside(fake: &Arc<FakeLauncher>, s: &Setup) -> (ChatId, Arc<common::FakeAgent>) {
+    use aitvaras_model::Mode;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.service.send(chat, "outside").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let outside = fake.latest();
+    assert!(!fake.modes.lock().unwrap()[1].sandboxed());
+    s.wait_until("the message", |_| (outside.sent().len() == 1).then_some(()))
+        .await;
+    (chat, outside)
+}
+
+/// Review of #379: Full access runs out during a turn with `/compact` and
+/// a message queued. Ending it stops the agent from inside its own event
+/// task, which must not stop what was queued.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_compact_and_message_run_sandboxed_after_full_access_ran_out() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.send(chat, "/compact").await.unwrap();
+    s.service.send(chat, "next").await.unwrap();
+    s.clock.advance_ms(61 * 60_000);
+    outside.end_turn();
+
+    s.wait_until("the sandboxed relaunch", |_| {
+        (fake.launched() == 3).then_some(())
+    })
+    .await;
+    let mode = fake.modes.lock().unwrap()[2];
+    assert_eq!(mode.mode, Mode::Ask);
+    assert!(mode.sandboxed());
+    assert!(outside.shut_down.load(Ordering::SeqCst));
+    let inside = fake.latest();
+    s.wait_until("the compact command", |_| {
+        (inside.sent() == ["/compact"]).then_some(())
+    })
+    .await;
+    inside.end_turn();
+    s.wait_until("the queued message", |_| {
+        (inside.sent() == ["/compact", "next"]).then_some(())
+    })
+    .await;
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert!(!s.service.live(chat).compact_queued);
+}
+
+/// Review of #379: a turn the CLI starts itself (a background task
+/// finished) after Full access ran out doesn't run outside the sandbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clis_own_turn_doesnt_run_in_ended_full_access() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.clock.advance_ms(61 * 60_000);
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+    outside.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+
+    // The shutdown is no store change, so `wait_until` could miss it.
+    for _ in 0..2000 {
+        if outside.shut_down.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the agent outside ends"
+    );
+    assert_ne!(s.chat(chat).status, ChatStatus::Running);
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).full_access_until_ms, None);
+    assert_eq!(fake.launched(), 2, "nothing starts in its place");
+}
+
+/// The sweep ends the agent outside the sandbox in an idle chat, and
+/// leaves a running turn alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sweep_ends_an_idle_agent_outside_and_spares_a_running_turn() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.clock.advance_ms(61 * 60_000);
+    s.service.end_full_access_sweep().await;
+    assert_eq!(s.chat(chat).mode, Mode::FullAccess, "the turn keeps it");
+    assert!(!outside.shut_down.load(Ordering::SeqCst));
+
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+    // The sweep skips a chat whose turn is still being put away, and comes
+    // again.
+    for _ in 0..200 {
+        s.service.end_full_access_sweep().await;
+        if s.chat(chat).mode == Mode::Ask {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the agent outside the sandbox ended"
+    );
+}
+
+/// Review of #379: Ask chosen during a Full access turn is kept by the core,
+/// not by a view: the turn keeps running outside, and the queued message
+/// after it runs in the sandbox, in Ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mode_chosen_during_a_full_access_turn_applies_before_the_next_one() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.send(chat, "next").await.unwrap();
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    assert_eq!(s.chat(chat).mode, Mode::FullAccess, "the turn keeps it");
+    assert_eq!(s.chat(chat).mode_next, Some(Mode::Ask));
+    assert!(!outside.shut_down.load(Ordering::SeqCst));
+
+    outside.end_turn();
+    s.wait_until("the sandboxed relaunch", |_| {
+        (fake.launched() == 3).then_some(())
+    })
+    .await;
+    let mode = fake.modes.lock().unwrap()[2];
+    assert_eq!(mode.mode, Mode::Ask);
+    assert!(mode.sandboxed());
+    assert!(outside.shut_down.load(Ordering::SeqCst));
+    let inside = fake.latest();
+    s.wait_until("the queued message", |_| {
+        (inside.sent() == ["next"]).then_some(())
+    })
+    .await;
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).mode_next, None);
+    assert_eq!(s.chat(chat).full_access_until_ms, None);
+}
+
+/// With nothing queued the waiting mode applies when the turn ends, and
+/// choosing the chat's own mode again drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_mode_applies_at_the_turns_end_and_can_be_taken_back() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.set_mode(chat, Mode::Auto).await.unwrap();
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert_eq!(s.chat(chat).mode_next, None, "taken back");
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+    s.wait_until("the mode", |s| {
+        (s.chat(chat).mode == Mode::Ask).then_some(())
+    })
+    .await;
+    assert!(outside.shut_down.load(Ordering::SeqCst));
+    assert_eq!(fake.launched(), 2, "nothing starts by itself");
+
+    // Into Full access during a sandboxed turn waits the same way.
+    s.service.send(chat, "inside").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 3).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.wait_until("Full access", |s| {
+        (s.chat(chat).mode == Mode::FullAccess).then_some(())
+    })
+    .await;
+    assert!(s.chat(chat).full_access_until_ms.is_some());
+}
+
+/// An Ask chat's first turn runs, the user picks Full access, and the
+/// turn ends with `outcome`. Returns whether the next turn ran sandboxed.
+async fn next_turn_sandboxed_after(outcome: aitvaras_agents::TurnOutcome) -> bool {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    fake.latest().emit(AgentEvent::TurnEnded {
+        inputs: vec![],
+        outcome,
+        without_answer: false,
+        fork_point: None,
+    });
+    s.wait_until("the choice is settled", |s| {
+        let record = s.chat(chat);
+        (!record.status.is_active() && record.mode_next.is_none()).then_some(())
+    })
+    .await;
+    let before = fake.launched();
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("the message", |_| {
+        (fake.launched() > before || fake.latest().sent().len() > 1).then_some(())
+    })
+    .await;
+    let sandboxed = fake.modes.lock().unwrap().last().unwrap().sandboxed();
+    assert_eq!(s.chat(chat).mode == Mode::FullAccess, !sandboxed);
+    sandboxed
+}
+
+/// A usage limit ends the turn, but not as the user expected: the waiting
+/// Full access is dropped (auto-continue could start the next turn alone).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_full_access_is_dropped_at_a_usage_limit() {
+    use aitvaras_agents::TurnOutcome;
+    assert!(next_turn_sandboxed_after(TurnOutcome::UsageLimit { resets_at: None }).await);
+}
+
+/// Done or stopped by the user: the Full access they chose applies (D14).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_full_access_applies_after_a_completed_or_stopped_turn() {
+    use aitvaras_agents::TurnOutcome;
+    assert!(!next_turn_sandboxed_after(TurnOutcome::Interrupted).await);
+    assert!(!next_turn_sandboxed_after(TurnOutcome::Completed).await);
+}
+
+/// Full access chosen during a turn that then crashed doesn't start later
+/// on its own: the next turn stays in the sandbox and the choice is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_full_access_is_dropped_when_its_turn_crashed() {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+    // As the adapters report a CLI that died during a turn.
+    fake.latest().emit(crashed_turn());
+    fake.latest().emit(AgentEvent::Exited {
+        failure: Some(aitvaras_agents::FailureKind::Crashed),
+    });
+    s.wait_until("failed", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    assert!(fake.modes.lock().unwrap()[1].sandboxed());
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).mode_next, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_ask_applies_before_the_next_turn_after_a_crash() {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    // As the adapters report a CLI that died during a turn.
+    outside.emit(crashed_turn());
+    outside.emit(AgentEvent::Exited {
+        failure: Some(aitvaras_agents::FailureKind::Crashed),
+    });
+    s.wait_until("failed", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("relaunch", |_| (fake.launched() == 3).then_some(()))
+        .await;
+    assert!(fake.modes.lock().unwrap()[2].sandboxed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_agents_last_events_leave_the_new_turn_alone() {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.send(chat, "/compact").await.unwrap();
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    outside.end_turn();
+    s.wait_until("relaunch", |_| (fake.launched() == 3).then_some(()))
+        .await;
+    let inside = fake.latest();
+    s.wait_until("compact", |_| (inside.sent() == ["/compact"]).then_some(()))
+        .await;
+    outside.end_turn();
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(s.chat(chat).status.is_active(), "{:?}", s.chat(chat).status);
+}
+
+/// A waiting Full access is dropped before a turn the CLI starts itself:
+/// the chat stays in Ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clis_own_turn_drops_a_waiting_full_access() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+    // As after a Stop the CLI didn't take: no TurnEnded, the process lives.
+    s.store
+        .write(move |ctx| aitvaras_store::chats::set_status(ctx, chat, ChatStatus::Stopped, None))
+        .await
+        .unwrap();
+    fake.latest().emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    s.wait_until("the choice is gone", |s| {
+        s.chat(chat).mode_next.is_none().then_some(())
+    })
+    .await;
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
+    assert_eq!(s.chat(chat).full_access_until_ms, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clis_own_turn_runs_in_a_waiting_ask_not_in_full_access() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, outside) = running_outside(&fake, &s).await;
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    // As after a Stop the CLI didn't take: no TurnEnded, the process lives.
+    s.store
+        .write(move |ctx| aitvaras_store::chats::set_status(ctx, chat, ChatStatus::Stopped, None))
+        .await
+        .unwrap();
+    outside.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "outside still runs"
+    );
+    assert_ne!(s.chat(chat).status, ChatStatus::Running);
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
 }

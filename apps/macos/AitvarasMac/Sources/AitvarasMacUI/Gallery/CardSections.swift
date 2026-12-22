@@ -150,8 +150,8 @@ extension GallerySample {
             memory(.found, ["Prefers short answers", "Tests run with npm test", "The trip starts on May 3"]),
             memory(.saved, ["Is allergic to peanuts"], undone: true),
             .marker(text: "Context compacted", tone: .info),
-            .marker(text: "Stopped", tone: .warning),
-            .marker(text: "Failed: no connection", tone: .error),
+            .marker(text: "Stopped by you", tone: .warning),
+            .marker(text: "Connection lost", tone: .error),
         ]
     }
 }

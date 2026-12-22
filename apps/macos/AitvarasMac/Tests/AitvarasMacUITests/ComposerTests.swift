@@ -148,6 +148,8 @@ final class ComposerTests: XCTestCase {
         func fold(at width: CGFloat) -> ComposerFold? {
             var shown: ComposerFold?
             let row = ComposerControls {
+                EmptyView()
+            } chips: {
                 Chip(text: "This Mac", symbol: "laptopcomputer")
                 Chip(text: "Claude Code", symbol: "cloud")
             } meters: { fold in
@@ -167,6 +169,6 @@ final class ComposerTests: XCTestCase {
         }
         XCTAssertEqual(fold(at: 600), .full)
         XCTAssertEqual(fold(at: 320), .compactUsage)
-        XCTAssertEqual(fold(at: 180), .compactChips)
+        XCTAssertEqual(fold(at: 180), .compactChips, "the chips are one pill of icons (L4)")
     }
 }

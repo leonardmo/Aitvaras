@@ -23,7 +23,8 @@
 #   update key without a release tag or with a tag only made locally, a
 #   build whose version or update key isn't the derived one, another
 #   update key, and a version older than the installed one (unless
-#   ALLOW_OLDER=1); make release-mac refuses the update key without a tag
+#   ALLOW_OLDER=1), also for a copy under the app's earlier name, and
+#   another app that is called Aitvaras.app; make release-mac refuses the update key without a tag
 #   and can't be given a version. The tests' prebuilt shortcut never
 #   installs into /Applications.
 #
@@ -172,16 +173,16 @@ printf '%s\n' '#include <signal.h>' '#include <stdio.h>' '#include <stdlib.h>' '
 self_ents="$root/apps/macos/App/SelfSigned.entitlements"
 key=$(printf 'test update key' | base64)
 other_key=$(printf 'another update key' | base64)
-# make_app <dir> <marketing> <build> <update key> [entitlements] → <dir>/Aitvaras Next.app, ad-hoc as Xcode leaves it
+# make_app <dir> <marketing> <build> <update key> [entitlements] → <dir>/Aitvaras.app, ad-hoc as Xcode leaves it
 make_app() {
-    local app="$1/Aitvaras Next.app" ents=${5:-$self_ents}
+    local app="$1/Aitvaras.app" ents=${5:-$self_ents}
     rm -rf "$1"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers/Helper.app/Contents/MacOS"
     cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>Aitvaras Next</string>
+<key>CFBundleExecutable</key><string>Aitvaras</string>
 <key>CFBundleIdentifier</key><string>app.aitvaras.next</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$2</string>
@@ -191,9 +192,9 @@ make_app() {
 <key>AitvarasQuitsOnSIGTERM</key><true/>
 </dict></plist>
 EOF
-    sed -e 's/Aitvaras Next/Helper/; s/app.aitvaras.next/app.aitvaras.next.helper/' "$app/Contents/Info.plist" \
+    sed -e 's/Aitvaras/Helper/; s/app.aitvaras.next/app.aitvaras.next.helper/' "$app/Contents/Info.plist" \
         > "$app/Contents/Helpers/Helper.app/Contents/Info.plist"
-    cp "$work/bin" "$app/Contents/MacOS/Aitvaras Next"
+    cp "$work/bin" "$app/Contents/MacOS/Aitvaras"
     cp "$work/bin" "$app/Contents/MacOS/aitvaras-mcp"
     cp "$work/bin" "$app/Contents/Helpers/Helper.app/Contents/MacOS/Helper"
     codesign -s - -f "$app/Contents/MacOS/aitvaras-mcp" 2>/dev/null
@@ -201,18 +202,18 @@ EOF
     codesign -s - -f -o runtime --entitlements "$ents" "$app" 2>/dev/null
 }
 apps="$work/Applications"
-installed="$apps/Aitvaras Next.app"
+installed="$apps/Aitvaras.app"
 # install_old <build> [certificate keychain]: a release-signed copy in the install folder
 install_old() {
     local keychain=${2:-$kc_a} cert=$cert_a
     [ "$keychain" = "$kc_b" ] && cert=$cert_b
     make_app "$work/old" 1.2.3 "$1" "$key"
     security unlock-keychain -p "$kc_password" "$keychain"
-    "$root/scripts/mac-sign.sh" "$work/old/Aitvaras Next.app" "$cert" --keychain "$keychain" >/dev/null 2>&1 \
+    "$root/scripts/mac-sign.sh" "$work/old/Aitvaras.app" "$cert" --keychain "$keychain" >/dev/null 2>&1 \
         || { security lock-keychain "$keychain"; fail "signing the installed copy"; }
     security lock-keychain "$keychain"
     rm -rf "$apps"; mkdir -p "$apps"
-    ditto "$work/old/Aitvaras Next.app" "$installed"
+    ditto "$work/old/Aitvaras.app" "$installed"
 }
 installed_build() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$installed/Contents/Info.plist"; }
 # run_install <keychain> [VAR=value...] -- prompts answered; output in $out, status in $status
@@ -222,7 +223,7 @@ run_install() {
     status=0
     out=$(env GIT_DIR="$repo/.git" GIT_WORK_TREE="$repo" AITVARAS_SIGNING_KEYCHAIN="$keychain" \
         AITVARAS_INSTALL_DIR="$apps" AITVARAS_INSTALL_BUILD_DIR="$work/build" AITVARAS_INSTALL_OPEN=0 \
-        AITVARAS_INSTALL_PREBUILT="$work/new/Aitvaras Next.app" "$@" \
+        AITVARAS_INSTALL_PREBUILT="$work/new/Aitvaras.app" "$@" \
         KC_PASSWORD="${KC_PASSWORD:-$kc_password}" perl -e 'alarm shift; exec @ARGV' 300 expect "$work/answer.exp" "$install" 2>&1) || status=$?
 }
 # refused <case> <message> <keychain>: installed copy unchanged, keychain locked
@@ -230,7 +231,7 @@ refused() {
     [ "$status" != 0 ] || { echo "$out" >&2; fail "$1: installed"; }
     grep -Fq -- "$2" <<< "$out" || { echo "$out" >&2; fail "$1: no '$2'"; }
     [ "$(installed_build)" = 1.2.3 ] || fail "$1: the installed copy changed"
-    [ -e "$apps/.Aitvaras Next.app.installing" ] && fail "$1: a half-installed copy was left"
+    [ -e "$apps/.Aitvaras.app.installing" ] && fail "$1: a half-installed copy was left"
     [ "$(state "$3")" = locked ] || fail "$1: the keychain was left unlocked"
     ok "$1"
 }
@@ -238,7 +239,7 @@ refused() {
 say "a good install"
 install_old 1.2.3
 export QUIT_MARKER="$work/quit"
-"$installed/Contents/MacOS/Aitvaras Next" &
+"$installed/Contents/MacOS/Aitvaras" &
 running_pid=$!
 pids+=("$running_pid")
 sleep 0.5
@@ -333,8 +334,65 @@ run_install "$kc_a" ALLOW_OLDER=1
 [ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "ALLOW_OLDER=1"; }
 ok "ALLOW_OLDER=1 installs it anyway"
 
+say "the copy from before the rename (Aitvaras Next.app)"
+old_named="$apps/Aitvaras Next.app"
+# An older checkout over a newer copy under the old name: refused like any other.
+install_old 1.3.0.9
+mv "$installed" "$old_named"
+make_app "$work/new" 1.3.0 1.3.0.4 "$key"
+run_install "$kc_a"
+[ "$status" != 0 ] && grep -q "older than the installed 1.3.0.9" <<< "$out" \
+    && [ -d "$old_named" ] && [ ! -e "$installed" ] && [ "$(state "$kc_a")" = locked ] \
+    || { echo "$out" >&2; fail "an older version replaced the copy under the old name"; }
+ok "the old-name copy's version counts"
+run_install "$kc_a" MAC_SIGNING_CERT_SHA1="$cert_b"
+[ "$status" != 0 ] && grep -q "but the installed app is signed with" <<< "$out" && [ -d "$old_named" ] \
+    || { echo "$out" >&2; fail "another certificate replaced the copy under the old name"; }
+ok "the old-name copy's certificate counts"
+# A good upgrade: found without naming the certificate, its update key kept,
+# the running copy quit although its program is called Aitvaras (an update
+# in place keeps the old folder name), the old folder gone.
+install_old 1.2.3
+mv "$installed" "$old_named"
+rm -f "$work/quit"
+"$old_named/Contents/MacOS/Aitvaras" &
+old_pid=$!
+pids+=("$old_pid")
+sleep 0.5
+run_install "$kc_a"
+[ "$status" = 0 ] || { echo "$out" >&2; fail "upgrading from the old name failed"; }
+[ "$(installed_build)" = 1.3.0.4 ] || fail "installed $(installed_build), not 1.3.0.4"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$installed/Contents/Info.plist")" = "$key" ] \
+    || fail "the update key was lost in the rename"
+[ ! -e "$old_named" ] || fail "the copy under the old name is still there"
+kill -0 "$old_pid" 2>/dev/null && fail "the running old-name copy wasn't quit"
+ok "an old-name copy is upgraded with its key, certificate and version checked, and quit first"
+
+# Copies under both names: only one could be checked, so neither is replaced.
+install_old 1.2.3
+ditto "$installed" "$old_named"
+run_install "$kc_a"
+[ "$status" != 0 ] && grep -q "Remove the one you don't use" <<< "$out" \
+    && [ -d "$old_named" ] && [ "$(installed_build)" = 1.2.3 ] \
+    || { echo "$out" >&2; fail "copies under both names were replaced"; }
+ok "copies under both names are left alone"
+
+say "another app with the same name"
+# The frozen Swift app installs as Aitvaras.app too. It is never replaced.
+rm -rf "$apps"; mkdir -p "$apps"
+make_app "$work/other" 9.9.9 9.9.9 ""
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.aitvaras.Aitvaras' "$work/other/Aitvaras.app/Contents/Info.plist"
+codesign -s - -f "$work/other/Aitvaras.app" 2>/dev/null
+ditto "$work/other/Aitvaras.app" "$installed"
+run_install "$kc_a" MAC_SIGNING_CERT_SHA1="$cert_a"
+[ "$status" != 0 ] && grep -q "is another app" <<< "$out" && [ "$(installed_build)" = 9.9.9 ] \
+    && [ "$(state "$kc_a")" = locked ] \
+    || { echo "$out" >&2; fail "another app called Aitvaras.app was replaced"; }
+ok "another app called Aitvaras.app is never replaced"
+install_old 1.2.3
+
 out=$(AITVARAS_SIGNING_KEYCHAIN="$kc_a" AITVARAS_INSTALL_DIR=/Applications \
-    AITVARAS_INSTALL_PREBUILT="$work/new/Aitvaras Next.app" run_for 30 "$install" 2>&1 </dev/null) \
+    AITVARAS_INSTALL_PREBUILT="$work/new/Aitvaras.app" run_for 30 "$install" 2>&1 </dev/null) \
     && fail "a prebuilt app was installed into /Applications"
 grep -q "is for tests" <<< "$out" || { echo "$out" >&2; fail "no reason for refusing a prebuilt app"; }
 ok "a prebuilt app (the tests' shortcut) is never installed into /Applications"

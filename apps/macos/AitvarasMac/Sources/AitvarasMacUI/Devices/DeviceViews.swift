@@ -167,13 +167,13 @@ private struct CliLine: View {
             case .apiKey:
                 Label("API key", systemImage: "key")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                    .help("Signed in with an API key. Aitvaras uses it only if you added it (D13); Sign In replaces it with your subscription login.")
+                    .help("Signed in with an API key. Sign In switches to your subscription.")
                 Button("Sign In", action: signIn)
                     .disabled(busy)
             case .signedOut, .unknown:
                 Button("Sign In", action: signIn)
                     .disabled(busy)
-                    .help("Starts \(cli.title)'s own sign-in on the device; you approve it first")
+                    .help("\(cli.title)'s own sign-in, after you approve it")
             }
         }
         .font(.system(size: AitvarasTokens.Text.body))
@@ -255,7 +255,7 @@ private struct LoginCard: View {
             }
             if layout.offersBrowser {
                 Button("Open in Browser") { Task { await session.openSignIn(login, on: device) } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.aitvaras(.primary))
                     .help(login.relaysCallback
                         ? "This Mac takes the browser's answer and passes it to \(device.name)"
                         : "Opens the sign-in page in your browser")

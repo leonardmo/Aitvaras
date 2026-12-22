@@ -3366,3 +3366,56 @@ async fn conversation_archive_invalidates_delivered_mail_without_mirrors() {
             .is_some()
     );
 }
+
+/// A paired Mac picks the glyph of a chat on the server: the server's own
+/// policy runs it and logs it, a name outside the set is refused there, and
+/// an unpaired Mac can't change it at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_glyph_set_from_the_mac_goes_through_the_servers_policy() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![]).await;
+    let remote = mac.core.on(&server.id()).unwrap();
+    let glyph = || {
+        server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .glyph
+    };
+
+    remote
+        .set_chat_glyph(&chat.to_string(), "database")
+        .await
+        .unwrap();
+    assert_eq!(glyph(), "database");
+    let logged = server
+        .core
+        .search_activity("glyph".into(), 10)
+        .await
+        .unwrap();
+    assert!(!logged.hits.is_empty(), "in the server's log");
+
+    assert!(
+        remote
+            .set_chat_glyph(&chat.to_string(), "../../etc/passwd")
+            .await
+            .is_err()
+    );
+    assert!(
+        remote
+            .set_chat_glyph("not-a-chat", "database")
+            .await
+            .is_err()
+    );
+    assert_eq!(glyph(), "database", "a refused call changes nothing");
+
+    server.core.unpair(&mac.id()).await.unwrap();
+    assert!(
+        remote
+            .set_chat_glyph(&chat.to_string(), "folder")
+            .await
+            .is_err()
+    );
+    assert_eq!(glyph(), "database", "an unpaired device changes nothing");
+}

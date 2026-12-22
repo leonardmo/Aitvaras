@@ -13,7 +13,10 @@ Decisions: D23, D24.
 
 **Rules:**
 - **Apps never hard-code** a color, size, radius or duration. They use
-  generated tokens, and a lint check enforces it.
+  generated tokens. `make design` counts the hard-coded values left in the
+  Mac app per file (`design/scripts/hardcoded.mjs`) and fails when a file
+  gains one; after removing some, lower `design/hardcoded-baseline.json`
+  with `node scripts/hardcoded.mjs --update`.
 - **A new component starts as a spec.** Then the catalog, then the apps.
 - **Platform differences are written into the spec once**, for example:
   translucent material on Mac; solid surface on Android unless blur is

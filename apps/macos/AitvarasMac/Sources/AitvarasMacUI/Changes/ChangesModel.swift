@@ -39,6 +39,11 @@ final class ChangesModel {
 
     var files: [ChangedFileRow] { changes?.files ?? [] }
     var hasConflicts: Bool { files.contains { $0.change == .conflicted } }
+    /// The bar below shows only when there's something to do or say: a
+    /// clean, pushed chat has none (DS38).
+    var hasBar: Bool {
+        step != .idle || notice != nil || !files.isEmpty || hasUnpushed || offersPullRequest
+    }
     /// Committed work that isn't on the remote yet.
     var hasUnpushed: Bool {
         guard let changes, changes.branch != nil else { return false }

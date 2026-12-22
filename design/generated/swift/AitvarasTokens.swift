@@ -180,7 +180,7 @@ public enum AitvarasTokens {
         public static let frameMd: CGFloat = 20
         public static let frameLg: CGFloat = 28
         /// Symbol point size inside a 20 pt frame.
-        public static let glyph: CGFloat = 13
+        public static let glyph: CGFloat = 15
         /// State dot on device and service rows and in the activity step list.
         public static let badge: CGFloat = 9
         /// State dot on chat glyphs in the sidebar and the chat header.
@@ -201,8 +201,15 @@ public enum AitvarasTokens {
         public static let sidebarWidthMin: CGFloat = 220
         /// Sidebar chat row.
         public static let rowHeight: CGFloat = 30
-        public static let windowMinWidth: CGFloat = 800
-        public static let windowMinHeight: CGFloat = 500
+        /// Every page still makes sense at this width, with the sidebar folded.
+        public static let windowMinWidth: CGFloat = 720
+        public static let windowMinHeight: CGFloat = 520
+        /// Narrowest content area beside the open sidebar. Below it the sidebar folds into the rail.
+        public static let contentMinWidth: CGFloat = 560
+        /// The folded sidebar: a floating glass bar with one column of icons, inset by space.sm from the window's edge.
+        public static let railWidth: CGFloat = 44
+        /// Icon buttons in the sidebar's bottom row and the rail.
+        public static let sidebarIconWidth: CGFloat = 34
         public static let settingsWidth: CGFloat = 680
     }
     public enum Composer {
@@ -297,6 +304,8 @@ public enum AitvarasTokens {
         public static let calm = SwiftUI.Animation.spring(response: 1.1, dampingFraction: 1)
         /// A live view shrinking into its tool bubble: one quick continuous move.
         public static let glide = SwiftUI.Animation.spring(response: 0.5, dampingFraction: 1)
+        /// The sidebar folding into its bar and opening again. Quicker than snappy, because it moves the whole page.
+        public static let fold = SwiftUI.Animation.spring(response: 0.2, dampingFraction: 1)
         /// Interface motion: anything the user triggers and waits on (collapse, expand, resize, panels, menus). Most of the way there in about 0.2 s.
         public static let snappy = SwiftUI.Animation.spring(response: 0.3, dampingFraction: 1)
     }

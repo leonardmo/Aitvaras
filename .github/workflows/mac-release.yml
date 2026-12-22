@@ -1,6 +1,6 @@
 name: Mac release
 
-# Builds the new Mac app ("Aitvaras Next", apps/macos) for one-button
+# Builds the new Mac app ("Aitvaras", apps/macos) for one-button
 # updates (D32, #148), signs it, zips it, and publishes it with a signed
 # Sparkle feed on the tag's release.
 #
@@ -250,7 +250,7 @@ jobs:
           IDENTITY: ${{ steps.certificate.outputs.identity }}
           KEYCHAIN: ${{ steps.certificate.outputs.keychain }}
         run: |
-          scripts/mac-sign.sh "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" \
+          scripts/mac-sign.sh "apps/macos/.build-release/Build/Products/Release/Aitvaras.app" \
             "$IDENTITY" --keychain "$KEYCHAIN"
 
       - name: Check the app
@@ -262,7 +262,7 @@ jobs:
           AITVARAS_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          app="apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app"
+          app="apps/macos/.build-release/Build/Products/Release/Aitvaras.app"
           # Every piece signed by the team (or the one self-signed
           # certificate), hardened runtime, timestamped, no entitlement that
           # would let code be injected beyond the self-signed exception; the
@@ -291,7 +291,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          app="apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app"
+          app="apps/macos/.build-release/Build/Products/Release/Aitvaras.app"
           key="$RUNNER_TEMP/notary-key.p8"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$NOTARY_API_KEY" > "$key"
@@ -330,8 +330,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          archive="Aitvaras-Next-$VERSION-macos-arm64.zip"
-          ditto -c -k --keepParent "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "dist/$archive"
+          archive="Aitvaras-$VERSION-macos-arm64.zip"
+          ditto -c -k --keepParent "apps/macos/.build-release/Build/Products/Release/Aitvaras.app" "dist/$archive"
           # The seed goes from the secret through pipes only.
           SPARKLE_ED_KEY=$(printf '%s\n' "$UPDATE_SIGNING_KEY" | scripts/update-key.sh seed) \
             scripts/mac-appcast.sh "$VERSION" "dist/$archive" \

@@ -93,6 +93,8 @@ mod tests {
 pub(crate) enum LabelEdit {
     Rename(String),
     Archive(bool),
+    /// One of `design/glyphs.json`.
+    Glyph(String),
 }
 
 #[derive(Debug)]
@@ -111,6 +113,7 @@ impl EditLabel {
     ) -> Self {
         let (name, title) = match edit {
             LabelEdit::Rename(_) => ("chat.rename", "Rename chat"),
+            LabelEdit::Glyph(_) => ("chat.glyph", "Change chat glyph"),
             LabelEdit::Archive(true) => ("chat.archive", "Archive chat"),
             LabelEdit::Archive(false) => ("chat.unarchive", "Unarchive chat"),
         };
@@ -154,6 +157,7 @@ impl aitvaras_model::Tool for EditLabel {
             .write(move |ctx| match edit {
                 LabelEdit::Rename(title) => chats::rename(ctx, chat, &title),
                 LabelEdit::Archive(archived) => chats::set_archived(ctx, chat, archived),
+                LabelEdit::Glyph(glyph) => chats::set_glyph(ctx, chat, &glyph),
             })
             .await
             .map_err(|error| aitvaras_model::ToolError::Failed(error.to_string()))?;

@@ -28,6 +28,10 @@ public final class AppSession {
     public private(set) var activityRetentionRevision: UInt64 = 0
     /// What the main area shows.
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
+    /// What was open when Settings came up.
+    private var beforeSettings: SidebarSelection = .newChat(project: nil)
+    /// The chat, copy or new chat that was open last.
+    private var lastChat: SidebarSelection = .newChat(project: nil)
     /// The selected chat's transcript, while a chat is selected.
     public private(set) var openChat: OpenChat?
     /// The unsent message. It lives here, not in the composer, which makes
@@ -43,6 +47,9 @@ public final class AppSession {
     var closingProjectDeletion = false
     /// The last action that failed, in words for the user.
     public var lastError: String?
+    /// A move the sidebar asked for; the open chat's composer opens the
+    /// Move sheet for it.
+    var pendingMove: Place?
     /// The models each agent's CLI offers on this Mac, for the Model chip
     /// (#282). Empty until read, or when a CLI lists none.
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
@@ -101,6 +108,9 @@ public final class AppSession {
         }.value
         return AppSession(core: core, notifier: notifier, userCheck: userCheck)
     }
+
+    /// Model context sizes learned from turns, for the model picker.
+    let contextSizes = ContextSizes()
 
     init(core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck()) {
         self.core = core
@@ -438,10 +448,36 @@ public final class AppSession {
     }
 
     /// Shows a chat, a new-chat composer, the activity log, the devices or the settings.
+    /// Back from Settings to what was open before, or to a new chat when
+    /// that is gone.
+    func leaveSettings() {
+        select(isGone(beforeSettings) ? .newChat(project: nil) : beforeSettings)
+    }
+
+    /// The sidebar's Memory, Activity and Settings buttons are toggles:
+    /// pressing the open one again leads back to the chats, to the one that
+    /// was open last, or to a new chat when that is gone.
+    func toggle(_ page: SidebarSelection) {
+        let open = page.isSettings ? selection.isSettings : selection == page
+        guard open, !page.isChat else { return select(page) }
+        select(isGone(lastChat) ? .newChat(project: nil) : lastChat)
+    }
+
+    /// A chat that was deleted or whose device is no longer paired.
+    private func isGone(_ selection: SidebarSelection) -> Bool {
+        switch selection {
+        case .chat(let id, let place): summary(of: id, on: place) == nil
+        case .mirror(let id): mirror(id) == nil
+        case .newChat, .activity, .memory, .devices, .settings: false
+        }
+    }
+
     public func select(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         find.close()
+        if selection.isSettings, !self.selection.isSettings { beforeSettings = self.selection }
         self.selection = selection
+        if selection.isChat { lastChat = selection }
         attachmentPreview = nil
         let previous = openChat
         openChat = nil
@@ -531,6 +567,24 @@ public final class AppSession {
         }
     }
 
+    /// Whether each CLI on this Mac is installed and signed in, as the core
+    /// last checked.
+    public private(set) var signIn: [CliRow] = []
+
+    /// The same rows for `place`: a paired device reports its own.
+    func signIn(on place: Place) -> [CliRow] {
+        switch place {
+        case .mac: signIn
+        case .device(let id): device(id)?.details?.clis ?? []
+        }
+    }
+
+    /// Asks the core to check this Mac's CLIs (it does at most every half
+    /// minute). A failed call keeps the last rows.
+    func refreshSignIn() async {
+        if let rows = try? await core.signInStates() { signIn = rows }
+    }
+
     /// Shows the lists the core has, then asks it to read them again where
     /// a CLI changed since.
     func loadAgentModels() async {
@@ -576,6 +630,15 @@ public final class AppSession {
         }
     }
 
+    /// Add an Hour to the chat's Full access (DS8).
+    func addFullAccessHour(for chat: OpenChat) async {
+        do {
+            try await chat.target.addFullAccessHour(chat: chat.id)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     func setMode(_ mode: ChatMode, for chat: OpenChat) async {
         do {
             try await chat.target.setMode(chat: chat.id, mode: mode)
@@ -587,6 +650,17 @@ public final class AppSession {
     func rename(_ chat: String, on place: Place, title: String) {
         guard let target = target(place) else { return }
         run(target) { try await $0.rename(chat: chat, title: title) }
+    }
+
+    func setGlyph(_ glyph: String, for chat: String, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.setGlyph(chat: chat, glyph: glyph) }
+    }
+
+    /// Opens the chat and its Move sheet for `destination`.
+    func requestMove(_ chat: String, from place: Place, to destination: Place) {
+        select(.chat(chat, on: place))
+        pendingMove = destination
     }
 
     func setArchived(_ archived: Bool, for chat: String, on place: Place) {
@@ -743,6 +817,8 @@ public final class AppSession {
     /// composer keeps the text).
     public func send(_ text: String, attachments: [String] = []) async -> Bool {
         guard let chat = openChat else { return false }
+        // The reply streams into view: back to the bottom, following (T2).
+        chat.transcript.jumpToLatest()
         do {
             try await chat.target.send(chat: chat.id, text: text, attachments: attachments)
             return true
@@ -1372,6 +1448,17 @@ public enum SidebarSelection: Hashable, Sendable {
     /// Paired devices, pairing, and each device's page and sign-ins.
     case devices
     case settings
+
+    /// Settings, whose pages take the sidebar's place.
+    var isSettings: Bool { self == .settings || self == .devices }
+
+    /// A chat, a copy or a new chat: what the sidebar's list leads to.
+    var isChat: Bool {
+        switch self {
+        case .chat, .mirror, .newChat: true
+        case .activity, .memory, .devices, .settings: false
+        }
+    }
 }
 
 /// A chat row and the device that runs it.

@@ -79,11 +79,11 @@ server's files, so it can be out while the release is still a draft;
 
 ### Mac updates
 
-The new Mac app ("Aitvaras Next") updates itself from GitHub Releases
+The new Mac app ("Aitvaras") updates itself from GitHub Releases
 through Sparkle (D32). The `Mac release` workflow builds it on the same tag,
 signs it and everything in it, checks every nested piece
 (`scripts/mac-sign-check.sh`), and uploads
-`Aitvaras-Next-<version>-macos-arm64.zip` and `aitvaras-mac-appcast.xml`,
+`Aitvaras-<version>-macos-arm64.zip` and `aitvaras-mac-appcast.xml`,
 the feed signed with the update key.
 
 Until there is an Apple Developer ID, releases are **self-signed**: one

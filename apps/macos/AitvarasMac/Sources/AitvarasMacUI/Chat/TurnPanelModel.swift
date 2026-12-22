@@ -204,12 +204,12 @@ final class TurnPanelModel {
 
     var doneSteps: Int { activity.steps.filter { $0.state == .done }.count }
 
-    /// "2 of 5 · 1:04"
+    /// "2 of 5  1:04"
     func meta(at date: Date) -> String {
         var parts: [String] = []
         if !activity.steps.isEmpty { parts.append("\(doneSteps) of \(activity.steps.count)") }
         if let elapsed = elapsed(at: date) { parts.append(elapsed) }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: "  ")
     }
 
     /// The time the agent worked; `nil` when it isn't known.

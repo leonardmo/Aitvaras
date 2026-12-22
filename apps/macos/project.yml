@@ -38,8 +38,8 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Aitvaras Next
-        CFBundleName: Aitvaras Next
+        CFBundleDisplayName: Aitvaras
+        CFBundleName: Aitvaras
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: "27.0"
         NSHumanReadableCopyright: ""
@@ -67,7 +67,7 @@ targets:
       base:
         # Runs next to the frozen app with its own identity and data.
         PRODUCT_BUNDLE_IDENTIFIER: app.aitvaras.next
-        PRODUCT_NAME: Aitvaras Next
+        PRODUCT_NAME: Aitvaras
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "6.0"
         ARCHS: arm64

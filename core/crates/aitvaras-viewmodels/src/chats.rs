@@ -153,6 +153,14 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub effort: String,
+    /// When Full access ends (unix ms), in a chat in Full access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub full_access_ends_ms: Option<u64>,
+    /// A mode chosen during the running turn, which applies when it ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub pending_mode: Option<ChatMode>,
 }
 
 /// One model an agent CLI offers on this device (#282), for the Model chip.
@@ -267,6 +275,10 @@ impl From<&ChatRecord> for ChatSummary {
             keep_awake: false,
             model: record.model.clone(),
             effort: record.effort.clone(),
+            full_access_ends_ms: (record.mode == aitvaras_model::Mode::FullAccess)
+                .then_some(record.full_access_until_ms)
+                .flatten(),
+            pending_mode: record.mode_next.map(Into::into),
         }
     }
 }

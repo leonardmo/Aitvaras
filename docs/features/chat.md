@@ -162,7 +162,8 @@ issues from that app that are still wanted.
 
 - **One rounded card.** The input sits on top, with one control row below it:
   attach, project, then four chips, context gauge, Send/Stop. The chips
-  read like `Server · Sonnet 5.5 · Auto · Plan`:
+  read like `Server`, `Sonnet 5.5`, `Auto`, `Plan`; with no room they fold into
+  one pill of icons:
   - **Device:** where the chat runs (agent, commands, files). Each entry
     shows what that device can run. It starts at the project's "New chats
     run on"; changing it in a running chat is a Move
@@ -224,7 +225,12 @@ issues from that app that are still wanted.
   modes as everywhere in the app; Plan is a separate toggle (#133). The mode
   covers the agent's own tools and MCP tools alike. Ask and Auto switch from
   the next call; a change into or out of Full access applies at the next
-  turn, and the composer shows it as pending until then (D14).
+  turn, and the composer shows it as pending until then (D14). The core
+  keeps the pending mode with the chat and applies it when the turn has
+  ended, before anything queued or a turn the CLI starts itself runs, so
+  it holds whichever chat or device is open then. Full access applies
+  only when the turn it was chosen in completed or was stopped: after a
+  crash, a usage limit or a restart the choice is dropped, while a waiting Ask or Auto still applies.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the
@@ -250,7 +256,7 @@ issues from that app that are still wanted.
     chat isn't waiting for the user: only a block's card makes it wait. A
     blocked card says "The reviewer stopped this" with the reason, above
     the call. A gateway call's row comes from the CLI, so its review shows
-    above the composer instead: "Reviewing Save a memory · quick check" with
+    above the composer instead: "Reviewing Save a memory, quick check" with
     the time so far.
   - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
@@ -284,9 +290,14 @@ issues from that app that are still wanted.
     CLI's, so it gets none), an activity entry with that mark and the
     reason, and a notification. For a memory call the reason is replaced
     by a fixed one, as it may quote the memory (D20). Full access ends
-    after 60 minutes (Settings → Chats) and the chat returns to its
-    previous mode at the end of the turn running then. The timer isn't
-    built yet.
+    after 60 minutes ("Full access ends after" in Settings → Chats, only
+    the user changes it) and the chat goes back to its previous mode (Ask
+    or Auto). A turn never starts in ended Full access, whether
+    the user sent it, it was queued, or the CLI started it itself (a
+    background task that finished); a running turn finishes, then the
+    chat switches. The Mode chip counts the minutes
+    down, in the needs-you color from 5 minutes, and its menu has Add an
+    Hour, which extends from the later of now and the current end.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
     In chats Aitvaras started it stays inside.
@@ -468,8 +479,8 @@ issues from that app that are still wanted.
   only an existing file inside the chat's folder opens. Copies of chats
   from other devices and chats running elsewhere have no file here, so
   their paths stay text. Diffs stay in the Changes view.
-- **Stopped turns** leave a compact row with the reason: Stopped, Connection
-  lost, Usage limit reached, or "Aitvaras error · category" (Copy details
+- **Stopped turns** leave a compact row with the reason: Stopped by you,
+  Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details
   copies only the category).
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
@@ -560,7 +571,8 @@ issues from that app that are still wanted.
   default) and attachment names. Jumping unfolds a folded row while it's
   selected, and the reading position moves only when the user jumps.
   Return goes to the next matching row. Escape closes Find.
-- **Search all chats** (⌘⇧F and a search field at the top of the sidebar)
+- **Search all chats** (⌘⇧F and the search button at the top of the sidebar,
+  which opens the quick-input capsule)
   groups results by project and chat. Picking a chat jumps to its first
   match and opens Find with the same options. Both searches run on this
   device, including archived chats and local copies of other devices’

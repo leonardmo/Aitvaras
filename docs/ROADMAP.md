@@ -12,7 +12,7 @@ The frozen Swift app gets bugfixes only until M1.1 replaces it.
   SwiftUI code ([features/design-system.md](features/design-system.md)).
 - ✅ #118 Core skeleton: store with the op log, policy and activity log,
   view-model plumbing through UniFFI into a minimal Mac window
-  (`apps/macos`, runs next to the Swift app as "Aitvaras Next").
+  (`apps/macos`, runs next to the Swift app as "Aitvaras").
 - Spike: `claude` and `codex app-server` adapters against recorded fixtures.
 
 ## M1: First build (Mac + server)

@@ -143,7 +143,7 @@ function glyphMatches(text, tokens) {
 
 section('glyphs', 'Chat glyphs', 'The fixed set of 62 outlined, monochrome glyphs (design/glyphs.json) for chats, services and MCP servers. The Mac draws the SF Symbol, Android and the web the Material Symbol; the catalog shows the Lucide stand-in. The agent picks one after the first exchange; it never changes on its own afterwards, only when you pick another or ask the agent. The chat bubble is the fallback. Below the grid: the picker, with search.', () => h`
   ${panes(() => h`<div class="glyph-grid">${glyphSet.categories.map((c) => h`
-    <div class="glyph-cat"><div class="label">${c.title}</div><div class="glyph-cells">${glyphSet.glyphs.filter((g) => g.category === c.id).map((g) => `<div class="glyph-cell" title="${g.use} · SF: ${g.sf} · Material: ${g.material}"><span class="gl">${glyphIcon(g.name, 15)}</span><span class="gname">${g.name}</span></div>`)}</div></div>`)}</div>`)}
+    <div class="glyph-cat"><div class="label">${c.title}</div><div class="glyph-cells">${glyphSet.glyphs.filter((g) => g.category === c.id).map((g) => `<div class="glyph-cell" title="${g.use}, SF: ${g.sf}, Material: ${g.material}"><span class="gl">${glyphIcon(g.name, 15)}</span><span class="gname">${g.name}</span></div>`)}</div></div>`)}</div>`)}
   <div class="label" style="margin:14px 0 6px">Picker (press a glyph; type to filter). The sample row shows the choice.</div>
   ${panes(() => h`<div class="row" style="align-items:flex-start;gap:24px">
     <div class="glyph-picker glass"><input class="gp-search" type="search" placeholder="Search glyphs" aria-label="Search glyphs">
@@ -169,10 +169,10 @@ const transcriptBody = ({ working = true } = {}) => h`
 
 const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
 const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span></span></span>`;
-const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}% · W ${week}% · context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
+const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}%, W ${week}%, context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
 const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
 
-// The four chips read like "This Mac · Opus · Auto · Plan"; one with a single
+// The four chips read like "This Mac, Opus, Auto, Plan"; one with a single
 // possible choice is hidden (How, until Plan exists).
 const modeChip = (mode) => ({
   ask: `<span class="chip" title="Ask: asks before every change">${icon('shield', { size: 13, cls: 'dim' })}Ask${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`,
@@ -187,7 +187,7 @@ const composer = ({ text = '', focused = false, running = false, narrow = false,
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
       ${chips ? h`${device ? `<span class="chip" title="Runs on ${device}">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
-      <span class="chip" title="${local ? 'Local · Qwen 3' : 'Claude · Opus · medium effort'}"><span class="agent-mark">${icon(local ? 'chip' : 'cloud', { stroke: 2.25 })}</span>${local ? 'Qwen 3' : 'Opus · Medium'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
+      <span class="chip" title="${local ? 'Local, Qwen 3' : 'Claude, Opus, medium effort'}"><span class="agent-mark">${icon(local ? 'chip' : 'cloud', { stroke: 2.25 })}</span>${local ? 'Qwen 3' : 'Opus, Medium'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
       ${modeChip(mode)}
       ${how ? `<span class="chip" title="Plan: the agent plans first and changes nothing">${icon('plan', { size: 13, cls: 'dim' })}Plan${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
       ${worktree !== null ? `<span class="chip toggle-chip ${worktree ? 'on' : ''}" title="Work in a worktree: another chat is running in this checkout">${icon('branch', { size: 13, cls: 'dim' })}Own worktree</span>` : ''}` : ''}
@@ -245,11 +245,11 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
   <div class="stack">
     <div class="label">Agent marks: the glyph says where the agent runs (cloud, this device, your server), the name says who it is. Neutral by default; the user can pick a color or any icon, including an image of their own.</div>
     <div class="row" style="gap:8px">
-      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude · Opus</span>
-      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Codex · GPT</span>
-      <span class="chip"><span class="agent-mark">${icon('chip', { stroke: 2.25 })}</span>Local · Qwen 3</span>
-      <span class="chip"><span class="agent-mark">${icon('server', { stroke: 2.25 })}</span>Server · Llama</span>
-      <span class="chip"><span class="agent-mark user-color" style="--mark:#2E8B8B">${icon('cloud', { stroke: 2.25 })}</span>Claude · user color</span>
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude, Opus</span>
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Codex, GPT</span>
+      <span class="chip"><span class="agent-mark">${icon('chip', { stroke: 2.25 })}</span>Local, Qwen 3</span>
+      <span class="chip"><span class="agent-mark">${icon('server', { stroke: 2.25 })}</span>Server, Llama</span>
+      <span class="chip"><span class="agent-mark user-color" style="--mark:#2E8B8B">${icon('cloud', { stroke: 2.25 })}</span>Claude, user color</span>
       <span class="chip"><span class="agent-mark user-image"></span>User's own image</span>
     </div>
     <div class="row"><button class="btn secondary sm" id="composer-grow">Expand</button><span class="label">Compact ↔ expanded: only the editor height moves (spring.smooth); the controls stay attached to the bottom.</span></div>
@@ -295,8 +295,8 @@ const popovers = () => `
     ${waitItem('Website', 'Draft release notes', 'Run <code>npm run build &amp;&amp; npm test</code>', 'doc')}
     ${waitItem('Garden planner', 'Plan the week', 'Add 3 events to the calendar “Garden”', 'calendar')}</div>
   <div class="ai-popover glass" data-pop="inbox" hidden><div class="pop-head">Inbox<span class="pop-sub">read when you ask or open it</span></div>
-    ${inboxItem('calendar', 'Meeting finished', 'Weekly planning · summary and 3 action items', 'today, 11:30')}
-    ${inboxItem('exclamation', 'Automation failed', 'Nightly backup · exit code 1', 'today, 02:14', 'failed')}</div>`;
+    ${inboxItem('calendar', 'Meeting finished', 'Weekly planning, summary and 3 action items', 'today, 11:30')}
+    ${inboxItem('exclamation', 'Automation failed', 'Nightly backup, exit code 1', 'today, 02:14', 'failed')}</div>`;
 
 const delegationCard = ({ project, mode, chatName, agent, agentGlyph, device, deviceIcon, policy, risky, brief }) => {
   const down = icon('chevronsUpDown', { size: 12, cls: 'dim' });
@@ -326,7 +326,7 @@ const aitvarasTranscript = (demo) => demo === 'clean' ? h`
     ${approvalInAnswer('Garden planner › Plan the week', 'Add 3 calendar events', 'Calendar “Garden”: Mon, Wed, Fri 18:00, “Sow tomatoes”')}
     <div class="user-msg"><div>And what came out of the planning meeting?</div></div>
     <p>Three action items. Two belong to the garden project, so I’d hand them over there:</p>
-    ${delegationCard({ project: 'Garden planner', mode: 'new', agent: 'Claude · Opus', agentGlyph: 'cloud', device: 'This Mac', deviceIcon: 'laptop', policy: 'Ask before changes', risky: false, brief: 'Turn the 2 garden action items from the weekly planning meeting (summary attached) into tasks, each with an owner and a due date if the summary names one.' })}
+    ${delegationCard({ project: 'Garden planner', mode: 'new', agent: 'Claude, Opus', agentGlyph: 'cloud', device: 'This Mac', deviceIcon: 'laptop', policy: 'Ask before changes', risky: false, brief: 'Turn the 2 garden action items from the weekly planning meeting (summary attached) into tasks, each with an owner and a due date if the summary names one.' })}
     ${sharedMsg()}
     <p>Added to the reading list of Garden planner.</p>
     ${queuedMsg('Remind me what’s left on the garden plan tonight.', 'Home server')}`;
@@ -351,7 +351,7 @@ section('aitvaras', 'Aitvaras chat (one chat above all projects)', 'A clean chat
   <div class="row" style="margin-bottom:10px"><div class="seg" id="ai-demo">${[['clean', 'A new topic'], ['answer', 'Asked what needs me']].map(([v, l]) => `<button data-ai="${v}" aria-pressed="${state.aitvarasDemo === v}">${l}</button>`).join('')}</div><span class="label">Press “2 waiting” or “1 new” in the header for the lists.</span></div>
   ${panes(() => dispatcherWindow(), { single: true })}
   <div class="label" style="margin:14px 0 6px">Quick input from the overlay shortcut: a floating glass field that sends to Aitvaras.</div>
-  ${panes(() => h`<div class="overlay-stage"><div class="quick-input glass">${dragon('headCut', 18, { fill: 'ember' })}<span class="qi-text">Remind me what’s left on the garden plan</span><span class="qi-hint">Return to send · Esc to close</span></div></div>`)}`);
+  ${panes(() => h`<div class="overlay-stage"><div class="quick-input glass">${dragon('headCut', 18, { fill: 'ember' })}<span class="qi-text">Remind me what’s left on the garden plan</span><span class="qi-hint">Return to send, Esc to close</span></div></div>`)}`);
 
 section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence and at most one primary action.', () => panes(() => h`
   <div class="row" style="align-items:stretch">
@@ -526,7 +526,7 @@ function updateReadouts() {
   const col = document.getElementById('col-now');
   if (col) col.textContent = `Now: ${em} em = ${Math.round(em * 13)} pt at 13 pt`;
   const sz = document.getElementById('size-now');
-  if (sz) sz.textContent = `· chat text ${size} pt`;
+  if (sz) sz.textContent = `chat text ${size} pt`;
 }
 
 const loadImage = (src) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = src; });
@@ -622,7 +622,7 @@ function checkCentering(root) {
   if (bad.length) {
     console.error('Off-center glyphs:\n' + bad.join('\n'));
     if (!bar) { bar = document.createElement('div'); bar.id = 'centering-failures'; document.querySelector('main').prepend(bar); }
-    bar.textContent = `${bad.length} glyph(s) off center: ${bad.slice(0, 5).join(' · ')}${bad.length > 5 ? ' …' : ''}`;
+    bar.textContent = `${bad.length} glyph(s) off center: ${bad.slice(0, 5).join(', ')}${bad.length > 5 ? ' …' : ''}`;
   } else bar?.remove();
   return bad;
 }

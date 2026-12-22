@@ -295,10 +295,10 @@ final class TranscriptScrollTests: XCTestCase {
     /// new row, not an update: it's measured again, not taken from the cache.
     func testARowThatChangedOutsideTheWindowIsMeasuredAgain() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: [tool(1, outputLines: 1)] + messages(2...60), total: 60, newer: 0, live: idle, streaming: nil)])
+        h.apply([.reset(rows: [message(1, lines: 1)] + messages(2...60), total: 60, newer: 0, live: idle, streaming: nil)])
         let short = h.table.rect(ofRow: 0).height
         h.apply([.trimFront(count: 1)])
-        h.apply([.prepend(rows: [tool(1, outputLines: 12)])])
+        h.apply([.prepend(rows: [message(1, lines: 12)])])
         XCTAssertEqual(h.controller.window.rows.first?.seq, 1)
         XCTAssertGreaterThan(h.table.rect(ofRow: 0).height, short + 50)
     }

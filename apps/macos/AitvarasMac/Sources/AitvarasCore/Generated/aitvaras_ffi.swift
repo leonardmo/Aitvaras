@@ -847,6 +847,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func acceptGitState(chatId: String) async throws 
     
     /**
+     * Add an Hour: Full access in the chat lasts an hour longer.
+     */
+    func addFullAccessHour(chatId: String) async throws 
+    
+    /**
      * Adds a server; returns its ID. Secret setting values go into the
      * secret store from the app, never through here.
      */
@@ -1116,6 +1121,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func setChatArchived(chatId: String, archived: Bool) async throws 
     
+    func setChatGlyph(chatId: String, glyph: String) async throws 
+    
     /**
      * Sets the chat's mode (Ask, Auto, Full access); it applies from the
      * next turn, and new chats in its project start in it.
@@ -1166,6 +1173,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * database. Call it when the app quits; don't use the core after it.
      */
     func shutdown() async 
+    
+    /**
+     * Whether each CLI on this device is installed and signed in: what a
+     * paired device is shown for it.
+     */
+    func signInStates() async throws  -> [CliRow]
     
     /**
      * Stages a copy of a file for the message being written. Refused,
@@ -1372,6 +1385,25 @@ open func acceptGitState(chatId: String)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_accept_git_state(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Add an Hour: Full access in the chat lasts an hour longer.
+     */
+open func addFullAccessHour(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_add_full_access_hour(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
                 )
             },
@@ -2510,6 +2542,22 @@ open func setChatArchived(chatId: String, archived: Bool)async throws   {
         )
 }
     
+open func setChatGlyph(chatId: String, glyph: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_glyph(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(glyph)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * Sets the chat's mode (Ask, Auto, Full access); it applies from the
      * next turn, and new chats in its project start in it.
@@ -2699,6 +2747,26 @@ open func shutdown()async   {
             liftFunc: { $0 },
             errorHandler: nil
             
+        )
+}
+    
+    /**
+     * Whether each CLI on this device is installed and signed in: what a
+     * paired device is shown for it.
+     */
+open func signInStates()async throws  -> [CliRow]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_in_states(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeCliRow.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
         )
 }
     
@@ -4338,6 +4406,11 @@ public func FfiConverterTypeProjectDeletionListener_lift(_ handle: UInt64) throw
 public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     /**
+     * Add an Hour, on the device that runs the chat.
+     */
+    func addFullAccessHour(chatId: String) async throws 
+    
+    /**
      * The models an agent offers on that device, from its last status
      * report (#282).
      */
@@ -4417,6 +4490,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func setChatAgent(chatId: String, agent: ChatAgent, model: String, effort: String) async throws 
     
     func setChatArchived(chatId: String, archived: Bool) async throws 
+    
+    func setChatGlyph(chatId: String, glyph: String) async throws 
     
     func setChatMode(chatId: String, mode: ChatMode) async throws 
     
@@ -4533,6 +4608,25 @@ open class RemoteCore: RemoteCoreProtocol, @unchecked Sendable {
 
     
 
+    
+    /**
+     * Add an Hour, on the device that runs the chat.
+     */
+open func addFullAccessHour(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
     
     /**
      * The models an agent offers on that device, from its last status
@@ -4970,6 +5064,22 @@ open func setChatArchived(chatId: String, archived: Bool)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_archived(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(archived)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func setChatGlyph(chatId: String, glyph: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_glyph(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(glyph)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5980,6 +6090,31 @@ fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCliRow: FfiConverterRustBuffer {
+    typealias SwiftType = [CliRow]
+
+    public static func write(_ value: [CliRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCliRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CliRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CliRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCliRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMemoryChangeRow: FfiConverterRustBuffer {
     typealias SwiftType = [MemoryChangeRow]
 
@@ -6201,6 +6336,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_accept_git_state() != 48278) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_full_access_hour() != 49003) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server() != 24104) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6393,6 +6531,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_archived() != 32342) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_glyph() != 29262) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() != 51981) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6421,6 +6562,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 6135) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_states() != 21143) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment() != 42517) {
@@ -6528,6 +6672,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_projectdeletionlistener_confirm() != 11309) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour() != 45507) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() != 19273) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6607,6 +6754,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_archived() != 55887) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_glyph() != 541) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_mode() != 29499) {

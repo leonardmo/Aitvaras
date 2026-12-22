@@ -53,7 +53,7 @@ belongs to, never across a gap.
 
 | Body | Looks like |
 |---|---|
-| Command | the dark terminal, with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files · Rewrites git history") |
+| Command | the dark terminal, with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files, Rewrites git history") |
 | Changed values | one well per setting, side by side: its name, then old (struck through) → **new** |
 | Something added | a well with its icon, its name and, in mono below, its address or command; alternative icons under it |
 | Branch or commit | from → to, as two chips |
@@ -96,15 +96,16 @@ Everything that isn't an answer or a card stays on one line in secondary text:
 
 - **Tools:** glyph, name, target in mono. Running: the running dot. Waiting:
   "Waiting for you". Failed: "Failed" in the destructive color with the output
-  below. Denied: "You denied it".
+  below. Denied: "Denied". A call the turn stopped before it ran: "Not run"
+  in secondary text, never "Failed".
 - **Reviewing:** a call the Auto reviewer judges, before it has a card: the
-  running dot, name, target in mono, then "Reviewing · quick check · 0:03" (or
+  running dot, name, target in mono, then "Reviewing, quick check" and "0:03" (or
   "taking a closer look"), the time counting up each second, in tabular
   digits. A call through Aitvaras's own tools has its row from the CLI, so
   its review is a caption line above the composer, next to the queue: an
-  eye glyph, "Reviewing Save a memory · quick check · 0:03".
+  eye glyph, "Reviewing Save a memory, quick check" and "0:03".
 - **Flagged:** a call that ran in Full access and that the reviewer would
-  have stopped: under its row, in the warnings' color, "⚠︎ The reviewer
+  have stopped: always under its row (not behind Show), in the warnings' color, "⚠︎ The reviewer
   would have stopped this:" and the reason. The call already ran; the line
   only informs.
 - **Notes:** Context compacted; Caught up on N messages (Show, which expands
@@ -118,6 +119,13 @@ Everything that isn't an answer or a card stays on one line in secondary text:
 
 Sending: half-transparent. Waiting for a device: outline only, with "Queued,
 delivers when Home server is online".
+
+## Selecting text
+
+A drag over text selects across messages and rows, not only inside one, and
+Copy takes the selected text in reading order, also from rows that scrolled
+out of view. Links, double and triple clicks and clicks with a modifier work
+as in any text.
 
 ## Code and pictures
 

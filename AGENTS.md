@@ -49,7 +49,7 @@ Use `make` targets so every agent runs the same thing:
 | `make bindings` | Builds the core as an arm64 static library for the new Mac app and regenerates its Swift bindings (commit them). |
 | `make bindings-check` | Fails if the checked-in Swift bindings differ from the core. |
 | `make test-mac` | The new Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
-| `make app-mac` | Builds the new Mac app ("Aitvaras Next") into `apps/macos/.build-xcode`. |
+| `make app-mac` | Builds the new Mac app ("Aitvaras") into `apps/macos/.build-xcode`. |
 | `make check` | privacy + rules + core + bindings-check + test. Run it before every commit. |
 | `make disk` / `make disk-clean` | Build size and state of every worktree / remove merged worktrees and idle builds (see "Clean up" below). |
 | `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or `core/`. |

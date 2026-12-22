@@ -85,7 +85,7 @@ struct AttachmentTileModel: Identifiable, Equatable {
             UTType(mimeType: view.mediaType)?.preferredFilenameExtension?.uppercased()
                 ?? view.mediaType.split(separator: "/").last.map { $0.uppercased() } ?? "File"
         }
-        return "\(kind) · \(view.bytes.formatted(.byteCount(style: .file)))"
+        return "\(kind), \(view.bytes.formatted(.byteCount(style: .file)))"
     }
 }
 

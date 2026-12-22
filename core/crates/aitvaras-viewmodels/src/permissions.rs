@@ -47,7 +47,7 @@ pub(crate) fn load(store: &Store) -> Result<Vec<GrantRow>, StoreError> {
                     tool: if grant.tool == aitvaras_model::conversation::SEND {
                         "Conversations across this project, including future chats".into()
                     } else if let Some(pair) = grant.tool.strip_prefix("aitvaras_message_chat/") {
-                        format!("Conversation · {}", pair.replace('/', " ↔ "))
+                        format!("Conversation: {}", pair.replace('/', " ↔ "))
                     } else {
                         grant.tool.clone()
                     },

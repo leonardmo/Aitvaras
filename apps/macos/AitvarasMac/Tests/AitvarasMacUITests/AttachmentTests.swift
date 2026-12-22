@@ -19,11 +19,11 @@ final class AttachmentTests: XCTestCase {
 
     func testAFileSaysItsKindAndSize() {
         let tile = AttachmentTileModel(view(.pdf))
-        XCTAssertEqual(tile.detail, "PDF · " + UInt64(2_100_000).formatted(.byteCount(style: .file)))
+        XCTAssertEqual(tile.detail, "PDF, " + UInt64(2_100_000).formatted(.byteCount(style: .file)))
         XCTAssertNil(tile.picture, "only pictures are thumbnails")
-        XCTAssertTrue(AttachmentTileModel(view(.file, type: "text/csv", bytes: 900)).detail.hasPrefix("CSV · "))
-        XCTAssertTrue(AttachmentTileModel(view(.file, type: "text/plain", bytes: 6)).detail.hasPrefix("TXT · "))
-        XCTAssertTrue(AttachmentTileModel(view(.file, type: "x-made/up", bytes: 6)).detail.hasPrefix("UP · "))
+        XCTAssertTrue(AttachmentTileModel(view(.file, type: "text/csv", bytes: 900)).detail.hasPrefix("CSV, "))
+        XCTAssertTrue(AttachmentTileModel(view(.file, type: "text/plain", bytes: 6)).detail.hasPrefix("TXT, "))
+        XCTAssertTrue(AttachmentTileModel(view(.file, type: "x-made/up", bytes: 6)).detail.hasPrefix("UP, "))
     }
 
     func testAPictureIsAThumbnailAndSaysHowItWasSent() {

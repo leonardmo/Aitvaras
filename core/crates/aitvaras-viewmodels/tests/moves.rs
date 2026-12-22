@@ -455,6 +455,33 @@ async fn linked(mac: &Peer, server: &Peer, project: &str) {
     }
 }
 
+/// Full access doesn't travel: an Ask chat moved while in it arrives in
+/// Ask, not in Auto.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_moved_in_full_access_arrives_in_the_mode_before_it() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    mac.core
+        .set_chat_mode(&chat, ChatMode::FullAccess)
+        .await
+        .unwrap();
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Moved);
+    eventually(|| server.owns(&chat)).await;
+    let record = server
+        .store()
+        .read(|conn| chats::get(conn, chat.parse().unwrap()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.mode, aitvaras_model::Mode::Ask);
+    assert_eq!(record.full_access_until_ms, None);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_linked_folder_chat_moves_with_its_mode_and_a_catch_up() {
     let (server, mac, _net, project) = pair().await;
@@ -2805,4 +2832,53 @@ async fn a_moved_worktree_with_ignored_files_of_its_own_stays_on_the_source() {
         unowned.iter().any(|p| Path::new(p) == mac_worktree),
         "{unowned:?}"
     );
+}
+
+/// A Full access left waiting (the app restarted during the turn) doesn't
+/// loosen the chat on the way: an Ask chat arrives in Ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_moved_with_a_waiting_full_access_keeps_its_mode() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let id: aitvaras_model::ChatId = chat.parse().unwrap();
+    mac.store()
+        .write(move |ctx| chats::set_mode_next(ctx, id, Some(aitvaras_model::Mode::FullAccess)))
+        .await
+        .unwrap();
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    let record = server.store().read(|c| chats::get(c, id)).unwrap().unwrap();
+    assert_eq!(record.mode, aitvaras_model::Mode::Ask);
+    assert_eq!(record.mode_next, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_moved_with_a_waiting_mode_arrives_in_it() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let id: aitvaras_model::ChatId = chat.parse().unwrap();
+    mac.core.set_chat_mode(&chat, ChatMode::Auto).await.unwrap();
+    mac.core
+        .set_chat_mode(&chat, ChatMode::FullAccess)
+        .await
+        .unwrap();
+    mac.store()
+        .write(move |ctx| {
+            chats::set_mode_next(ctx, id, Some(aitvaras_model::Mode::Ask))?;
+            chats::set_status(ctx, id, chats::ChatStatus::Failed, None)
+        })
+        .await
+        .unwrap();
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    let record = server.store().read(|c| chats::get(c, id)).unwrap().unwrap();
+    assert_eq!(record.mode, aitvaras_model::Mode::Ask);
 }

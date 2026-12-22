@@ -15,10 +15,10 @@ Carry-over: #35.
   double-click goes back to the height of the text.
 - **Editor** in the chat text size (`chat.size`, ⌘+ / ⌘−).
 - **Controls row**, directly on the glass (no inner bar), left to right:
-  attach (plain icon button) · **Device** chip · **Model** chip (agent mark,
-  model, effort) · **Mode** chip (Ask, Auto, or Full access in the risk color
-  with the minutes left) · **How** chip (Plan; after the first build) · spacer ·
-  context pill · usage capsule · Send (40 pt Dusk
+  attach (plain icon button), **Device** chip, **Model** chip (agent mark,
+  model, effort), **Mode** chip (Ask, Auto, or Full access in the risk color
+  with the minutes left), **How** chip (Plan; after the first build), spacer,
+  context pill, usage capsule, Send (40 pt Dusk
   capsule). While a turn runs: Stop (40 pt secondary), and Send beside it once
   there is text, which queues it.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
@@ -92,16 +92,43 @@ breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
   (`composer.resize`, `spring.snappy`); the controls row stays attached to the
   bottom.
 
-## Chip menus
+## Pickers
 
-Glass menus above their chip. **Device:** this Mac and the paired ones, what
-each can run, offline ones greyed. **Model:** grouped by agent, then Effort.
-An agent (later each account) that already has a session in this chat has a
-small dot (6 pt, secondary text color) after its name; the one the chat runs
-on has none. Its tooltip says what switching does: "Has a session · 12 new"
-or "Starts fresh · 212 messages".
-**Mode:** each with one line saying what it does; Full access in the risk
-color. **Context pill:** the share used, what Aitvaras added, and Compact Now.
+Device, Model and Mode open the same panel, always above their chip. The chips
+themselves are plain chips. The **panel** is glass: `surface.glass` over a blur
+of what is behind it, no lines inside, `space.s` of padding.
+
+A **row** is one line (`control.heightMd`): a small icon, the name and a
+checkmark when chosen. What more there is to say (what a mode does, which agents
+a device has, a model's description) is the row's tooltip, not a second line.
+Rows are `space.xxs` apart, so two fills never touch. Their corners are
+concentric with the panel's: the Mac popover's 20 pt minus the padding gives
+14 pt, a capsule at this height. The chosen row has `surface.selection`. Color is kept
+for meaning: only a risky choice has one. One-column panels have no heading (the
+chip says what they are); arrow keys and Return work in them.
+
+- **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
+- **Model:** three columns divided by lines: agent, model, effort. The panel has
+  one fixed size (five rows tall), so it doesn't jump while choosing; a longer
+  list scrolls in its column. An agent row ends in its usage as a small capsule
+  (the mini capsule's colours, the numbers in the tooltip) and an arrow instead
+  of a checkmark, and the column beside it is named after it ("Claude Code
+  models"): the agent is the category, its models are what is chosen. The CLI's
+  default model and the default effort say "Default"; an effort level has its
+  bars; a model without levels leaves "No levels" in the last column. In a running
+  chat every other agent (later each account) says after its name what
+  switching to it does: "12 new" or "Up to date" when it has a session here,
+  "Fresh" when it starts one; the tooltip has it in full ("Starts fresh, 212
+  messages"). An agent that is "Not installed" or "Signed out" on the
+  chat's device says that in place of its usage; every device, this one
+  included, reports it through the core's one check. A model's context size ("200k", "1M")
+  stands at the end of its row once a turn on it reported one; the CLIs don't
+  list it.
+- **Mode:** Full access in the risk
+  color, and while it runs its minutes and Add an Hour.
+
+The **context pill** and the **usage capsule** open upward on the same surface.
+Context: the share used, what Aitvaras added, and Compact Now.
 
 ## On top of the editor
 

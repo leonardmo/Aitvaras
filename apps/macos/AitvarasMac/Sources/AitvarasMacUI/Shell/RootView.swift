@@ -14,8 +14,13 @@ public struct RootView: View {
     }
 
     public var body: some View {
+        let sidebar = SidebarView(session: session, appearance: appearance)
         WindowShell(appearance: appearance) {
-            SidebarView(session: session, appearance: appearance)
+            sidebar
+        } rail: {
+            sidebar.rail
+        } list: {
+            sidebar.list
         } content: {
             switch session.selection {
             case .activity:
@@ -29,6 +34,14 @@ public struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ErrorBanner(session: session) }
+        .overlay {
+            if session.search.presented {
+                QuickSearch(finder: session.search, model: sidebar.model) { session.openMatch($0, seq: $1) }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.fast),
+                   value: session.search.presented)
         .sheet(item: $session.deviceKeyNotice) { notice in
             DeviceKeyDialog(
                 notice: notice,
@@ -54,37 +67,6 @@ public struct RootView: View {
     }
 }
 
-/// Buttons that drive the fake tools until real agents exist.
-struct DemoMenu: View {
-    let session: AppSession
-
-    var body: some View {
-        Group {
-            Menu {
-                Button("Ask to write a note") { session.runDemo(.writeNote) }
-                ForEach(session.projects.rows, id: \.id) { project in
-                    Button("Ask to write a note in \(project.name)") {
-                        session.runDemo(.writeNote, project: project)
-                    }
-                }
-                Divider()
-                Button("Tidy a folder (runs at once)") { session.runDemo(.tidy) }
-                Button("Look around (not logged)") { session.runDemo(.look) }
-                Divider()
-                Button("Add 1,000 entries") { session.seedDemo(entries: 1_000) }
-                Button("Add 100,000 entries") { session.seedDemo(entries: 100_000) }
-            } label: {
-                Chip(text: "Demo", symbol: "wand.and.stars", opensMenu: true)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Try the policy with fake tools")
-        }
-    }
-}
-
 struct ErrorBanner: View {
     @Bindable var session: AppSession
 
@@ -96,13 +78,12 @@ struct ErrorBanner: View {
                 Text(message)
                     .foregroundStyle(AitvarasTokens.Color.Text.primary)
                 Button("Dismiss") { session.lastError = nil }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(AitvarasTokens.Color.Text.link)
+                    .buttonStyle(.aitvaras(.plain, size: .sm))
             }
-            .font(.system(size: AitvarasTokens.Text.body))
+            .font(.aitvaras(.body))
             .padding(.horizontal, AitvarasTokens.Space.lg)
             .padding(.vertical, AitvarasTokens.Space.sm)
-            .background(.regularMaterial, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
+            .glassPanel(radius: AitvarasTokens.Radius.lg)
             .padding(AitvarasTokens.Space.lg)
             .transition(.opacity)
         }

@@ -68,8 +68,16 @@ in `components/`.
 - **Things that need you come to you:** approvals and questions are cards with
   the quiet needs-you tint and also appear in Waiting for you.
 - **Tooltips are short.** One line of a few words, fragments are fine
-  ("Has a session · 12 new"), in the system tooltip's text size. A tooltip
+  ("Has a session, 12 new"), in the system tooltip's text size. A tooltip
   never carries the only way to learn something essential.
+- **No divider lines on the page.** A gray line on a white or black page
+  looks plain. Space, a card or a fade separates instead: what scrolls under
+  a header fades out. Lines stay where rows sit close together inside one
+  surface: the sidebar, a card's rows, menus and tables.
+- **Structure comes from the interface, not from punctuation.** No "·"
+  separators: a second piece of information is a chip's detail, a hint line,
+  a column or a tag. Show what the user needs at that moment and leave out
+  the rest; short labels beat sentences.
 
 ## Motion
 

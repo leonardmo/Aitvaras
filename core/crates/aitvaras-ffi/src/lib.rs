@@ -18,7 +18,7 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, AppInstaller, ApprovalsListener,
     AttachmentView, ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch,
-    ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
+    ChatsListener, CliRow, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
     DeviceSecrets, DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
     LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
     MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
@@ -352,6 +352,12 @@ impl AitvarasCore {
             .await
     }
 
+    pub async fn set_chat_glyph(&self, chat_id: String, glyph: String) -> Result<(), CoreError> {
+        let client = self.core.clone();
+        self.run(async move { client.set_chat_glyph(&chat_id, &glyph).await })
+            .await
+    }
+
     pub async fn set_chat_archived(
         &self,
         chat_id: String,
@@ -583,6 +589,13 @@ impl AitvarasCore {
             .await
     }
 
+    /// Add an Hour: Full access in the chat lasts an hour longer.
+    pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_full_access_hour(&chat_id).await })
+            .await
+    }
+
     /// Sets the chat's model and effort; they apply from the next turn
     /// (#282).
     pub async fn set_chat_model(
@@ -626,6 +639,14 @@ impl AitvarasCore {
     pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.agent_models(agent).await })
+            .await
+    }
+
+    /// Whether each CLI on this device is installed and signed in: what a
+    /// paired device is shown for it.
+    pub async fn sign_in_states(&self) -> Result<Vec<CliRow>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { Ok(core.sign_in_states().await) })
             .await
     }
 
@@ -1435,9 +1456,22 @@ impl RemoteCore {
             .await
     }
 
+    /// Add an Hour, on the device that runs the chat.
+    pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.add_full_access_hour(&chat_id).await })
+            .await
+    }
+
     pub async fn rename_chat(&self, chat_id: String, title: String) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.rename_chat(&chat_id, &title).await })
+            .await
+    }
+
+    pub async fn set_chat_glyph(&self, chat_id: String, glyph: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_glyph(&chat_id, &glyph).await })
             .await
     }
 

@@ -70,8 +70,29 @@ final class Appearance {
     /// Sends the user's change to the core (`SettingsModel`).
     @ObservationIgnored var onChange: ((String, String) -> Void)?
     @ObservationIgnored private var fromCore = false
+    /// The user's choice; a narrow window folds the sidebar anyway.
     var sidebarShown = true
     var sidebarWidth = AitvarasTokens.Layout.sidebarWidth
+    /// The folded sidebar is open over the content.
+    var peeking = false
+    @ObservationIgnored private var peekTask: Task<Void, Never>?
+    @ObservationIgnored private var floatingHeld = false
+    /// Covers the folded bar, open or not.
+    @ObservationIgnored weak var barView: NSView?
+    /// Replaced in tests.
+    @ObservationIgnored lazy var pointerOnBar: () -> Bool = { [weak self] in
+        guard let view = self?.barView, let window = view.window else { return false }
+        // Where the pointer is on the screen, which is also right outside
+        // the window and while another app is in front; the window's own
+        // idea of it can stop there.
+        let screen = NSEvent.mouseLocation
+        let inBar = view.bounds.contains(view.convert(window.convertPoint(fromScreen: screen), from: nil))
+        guard inBar else { return false }
+        // Not when another window lies over the bar there. A popover or
+        // menu of this window counts as the bar.
+        let top = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+        return top == window.windowNumber || NSApp.windows.contains { $0.windowNumber == top && $0.parent != nil }
+    }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let setAppearance: (NSAppearance?) -> Void
@@ -139,6 +160,76 @@ final class Appearance {
         case .graphite: AitvarasTokens.Backdrop.graphite
         case .custom: Gradient(colors: customColors.compactMap(Color.init(hex:)))
         }
+    }
+
+    /// Whether the sidebar is a rail: hidden by the user, or the content
+    /// would get narrower than `layout.contentMinWidth`. Folding and
+    /// unfolding happen at the same width, so it can't flicker.
+    func folds(windowWidth: CGFloat) -> Bool {
+        !sidebarShown || !sidebarFits(windowWidth: windowWidth)
+    }
+
+    /// Whether the full sidebar has room; without it there is no Show
+    /// sidebar button. The window's size is the user's: nothing in the app
+    /// changes it.
+    func sidebarFits(windowWidth: CGFloat) -> Bool {
+        windowWidth - sidebarWidth >= AitvarasTokens.Layout.contentMinWidth
+    }
+
+    /// The sidebar button and ⌃⌘S: the full sidebar, or the bar. In a window
+    /// too narrow for the sidebar the shortcut opens and closes the bar, and
+    /// the user's choice for a wider one stays as it was.
+    func toggleSidebar(windowWidth: CGFloat) {
+        let open = peeking
+        endPeek()
+        if sidebarFits(windowWidth: windowWidth) {
+            sidebarShown.toggle()
+        } else if !open {
+            openFloating(visited: false)
+        }
+    }
+
+    /// The pointer came onto the folded bar. It opens at once, so the icons
+    /// are there when the pointer gets to them.
+    func hoverFloating() { openFloating(visited: true) }
+
+    /// A name is being typed or a glyph picked in the open bar: it stays
+    /// open wherever the pointer is, so nothing typed is lost.
+    func holdFloating(_ held: Bool) { floatingHeld = held }
+
+    /// Opens the bar and closes it once the pointer has been outside for a
+    /// beat. It looks where the pointer is instead of waiting for an exit
+    /// event, which AppKit can drop. Opened without the pointer, it stays
+    /// until the pointer has been there or a click lands elsewhere.
+    private func openFloating(visited: Bool) {
+        peeking = true
+        peekTask?.cancel()
+        peekTask = Task { [weak self] in
+            var visited = visited
+            var outside = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(60))
+                guard let self, !Task.isCancelled else { return }
+                // An open menu or a drag tracks the pointer itself.
+                let tracking = RunLoop.main.currentMode == .eventTracking
+                if floatingHeld || tracking {
+                    outside = 0
+                } else if pointerOnBar() {
+                    visited = true
+                    outside = 0
+                } else if visited || NSEvent.pressedMouseButtons != 0 {
+                    outside += 1
+                    if outside == 3 { return endPeek() }
+                }
+            }
+        }
+    }
+
+    /// Closes the open bar: something in it was chosen, or it was left.
+    func endPeek() {
+        peekTask?.cancel()
+        peekTask = nil
+        peeking = false
     }
 
     func setSidebarWidth(_ width: CGFloat) {

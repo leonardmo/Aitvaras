@@ -1,4 +1,5 @@
 import AitvarasCore
+import AitvarasTokens
 import SwiftUI
 
 /// What the Model chip shows and offers (#282): the agent, a model from the
@@ -66,13 +67,24 @@ struct ModelChoice: Equatable {
     /// No model named for a new chat on another device, which picks it.
     static let deviceChoice = "Device's choice"
 
-    /// The chip's words: agent, model and effort, the parts that are set.
-    /// `unnamed` stands for no model.
+    /// The model's name; `unnamed` stands for no model.
+    func name(in models: [ChatModel], unnamed: String = Self.cliDefault) -> String {
+        models.first { $0.id == model }?.name ?? (model.isEmpty ? unnamed : model)
+    }
+
+    /// The effort that applies: the chosen one, else the model's default
+    /// (M2). Empty for a model without effort levels.
+    func shownEffort(in models: [ChatModel]) -> String {
+        guard let info = models.first(where: { $0.id == model }), !info.efforts.isEmpty else { return effort }
+        return effort.isEmpty ? info.defaultEffort ?? "" : effort
+    }
+
+    /// Agent, model and effort, for tooltips and VoiceOver.
     func title(in models: [ChatModel], unnamed: String = Self.cliDefault) -> String {
-        let name = models.first { $0.id == model }?.name ?? (model.isEmpty ? unnamed : model)
-        return [agent.shortTitle, name, effort.isEmpty ? nil : effort.capitalized]
+        let effort = shownEffort(in: models)
+        return [agent.shortTitle, name(in: models, unnamed: unnamed), effort.isEmpty ? nil : effort.capitalized]
             .compactMap { $0 }
-            .joined(separator: " · ")
+            .joined(separator: ", ")
     }
 }
 
@@ -84,11 +96,17 @@ struct AgentSwitch: Equatable {
     /// for an agent that never ran here waits until it's picked.
     var messages: UInt64?
 
-    /// "Has a session · 12 new" or "Starts fresh · 212 messages"
-    /// (design/PRINCIPLES.md: tooltips are short).
-    var tooltip: String {
-        if hasSession { return "Has a session · \(messages ?? 0) new" }
-        return messages.map { "Starts fresh · \($0) messages" } ?? "Starts fresh"
+    /// "Has a session, 12 new" or "Starts fresh, 212 messages"
+    /// under the agent's name.
+    var summary: String {
+        if hasSession { return "Has a session, \(messages ?? 0) new" }
+        return messages.map { "Starts fresh, \($0) messages" } ?? "Starts fresh"
+    }
+
+    /// The same in a word or two, after the agent's name.
+    var short: String {
+        guard hasSession else { return "Fresh" }
+        return (messages ?? 0) > 0 ? "\(messages ?? 0) new" : "Up to date"
     }
 
     /// Every other agent in `agents`, from the chat's live state.
@@ -117,114 +135,257 @@ extension ChatAgent {
         }
     }
 
+    /// Why it can't run on the chat's device, as the device reported; nil
+    /// when it's ready or the device didn't say.
+    static func problem(_ state: SignInState) -> String? {
+        switch state {
+        case .missing: "Not installed"
+        case .signedOut: "Signed out"
+        case .signedIn, .apiKey, .unknown: nil
+        }
+    }
+
+    /// Its mark says where it runs, not whose it is (agent-identity.md).
+    var symbol: String { "cloud" }
+
     static let all: [ChatAgent] = [.claudeCode, .codex]
 }
 
-/// The chip and its glass menu: models grouped by agent, then Effort.
-/// `agents` lists the agents it may switch to: in a running chat, another
-/// one catches up on what it missed (#282).
+/// The Model chip and its picker (M1): three columns, agent (with its usage),
+/// then its models, then the chosen model's effort levels. `agents` lists the agents
+/// it may switch to: in a running chat, another one catches up on what it
+/// missed (#282).
 struct ModelChip: View {
     let choice: ModelChoice
     let models: [ChatAgent: [ChatModel]]
     let agents: [ChatAgent]
     /// In a running chat: what switching to each other agent does, for
-    /// the dot after its name and its tooltip.
+    /// the dot after its name and the line under it.
     var switching: [ChatAgent: AgentSwitch] = [:]
+    /// Each agent's limits on the chat's device.
+    var usage: [ChatAgent: [UsageReading]] = [:]
+    /// Agents that can't run on the chat's device, and why.
+    var problems: [ChatAgent: String] = [:]
+    /// Each model's context size, where a turn reported it.
+    var sizes: [ChatAgent: [String: UInt64]] = [:]
     /// A change waits for the next turn.
     var pending = false
     /// The chat's device can take a change now.
     var reachable = true
     /// A new chat on another device: no model picked leaves it to that one.
     var leavesToDevice = false
+    /// The picker opened: time to check the agents again.
+    var opened: () -> Void = {}
     let choose: (ModelChoice) -> Void
 
     private var current: [ChatModel] { models[choice.agent] ?? [] }
-    private var title: String {
-        choice.title(in: current, unnamed: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault)
-    }
+    private var unnamed: String { leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault }
     private var retired: Bool { choice.isRetired(in: current) }
 
     var body: some View {
-        ChipMenu(
-            text: retired ? "\(choice.model) is retired" : title,
-            symbol: retired ? "exclamationmark.triangle" : pending ? "clock" : "cloud",
-            tone: retired ? .risk : .neutral
-        ) {
-            ForEach(agents, id: \.self) { agent in
-                section(for: agent)
+        let effort = choice.shownEffort(in: current)
+        ChipPicker(chip: Chip(
+            text: retired ? "\(choice.model) is retired" : choice.name(in: current, unnamed: unnamed),
+            symbol: retired ? "exclamationmark.triangle" : pending ? "clock" : choice.agent.symbol,
+            tone: retired ? .risk : .neutral, opensMenu: true,
+            detail: retired || effort.isEmpty ? nil : effort.capitalized)
+        ) { close in
+            ModelColumns(
+                choice: choice, models: models, agents: agents, switching: switching,
+                usage: usage, problems: problems, sizes: sizes, leavesToDevice: leavesToDevice
+            ) { picked, done in
+                choose(picked)
+                if done { close() }
             }
-            if let info = current.first(where: { $0.id == choice.model }), !info.efforts.isEmpty {
-                Section("Effort") {
-                    ForEach(info.efforts, id: \.self) { effort in
-                        Toggle(isOn: Binding(
-                            get: { effort == choice.effort },
-                            set: { if $0 { choose(ModelChoice(agent: choice.agent, model: choice.model, effort: effort)) } }
-                        )) {
-                            Text(effort.capitalized)
-                        }
-                    }
-                }
-            }
+            .onAppear(perform: opened)
         }
         .help(help)
-    }
-
-    @ViewBuilder
-    private func section(for agent: ChatAgent) -> some View {
-        let list = models[agent] ?? []
-        let move = switching[agent]
-        Section(move?.hasSession == true ? "\(agent.title) •" : agent.title) {
-            if leavesToDevice {
-                unnamedRow(agent: agent, ModelChoice.deviceChoice, "Its project's model, or the last one picked there")
-            } else if list.isEmpty {
-                unnamedRow(agent: agent, ModelChoice.cliDefault, "The CLI didn't list its models")
-            }
-            if !list.isEmpty {
-                ForEach(list.filter { !$0.more }, id: \.id) { row(agent: agent, model: $0) }
-                let more = list.filter(\.more)
-                if !more.isEmpty {
-                    Menu("More") {
-                        ForEach(more, id: \.id) { row(agent: agent, model: $0) }
-                    }
-                }
-            }
-        }
-    }
-
-    private func unnamedRow(agent: ChatAgent, _ title: String, _ note: String) -> some View {
-        Toggle(isOn: Binding(
-            get: { choice.agent == agent && choice.model.isEmpty },
-            set: { if $0 { choose(ModelChoice(agent: agent, model: "", effort: "")) } }
-        )) {
-            Text(title)
-            Text(note)
-        }
-        .help(switching[agent]?.tooltip ?? "")
-    }
-
-    private func row(agent: ChatAgent, model: ChatModel) -> some View {
-        Toggle(isOn: Binding(
-            get: { choice.agent == agent && choice.model == model.id },
-            set: { picked in
-                guard picked else { return }
-                let base = choice.agent == agent ? choice : ModelChoice(agent: agent, model: "", effort: "")
-                choose(base.with(model: model))
-            }
-        )) {
-            Text(model.name)
-            if !model.description.isEmpty { Text(model.description) }
-        }
-        .help(switching[agent]?.tooltip ?? "")
+        .accessibilityLabel(choice.title(in: current, unnamed: unnamed))
     }
 
     private var help: String {
+        let title = choice.title(in: current, unnamed: unnamed)
         if retired {
-            let gone = "\(choice.agent.shortTitle) no longer offers \(choice.model)."
-            return reachable
-                ? "\(gone) Pick another model to send."
-                : "\(gone) Its device is offline; your next message runs on the default model."
+            return reachable ? "Retired: pick another model" : "Retired: the next message uses the default"
         }
-        if pending { return "\(title): applies from the next message" }
-        return "\(title): the agent, model and effort for this chat"
+        if pending { return "\(title), from the next message" }
+        return title
+    }
+}
+
+/// The picker's three columns, divided by lines: the agents, the models of
+/// the one picked there, and the chosen model's effort levels. Its size is
+/// fixed, so it never jumps while choosing; a longer list scrolls.
+struct ModelColumns: View {
+    let choice: ModelChoice
+    let models: [ChatAgent: [ChatModel]]
+    let agents: [ChatAgent]
+    var switching: [ChatAgent: AgentSwitch] = [:]
+    /// Each agent's limits, where it reported any.
+    var usage: [ChatAgent: [UsageReading]] = [:]
+    var problems: [ChatAgent: String] = [:]
+    var sizes: [ChatAgent: [String: UInt64]] = [:]
+    var leavesToDevice = false
+    /// The new choice, and whether the picker is done.
+    let choose: (ModelChoice, Bool) -> Void
+
+    @State private var browsing: ChatAgent?
+
+    private var agent: ChatAgent { browsing ?? choice.agent }
+    private var list: [ChatModel] { models[agent] ?? [] }
+    /// The chosen model, when it's of the agent shown.
+    private var picked: ChatModel? {
+        agent == choice.agent ? list.first { $0.id == choice.model } : nil
+    }
+
+    static let agentWidth: CGFloat = 256
+    static let modelWidth: CGFloat = 184
+    static let effortWidth: CGFloat = 132
+    /// Rows in view before a column scrolls.
+    static let rows: CGFloat = 5
+    static let usageWidth: CGFloat = 36
+    static let usageHeight: CGFloat = 12
+    static let lineWidth: CGFloat = 1
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            column("Agent", width: Self.agentWidth) {
+                ForEach(agents, id: \.self, content: agentRow)
+            }
+            line
+            // Named after the agent on its left, whose models these are.
+            column("\(agent.title) models", width: Self.modelWidth) {
+                if leavesToDevice || list.isEmpty {
+                    PickerRow(
+                        title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,
+                        selected: agent == choice.agent && choice.model.isEmpty
+                    ) {
+                        choose(ModelChoice(agent: agent, model: "", effort: ""), true)
+                    } icon: { EmptyView() }
+                }
+                ForEach(list.filter { !$0.more }, id: \.id, content: modelRow)
+                let more = list.filter(\.more)
+                if !more.isEmpty {
+                    PickerTitle(text: "More").padding(.top, AitvarasTokens.Space.sm)
+                    ForEach(more, id: \.id, content: modelRow)
+                }
+            }
+            line
+            column("Effort", width: Self.effortWidth) {
+                if let picked, !picked.efforts.isEmpty {
+                    let shown = choice.shownEffort(in: list)
+                    ForEach(Array(picked.efforts.enumerated()), id: \.element) { index, effort in
+                        PickerRow(title: effort.capitalized, selected: effort == shown) {
+                            choose(ModelChoice(agent: choice.agent, model: choice.model, effort: effort), true)
+                        } icon: {
+                            EffortBars(level: index + 1, of: picked.efforts.count, selected: effort == shown)
+                        } extra: {
+                            if effort == picked.defaultEffort { note("Default") }
+                        }
+                    }
+                } else {
+                    note(picked == nil && agent == choice.agent && !choice.model.isEmpty ? "" : "No levels")
+                        .padding(.horizontal, AitvarasTokens.Space.sm)
+                        .frame(minHeight: AitvarasTokens.Control.heightMd)
+                }
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.aitvaras(.caption))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+    }
+
+    /// Between two columns, as tall as the panel.
+    private var line: some View {
+        AitvarasTokens.Color.Line.separator
+            .frame(width: Self.lineWidth)
+            .padding(.horizontal, PickerMetrics.inset)
+    }
+
+    private func agentRow(_ item: ChatAgent) -> some View {
+        let session = switching[item]
+        let readings = usage[item] ?? []
+        let spoken = readings.map { "\($0.name) \($0.text)" }.joined(separator: ", ")
+        let problem = problems[item]
+        let detail = [problem, session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
+        // What stops it comes before what it has used.
+        let trailing: AnyView? = if let problem {
+            AnyView(note(problem))
+        } else if !readings.isEmpty {
+            AnyView(MiniUsageCapsule(readings: readings, width: Self.usageWidth, height: Self.usageHeight)
+                .accessibilityHidden(true))
+        } else {
+            nil
+        }
+        return PickerRow(
+            title: item.title, detail: detail.isEmpty ? nil : detail.joined(separator: ". "),
+            selected: item == agent, opens: true, trailing: trailing
+        ) {
+            browsing = item
+        } icon: {
+            PickerMark(symbol: item.symbol, selected: item == agent)
+        } extra: {
+            // What switching to it does: "12 new", "Up to date", "Fresh".
+            if let session { note(session.short) }
+        }
+    }
+
+    private func modelRow(_ model: ChatModel) -> some View {
+        let size = sizes[agent]?[model.id].map(ContextSizes.text)
+        return PickerRow(
+            title: model.name,
+            detail: [model.description, size.map { "\($0) tokens of context" }].compactMap { $0 }
+                .filter { !$0.isEmpty }.joined(separator: ". "),
+            selected: agent == choice.agent && choice.model == model.id,
+            trailing: size.map { AnyView(note($0).monospacedDigit()) }
+        ) {
+            let base = choice.agent == agent ? choice : ModelChoice(agent: agent, model: "", effort: "")
+            choose(base.with(model: model), model.efforts.isEmpty)
+            browsing = nil
+        } icon: {
+            EmptyView()
+        } extra: {
+            if model.isDefault { note("Default") }
+        }
+    }
+
+    private func column(_ title: String, width: CGFloat, @ViewBuilder rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: PickerMetrics.gap) {
+            PickerTitle(text: title)
+            ScrollView {
+                VStack(alignment: .leading, spacing: PickerMetrics.gap) { rows() }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: Self.rows * AitvarasTokens.Control.heightMd + (Self.rows - 1) * PickerMetrics.gap)
+        }
+        .frame(width: width, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+}
+
+/// An effort level as bars, more of them filled the higher it is.
+struct EffortBars: View {
+    let level: Int
+    let of: Int
+    var selected = false
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(1...max(of, 1), id: \.self) { bar in
+                Capsule()
+                    .fill(bar <= level ? filled : AnyShapeStyle(AitvarasTokens.Color.Fill.pressed))
+                    .frame(width: 3, height: 3 + 8 * CGFloat(bar) / CGFloat(max(of, 1)))
+            }
+        }
+        .frame(width: PickerMetrics.mark)
+        .accessibilityHidden(true)
+    }
+
+    private var filled: AnyShapeStyle {
+        AnyShapeStyle(selected ? AitvarasTokens.Color.Text.primary : AitvarasTokens.Color.Text.secondary)
     }
 }

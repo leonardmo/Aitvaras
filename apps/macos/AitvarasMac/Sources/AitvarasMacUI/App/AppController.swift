@@ -101,8 +101,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     @objc func searchChats(_ sender: Any?) {
-        Appearance.shared.sidebarShown = true
-        session?.search.focusRequest += 1
+        session?.search.presented = true
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -125,7 +124,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
     @objc func makeTextActualSize(_ sender: Any?) { Appearance.shared.resetChatTextSize() }
 
     @objc func toggleSidebar(_ sender: Any?) {
-        Appearance.shared.sidebarShown.toggle()
+        let width = window?.contentView?.bounds.width ?? NSWindow.defaultSize.width
+        Appearance.shared.toggleSidebar(windowWidth: width)
     }
 
     private func showWindow(_ session: AppSession) {

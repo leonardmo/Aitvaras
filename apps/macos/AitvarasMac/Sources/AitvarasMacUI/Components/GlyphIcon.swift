@@ -30,3 +30,34 @@ struct GlyphIcon: View {
             .accessibilityElement(children: .combine)
     }
 }
+
+/// The chat glyphs in a grid; picking one closes it.
+struct GlyphPicker: View {
+    let selected: AitvarasGlyph?
+    let pick: (AitvarasGlyph) -> Void
+
+    private static let columns = Array(
+        repeating: GridItem(.fixed(AitvarasTokens.Control.heightMd), spacing: AitvarasTokens.Space.xs), count: 8)
+
+    var body: some View {
+        LazyVGrid(columns: Self.columns, spacing: AitvarasTokens.Space.xs) {
+            ForEach(AitvarasGlyph.allCases, id: \.self) { glyph in
+                Button { pick(glyph) } label: {
+                    Image(systemName: glyph.sfSymbol)
+                        .font(.system(size: AitvarasTokens.Icon.glyph))
+                        .frame(width: AitvarasTokens.Control.heightMd, height: AitvarasTokens.Control.heightMd)
+                        .background(
+                            glyph == selected ? AitvarasTokens.Color.Surface.selection : .clear,
+                            in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(glyph.rawValue)
+                .accessibilityLabel(glyph.rawValue)
+                .accessibilityAddTraits(glyph == selected ? .isSelected : [])
+            }
+        }
+        .padding(AitvarasTokens.Space.sm)
+        .accessibilityLabel("Glyphs")
+    }
+}

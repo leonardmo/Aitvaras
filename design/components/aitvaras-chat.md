@@ -65,7 +65,7 @@ A needs-you card (quiet amber tint, drift and breathing, no entry flashes).
 | Header | send glyph, "Delegate to ‹project›", "Needs you" |
 | Project | chip with folder glyph, changeable |
 | Chat | segmented: "New chat" / "Continue in ‹chat›" (preselects an existing chat when one fits) |
-| Agent | chip with the agent mark and "Agent · model", changeable |
+| Agent | chip with the agent mark and "Agent" and the model as its detail, changeable |
 | Device | chip with the device glyph and name, changeable |
 | Permissions | the target project's policy as a read-only chip (risk color for full access), with "the project's policy; changing it is a separate proposal" |
 | Brief | editable text: the chat's first message, or the queued message in the continued chat |

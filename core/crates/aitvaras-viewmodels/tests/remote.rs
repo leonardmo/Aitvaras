@@ -768,6 +768,44 @@ async fn another_paired_device_cant_inject_patches_into_the_macs_screens() {
     assert!(chats.chats().iter().all(|c| c.title != "Injected"));
 }
 
+/// A device's own app reads the sign-in rows a paired device is shown for
+/// it, and asking again soon doesn't run the CLIs again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_devices_own_app_reads_the_sign_in_states_a_paired_device_is_shown() {
+    let net = MemoryNetwork::new();
+    let dir = tempfile::tempdir().unwrap();
+    let (runner, done) = fake_login(dir.path(), 0);
+    let mac = peer(&net, 1, false, Some(runner), Duration::from_secs(600)).await;
+    assert!(
+        mac.core
+            .logins()
+            .clis()
+            .iter()
+            .all(|c| c.state == SignInState::Unknown),
+        "nothing is checked before someone asks"
+    );
+
+    let rows = mac.core.sign_in_states().await;
+    assert_eq!(rows.len(), SignInCli::ALL.len());
+    assert!(rows.iter().all(|c| c.state == SignInState::SignedOut));
+    assert_eq!(rows, mac.core.logins().clis());
+
+    std::fs::write(&done, "").unwrap();
+    assert_eq!(
+        mac.core.sign_in_states().await,
+        rows,
+        "within half a minute"
+    );
+    mac.core.logins().refresh(true).await;
+    assert!(
+        mac.core
+            .sign_in_states()
+            .await
+            .iter()
+            .all(|c| c.state == SignInState::SignedIn)
+    );
+}
+
 fn fake_login(dir: &Path, cli_port: u16) -> (Arc<dyn LoginRunner>, PathBuf) {
     fake_login_with_state(dir, cli_port, "st4te")
 }
@@ -1592,13 +1630,13 @@ async fn the_servers_own_settings_are_changed_from_the_mac_through_its_policy() 
     .await;
     let logged = server
         .core
-        .search_activity("animate".into(), 10)
+        .search_activity("animations".into(), 10)
         .await
         .unwrap();
     assert_eq!(logged.hits.len(), 1, "in the server's log");
     let mine = mac
         .core
-        .search_activity("animate".into(), 10)
+        .search_activity("animations".into(), 10)
         .await
         .unwrap();
     assert!(mine.hits.is_empty(), "not the Mac's change");

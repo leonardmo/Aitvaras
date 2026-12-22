@@ -89,6 +89,28 @@ pub enum ToolRowState {
     Succeeded,
     Failed,
     Denied,
+    /// Stopped before it ran: the turn ended first (S2).
+    NotRun,
+}
+
+impl ToolRowState {
+    /// The row's state. A call the policy cancelled because the turn
+    /// stopped reports a failure with the cancel text; it never ran, so it
+    /// shows as not run, once, without that text.
+    pub fn of(state: &ToolState, output: &str) -> Self {
+        match state {
+            ToolState::Running => Self::Running,
+            ToolState::WaitingForApproval => Self::WaitingForApproval,
+            ToolState::Succeeded => Self::Succeeded,
+            ToolState::Failed if Self::cancelled(output) => Self::NotRun,
+            ToolState::Failed => Self::Failed,
+            ToolState::Denied { .. } => Self::Denied,
+        }
+    }
+
+    pub(crate) fn cancelled(output: &str) -> bool {
+        output.trim() == aitvaras_policy::CallResult::Cancelled.message_for_agent()
+    }
 }
 
 /// What an attachment is, for its icon and preview.
@@ -715,14 +737,16 @@ impl Context<'_> {
                 ..
             } => {
                 let memory = memory::line(self.conn, &self.chat, name, input, state, output)?;
-                let (state, reason) = match state {
-                    ToolState::Running => (ToolRowState::Running, None),
-                    ToolState::WaitingForApproval => (ToolRowState::WaitingForApproval, None),
-                    ToolState::Succeeded => (ToolRowState::Succeeded, None),
-                    ToolState::Failed => (ToolRowState::Failed, None),
-                    ToolState::Denied { reason } => (ToolRowState::Denied, Some(reason.clone())),
+                let reason = match state {
+                    ToolState::Denied { reason } => Some(reason.clone()),
+                    _ => None,
                 };
-                let (output, output_cut) = tail(output, MAX_TOOL_OUTPUT);
+                let state = ToolRowState::of(state, output);
+                let (output, output_cut) = if state == ToolRowState::NotRun {
+                    (String::new(), false)
+                } else {
+                    tail(output, MAX_TOOL_OUTPUT)
+                };
                 TranscriptItem::Tool {
                     name: name.clone(),
                     summary: one_line(name, input),
@@ -772,7 +796,7 @@ impl Context<'_> {
                     .unwrap_or_default();
                 TranscriptItem::Conversation {
                     id: m.id.to_string(),
-                    summary: format!("{status} · {kind} {direction} {title}"),
+                    summary: format!("{kind} {direction} {title}: {}", status.to_lowercase()),
                     detail: format!("{reference}{}", m.draft.text),
                     cancellable: outgoing
                         && !m.dispatched
@@ -944,8 +968,8 @@ fn caught_up(count: u64, how: &aitvaras_agents::transcript::Handover) -> String 
     let line = format!("Caught up on {count} {messages}");
     match how {
         Handover::Full => line,
-        Handover::Shortened => format!("{line} · Shortened"),
-        Handover::Summarized(by) => format!("{line} · Summarized by {by}"),
+        Handover::Shortened => format!("{line}, shortened"),
+        Handover::Summarized(by) => format!("{line}, summarized by {by}"),
     }
 }
 
@@ -970,27 +994,22 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
         Marker::Compacted(_) => ("Context compacted".into(), MarkerTone::Info),
         Marker::Stopped(outcome) => match outcome {
             TurnOutcome::Completed => ("Done".into(), MarkerTone::Info),
-            TurnOutcome::Interrupted => ("Stopped".into(), MarkerTone::Warning),
+            TurnOutcome::Interrupted => ("Stopped by you".into(), MarkerTone::Warning),
             TurnOutcome::UsageLimit { .. } => ("Usage limit reached".into(), MarkerTone::Warning),
             TurnOutcome::Failed(kind) => (
                 match kind {
-                    FailureKind::SignedOut => "Signed out: sign in to the CLI in Terminal",
-                    FailureKind::Offline => "Failed: no connection",
-                    FailureKind::Provider => "Failed: the provider reported an error",
-                    FailureKind::Crashed => "Failed: the agent quit unexpectedly",
-                    FailureKind::Protocol => "Failed: the agent sent something unexpected",
-                    FailureKind::ApiKey => {
-                        "Refused: the CLI is signed in with an API key, not a subscription"
-                    }
+                    FailureKind::SignedOut => "Signed out of the agent",
+                    FailureKind::Offline => "Connection lost",
+                    FailureKind::Provider => "The provider reported an error",
+                    FailureKind::Crashed => "The agent quit unexpectedly",
+                    FailureKind::Protocol => "The agent sent something unexpected",
+                    FailureKind::ApiKey => "Signed in with an API key, not a subscription",
                 }
                 .into(),
                 MarkerTone::Error,
             ),
         },
-        Marker::StoppedWithoutAnswer => (
-            "Ended after a tool call without an answer".into(),
-            MarkerTone::Warning,
-        ),
+        Marker::StoppedWithoutAnswer => ("Ended without an answer".into(), MarkerTone::Warning),
         Marker::Overlap(text) => (text.clone(), MarkerTone::Info),
         Marker::Notice(text) => (text.clone(), MarkerTone::Warning),
     }
@@ -1489,5 +1508,34 @@ mod tests {
         let input = serde_json::json!({"command": "ls  -la"});
         assert_eq!(one_line("Bash", &input), "ls -la");
         assert_eq!(one_line("Bash", &serde_json::Value::Null), "Bash");
+    }
+}
+
+#[cfg(test)]
+mod tool_state_tests {
+    use super::*;
+
+    /// S2: a call the turn stopped before it ran has one status, not a
+    /// failure plus the cancel text.
+    #[test]
+    fn a_cancelled_call_is_not_run_and_not_failed() {
+        let cancelled = aitvaras_policy::CallResult::Cancelled.message_for_agent();
+        assert_eq!(
+            ToolRowState::of(&ToolState::Failed, &cancelled),
+            ToolRowState::NotRun
+        );
+        assert_eq!(
+            ToolRowState::of(&ToolState::Failed, &format!("{cancelled}\n")),
+            ToolRowState::NotRun
+        );
+        assert_eq!(
+            ToolRowState::of(&ToolState::Failed, "exit 1"),
+            ToolRowState::Failed
+        );
+        assert_eq!(
+            ToolRowState::of(&ToolState::Succeeded, &cancelled),
+            ToolRowState::Succeeded,
+            "only a failure can be a cancel"
+        );
     }
 }

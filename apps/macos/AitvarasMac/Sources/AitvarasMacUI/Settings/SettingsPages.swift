@@ -12,7 +12,7 @@ struct McpServersPage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("MCP servers")
             if model.mcpServers.rows.isEmpty {
-                Text("No MCP servers yet. Ask an agent to set one up; it comes back as a card to approve.")
+                Text("No servers yet. Ask an agent to set one up; you approve it on a card.")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
             ForEach(model.mcpServers.rows, id: \.id) { server in
@@ -50,7 +50,7 @@ struct McpServersPage: View {
         if server.unencrypted { parts.append("not encrypted") }
         if server.runsLocallyOnly { parts.append("this device only") }
         if !server.secretSettings.isEmpty { parts.append("secrets: \(server.secretSettings.joined(separator: ", "))") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -63,7 +63,7 @@ struct PermissionsPage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("Permissions")
             if model.grants.rows.isEmpty {
-                Text("Nothing is always allowed. When you choose Always allow in this project on a card, it shows here.")
+                Text("Nothing yet. Always Allow on a card adds it here.")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
             ForEach(projects, id: \.self) { project in
@@ -221,13 +221,16 @@ struct AppearancePage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("Appearance")
             SettingsGroup(title: "Appearance") {
-                SettingsRow(label: "Light or dark", highlighted: model.highlighted == SettingIds.appearanceMode) {
+                SettingsRow(
+                    label: "Light or dark", hint: "⇧⌘L switches.",
+                    highlighted: model.highlighted == SettingIds.appearanceMode
+                ) {
                     SegmentedControl(
                         label: "Mode", options: Appearance.Mode.allCases.map { ($0, $0.title) },
                         selection: $appearance.mode)
                 }
                 SettingsRow(
-                    label: "Backdrop", hint: "Behind the sidebar.",
+                    label: "Sidebar color",
                     highlighted: model.highlighted == SettingIds.backdrop
                 ) {
                     HStack(spacing: AitvarasTokens.Space.sm) {
@@ -236,7 +239,7 @@ struct AppearancePage: View {
                 }
                 if appearance.backdrop == .custom {
                     SettingsRow(
-                        label: "Custom colors", hint: "The two colors of the custom backdrop.",
+                        label: "Custom colors",
                         highlighted: model.highlighted == SettingIds.backdropColors
                     ) {
                         HStack(spacing: AitvarasTokens.Space.sm) {
@@ -247,7 +250,7 @@ struct AppearancePage: View {
                     }
                 }
                 SettingsRow(
-                    label: "Chat text size", hint: "⌘+ and ⌘− in a chat, ⌘0 for the default.",
+                    label: "Chat text size", hint: "⌘+ and ⌘− in a chat.",
                     highlighted: model.highlighted == SettingIds.chatTextSize
                 ) {
                     Picker("Chat text size", selection: $appearance.chatSize) {
@@ -308,7 +311,8 @@ struct DevicePage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle(device.name)
             DeviceSection(session: session, device: device) { unpairing = true }
-            let rows = device.settings.rows.filter { $0.control != .action }
+            // Appearance belongs to the screen in front of you (G1).
+            let rows = device.settings.rows.filter { $0.control != .action && $0.page != .appearance }
             if !rows.isEmpty {
                 if !device.isOnline {
                     Label(device.row.outOfReach, systemImage: "wifi.slash")
@@ -331,7 +335,7 @@ struct DevicePage: View {
         ) {
             Button("Unpair", role: .destructive) { session.unpair(device) }
         } message: {
-            Text("\(device.name) is removed from all your devices. To bring it back, pair it again. Its chats stay on it, and the copies you have stay readable.")
+            Text("It can't reach this Mac or your chats until you pair it again.")
         }
     }
 }

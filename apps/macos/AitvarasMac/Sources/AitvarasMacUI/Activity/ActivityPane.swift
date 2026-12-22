@@ -23,7 +23,6 @@ struct ActivityPane: View {
             header
             if !session.allApprovals.isEmpty {
                 ApprovalCardsView(session: session)
-                Divider()
             }
             ZStack(alignment: .bottomTrailing) {
                 ActivityListView(controller: session.activity)
@@ -44,13 +43,11 @@ struct ActivityPane: View {
             }
             .overlay {
                 if follow.total == 0 {
-                    Text("Nothing has run yet. Actions the agents take will be listed here.")
-                        .font(.system(size: AitvarasTokens.Text.body))
-                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                    EmptyState(title: "Nothing yet", text: "What agents do shows up here.", look: .gray)
                 }
             }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 1), value: follow.isFollowing)
+        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: follow.isFollowing)
         .task(id: SearchRequest(query: query, retentionRevision: session.activityRetentionRevision)) {
             results = nil
             let text = query.trimmingCharacters(in: .whitespaces)
@@ -72,7 +69,6 @@ struct ActivityPane: View {
                 title: "Activity",
                 detail: follow.total == 1 ? "1 entry" : "\(follow.total.formatted()) entries")
             Spacer()
-            DemoMenu(session: session)
             TextField("Search activity", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 260)
@@ -96,20 +92,21 @@ struct JumpToLatest: View {
 
     var body: some View {
         Button(action: action) {
-            Label(
-                newer > 0 ? "Jump to latest (\(newer.formatted()) new)" : "Jump to latest",
-                systemImage: "arrow.down")
-                .font(.system(size: AitvarasTokens.Text.footnote, weight: .medium))
-                .padding(.horizontal, AitvarasTokens.Space.md)
-                .padding(.vertical, AitvarasTokens.Space.s)
+            HStack(spacing: AitvarasTokens.Space.s) {
+                Image(systemName: "arrow.down")
+                Text("Jump to Latest")
+                if newer > 0 {
+                    Text("(\(newer.formatted()) new)").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
+            }
+            .font(.aitvaras(.footnote, weight: .medium))
+            .padding(.horizontal, AitvarasTokens.Space.md)
+            .padding(.vertical, AitvarasTokens.Space.s)
         }
         .buttonStyle(.plain)
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
-        .background(.regularMaterial, in: .capsule)
-        .shadow(
-            color: AitvarasTokens.Shadow.floating.color,
-            radius: AitvarasTokens.Shadow.floating.radius,
-            x: AitvarasTokens.Shadow.floating.x, y: AitvarasTokens.Shadow.floating.y)
+        .glassPanel(radius: AitvarasTokens.Radius.full)
+        .help("⌘↓")
         .keyboardShortcut(.downArrow, modifiers: [.command])
     }
 }
@@ -125,7 +122,6 @@ struct SearchResults: View {
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .padding(AitvarasTokens.Space.md)
             if !results.hits.isEmpty {
-                Divider()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(results.hits, id: \.seq) { hit in
@@ -151,11 +147,7 @@ struct SearchResults: View {
         .font(.system(size: AitvarasTokens.Text.body))
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
         .frame(maxWidth: 480)
-        .background(.regularMaterial, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
-        .shadow(
-            color: AitvarasTokens.Shadow.popover.color,
-            radius: AitvarasTokens.Shadow.popover.radius,
-            x: AitvarasTokens.Shadow.popover.x, y: AitvarasTokens.Shadow.popover.y)
+        .glassPanel(radius: AitvarasTokens.Radius.lg)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.top, AitvarasTokens.Space.sm)
     }

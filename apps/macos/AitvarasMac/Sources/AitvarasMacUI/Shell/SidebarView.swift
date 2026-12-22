@@ -13,33 +13,96 @@ struct SidebarView: View {
     static let recentChats = 5
 
     var body: some View {
-        SidebarContent(
-            model: SidebarModel(
-                projects: session.projects.rows.map {
-                    SidebarModel.Project(row: $0, chats: session.chats(in: $0.id))
-                },
-                selection: session.selection,
-                waiting: session.allApprovals.count,
-                devicesNeedingYou: session.devices.filter { $0.row.link == .updateNeeded }.count
-                    + session.devicesToLetIn.count,
-                marks: marks,
-                unfiledChats: unfiledChats,
-                search: session.search),
-            actions: SidebarActions(
-                select: { session.select($0) },
-                openMatch: { session.openMatch($0, seq: $1) },
-                createProject: { session.createProject(named: $0) },
-                rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
-                archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
-                delete: { chat in Task { await session.delete(chat) } },
-                continueHere: { mirror in Task { await session.continueHere(mirror) } }),
-            appearance: appearance
-        ) { project in
-            ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+        SettingsSwap(settings: session.selection.isSettings) {
+            SidebarContent(model: model, actions: actions, appearance: appearance) { project in
+                ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+            }
+        } pages: {
+            SettingsSidebar(session: session, appearance: appearance)
         }
         // For the projects' Worktrees menus.
         .task(id: session.projects.rows.filter { $0.storage == .git }.map(\.id)) {
             session.refreshUnownedWorktrees()
+        }
+    }
+
+    /// What the open floating bar shows beside its icons.
+    var list: some View {
+        SettingsSwap(settings: session.selection.isSettings) {
+            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true) { project in
+                ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+            }
+        } pages: {
+            SettingsSidebar(session: session, appearance: appearance, listOnly: true)
+        }
+    }
+
+    /// The folded sidebar.
+    var rail: some View {
+        SidebarRail(
+            selection: session.selection, waiting: session.allApprovals.count, hasNotice: notice != nil,
+            actions: actions, appearance: appearance)
+    }
+
+    var model: SidebarModel {
+        SidebarModel(
+            projects: session.projects.rows.map {
+                SidebarModel.Project(row: $0, chats: session.chats(in: $0.id))
+            },
+            selection: session.selection,
+            waiting: session.allApprovals.count,
+            notice: notice,
+            marks: marks,
+            unfiledChats: unfiledChats)
+    }
+
+    var actions: SidebarActions {
+        SidebarActions(
+            select: {
+                // The open bar shows the settings pages next.
+                if $0 != .settings { appearance.endPeek() }
+                session.toggle($0)
+            },
+            openMatch: { appearance.endPeek(); session.openMatch($0, seq: $1) },
+            createProject: { session.createProject(named: $0) },
+            rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
+            archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
+            delete: { chat in Task { await session.delete(chat) } },
+            setGlyph: { session.setGlyph($1.rawValue, for: $0.chat.id, on: $0.place) },
+            moveTargets: { chat in
+                session.moveTargets(from: chat.place).map { ($0, session.name(of: $0)) }
+            },
+            move: { appearance.endPeek(); session.requestMove($0.chat.id, from: $0.place, to: $1) },
+            continueHere: { mirror in Task { await session.continueHere(mirror) } },
+            search: { appearance.endPeek(); session.search.presented = true },
+            openNotice: { appearance.endPeek(); openNotice($0) })
+    }
+
+    /// What the line above the icons says (DS4): a device that waits to
+    /// be let in, then one that needs an update, then this Mac's update.
+    private var notice: SidebarNotice? {
+        if let waiting = session.devicesToLetIn.first {
+            return SidebarNotice(kind: .waitingDevice(waiting.id), text: "\(waiting.name) wants to join", button: "Review")
+        }
+        if let outdated = session.devices.first(where: { $0.row.link == .updateNeeded }) {
+            return SidebarNotice(kind: .device(outdated.id), text: "\(outdated.name) needs an update", button: "Open")
+        }
+        if case .available(let version) = session.updates.state {
+            return SidebarNotice(kind: .update, text: "Aitvaras \(version) is ready", button: "Update")
+        }
+        return nil
+    }
+
+    private func openNotice(_ notice: SidebarNotice) {
+        switch notice.kind {
+        case .waitingDevice(let id):
+            session.settings.location = .waitingDevice(id)
+            session.select(.settings)
+        case .device(let id):
+            session.settings.location = .device(id)
+            session.select(.settings)
+        case .update:
+            session.updates.requestUpdate()
         }
     }
 
@@ -94,11 +157,10 @@ struct SidebarModel {
     var projects: [Project]
     var selection: SidebarSelection
     var waiting = 0
-    var devicesNeedingYou = 0
+    var notice: SidebarNotice?
     var marks: (PlacedChat) -> RowMarks = { _ in RowMarks() }
     var now = Date()
     var unfiledChats: [PlacedChat] = []
-    var search: ChatFinder?
 }
 
 extension SidebarModel {
@@ -125,6 +187,54 @@ extension SidebarModel {
     }
 }
 
+/// The chats, or the settings pages while Settings is open. The chats stay
+/// underneath, so their folders and scroll position are as they were.
+private struct SettingsSwap<Chats: View, Pages: View>: View {
+    let settings: Bool
+    @ViewBuilder let chats: Chats
+    @ViewBuilder let pages: Pages
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            chats
+                .opacity(settings ? 0 : 1)
+                .allowsHitTesting(!settings)
+                .accessibilityHidden(settings)
+            if settings { pages.transition(.opacity) }
+        }
+        .animation(
+            .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.fast), value: settings)
+    }
+}
+
+/// The line beside the window buttons, on top of the full sidebar.
+struct SidebarHeader<Buttons: View>: View {
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.xxs) {
+            Spacer()
+            buttons
+        }
+        .padding(.trailing, AitvarasTokens.Space.sm)
+        .frame(height: PaneHeader<EmptyView>.height)
+        .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
+    }
+}
+
+/// One line above the sidebar's icons with one button (DS4).
+struct SidebarNotice: Equatable {
+    enum Kind: Equatable {
+        case waitingDevice(String)
+        case device(String)
+        case update
+    }
+
+    let kind: Kind
+    let text: String
+    let button: String
+}
+
 struct SidebarActions {
     var select: (SidebarSelection) -> Void = { _ in }
     var openMatch: (PlacedChat, UInt64) -> Void = { _, _ in }
@@ -132,13 +242,22 @@ struct SidebarActions {
     var rename: (PlacedChat, String) -> Void = { _, _ in }
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
     var delete: (PlacedChat) -> Void = { _ in }
+    var setGlyph: (PlacedChat, AitvarasGlyph) -> Void = { _, _ in }
+    /// Where a chat could move, and moving it there.
+    var moveTargets: (PlacedChat) -> [(place: Place, name: String)] = { _ in [] }
+    var move: (PlacedChat, Place) -> Void = { _, _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
+    var search: () -> Void = {}
+    var openNotice: (SidebarNotice) -> Void = { _ in }
 }
 
 struct SidebarContent<ProjectMenuItems: View>: View {
     let model: SidebarModel
     let actions: SidebarActions
     let appearance: Appearance
+    /// Only the projects and chats, for the open floating bar, whose icons
+    /// stand in for the rest.
+    var listOnly = false
     @ViewBuilder let projectMenu: (ProjectRow) -> ProjectMenuItems
 
     @State var collapsed: Set<String> = []
@@ -148,97 +267,83 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     @State private var naming = false
     /// The chat whose row is a text field.
     @State private var renaming: String?
+    /// The chat whose glyph picker is open.
+    @State private var choosingGlyph: String?
     @State private var hovered: String?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                SidebarButton(appearance: appearance)
+            if !listOnly { header }
+            projectList
+            if listOnly {
+                if let notice = model.notice { noticeLine(notice) }
+            } else {
+                bottomRow
             }
-            .frame(height: PaneHeader<EmptyView>.height)
-            .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
-
-            if let search = model.search {
-                ChatSearchField(finder: search, sidebar: true)
-                    .padding(.bottom, AitvarasTokens.Space.s)
-            }
-            Button { actions.select(.newChat(project: nil)) } label: {
-                HStack(spacing: AitvarasTokens.Space.sm) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: AitvarasTokens.Icon.glyph))
-                        .frame(width: AitvarasTokens.Icon.frameMd)
-                    Text("New chat").fontWeight(AitvarasTokens.FontWeight.medium)
-                }
-            }
-            .buttonStyle(SidebarRowStyle(selected: model.selection == .newChat(project: nil)))
-            .padding(.bottom, AitvarasTokens.Space.sm)
-
-            ScrollView {
-                LazyVStack(spacing: AitvarasTokens.Space.xxs) {
-                    if let search = model.search, search.active {
-                        results(search)
-                    } else {
-                        ForEach(model.projects, content: folder)
-                        if !model.unfiledChats.isEmpty {
-                            Text("Chats without a project")
-                                .font(.system(size: AitvarasTokens.Text.footnote))
-                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.leading, 22)
-                            ForEach(model.unfiledChats, content: chatRow)
-                        }
-                    }
-                    if naming {
-                        InlineName("Project name") {
-                            naming = false
-                            actions.createProject($0)
-                        } cancel: {
-                            naming = false
-                        }
-                    }
-                }
-            }
-            .scrollIndicators(.never)
-
-            bottomRow
         }
         .padding(.horizontal, AitvarasTokens.Space.sm)
+        .padding(.top, listOnly ? AitvarasTokens.Space.sm : 0)
         .padding(.bottom, AitvarasTokens.Space.sm)
+        .onChange(of: naming || renaming != nil || choosingGlyph != nil) { _, busy in
+            if listOnly { appearance.holdFloating(busy) }
+        }
         .font(.system(size: AitvarasTokens.Text.body))
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
     }
 
-    @ViewBuilder
-    private func results(_ search: ChatFinder) -> some View {
-        if let error = search.error {
-            Text(error)
-        } else if search.hits.isEmpty {
-            Text(search.searching ? "Searching…" : "No matching chats")
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .padding(.top, AitvarasTokens.Space.md)
-        } else {
-            ForEach(model.matchGroups { search.hits[$0.chat.id] != nil }) { group in
-                Label(group.title, systemImage: group.isProject ? "folder" : "tray")
-                    .fontWeight(.semibold)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(AitvarasTokens.Space.sm)
-                ForEach(group.chats) { placed in
-                    if let hit = search.hits[placed.chat.id], let first = hit.rows.first {
-                        Button { actions.openMatch(placed, first) } label: {
-                            HStack {
-                                ChatRowLabel(placed: placed, marks: model.marks(placed), now: model.now)
-                                Text(String(hit.count)).monospacedDigit()
-                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                            }
-                        }
-                        .buttonStyle(SidebarRowStyle(selected: placed.selection == model.selection, leading: 22))
-                        .accessibilityValue("\(hit.count) matching rows")
+    @ViewBuilder private var header: some View {
+        SidebarHeader {
+            Button(action: actions.search) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: AitvarasTokens.Icon.glyph))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+            .buttonStyle(.aitvaras(.plain, shape: .icon))
+            .help("Search chats (⇧⌘F)")
+            .accessibilityLabel("Search chats")
+            SidebarButton(appearance: appearance)
+        }
+        // It has its own padding.
+        .padding(.trailing, -AitvarasTokens.Space.sm)
+
+        Button { actions.select(.newChat(project: nil)) } label: {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: AitvarasTokens.Icon.glyph))
+                    .frame(width: AitvarasTokens.Icon.frameMd)
+                Text("New chat").fontWeight(AitvarasTokens.FontWeight.medium)
+            }
+        }
+        .buttonStyle(SidebarRowStyle(selected: model.selection == .newChat(project: nil)))
+        .padding(.bottom, AitvarasTokens.Space.sm)
+    }
+
+    private var projectList: some View {
+        ScrollView {
+            LazyVStack(spacing: AitvarasTokens.Space.xxs) {
+                ForEach(model.projects, content: folder)
+                if !model.unfiledChats.isEmpty {
+                    Text("Without a project")
+                        .font(.aitvaras(.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 22)
+                    ForEach(model.unfiledChats, content: chatRow)
+                }
+                if naming {
+                    InlineName("Project name") {
+                        naming = false
+                        actions.createProject($0)
+                    } cancel: {
+                        naming = false
                     }
+                } else if listOnly {
+                    quietRow("New project") { naming = true }
                 }
             }
         }
+        .scrollIndicators(.never)
     }
 
     // MARK: Folders
@@ -298,7 +403,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     .menuIndicator(.hidden)
                     .help("Project options")
                     .accessibilityLabel("Options for \(row.name)")
-                Button { actions.select(.newChat(project: row.id)) } label: { Image(systemName: "plus") }
+                Button { actions.select(.newChat(project: row.id)) } label: { Image(systemName: "square.and.pencil") }
                     .help("New chat in \(row.name)")
                     .accessibilityLabel("New chat in \(row.name)")
             }
@@ -357,31 +462,54 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             .help(help(placed, marks))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { chatMenu(placed) }
+            .popover(isPresented: Binding(
+                get: { choosingGlyph == placed.id }, set: { if !$0 { choosingGlyph = nil } }
+            ), arrowEdge: .trailing) {
+                GlyphPicker(selected: AitvarasGlyph(rawValue: placed.chat.glyph)) { glyph in
+                    actions.setGlyph(placed, glyph)
+                    choosingGlyph = nil
+                }
+            }
         }
     }
 
     private func help(_ placed: PlacedChat, _ marks: RowMarks) -> String {
-        var parts = [placed.chat.title, placed.chat.agentTitle]
-        if let device = marks.device {
-            parts.append((marks.copy ? "a copy from \(device)" : "on \(device)") + (marks.offline ? " (offline)" : ""))
-        }
-        return parts.joined(separator: " · ")
+        guard let device = marks.device else { return placed.chat.title }
+        if marks.copy { return marks.offline ? "Copy from \(device), offline" : "Copy from \(device)" }
+        return marks.offline ? "On \(device), offline" : "On \(device)"
     }
 
     @ViewBuilder
     private func chatMenu(_ placed: PlacedChat) -> some View {
         let chat = placed.chat
         if let mirror = placed.mirror {
-            Button("Continue Here") { actions.continueHere(mirror) }
+            Button("Continue Here", systemImage: "arrow.turn.down.right") { actions.continueHere(mirror) }
                 .disabled(!model.projects.contains { $0.id == placed.chat.projectId })
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
-            Button("Rename") { renaming = placed.id }
+            Button("Rename", systemImage: "pencil") { renaming = placed.id }
                 .disabled(chat.state == .moving)
-            Button(chat.archived ? "Unarchive" : "Archive") { actions.archive(placed, !chat.archived) }
+            Button("Choose Glyph…", systemImage: AitvarasGlyph(rawValue: placed.chat.glyph)?.sfSymbol ?? "face.smiling") {
+                choosingGlyph = placed.id
+            }
+            .disabled(chat.state == .moving)
+            let targets = actions.moveTargets(placed)
+            if !targets.isEmpty, !chat.archived {
+                Menu {
+                    ForEach(targets, id: \.place) { target in
+                        Button(target.name) { actions.move(placed, target.place) }
+                    }
+                } label: {
+                    Label("Move To", systemImage: "arrow.right.circle")
+                }
                 .disabled(busy)
+            }
+            Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
+                actions.archive(placed, !chat.archived)
+            }
+            .disabled(busy)
             Divider()
-            Button("Delete…", role: .destructive) { actions.delete(placed) }
+            Button("Delete…", systemImage: "trash", role: .destructive) { actions.delete(placed) }
                 .disabled(busy)
         }
     }
@@ -390,13 +518,12 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
     private var bottomRow: some View {
         VStack(spacing: AitvarasTokens.Space.s) {
+            if let notice = model.notice { noticeLine(notice) }
             AitvarasTokens.Color.Line.separator.frame(height: 1)
             HStack(spacing: AitvarasTokens.Space.xxs) {
                 icon("book", "Memory", on: model.selection == .memory) { actions.select(.memory) }
-                icon("waveform.path.ecg", model.waiting > 0 ? "Activity: \(model.waiting) waiting for you" : "Activity",
+                icon("waveform.path.ecg", model.waiting > 0 ? "Activity: \(model.waiting) waiting" : "Activity",
                      count: model.waiting, on: model.selection == .activity) { actions.select(.activity) }
-                icon("laptopcomputer.and.iphone", "Devices", count: model.devicesNeedingYou,
-                     on: model.selection == .devices) { actions.select(.devices) }
                 Spacer()
                 icon(scheme == .dark ? "sun.max" : "moon", "Switch appearance (⇧⌘L)") {
                     appearance.switchMode(from: scheme == .dark)
@@ -410,16 +537,31 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .padding(.top, AitvarasTokens.Space.xs)
     }
 
+    private func noticeLine(_ notice: SidebarNotice) -> some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Text(notice.text)
+                .font(.aitvaras(.footnote))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            Button(notice.button) { actions.openNotice(notice) }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+        }
+        .padding(.leading, AitvarasTokens.Space.sm)
+        .transition(.opacity)
+    }
+
     private func icon(
         _ symbol: String, _ help: String, count: Int = 0, on: Bool = false, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: AitvarasTokens.Icon.glyph))
+                .frame(width: AitvarasTokens.Layout.sidebarIconWidth)
         }
         .buttonStyle(.aitvaras(.plain, shape: .icon))
         .background(
-            on ? AitvarasTokens.Color.Fill.hover : .clear, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
+            on ? AitvarasTokens.Color.Surface.selection : .clear, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
         .overlay(alignment: .topTrailing) {
             CountBadge(count: count).offset(x: 3, y: -2).allowsHitTesting(false)
         }
@@ -436,26 +578,26 @@ private struct ProjectMenu: View {
 
     var body: some View {
         Group {
-            Button("New Chat") { session.select(.newChat(project: project.id)) }
+            Button("New Chat", systemImage: "square.and.pencil") { session.select(.newChat(project: project.id)) }
             Divider()
             Section("This Mac") {
-                Button("Choose Folder…") { chooseFolder() }
+                Button("Choose Folder…", systemImage: "folder") { chooseFolder() }
                 if let folder = project.folder {
-                    Button("Show in Finder") {
+                    Button("Show in Finder", systemImage: "magnifyingglass") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
                     }
-                    Button("Remove Folder") { session.setFolder(nil, for: project.id) }
+                    Button("Remove Folder", systemImage: "folder.badge.minus") { session.setFolder(nil, for: project.id) }
                 }
             }
             ForEach(session.devices.filter(\.isOnline), id: \.id) { device in
                 Section(device.name) {
-                    Button("Choose Folder…") { session.pickingFolder = FolderRequest(project: project, device: device) }
+                    Button("Choose Folder…", systemImage: "folder") { session.pickingFolder = FolderRequest(project: project, device: device) }
                     if device.folder(for: project.id) == nil {
-                        Button("Use the Default Folder") {
+                        Button("Use the Default Folder", systemImage: "folder.badge.plus") {
                             session.createDefaultFolder(for: project.id, on: device)
                         }
                     } else {
-                        Button("Remove Folder") {
+                        Button("Remove Folder", systemImage: "folder.badge.minus") {
                             session.setFolder(nil, for: project.id, on: .device(device.id))
                         }
                     }
@@ -470,7 +612,7 @@ private struct ProjectMenu: View {
             mirrorsMenu
             if !project.isGeneral {
                 Divider()
-                Button("Delete Project…", role: .destructive, action: delete)
+                Button("Delete Project…", systemImage: "trash", role: .destructive, action: delete)
             }
         }
     }
@@ -480,7 +622,7 @@ private struct ProjectMenu: View {
     /// Where chats' own worktrees go, and the ones no chat uses
     /// (chat.md, "Git, worktrees, forge"). Those are listed, never removed.
     private var worktreesMenu: some View {
-        Menu("Worktrees") {
+        Menu {
             Button("Choose Folder for Worktrees…") { chooseWorktreeFolder() }
             Button("Use the Default Folder") { session.setWorktreeFolder(nil, for: project.id) }
             let unowned = session.unownedWorktrees[project.id] ?? []
@@ -492,6 +634,8 @@ private struct ProjectMenu: View {
                     .help("Show \(path) in Finder")
                 }
             }
+        } label: {
+            Label("Worktrees", systemImage: "arrow.triangle.branch")
         }
     }
 
@@ -511,7 +655,7 @@ private struct ProjectMenu: View {
     /// How the project's files reach other devices (projects.md,
     /// "Storage modes").
     private var storageMenu: some View {
-        Menu("Files") {
+        Menu {
             Toggle("Linked Folder", isOn: binding(storage == .linkedFolder) {
                 session.setStorage(.linkedFolder, for: project.id)
             })
@@ -527,12 +671,14 @@ private struct ProjectMenu: View {
                     }
                 }
             }
+        } label: {
+            Label("Files", systemImage: "doc.on.doc")
         }
     }
 
     /// Which device new chats start on.
     private var runsOnMenu: some View {
-        Menu("New Chats Run On") {
+        Menu {
             Toggle("The Device You Start Them On", isOn: binding(runsOn == .thisDevice) {
                 session.setRunsOn(.thisDevice, for: project.id)
             })
@@ -543,6 +689,8 @@ private struct ProjectMenu: View {
                     })
                 }
             }
+        } label: {
+            Label("New Chats Run On", systemImage: "desktopcomputer")
         }
     }
 
@@ -551,7 +699,7 @@ private struct ProjectMenu: View {
     /// Which devices keep read-only copies of the project's chats
     /// (devices-and-sync.md, "Mirrors").
     private var mirrorsMenu: some View {
-        Menu("Copies of Chats") {
+        Menu {
             Toggle("On All Devices", isOn: binding(mirrors == .allDevices) {
                 session.setMirrors(.allDevices, for: project.id)
             })
@@ -577,8 +725,10 @@ private struct ProjectMenu: View {
             Toggle("Off", isOn: binding(mirrors == .off) {
                 session.setMirrors(.off, for: project.id)
             })
+        } label: {
+            Label("Copies of Chats", systemImage: "square.on.square")
         }
-        .help("Which devices keep read-only copies of this project's chats, to read when the device that runs one is offline")
+        .help("Devices that keep read-only copies, for when the running device is offline")
     }
 
     /// The named devices under "Only On", or `nil` for the other settings.
