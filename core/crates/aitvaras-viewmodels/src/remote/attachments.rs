@@ -268,6 +268,17 @@ async fn peer_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Once the files are here: the user may have unpaired the device meanwhile
+/// or withdrawn that it may use this one (D35).
+async fn still_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
+    peer_allowed(store, peer).await?;
+    if crate::access::may_use(store, peer).await {
+        Ok(())
+    } else {
+        Err(crate::access::not_allowed())
+    }
+}
+
 impl RemoteClient {
     pub(super) async fn attachment_chunk(
         &self,
@@ -495,8 +506,7 @@ pub(super) async fn receive_start(
     let receiver = core.clone();
     audit(core, WRITE_TOOL, None, Some(project), from, async move {
         let staged = fetch_offered(&receiver, mesh, from, transfer, attachments).await?;
-        // The user may have withdrawn it while the files arrived.
-        peer_allowed(receiver.store(), from).await?;
+        still_allowed(receiver.store(), from).await?;
         let ids: Vec<String> = staged.ids.iter().map(Uuid::to_string).collect();
         chat.start(&receiver, &ids).await
     })
@@ -685,7 +695,7 @@ pub(super) async fn receive_send(
         from,
         async move {
             let staged = fetch_offered(&receiver, mesh, from, transfer, attachments).await?;
-            peer_allowed(receiver.store(), from).await?;
+            still_allowed(receiver.store(), from).await?;
             receiver
                 .chats()
                 .deliver_with(
