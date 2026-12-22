@@ -28,6 +28,19 @@ pub(crate) fn real_or_later(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
+/// Where `path` leads through a link to something that doesn't exist (yet),
+/// if there is one on its way.
+pub(crate) fn behind_dangling_link(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|link| {
+        let to = std::fs::read_link(link).ok()?;
+        if link.exists() {
+            return None;
+        }
+        let rest = path.strip_prefix(link).ok()?;
+        Some(link.parent()?.join(to).join(rest))
+    })
+}
+
 /// `canonicalize` returns the case and Unicode form on disk, but leaves a
 /// path below the data volume's own mount point (`/System/Volumes/Data`)
 /// as it is, and a rule with that spelling matches nothing (#248). Only an
@@ -42,10 +55,14 @@ mod macos {
 
     const VOLUMES: &str = "/System/Volumes";
 
+    pub(super) fn needs_opening(given: &Path) -> bool {
+        given.starts_with(VOLUMES)
+    }
+
     /// The path the kernel reports for a canonical one. One that can't be
     /// opened gets its folder resolved and keeps its name.
     pub(super) fn reported(given: &Path) -> PathBuf {
-        if !given.starts_with(VOLUMES) {
+        if !needs_opening(given) {
             return given.to_path_buf();
         }
         if let Some(real) = from_descriptor(given) {
@@ -85,6 +102,15 @@ mod tests {
     /// `path` as macOS also finds it, below the data volume.
     fn on_data(path: &Path) -> PathBuf {
         Path::new("/System/Volumes/Data").join(path.strip_prefix("/").expect("absolute"))
+    }
+
+    /// macOS may ask the user before an app opens one of these.
+    #[test]
+    fn private_folders_are_not_opened() {
+        for path in ["/home/user/Library/Mail", "/home/user/.ssh", "/System"] {
+            assert!(!macos::needs_opening(Path::new(path)), "{path}");
+        }
+        assert!(macos::needs_opening(&on_data(Path::new("/home/user"))));
     }
 
     /// A file with a second name keeps the one it was given under.

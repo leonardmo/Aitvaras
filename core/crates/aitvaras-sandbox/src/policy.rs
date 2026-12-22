@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::real::{real_or_later, real_path};
+use crate::real::{behind_dangling_link, real_or_later, real_path};
 
 /// The network a sandboxed process gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +115,9 @@ pub struct Placeholder {
     pub contents: Option<String>,
 }
 
+/// How many links to something missing are followed one after another.
+const MAX_LINKS: usize = 8;
+
 impl Default for Policy {
     fn default() -> Self {
         Self::new()
@@ -167,9 +170,16 @@ impl Policy {
     /// it doesn't exist yet, so one created later is covered on macOS;
     /// Linux only knows existing paths.
     pub fn deny_read(&mut self, path: &Path) -> &mut Self {
-        let real = real_or_later(path);
-        if !self.deny_read.contains(&real) {
-            self.deny_read.push(real);
+        // A link to something missing, such as a volume that isn't mounted,
+        // is denied as itself and as its target. Links can lead in a circle.
+        let mut next = Some(path.to_path_buf());
+        for _ in 0..MAX_LINKS {
+            let Some(path) = next else { break };
+            let real = real_or_later(&path);
+            if !self.deny_read.contains(&real) {
+                self.deny_read.push(real);
+            }
+            next = behind_dangling_link(&path);
         }
         self
     }
@@ -659,6 +669,28 @@ mod tests {
         policy.deny_read(&root.join("link/.config/gh/hosts.yml"));
         assert!(policy.is_read_denied(&root.join("home/.config/gh/hosts.yml")));
         assert!(!policy.is_read_denied(&root.join("home/.config/gh/config.yml")));
+    }
+
+    /// A denied link whose target appears later (a volume mounted while an
+    /// agent runs) is covered under both names.
+    #[test]
+    fn a_denied_link_to_something_missing_covers_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+        };
+        link("second", "first");
+        link("vault/passwords", "second");
+        link("circle", "circle");
+        let mut policy = Policy::new();
+        policy.deny_read(&root.join("first/store"));
+        policy.deny_read(&root.join("circle"));
+        for denied in ["first/store", "second/store", "vault/passwords/store"] {
+            assert!(policy.is_read_denied(&root.join(denied).join("key")));
+        }
+        assert!(!policy.is_read_denied(&root.join("vault/other")));
+        assert!(policy.is_read_denied(&root.join("circle")));
     }
 
     #[test]
