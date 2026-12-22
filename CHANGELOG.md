@@ -37,10 +37,13 @@ Notable changes per release. The format follows
   read: if agents worked on content you don't trust, replace keys and tokens
   that were stored as files anywhere in your home folder, such as the GitHub
   CLI's, Cargo's and Docker's, and SSH keys without a passphrase.
-  That includes the agents' own sign-ins below `~/.aitvaras`: remove each agent
-  under Devices, which signs it out, and add it again. Its earlier chats then
-  ask you to pick an agent. If a chat on a server used the home folder as its project, also give
-  the server a new device key: remove it from your devices, then pair it again
+  That includes the agents' own sign-ins below `~/.aitvaras`. On a Mac, or a
+  server without Docker, remove each agent under Devices, which signs it out,
+  and add it again; its earlier chats then ask you to pick an agent. In the
+  Docker image, don't remove one: adding it again fails there for now. Sign in
+  again with `aitvarasd login` instead; the old sign-in may stay valid.
+  If a chat on a server used the home folder as its project, also give the
+  server a new device key: remove it from your devices, then pair it again
   with `aitvarasd pair --new-key`.
 - With the home folder as the project, an agent can't change macOS's
   `LaunchAgents`, Linux's autostart and systemd user units, or fish's
