@@ -28,8 +28,10 @@ short=$(printf 'x%.0s' {1..31} | base64) long=$(printf 'x%.0s' {1..33} | base64)
 echo "server manifest"
 manifest="$tmp/aitvarasd-update.json"
 printf '{"product":"aitvarasd","version":"0.2.0","assets":[]}\n' > "$manifest"
-sign() { # <private key file> <public key>
-    UPDATE_SIGNING_KEY=$(cat "$1") UPDATE_PUBLIC_KEY=$2 "$root/scripts/sign-update-manifest.sh" "$manifest"
+sign() { # <private key file> <public key of one build> [<of the other>]
+    printf '%s' "$2" > "$tmp/x86_64.txt"
+    printf '%s' "${3-$2}" > "$tmp/aarch64.txt"
+    UPDATE_SIGNING_KEY=$(cat "$1") "$root/scripts/sign-update-manifest.sh" "$manifest" "$tmp/x86_64.txt" "$tmp/aarch64.txt"
 }
 none() { if [ -e "$manifest.sig" ]; then wrong "$1: no signature is left"; else ok "$1: no signature is left"; fi; }
 expect pass "keys that belong together" "" sign "$tmp/good.pem" "$good"
@@ -44,7 +46,13 @@ expect fail "a signature that isn't base64" "isn't an Ed25519 signature" "$key" 
 expect fail "an empty signature" "isn't an Ed25519 signature" "$key" verify "$good" "" "$tmp/message"
 expect fail "a wrong public key" "doesn't verify" sign "$tmp/good.pem" "$other"
 none "a wrong public key" # the good run above had left one
-expect fail "no public key" "UPDATE_PUBLIC_KEY is not set" sign "$tmp/good.pem" ""
+expect fail "only one build with a wrong public key" "aarch64.txt" sign "$tmp/good.pem" "$good" "$other"
+none "only one build with a wrong public key"
+expect fail "a build without a public key" "isn't a base64 32-byte key" sign "$tmp/good.pem" ""
+expect fail "no key file" "usage" env UPDATE_SIGNING_KEY=x "$root/scripts/sign-update-manifest.sh" "$manifest"
+expect fail "a key file that isn't there" "No such file" env UPDATE_SIGNING_KEY="$(cat "$tmp/good.pem")" \
+    "$root/scripts/sign-update-manifest.sh" "$manifest" "$tmp/none.txt"
+none "a key file that isn't there"
 for bad in "not a key" "$short" "$long" "${good%=}" "$good$good" "${good:0:42}!="; do
     expect fail "a malformed public key: '${bad:0:12}…' (${#bad})" "isn't a base64 32-byte key" sign "$tmp/good.pem" "$bad"
 done
@@ -72,15 +80,22 @@ expect fail "no public key" "UPDATE_PUBLIC_KEY is not set" feed "$tmp/good.pem" 
 expect fail "a malformed public key" "isn't a base64 32-byte key" feed "$tmp/good.pem" "$short"
 
 echo "workflows"
-for file in mac-release.yml:mac-appcast.sh server-release.yml:sign-update-manifest.sh; do
-    if awk -v script="scripts/${file#*:}" '
-        /^      - name:/ { step = "" } { step = step $0 "\n" }
-        index($0, script) && step ~ /UPDATE_PUBLIC_KEY: \$\{\{ vars\.AITVARASD_UPDATE_PUBLIC_KEY \}\}/ { found = 1 }
-        END { exit !found }' "$root/.github/workflows/${file%:*}"; then
-        ok "${file%:*} checks against the key built into the apps"
-    else
-        wrong "${file%:*} checks against the key built into the apps"
-    fi
+# step <file> <text>: the workflow step that holds the text.
+step() {
+    awk -v text="$2" '
+        /^      (- |#)/ { if (index(s, text)) print s; s = "" } { s = s $0 "\n" }
+        END { if (index(s, text)) print s }' "$root/.github/workflows/$1"
+}
+holds() { if [[ "$2" == *"$3"* ]]; then ok "$1"; else wrong "$1"; fi; }
+variable='UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}'
+holds "the Mac feed is checked against the app's key" "$(step mac-release.yml scripts/mac-appcast.sh)" " $variable"
+build=$(step server-release.yml "cargo build --release")
+holds "the server's build gets the variable" "$build" "AITVARASD_$variable"
+holds "and the same step records it" "$build" \
+    "printf '%s' \"\$AITVARASD_UPDATE_PUBLIC_KEY\" > \"../dist/built-update-key-\$ARCH.txt\""
+sign=$(step server-release.yml scripts/sign-update-manifest.sh)
+for arch in x86_64 aarch64; do
+    holds "the manifest is checked against the $arch build's key" "$sign" "artifacts/built-update-key-$arch.txt"
 done
 
 [ "$FAILED" -eq 0 ] && echo "✓ update signature tests passed"

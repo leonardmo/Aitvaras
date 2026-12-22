@@ -68,9 +68,9 @@ name the missing files:
 - a job failed: rerun the failed jobs, and the last one publishes it. After
   more than a day the signed Mac build is gone: rerun all jobs of
   `Mac release` instead;
-- a signing secret or variable was missing: add it, **delete the draft**,
+- a signing secret or variable was missing or wrong: correct it, **delete the draft**,
   then rerun all jobs of both workflows. The draft may hold server files
-  built without the key, and a published release can't be repaired.
+  built with no key or the wrong one, and a published release can't be repaired.
 
 Don't publish it by hand. A draft for the tag that the workflows didn't make
 is refused: delete it and rerun. The container image is pushed before the
