@@ -26,6 +26,8 @@ pub struct FakeAgent {
     pub literal: Mutex<Vec<bool>>,
     ended: AtomicBool,
     pub interrupted: AtomicBool,
+    /// Stop doesn't reach the CLI.
+    pub refuses_interrupt: AtomicBool,
     /// `shutdown` was called (the process would have ended).
     pub shut_down: AtomicBool,
     /// The provider never acknowledges a message (#282: a catch-up then
@@ -49,6 +51,7 @@ impl FakeAgent {
             literal: Mutex::new(Vec::new()),
             ended: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
+            refuses_interrupt: AtomicBool::new(false),
             shut_down: AtomicBool::new(false),
             no_ack: AtomicBool::new(false),
             late_interrupt: AtomicBool::new(false),
@@ -179,6 +182,9 @@ impl Agent for FakeAgent {
 
     async fn interrupt(&self) -> Result<(), AgentError> {
         self.interrupted.store(true, Ordering::SeqCst);
+        if self.refuses_interrupt.load(Ordering::SeqCst) {
+            return Err(AgentError::InvalidState("not reachable"));
+        }
         if !self.late_interrupt.load(Ordering::SeqCst) {
             let _ = self.tx.send(turn_ended(TurnOutcome::Interrupted));
         }

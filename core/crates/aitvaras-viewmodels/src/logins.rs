@@ -1099,7 +1099,7 @@ mod tests {
         go_on: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
         signed_in: std::sync::atomic::AtomicBool,
         slow_check: std::sync::atomic::AtomicBool,
-        /// The GitHub CLI never answers.
+        /// Claude Code, the first one asked, never answers.
         hangs: std::sync::atomic::AtomicBool,
     }
 
@@ -1141,7 +1141,7 @@ mod tests {
         async fn check(&self, cli: LoginCli, _account: Option<&str>) -> SignInState {
             use std::sync::atomic::Ordering::SeqCst;
             let signed_in = self.signed_in.load(SeqCst);
-            if cli == LoginCli::GitHub && self.hangs.load(SeqCst) {
+            if cli == LoginCli::ClaudeCode && self.hangs.load(SeqCst) {
                 std::future::pending::<()>().await;
             }
             if cli == LoginCli::Codex && self.slow_check.swap(false, SeqCst) {
@@ -1254,9 +1254,34 @@ mod tests {
         let gave_up = tokio::time::timeout(Duration::from_millis(500), logins.refresh(true)).await;
         assert!(gave_up.is_err());
         assert_eq!(state(SignInCli::Codex), SignInState::SignedIn);
-        assert_eq!(state(SignInCli::GitHub), SignInState::Unknown);
+        assert_eq!(state(SignInCli::ClaudeCode), SignInState::Unknown);
         runner.hangs.store(false, SeqCst);
         logins.refresh(false).await;
-        assert_eq!(state(SignInCli::GitHub), SignInState::SignedIn);
+        assert_eq!(state(SignInCli::ClaudeCode), SignInState::SignedIn);
+    }
+
+    /// Added again, an account doesn't show the sign-in it had before.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_removed_accounts_state_is_forgotten() {
+        use aitvaras_store::accounts;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner
+            .signed_in
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let logins = slow_logins(dir.path(), runner);
+        let store = logins.store.clone();
+        store
+            .write(|ctx| accounts::add(ctx, "codex", "", "a1"))
+            .await
+            .unwrap();
+        logins.refresh(true).await;
+        assert_eq!(logins.account_state("codex"), SignInState::SignedIn);
+        store
+            .write(|ctx| accounts::remove(ctx, "codex"))
+            .await
+            .unwrap();
+        logins.refresh(true).await;
+        assert_eq!(logins.account_state("codex"), SignInState::Unknown);
     }
 }

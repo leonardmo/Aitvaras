@@ -31,6 +31,8 @@ Notable changes per release. The format follows
 - An agent that ended without a word left the chat "working"; it now says
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
+- The composer no longer promises Full access for the next turn after a Stop
+  that didn't reach the agent, or a restart, had already dropped it.
 - Codex asked for a sign-in while its status was still being read.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.

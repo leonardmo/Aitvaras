@@ -2714,6 +2714,60 @@ async fn a_waiting_full_access_is_dropped_when_its_turn_crashed() {
     assert_eq!(s.chat(chat).mode_next, None);
 }
 
+/// The turn ends without the CLI saying so: a Stop that didn't reach it, or
+/// a restart. The waiting Full access is gone with it, not only once the
+/// next message is sent: until then the composer would promise it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_mode_after_an_end_the_cli_didnt_report() {
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+    for restart in [false, true] {
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let chat = s
+            .service
+            .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+            .await
+            .unwrap();
+        s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+            .await;
+        s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+        assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+        end_unreported(&fake, &s, chat, restart).await;
+        assert_eq!(s.chat(chat).mode_next, None, "restart: {restart}");
+        assert_eq!(s.chat(chat).mode, Mode::Ask);
+
+        // Leaving Full access still applies to the next turn, so it stays.
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let (chat, outside) = running_outside(&fake, &s).await;
+        s.service.set_mode(chat, Mode::Ask).await.unwrap();
+        end_unreported(&fake, &s, chat, restart).await;
+        assert_eq!(s.chat(chat).mode_next, Some(Mode::Ask));
+        assert!(restart || outside.interrupted.load(Ordering::SeqCst));
+    }
+}
+
+async fn end_unreported(fake: &Arc<FakeLauncher>, s: &Setup, chat: ChatId, restart: bool) {
+    if restart {
+        let next = aitvaras_chat::ChatService::new(
+            s.store.clone(),
+            s.engine.clone(),
+            fake.clone(),
+            s.dir.path().join("workspace"),
+            s.inputs.clone(),
+        );
+        next.recover().await.unwrap();
+    } else {
+        let agent = fake.latest();
+        agent
+            .refuses_interrupt
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        s.service.stop(chat).await.unwrap();
+    }
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_waiting_ask_applies_before_the_next_turn_after_a_crash() {
     use aitvaras_model::Mode;
