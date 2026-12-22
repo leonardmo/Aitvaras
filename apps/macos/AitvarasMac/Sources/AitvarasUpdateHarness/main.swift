@@ -49,7 +49,8 @@ MainActor.assumeIsolated {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { updater.checkInBackground() }
             // The state doesn't change when it keeps waiting.
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { exit(0) }
-        case .ready where mode == "quit" || mode == "quit-check":
+        case .ready where mode != "quit-off":
+            // For `quit-off-early` this is the failure: it would install.
             exit(0)
         case .available where mode == "quit-check" && approvedOnce:
             print("the staged update was thrown away")
