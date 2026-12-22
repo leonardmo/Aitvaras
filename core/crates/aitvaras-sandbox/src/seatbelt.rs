@@ -160,6 +160,19 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
             }
         }
     }
+    // A link on the way to a denied path keeps leading there, and none can
+    // be put where the way ends.
+    for (i, path) in policy.ways_to_keep().enumerate() {
+        text.push_str(&format!(
+            "(deny file-write* (literal (param \"{}\")))\n",
+            param("WAY", i, path)
+        ));
+        for dir in policy.ancestors_to_pin(path) {
+            if !pinned.contains(&dir) {
+                pinned.push(dir);
+            }
+        }
+    }
     for (i, path) in policy.protect.iter().enumerate() {
         text.push_str(&format!(
             "(deny file-write* (subpath (param \"{}\")))\n",

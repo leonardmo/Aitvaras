@@ -621,6 +621,10 @@ command comes with something they can judge.
   project is a folder around them, such as the home folder: moved, the file
   could be read under its new name. They can't be cloned in any project,
   because a clone holds what is denied in them.
+  A link on the way to a denied path stays too (a dotfile manager's, for
+  example), and on macOS an agent in the home folder can't create a missing
+  folder that would hold a denied path (`~/.docker`), because it could be a
+  link. A CLI's cache folder that is reached through a link isn't writable.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it.

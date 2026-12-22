@@ -260,7 +260,10 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
         .collect();
     let mut leaves: Vec<PathBuf> = Vec::new();
     let mut links: Vec<PathBuf> = Vec::new();
-    for path in &policy.protect {
+    // Of what is on the way to a denied path, only the links: nothing new
+    // can be created around it.
+    let ways = policy.ways_to_keep().filter(|path| path.is_symlink());
+    for path in policy.protect.iter().chain(ways) {
         // Missing ones have a placeholder in their first missing part,
         // which is protected too.
         let Ok(meta) = std::fs::symlink_metadata(path) else {
@@ -272,7 +275,9 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             }
         }
         if meta.file_type().is_symlink() {
-            links.push(path.clone());
+            if !links.contains(path) {
+                links.push(path.clone());
+            }
         } else {
             leaves.push(path.clone());
         }
