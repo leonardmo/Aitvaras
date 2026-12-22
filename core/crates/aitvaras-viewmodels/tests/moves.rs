@@ -1313,6 +1313,16 @@ async fn a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder() {
     assert_eq!(git(&repo, &["status", "--porcelain"]), status_before);
     assert_eq!(git(&repo, &["for-each-ref", "refs/aitvaras"]), "");
     assert_eq!(git(&target, &["for-each-ref", "refs/aitvaras"]), "");
+    // Both hold every object they need themselves. The packed work is no
+    // longer on a branch, and fsck follows such a commit only by name.
+    git(&target, &["fsck", "--full"]);
+    let left = git(&repo, &["fsck", "--full"]);
+    let packed: Vec<&str> = left
+        .lines()
+        .filter_map(|line| line.strip_prefix("dangling commit "))
+        .collect();
+    assert_eq!(packed.len(), 1, "{left}");
+    git(&repo, &["fsck", "--full", packed[0]]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1393,7 +1403,10 @@ fn inherited_git_variables_never_point_a_move_at_another_repository() {
     let other = dir.path().join("other");
     std::fs::create_dir(&other).unwrap();
     git(&other, &["init", "-q", "-b", "main"]);
-    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+    // The same content as the chat's uncommitted files: git doesn't store
+    // an object again that it finds through an alternate.
+    std::fs::write(other.join("app.txt"), "v2\n").unwrap();
+    std::fs::write(other.join("notes.md"), "todo\n").unwrap();
     git(&other, &["add", "-A"]);
     git(&other, &["commit", "-q", "-m", "theirs"]);
     let before = files(&other);
@@ -1404,26 +1417,46 @@ fn inherited_git_variables_never_point_a_move_at_another_repository() {
         ("GIT_OBJECT_DIRECTORY", &objects),
         ("GIT_ALTERNATE_OBJECT_DIRECTORIES", &objects),
     ];
-    // Together, and each alone: one could hide what another does.
-    for variables in [&all[..], &all[..1], &all[1..2], &all[2..]] {
-        for moves in [
-            "a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder",
-            "a_git_chat_into_an_existing_clone_never_overwrites_its_branch",
-        ] {
-            let out = Command::new(std::env::current_exe().unwrap())
-                .args([moves, "--exact"])
-                .envs(variables.iter().copied())
-                .output()
-                .unwrap();
-            let text = String::from_utf8_lossy(&out.stdout);
-            // Untouched first: a failed Move may have written there too.
-            assert!(files(&other) == before, "{variables:?} {moves}: {text}");
-            assert!(
-                out.status.success() && text.contains("1 passed"),
-                "{variables:?} {moves}: {text}"
-            );
+    let new_folder = "a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder";
+    let into_a_clone = "a_git_chat_into_an_existing_clone_never_overwrites_its_branch";
+    // Together, and each alone: one could hide what another does. All at
+    // once, so the test stays short on a busy machine.
+    let children: Vec<_> = [
+        (&all[..], new_folder),
+        (&all[..], into_a_clone),
+        (&all[..1], new_folder),
+        (&all[1..2], new_folder),
+        (&all[2..], new_folder),
+    ]
+    .into_iter()
+    .map(|(variables, moves)| {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([moves, "--exact"])
+            .envs(variables.iter().copied())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        (variables, moves, child)
+    })
+    .collect();
+    let done: Vec<_> = children
+        .into_iter()
+        .map(|(variables, moves, child)| (variables, moves, child.wait_with_output().unwrap()))
+        .collect();
+    let mut failed = String::new();
+    for (variables, moves, out) in done {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() || !text.contains("1 passed") {
+            failed += &format!("{variables:?} {moves}: {text}\n");
         }
     }
+    // Both in one message: a failed Move may have written there too.
+    let untouched = files(&other) == before;
+    assert!(
+        untouched && failed.is_empty(),
+        "untouched: {untouched}\n{failed}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

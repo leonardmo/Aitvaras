@@ -760,6 +760,78 @@ mod tests {
         );
     }
 
+    const RECEIVE_IN: &str = "AITVARAS_TEST_RECEIVE_IN";
+    const RECEIVE_TIP: &str = "AITVARAS_TEST_RECEIVE_TIP";
+
+    /// The child process of the test below; does nothing on its own.
+    #[tokio::test]
+    async fn receives_for_the_test_that_started_it() {
+        let Some(dir) = std::env::var_os(RECEIVE_IN).map(PathBuf::from) else {
+            return;
+        };
+        let tip = std::env::var(RECEIVE_TIP).unwrap();
+        let id = uuid::Uuid::nil();
+        receive(
+            &dir.join("target"),
+            &id,
+            &dir.join("bundle"),
+            &tip,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The device that receives a branch keeps it to itself, whatever its
+    /// environment points git at (#228).
+    #[tokio::test]
+    async fn a_received_branch_never_lands_in_another_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let [source, other] = ["source", "other"].map(|name| dir.path().join(name));
+        for repo in [&source, &other] {
+            std::fs::create_dir(repo).unwrap();
+            sh(repo, &["init", "-q", "-b", "main"]);
+        }
+        std::fs::write(source.join("a.txt"), "moved\n").unwrap();
+        sh(&source, &["add", "-A"]);
+        sh(&source, &["commit", "-q", "-m", "first"]);
+        let bundle = dir.path().join("bundle");
+        let id = uuid::Uuid::nil();
+        let packed = pack(&source, &id, &bundle, &dir.path().join("scratch"), &[])
+            .await
+            .unwrap();
+        let common = other.join(".git");
+        let objects = common.join("objects");
+        for (variable, value) in [
+            ("GIT_COMMON_DIR", &common),
+            ("GIT_OBJECT_DIRECTORY", &objects),
+        ] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "moves::git::tests::receives_for_the_test_that_started_it",
+                    "--exact",
+                ])
+                .env(RECEIVE_IN, dir.path())
+                .env(RECEIVE_TIP, &packed.tip)
+                .env(variable, value)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && text.contains("1 passed"),
+                "{variable}: {text}"
+            );
+            // The branch is in the target, whole, and nowhere else.
+            let target = dir.path().join("target");
+            sh(&target, &["fsck", "--full", &packed.tip]);
+            let mut command = git(&other);
+            command.args(["cat-file", "-e", &packed.tip]);
+            assert!(!ok(command).await, "{variable}: written elsewhere");
+            std::fs::remove_dir_all(&target).unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn an_undone_branch_off_leaves_the_clone_as_it_was() {
         let dir = tempfile::tempdir().unwrap();
