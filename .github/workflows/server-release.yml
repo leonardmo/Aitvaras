@@ -77,7 +77,13 @@ jobs:
         env:
           AITVARASD_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
           AITVARASD_VERSION: ${{ steps.version.outputs.version }}
-        run: cargo build --release --locked -p aitvarasd -p aitvaras-sandbox -p aitvaras-mesh --bins
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p aitvarasd -p aitvaras-sandbox -p aitvaras-mesh --bins
+          # The key these binaries carry, for the check when signing.
+          mkdir -p ../dist
+          printf '%s' "$AITVARASD_UPDATE_PUBLIC_KEY" > "../dist/built-update-key-$ARCH.txt"
 
       - name: Package archive and .deb
         env:
@@ -277,21 +283,15 @@ jobs:
           jq -cn --arg v "$version" --argjson a "$assets" \
             '{product: "aitvarasd", version: $v, assets: $a}' > artifacts/aitvarasd-update.json
 
+      # Also checks the signature with the key each build carries, as the
+      # servers will.
       - name: Sign the manifest
         if: env.HAS_SIGNING_KEY == 'true'
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          set -euo pipefail
-          umask 077
-          key=$(mktemp)
-          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
-          # The signed message: the fixed context line, then the manifest.
-          msg=$(mktemp)
-          printf 'aitvaras-update-manifest-v1\n' > "$msg"
-          cat artifacts/aitvarasd-update.json >> "$msg"
-          openssl pkeyutl -sign -rawin -inkey "$key" -in "$msg" | base64 -w0 > artifacts/aitvarasd-update.json.sig
-          rm -f "$key" "$msg"
+          scripts/sign-update-manifest.sh artifacts/aitvarasd-update.json \
+            artifacts/built-update-key-x86_64.txt artifacts/built-update-key-aarch64.txt
 
       - name: Upload to the release
         env:
