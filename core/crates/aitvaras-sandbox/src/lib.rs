@@ -29,6 +29,7 @@ mod policy;
 #[cfg(feature = "testing")]
 pub mod probe;
 pub mod proxy;
+mod real;
 #[cfg(target_os = "macos")]
 pub mod seatbelt;
 pub mod spawn;

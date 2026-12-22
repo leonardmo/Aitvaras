@@ -215,6 +215,9 @@ public protocol AgentRun: Actor {
     func respond(to request: AgentRequest, with response: AgentResponse) async throws
     func setMode(_ mode: AgentMode) async throws
     func interrupt() async throws
+    /// True once the transport is gone and no later send can succeed. A run
+    /// that ends its turn because of that must report it before `turnEnded`.
+    var isClosed: Bool { get async }
     /// Releases this run's process and outstanding requests, independent of views.
     func shutdown() async throws
 }
@@ -223,6 +226,7 @@ extension AgentRun {
     public nonisolated var accountID: String? { nil }
     public nonisolated var mcpSetup: AgentMCPLaunchStatus? { nil }
     public nonisolated var permissionSource: AgentPermissionSource { .repo }
+    public var isClosed: Bool { get async { false } }
     public func followup(_ input: AgentInput, willDeliver: @escaping @Sendable () async throws -> Void) async throws {
         throw AgentFailure.unsupported
     }

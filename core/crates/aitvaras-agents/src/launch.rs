@@ -143,13 +143,18 @@ pub fn account_home(home: &Path, kind: AgentKind, own: &str) -> Option<PathBuf> 
     plain.then(|| home.join(ACCOUNTS_DIR).join(format!("{kind}-{own}")))
 }
 
-/// Creates an account's home (only for this user) if it's missing.
+/// Creates an account's home (only for this user) if it's missing. Refuses
+/// a link in its place: a launch may write where it leads.
 pub fn ensure_account_home(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(dir)
+        .create(dir)?;
+    if std::fs::symlink_metadata(dir)?.is_symlink() {
+        return Err(std::io::Error::other("a link is in its place"));
+    }
+    Ok(())
 }
 
 /// [`CODEX_HOME_DIR`] below `home`.

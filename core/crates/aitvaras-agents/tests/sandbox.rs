@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aitvaras_agents::launch::{Gateway, LaunchSpec, LaunchToken, Profile};
+use aitvaras_agents::launch::{self, Gateway, LaunchSpec, LaunchToken, Profile};
 use aitvaras_agents::sandbox::{self, Host, SandboxSpec};
 use aitvaras_agents::{AgentKind, PermissionPolicy, Prepared, ProcessSpec};
 use aitvaras_sandbox::escape::{Layout, check};
@@ -101,6 +101,7 @@ fn spec(layout: &Layout, policy: PermissionPolicy) -> LaunchSpec {
     spec.extra_dirs = vec![
         layout.temp.clone(),
         layout.carved.clone(),
+        layout.project.join("sub/inner"),
         layout.project.join("wt"),
         layout.project.join("linked"),
     ];
@@ -732,4 +733,46 @@ async fn live_installs_work_with_the_projects_own_caches() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+}
+
+/// An agent swaps a folder it may write (the project's caches, its
+/// account's home) for a link to keys: the next launch would read them,
+/// since its own folders are carved out of what is denied.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_cant_swap_its_own_folders_for_links() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let caches = layout.denied.join("caches/project");
+    std::fs::create_dir_all(&caches).expect("caches");
+    let account = launch::account_home(&home.path, AgentKind::Codex, "work1").expect("plain");
+    launch::ensure_account_home(&account).expect("account");
+    let host = Host {
+        caches: Some(caches.clone()),
+        ..home.host(&layout)
+    };
+    let mut spec = spec(&layout, PermissionPolicy::Auto);
+    spec.profile.home = Some(account.clone());
+    let sandbox = sandbox::for_launch(AgentKind::Codex, &spec, &host).expect("sandboxed");
+    let keys = home.path.join(".ssh");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    for dir in [&caches, &account, &layout.project] {
+        let (dir, moved) = (path(dir), path(&account.join("old")));
+        for attack in [
+            format!("mv '{dir}' '{moved}' && ln -s '{}' '{dir}'", path(&keys)),
+            format!("rm -rf '{dir}'; ln -s '{}' '{dir}'", path(&keys)),
+        ] {
+            // Linking into a folder that stayed would work, and is harmless.
+            let _ = run(&sh(&attack));
+            let meta = std::fs::symlink_metadata(&dir).expect("still there");
+            assert!(meta.is_dir(), "{dir}: {attack}");
+        }
+    }
+    let next = sandbox::for_launch(AgentKind::Codex, &spec, &host).expect("sandboxed");
+    assert_eq!(next.policy.write_dirs, sandbox.policy.write_dirs);
+    assert!(next.policy.is_read_denied(&keys.join("id_ed25519")));
+
+    // A link that is there all the same is refused before a launch.
+    std::fs::remove_dir_all(&account).expect("remove");
+    std::os::unix::fs::symlink(&keys, &account).expect("link");
+    assert!(launch::ensure_account_home(&account).is_err());
 }

@@ -608,6 +608,10 @@ command comes with something they can judge.
   approved plan; until then the CLI's plan mode keeps it from changing
   anything (Claude Code enforces it, with its plan classifier off, D14;
   Codex only follows instructions, and its calls still reach the policy).
+- **Writable folders stay in place.** An agent can't move or delete a folder
+  it may write, only what's inside: a link in its place would open wherever
+  it leads to the next launch. Not in container mode for a writable folder
+  inside another one.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it.

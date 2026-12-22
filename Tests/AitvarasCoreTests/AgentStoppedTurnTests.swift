@@ -414,6 +414,59 @@ done()
         try await manager.shutdown()
     }
 
+    @Test(arguments: [AgentProvider.claude, .codex])
+    func crashedRunIsClosedOnceItsTurnHasEnded(provider: AgentProvider) async throws {
+        let fixture = try BackendExecutableFixture(script: provider == .claude ? #"""
+claude_init()
+read()
+emit({'type':'system','subtype':'init','apiKeySource':'none','session_id':'crash-session'})
+sys.exit(7)
+"""# : #"""
+codex_init()
+start_thread()
+request=read()
+emit({'id':request['id'],'result':{'turn':{'id':'crash-turn'}}})
+sys.exit(7)
+"""#)
+        defer { fixture.remove() }
+        let backend: any AgentBackend = provider == .claude
+            ? ClaudeBackend(executable: fixture.executable, environment: fixture.environment)
+            : CodexBackend(executable: fixture.executable, environment: fixture.environment)
+        let run = try await backend.start(.init(directory: fixture.directory, model: "test"))
+        #expect(await !run.isClosed)
+        // The crash can also fail the send; the event is what counts here.
+        let send = Task { try? await run.send(.init(text: "Start"), willDeliver: {}) }
+        #expect(await isClosedAtTurnEnd(run) == true)
+        await send.value
+        try? await run.shutdown()
+    }
+
+    /// The CLI dies while `turn/start` waits. The failed request ends the turn;
+    /// the disconnect is held back, as it can be by a slow approval cleanup.
+    @Test func codexRunIsClosedBeforeItHearsOfTheDisconnect() async throws {
+        let fixture = try BackendExecutableFixture(script: #"""
+codex_init()
+start_thread()
+read()
+sys.exit(7)
+"""#)
+        defer { fixture.remove() }
+        let (held, release) = AsyncStream<Void>.makeStream()
+        let gateway = GatewayChatLaunch(
+            configuration: .init(executable: fixture.directory.appendingPathComponent("aitvaras-mcp"),
+                                 stateDirectory: fixture.directory),
+            registry: GatewayLaunchRegistry(), cancelApprovals: { _ in for await _ in held {} })
+        let backend = CodexBackend(executable: fixture.executable, environment: fixture.environment, gateway: gateway)
+        var configuration = AgentSessionConfiguration(directory: fixture.directory, model: "test", projectID: UUID())
+        configuration.gatewayChatID = UUID()
+        let run = try await backend.start(configuration)
+        let send = Task { try? await run.send(.init(text: "Start"), willDeliver: {}) }
+        #expect(await isClosedAtTurnEnd(run) == true)
+        release.finish()
+        await send.value
+        try? await run.shutdown()
+    }
+
     @Test func codexStructuredQuotaFailureRetainsResetTime() async throws {
         let fixture = try BackendExecutableFixture(script: #"""
 codex_init()

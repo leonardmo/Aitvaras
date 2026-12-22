@@ -157,7 +157,10 @@ public final class CaptureAudioRecorder: @unchecked Sendable {
                 await withCheckedContinuation { continuation in
                     enqueueLock.lock()
                     accepting.store(false, ordering: .releasing)
-                    queue.async { [self] in
+                    // The caller waits against a deadline, so on a busy Mac the
+                    // writer's utility priority could cost a good recording its
+                    // finalization. This also raises the writes queued before it.
+                    queue.async(qos: .userInitiated, flags: .enforceQoS) { [self] in
                         if let finished { continuation.resume(returning: finished); return }
                         files.removeAll() // closes CAF headers, on the worker only
                         manifest.endedAt = .now

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::real::{behind_dangling_link, real_or_later, real_path};
+
 /// The network a sandboxed process gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +115,9 @@ pub struct Placeholder {
     pub contents: Option<String>,
 }
 
+/// How many links to something missing are followed one after another.
+const MAX_LINKS: usize = 8;
+
 impl Default for Policy {
     fn default() -> Self {
         Self::new()
@@ -137,7 +142,8 @@ impl Policy {
 
     /// Allows writing in `dir`. A folder that doesn't exist is skipped:
     /// a rule for a path that appears later could be a symlink planted to
-    /// widen it.
+    /// widen it. One given below macOS's data volume (`/System/Volumes/Data`)
+    /// keeps that spelling, which allows nothing.
     pub fn write_dir(&mut self, dir: &Path) -> &mut Self {
         if let Ok(real) = dir.canonicalize()
             && real.is_dir()
@@ -159,13 +165,21 @@ impl Policy {
         self
     }
 
-    /// Denies reading `path` and everything below it. Paths that don't
-    /// exist are kept as given, so one created later is covered on macOS;
+    /// Denies reading `path` and everything below it. It is
+    /// denied under the path the kernel reports ([`crate::real`]), also when
+    /// it doesn't exist yet, so one created later is covered on macOS;
     /// Linux only knows existing paths.
     pub fn deny_read(&mut self, path: &Path) -> &mut Self {
-        let real = resolve_leaf(path).unwrap_or_else(|| path.to_path_buf());
-        if !self.deny_read.contains(&real) {
-            self.deny_read.push(real);
+        // A link to something missing, such as a volume that isn't mounted,
+        // is denied as itself and as its target. Links can lead in a circle.
+        let mut next = Some(path.to_path_buf());
+        for _ in 0..MAX_LINKS {
+            let Some(path) = next else { break };
+            let real = real_or_later(&path);
+            if !self.deny_read.contains(&real) {
+                self.deny_read.push(real);
+            }
+            next = behind_dangling_link(&path);
         }
         self
     }
@@ -175,7 +189,7 @@ impl Policy {
     /// folder that doesn't exist is skipped, so a path that appears later
     /// can't be a planted symlink.
     pub fn read_dir(&mut self, dir: &Path) -> &mut Self {
-        if let Ok(real) = dir.canonicalize()
+        if let Some(real) = real_path(dir)
             && real.is_dir()
             && !self.read_dirs.contains(&real)
         {
@@ -268,6 +282,21 @@ impl Policy {
             .collect();
         pins.reverse();
         pins
+    }
+
+    /// Every writable folder, and the folders between it and the writable
+    /// one around it. Whoever moves one away can put a link in its place,
+    /// and the next launch would be allowed to write where that leads.
+    pub fn folders_to_keep(&self) -> Vec<PathBuf> {
+        let mut keep: Vec<PathBuf> = Vec::new();
+        for dir in &self.write_dirs {
+            for dir in self.ancestors_to_pin(dir).into_iter().chain([dir.clone()]) {
+                if !keep.contains(&dir) {
+                    keep.push(dir);
+                }
+            }
+        }
+        keep
     }
 
     /// Whether `path` (resolved) is denied for reading.
@@ -581,6 +610,113 @@ mod tests {
             vec![root.join(".claude")]
         );
         policy.validate().unwrap();
+    }
+
+    /// macOS finds a folder under any case and either Unicode form of its
+    /// name, and below the data volume's own mount point (#248). The policy
+    /// has to compare the one path the kernel reports.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn other_spellings_of_a_folder_are_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        // On disk with a composed a-umlaut.
+        let state = root.join("Zust\u{e4}nde");
+        std::fs::create_dir_all(state.join("Projects/General/.git")).unwrap();
+        std::fs::create_dir_all(state.join("Attachments/A")).unwrap();
+        std::fs::write(state.join("Key"), "").unwrap();
+        for other in [
+            root.join("zust\u{e4}nde"),
+            root.join("ZUST\u{c4}NDE"),
+            root.join("Zusta\u{308}nde"),
+            root.join("zusta\u{308}nde"),
+            Path::new("/System/Volumes/Data").join(state.strip_prefix("/").unwrap()),
+        ] {
+            assert!(other.exists(), "this volume doesn't know {other:?}");
+            // A project's folder is given in its own spelling.
+            let project = root.join("zust\u{e4}nde");
+            let mut policy = Policy::new();
+            policy.deny_read(&other);
+            policy.deny_read(&other.join("key"));
+            // Missing for now: its folder still counts.
+            policy.deny_read(&other.join("later"));
+            policy.deny_read(&other.join("no/such/key"));
+            policy.write_dir(&project.join("projects/general"));
+            policy.write_file(&project.join("projects/cli.json"));
+            policy.read_dir(&other.join("attachments/a"));
+            policy.protect(
+                &project.join("projects/general/.git/hooks"),
+                Missing::Folder,
+            );
+            assert_eq!(
+                policy.deny_read,
+                vec![
+                    state.clone(),
+                    state.join("Key"),
+                    state.join("later"),
+                    state.join("no/such/key")
+                ],
+                "{other:?}"
+            );
+            assert!(policy.is_read_denied(&state.join("core.sqlite")));
+            // What is carved out of it still is, and only that.
+            let general = state.join("Projects/General");
+            assert!(!policy.is_read_denied(&general.join("a.md")));
+            assert!(!policy.is_read_denied(&state.join("Projects/cli.json")));
+            assert!(!policy.is_read_denied(&state.join("Attachments/A/shot.png")));
+            assert!(policy.is_read_denied(&state.join("Attachments/B/shot.png")));
+            // Protected paths below it are pinned.
+            let hooks = general.join(".git/hooks");
+            assert!(policy.protect.contains(&hooks), "{:?}", policy.protect);
+            assert_eq!(policy.ancestors_to_pin(&hooks), vec![general.join(".git")]);
+        }
+    }
+
+    /// A path denied before its folders exist is covered once they do,
+    /// also when it was given through a link.
+    #[test]
+    fn a_path_denied_before_it_exists_is_covered_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("home")).unwrap();
+        std::os::unix::fs::symlink(root.join("home"), root.join("link")).unwrap();
+        let mut policy = Policy::new();
+        policy.deny_read(&root.join("link/.config/gh/hosts.yml"));
+        assert!(policy.is_read_denied(&root.join("home/.config/gh/hosts.yml")));
+        assert!(!policy.is_read_denied(&root.join("home/.config/gh/config.yml")));
+    }
+
+    /// A denied link whose target appears later (a volume mounted while an
+    /// agent runs) is covered under both names.
+    #[test]
+    fn a_denied_link_to_something_missing_covers_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+        };
+        link("second", "first");
+        link("vault/passwords", "second");
+        link("circle", "circle");
+        let mut policy = Policy::new();
+        policy.deny_read(&root.join("first/store"));
+        policy.deny_read(&root.join("circle"));
+        for denied in ["first/store", "second/store", "vault/passwords/store"] {
+            assert!(policy.is_read_denied(&root.join(denied).join("key")));
+        }
+        assert!(!policy.is_read_denied(&root.join("vault/other")));
+        // The link itself, with nothing below it, and a link whose text
+        // ends in a slash.
+        link("second/", "slash");
+        for name in ["first", "slash"] {
+            let mut policy = Policy::new();
+            policy.deny_read(&root.join(name));
+            for denied in [name, "second", "vault/passwords"] {
+                assert!(policy.deny_read.contains(&root.join(denied)), "{denied}");
+                assert!(policy.is_read_denied(&root.join(denied).join("key")));
+            }
+        }
+        assert!(policy.is_read_denied(&root.join("circle")));
     }
 
     #[test]

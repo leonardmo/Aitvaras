@@ -2594,10 +2594,16 @@ async fn offline_attachment_waits_behind_the_outbox_and_delivers_on_reconnect() 
             .await
             .is_err()
     );
-    remote
-        .send_message(&chat.to_string(), "First")
-        .await
-        .unwrap();
+    // A check that was under way may still mark the server online once: the
+    // send then fails without having reached it, and the next one waits.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = remote.send_message(&chat.to_string(), "First").await {
+        assert!(
+            matches!(error, aitvaras_viewmodels::CoreError::Unreachable { .. }),
+            "{error}"
+        );
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
+    }
     let file = mac
         .core
         .stage_attachment_data("notes.txt", b"saved offline".to_vec())

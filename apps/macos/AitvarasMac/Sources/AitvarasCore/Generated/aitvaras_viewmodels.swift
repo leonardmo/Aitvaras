@@ -4950,8 +4950,9 @@ public struct ApprovalCardView: Equatable, Hashable {
     public var blocked: String?
     public var createdMs: UInt64
     /**
-     * The chat whose agent asked, where one did: the card shows in that
-     * chat too, not only on the Activity page (S1).
+     * The chat that has to show this card itself: one of its agent's calls
+     * to Aitvaras's own tools (S1). `None` for the agent's other tools,
+     * whose card is already a row in the transcript.
      */
     public var chat: String?
 
@@ -4980,8 +4981,9 @@ public struct ApprovalCardView: Equatable, Hashable {
          * the policy asked for on its own.
          */blocked: String? = nil, createdMs: UInt64, 
         /**
-         * The chat whose agent asked, where one did: the card shows in that
-         * chat too, not only on the Activity page (S1).
+         * The chat that has to show this card itself: one of its agent's calls
+         * to Aitvaras's own tools (S1). `None` for the agent's other tools,
+         * whose card is already a row in the transcript.
          */chat: String? = nil) {
         self.id = id
         self.title = title

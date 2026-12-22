@@ -334,3 +334,14 @@ func waitAgentCondition(_ predicate: () async throws -> Bool) async throws {
     }
     throw AgentFailure.offline
 }
+
+/// Whether the run called itself closed when its first turn ended; nil if the
+/// events finished without ending a turn.
+func isClosedAtTurnEnd(_ run: any AgentRun) async -> Bool? {
+    do {
+        for try await event in run.events {
+            if case .turnEnded = event.kind { return await run.isClosed }
+        }
+    } catch {}
+    return nil
+}
