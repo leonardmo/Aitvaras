@@ -2659,7 +2659,9 @@ impl ChatService {
                 // up), that turn's Retry stays.
                 let status = record.map(|record| record.status);
                 let paused = matches!(status, Some(ChatStatus::Stopped | ChatStatus::Failed));
-                let own_turn = !status.is_some_and(|status| status.is_active());
+                // At the handover card no turn runs: a turn started there
+                // is the agent's own, not part of the user's last one.
+                let own_turn = !turn_runs;
                 let _ = self
                     .store
                     .write(move |ctx| {
