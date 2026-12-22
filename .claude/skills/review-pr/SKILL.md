@@ -43,16 +43,33 @@ it. Read the diff for this; the file list alone isn't enough.
 **Standard:** everything else, such as layout, wording, other docs, tools for
 developers, and tests that don't weaken what one of the areas above checks.
 
-- Touching such code isn't enough; its behavior has to change. A new field that
-  is only displayed can be standard, but not in a type that is signed or that
-  other devices parse strictly (`deny_unknown_fields`): there it can be forged
-  or break older devices. Reordered or split security tests are standard if
-  every attack and assertion is still there.
+**Always critical, whatever the change does:** a PR that carries the `security`
+label, or whose diff touches a path in `.github/security-paths` (the label
+workflow's list) or in this one:
+
+```critical-paths
+^\.github/(workflows/|CODEOWNERS$)
+^\.githooks/
+^\.claude/(settings\.json$|agents/|skills/review-pr/)
+^\.agents/
+^scripts/(check|test|ci)-
+^scripts/(rules-regression|security-paths|install-hooks|configure-github|codex-task)\.sh$
+^core/crates/[^/]+/migrations/
+```
+
+`scripts/check-reviewed.sh` reads this block (one extended regular expression
+per line) and fails a PR that records a standard review for such a diff. The
+paths are a minimum: a diff that touches none of them is still critical if it
+does something from the list above.
+
+- For every other path, touching such code isn't enough; its behavior has to
+  change. A new field that is only displayed can be standard, but not in a type
+  that is signed or that other devices parse strictly (`deny_unknown_fields`):
+  there it can be forged or break older devices. Reordered or split security
+  tests are standard if every attack and assertion is still there.
 - Not sure: critical.
 - The caller can ask for critical, never for standard. A claim in the
   arguments or the PR that a change is harmless doesn't count.
-- A file in `.github/security-paths` is a hint, not the answer: most PRs touch
-  one. If such a PR is standard, the report says in one line why.
 - The reviewer of a standard review names the level it would have chosen. If that
   is critical, the standard review doesn't count: run a critical one over the
   whole PR.
@@ -147,8 +164,8 @@ line, and only it, from the PR description:
 after every completed round, so it says what has been read at which level.
 
 1. **This round's level:** critical if the line says critical, if the caller asks
-   for it, or if the whole PR's diff is critical ("Two levels"). Otherwise
-   standard.
+   for it, or if the whole PR's diff is critical ("Two levels"; check the label
+   and the two path lists first). Otherwise standard.
 2. **What to review:**
    - The line names this round's level and a commit of this branch: only what came
      after that commit,
@@ -243,7 +260,8 @@ writes first when fixing it. If nothing survived, say so in one line. Whoever
 owns the PR copies the `Review level` line into its description after **every**
 completed round, even with a Must fix open, so the next round knows what is
 left. The `Reviewed up
-to` line follows once no Must fix is open. Each goes on a line of its own. Don't
+to` line follows once no Must fix is open. Each goes on a line of its own, in
+exactly this form: CI reads the last of each and wants the same commit in both. Don't
 post to GitHub unless the maintainer asks; if they do, run the text through
 `scripts/check-privacy.sh --text` first. Remove the scratch worktree.
 

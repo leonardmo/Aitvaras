@@ -337,7 +337,9 @@ grade, and review ends when nothing graded Must fix is left:
   provider's main coding model). After every completed round, put the
   report's `Review level: …` on its own line in the PR description; when no Must
   fix is open, also `Reviewed up to <sha>`. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
-  fails without it, and when commits came after that SHA. Clean merges of
+  fails without both lines, when they name different commits, when a PR that
+  must have a critical review (the `security` label, or a path the skill lists)
+  records a standard one, and when commits came after that SHA. Clean merges of
   `main` and accepted screenshots (PNG only) don't need a new round, a
   conflict resolved by hand does. Dependabot's PRs are exempt while all
   commits are its own. Never write the line without the review.
