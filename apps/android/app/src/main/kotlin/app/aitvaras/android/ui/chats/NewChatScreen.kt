@@ -45,6 +45,7 @@ import app.aitvaras.android.ui.chat.SettingsPill
 import app.aitvaras.android.ui.chat.chatText
 import app.aitvaras.android.ui.chat.runSettings
 import app.aitvaras.android.ui.projects.FolderSheet
+import app.aitvaras.android.ui.rememberField
 import app.aitvaras.tokens.AitvarasTokens as T
 
 /** A chat being written: its project, the first message, and the same settings as a running chat. */
@@ -61,14 +62,19 @@ fun NewChatScreen(session: Session, chat: NewChat) {
             Symbol(R.drawable.sym_expand_more, tint = T.Color.Text.tertiary())
         }
         HorizontalDivider(color = T.Color.Line.separator())
+        var field by rememberField(chat.draft)
         BasicTextField(
-            chat.draft, { chat.draft = it },
+            field,
+            {
+                field = it
+                if (it.text != chat.draft) chat.draft = it.text
+            },
             Modifier.weight(1f).fillMaxWidth().padding(T.Space.lg).focusRequester(focus).semantics { contentDescription = "First message" },
             textStyle = chatText().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Text.link()),
-            decorationBox = { field ->
+            decorationBox = { inner ->
                 Box {
                     if (chat.draft.isEmpty()) Text("What should the agent do?", color = T.Color.Text.tertiary(), style = chatText())
-                    field()
+                    inner()
                 }
             },
         )

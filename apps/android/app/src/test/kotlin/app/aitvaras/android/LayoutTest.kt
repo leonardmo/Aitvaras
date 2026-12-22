@@ -33,6 +33,7 @@ import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.chat.AskCard
+import app.aitvaras.android.ui.rememberField
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.FileChip
@@ -146,6 +147,21 @@ class LayoutTest {
         compose.onNode(hasSetTextAction()).performTextInput(" plans and more")
         compose.onNodeWithText("Save").performClick()
         assertEquals("cut at the limit", "Garden pla", saved)
+    }
+
+    @Test
+    fun aDraftGoesOnAtItsEnd() {
+        val draft = androidx.compose.runtime.mutableStateOf("Water")
+        show(1f) {
+            val field = rememberField(draft.value)
+            androidx.compose.foundation.text.BasicTextField(field.value, { field.value = it; draft.value = it.text })
+        }
+        compose.onNode(hasSetTextAction()).performTextInput(" the")
+        assertEquals("Water the", draft.value)
+        // Put back from elsewhere, such as a cancelled message.
+        compose.runOnIdle { draft.value = "Plant" }
+        compose.onNode(hasSetTextAction()).performTextInput(" it")
+        assertEquals("Plant it", draft.value)
     }
 
     @Test

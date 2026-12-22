@@ -29,6 +29,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
@@ -39,6 +41,7 @@ import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.rememberField
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.text.DateFormat
 import java.util.Date
@@ -95,14 +98,19 @@ fun Composer(session: Session, chat: OpenChat) {
         }
         live?.handover?.takeIf { it.card == null }?.let { QuietLine(R.drawable.sym_swap_horiz, HandoverWords.line(it), wraps = true) }
         StagedFiles(chat.attachments)
+        var field by rememberField(chat.draft)
         BasicTextField(
-            chat.draft, { chat.draft = it },
+            field,
+            {
+                field = it
+                if (it.text != chat.draft) chat.draft = it.text
+            },
             Modifier.fillMaxWidth().heightIn(min = T.Control.touch, max = 200.dp).semantics { contentDescription = "Message" },
             textStyle = chatText().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Text.link()),
-            decorationBox = { field ->
+            decorationBox = { inner ->
                 Box(Modifier.padding(vertical = T.Space.sm), contentAlignment = Alignment.CenterStart) {
                     if (chat.draft.isEmpty()) Text("Message", color = T.Color.Text.tertiary(), style = chatText())
-                    field()
+                    inner()
                 }
             },
         )
@@ -171,7 +179,7 @@ private fun Queue(
         }
     }
     editing?.let { message ->
-        var text by remember(message.id) { mutableStateOf(message.text) }
+        var text by remember(message.id) { mutableStateOf(TextFieldValue(message.text, TextRange(message.text.length))) }
         val done = remember(message.id) { mutableStateOf(false) }
         var saving by remember(message.id) { mutableStateOf(false) }
         // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
@@ -186,10 +194,10 @@ private fun Queue(
             title = { Text("Edit message", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
             text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = chatText()) },
             confirmButton = {
-                AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.isNotBlank() && !saving) {
+                AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.text.isNotBlank() && !saving) {
                     saving = true
                     // It closes once the text has arrived, so an unreachable device loses nothing.
-                    save(message, text) { saved ->
+                    save(message, text.text) { saved ->
                         saving = false
                         done.value = saved
                         if (saved) editing = null

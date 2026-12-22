@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -175,6 +176,17 @@ fun Tag(text: String, @DrawableRes symbol: Int? = null) = Row(
 fun age(ms: ULong, now: Long = System.currentTimeMillis()): String =
     if (now - ms.toLong() < DateUtils.MINUTE_IN_MILLIS) "Now"
     else DateUtils.getRelativeTimeSpanString(ms.toLong(), now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+
+/**
+ * The field for [text], which someone else keeps. A text it didn't type itself
+ * (a draft, a name to change) gets the cursor at its end, not at its start.
+ */
+@Composable
+fun rememberField(text: String): MutableState<TextFieldValue> {
+    val field = remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    if (field.value.text != text) field.value = TextFieldValue(text, TextRange(text.length))
+    return field
+}
 
 /** One text to type, with the cursor at its end. [save] gets it trimmed; an unchanged one isn't saved. */
 @Composable
