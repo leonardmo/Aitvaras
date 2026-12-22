@@ -5807,6 +5807,10 @@ public struct ChatSummary: Equatable, Hashable {
      * When Full access ends (unix ms), in a chat in Full access.
      */
     public var fullAccessEndsMs: UInt64?
+    /**
+     * A mode chosen during the running turn, which applies when it ends.
+     */
+    public var pendingMode: ChatMode?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5850,7 +5854,10 @@ public struct ChatSummary: Equatable, Hashable {
          */effort: String = "", 
         /**
          * When Full access ends (unix ms), in a chat in Full access.
-         */fullAccessEndsMs: UInt64? = nil) {
+         */fullAccessEndsMs: UInt64? = nil, 
+        /**
+         * A mode chosen during the running turn, which applies when it ends.
+         */pendingMode: ChatMode? = nil) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -5871,6 +5878,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.model = model
         self.effort = effort
         self.fullAccessEndsMs = fullAccessEndsMs
+        self.pendingMode = pendingMode
     }
 
     
@@ -5908,7 +5916,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 keepAwake: FfiConverterBool.read(from: &buf), 
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
-                fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf)
+                fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
+                pendingMode: FfiConverterOptionTypeChatMode.read(from: &buf)
         )
     }
 
@@ -5933,6 +5942,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.model, into: &buf)
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
+        FfiConverterOptionTypeChatMode.write(value.pendingMode, into: &buf)
     }
 }
 

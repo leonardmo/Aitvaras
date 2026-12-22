@@ -52,6 +52,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 app_name="Aitvaras"
 # Before 0.1.1 the app was called "Aitvaras Next"; an install replaces that copy.
 old_name="Aitvaras Next"
+bundle_id=app.aitvaras.next
 keychain=${AITVARAS_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/aitvaras-signing.keychain-db}
 install_dir=${AITVARAS_INSTALL_DIR:-/Applications}
 build_dir=${AITVARAS_INSTALL_BUILD_DIR:-$HOME/Library/Caches/Aitvaras/install-mac}
@@ -206,12 +207,26 @@ install() {
     keychain_apart
 
     say "What to build"
+    # The copy this install replaces: the app under its name, else under its
+    # earlier one. Its version, certificate and update key are what the new
+    # copy is checked against. Another app of the same name (the earlier
+    # Swift Aitvaras installs as Aitvaras.app too) is never replaced.
+    local existing= copy
+    for copy in "$old_installed" "$installed"; do
+        [ -d "$copy" ] || continue
+        [ "$(plist_get "$copy" CFBundleIdentifier)" = "$bundle_id" ] \
+            || die "$copy is another app, not this one ($bundle_id). Move it away first; nothing was installed."
+        # Both would be replaced, and only one can be checked against.
+        [ -z "$existing" ] \
+            || die "Both $old_installed and $installed are installed. Remove the one you don't use, then run this again; nothing was installed."
+        existing=$copy
+    done
     local current=
-    [ -d "$installed" ] && current=$(plist_get "$installed" CFBundleVersion)
+    [ -n "$existing" ] && current=$(plist_get "$existing" CFBundleVersion)
     # The certificate every installed copy trusts: the installed one's.
     local expected=${MAC_SIGNING_CERT_SHA1:-} have=
     expected=$(printf '%s' "$expected" | upper_sha1)
-    [ -d "$installed" ] && have=$(app_certificate "$installed")
+    [ -n "$existing" ] && have=$(app_certificate "$existing")
     if [ -n "$expected" ] && [ -n "$have" ] && [ "$expected" != "$have" ]; then
         die "MAC_SIGNING_CERT_SHA1 is $expected, but the installed app is signed with $have."
     fi
@@ -225,7 +240,7 @@ install() {
         || die "$keychain holds certificate $identity, not the release certificate $expected."
 
     local key=${AITVARAS_UPDATE_PUBLIC_KEY:-} installed_key=
-    [ -d "$installed" ] && installed_key=$(plist_get "$installed" SUPublicEDKey)
+    [ -n "$existing" ] && installed_key=$(plist_get "$existing" SUPublicEDKey)
     if [ -n "$key" ] && [ -n "$installed_key" ] && [ "$key" != "$installed_key" ]; then
         die "AITVARAS_UPDATE_PUBLIC_KEY differs from the installed app's update key."
     fi
@@ -321,11 +336,8 @@ install() {
     [ "$(plist_get "$stage" SUPublicEDKey)" = "$key" ] || die "the signed app's update key changed"
 
     say "Installing into $install_dir"
-    quit_installed "$installed" "$app_name"
-    if [ -d "$old_installed" ]; then
-        [ "$(plist_get "$old_installed" CFBundleIdentifier)" = app.aitvaras.next ] || die "$old_installed isn't this app; move it away first"
-        quit_installed "$old_installed" "$old_name"
-    fi
+    quit_installed "$installed"
+    quit_installed "$old_installed"
     local fresh="$install_dir/.$app_name.app.installing"
     rm -rf "$fresh"
     ditto "$stage" "$fresh"
@@ -348,8 +360,13 @@ install() {
 # answer SIGTERM by quitting normally say so in their Info.plist; an older
 # one is asked to be quit by hand. Nothing installs while it runs.
 quit_installed() {
-    local app=$1 name=$2
-    local binary="$app/Contents/MacOS/$name" pids
+    local app=$1 name binary pids
+    [ -d "$app" ] || return 0
+    # The program's own name: a copy updated in place keeps its folder's
+    # earlier name around a program with the new one.
+    name=$(plist_get "$app" CFBundleExecutable)
+    [ -n "$name" ] || die "$app names no program; nothing was installed."
+    binary="$app/Contents/MacOS/$name"
     running() { ps -axww -o pid= -o comm= | awk -v b="$binary" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == b) print pid }'; }
     pids=$(running)
     [ -n "$pids" ] || return 0

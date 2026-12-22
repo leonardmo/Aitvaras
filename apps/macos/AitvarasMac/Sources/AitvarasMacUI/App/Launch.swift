@@ -28,8 +28,11 @@ struct LaunchProblem: Equatable {
             text = message
         case OpenError.UpdateFailed(let message, let folder):
             title = "Aitvaras couldn't update your data"
-            text = "Your data was restored from the copy."
-            detail = message
+            // The core says whether the copy was restored or restoring
+            // failed too: its first paragraph, the cause below.
+            let parts = message.components(separatedBy: "\n\n")
+            text = parts[0]
+            detail = parts.count > 1 ? parts.dropFirst().joined(separator: "\n\n") : nil
             backups = URL(fileURLWithPath: folder, isDirectory: true)
         case OpenError.Failed(let message):
             title = "Aitvaras couldn't start"

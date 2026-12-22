@@ -225,7 +225,12 @@ issues from that app that are still wanted.
   modes as everywhere in the app; Plan is a separate toggle (#133). The mode
   covers the agent's own tools and MCP tools alike. Ask and Auto switch from
   the next call; a change into or out of Full access applies at the next
-  turn, and the composer shows it as pending until then (D14).
+  turn, and the composer shows it as pending until then (D14). The core
+  keeps the pending mode with the chat and applies it when the turn has
+  ended, before anything queued or a turn the CLI starts itself runs, so
+  it holds whichever chat or device is open then. Full access applies
+  only when the turn it was chosen in completed or was stopped: after a
+  crash, a usage limit or a restart the choice is dropped, while a waiting Ask or Auto still applies.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the
@@ -287,8 +292,10 @@ issues from that app that are still wanted.
     by a fixed one, as it may quote the memory (D20). Full access ends
     after 60 minutes ("Full access ends after" in Settings → Chats, only
     the user changes it) and the chat goes back to its previous mode (Ask
-    or Auto). A turn never starts in ended Full access; a running turn
-    finishes, then the chat switches. The Mode chip counts the minutes
+    or Auto). A turn never starts in ended Full access, whether
+    the user sent it, it was queued, or the CLI started it itself (a
+    background task that finished); a running turn finishes, then the
+    chat switches. The Mode chip counts the minutes
     down, in the needs-you color from 5 minutes, and its menu has Add an
     Hour, which extends from the later of now and the current end.
   - Full access in a chat the user started also runs the agent without

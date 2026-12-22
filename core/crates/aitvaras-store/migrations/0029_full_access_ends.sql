@@ -7,3 +7,6 @@
 ALTER TABLE chats ADD COLUMN full_access_until_ms INTEGER;
 -- 'ask' or 'auto'; NULL goes back to Auto.
 ALTER TABLE chats ADD COLUMN mode_before TEXT;
+-- A mode chosen during a turn that moves the sandbox (into or out of Full
+-- access): it applies when the turn has ended. NULL: none waits.
+ALTER TABLE chats ADD COLUMN mode_next TEXT;

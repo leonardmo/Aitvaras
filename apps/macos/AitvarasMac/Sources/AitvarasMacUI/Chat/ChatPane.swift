@@ -508,8 +508,9 @@ struct Composer: View {
     @State private var sending = false
     @State private var requestingCompaction = false
     @State private var draftMode: ChatMode?
-    /// A change into or out of Full access, waiting for the turn to end.
-    @State private var pendingMode: ChatMode?
+    /// A change into or out of Full access the core keeps until the turn
+    /// has ended (DS9). The core holds it, so it survives leaving the chat.
+    private var pendingMode: ChatMode? { openSummary?.pendingMode }
     @State private var settingMode = false
     /// The model the user picked for a new chat (#282).
     @State private var draftChoice: ModelChoice?
@@ -578,7 +579,7 @@ struct Composer: View {
         return TimelineView(.everyMinute) { time in
             let minutes = left?.minutes(at: time.date)
             ChipPicker(chip: Chip(
-                text: mode.title, symbol: pendingMode != nil && isWorking ? "clock" : mode.symbol,
+                text: mode.title, symbol: pendingMode != nil ? "clock" : mode.symbol,
                 tone: mode == .fullAccess ? .risk : .neutral, opensMenu: true,
                 detail: minutes.map { "\($0) min" },
                 detailColor: minutes.map { $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text })
@@ -613,7 +614,7 @@ struct Composer: View {
     }
 
     private func modeHelp(_ mode: ChatMode, minutes: Int?) -> String {
-        if pendingMode != nil && isWorking { return "\(mode.title) from the next turn" }
+        if pendingMode != nil { return "\(mode.title) from the next turn" }
         if let minutes { return "Full access ends in \(minutes) min" }
         return mode.explanation
     }
@@ -624,24 +625,7 @@ struct Composer: View {
             return
         }
         // Into or out of Full access moves the sandbox, which only a new
-        // turn can do: it waits for this one (DS9). Stopping applies it.
-        let current = openSummary?.mode
-        if isWorking, mode != current, mode == .fullAccess || current == .fullAccess {
-            pendingMode = mode == current ? nil : mode
-            return
-        }
-        pendingMode = nil
-        settingMode = true
-        Task {
-            await session.setMode(mode, for: chat)
-            settingMode = false
-        }
-    }
-
-    /// The turn ended: a mode that waited for it applies now.
-    private func applyPendingMode() {
-        guard !isWorking, let mode = pendingMode, let chat = session.openChat else { return }
-        pendingMode = nil
+        // turn can do: the core keeps the choice until this one ended (DS9).
         settingMode = true
         Task {
             await session.setMode(mode, for: chat)
@@ -803,7 +787,6 @@ struct Composer: View {
         }
         .onChange(of: session.selection) {
             draftMode = nil
-            pendingMode = nil
             clearAppliedModel()
             focusRequest += 1
         }
@@ -812,7 +795,6 @@ struct Composer: View {
         .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
         .onChange(of: isWorking) {
             clearAppliedModel()
-            applyPendingMode()
         }
         .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
             worktree = nil
