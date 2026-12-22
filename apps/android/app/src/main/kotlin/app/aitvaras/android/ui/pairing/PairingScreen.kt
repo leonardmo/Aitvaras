@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -20,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.R
@@ -29,8 +32,8 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Symbol
-import app.aitvaras.android.ui.T
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.GroupState
 
 @Composable
@@ -61,7 +64,11 @@ private fun Unpaired(session: Session, removed: GroupState.Removed?) {
         },
     )
     session.devicesProblem?.let { Body(it) }
-    OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Pairing link") }, singleLine = true)
+    OutlinedTextField(
+        link, { link = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Pairing link") }, singleLine = true,
+        // A link isn't prose: no corrections, and the keyboard learns nothing from it.
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+    )
     AitvarasButton(
         if (busy) "Pairing…" else "Pair",
         Modifier.fillMaxWidth(),

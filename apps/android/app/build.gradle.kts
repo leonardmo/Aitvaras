@@ -6,11 +6,13 @@ plugins {
 
 android {
     namespace = "app.aitvaras.android"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = libs.versions.compileSdkMinor.get().toInt() }
+    }
     defaultConfig {
         applicationId = "app.aitvaras.android"
         minSdk = libs.versions.minSdk.get().toInt()
-        targetSdk = libs.versions.compileSdk.get().toInt()
+        targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 100
         versionName = "0.1.0"
         // The core is built for arm64 only.

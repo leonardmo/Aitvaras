@@ -1,0 +1,111 @@
+package app.aitvaras.android.session
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import uniffi.aitvaras_viewmodels.StreamChange
+import uniffi.aitvaras_viewmodels.Streaming
+import uniffi.aitvaras_viewmodels.TranscriptLive
+import uniffi.aitvaras_viewmodels.TranscriptPatch
+import uniffi.aitvaras_viewmodels.TranscriptRow
+import uniffi.aitvaras_viewmodels.WindowRequest
+
+/**
+ * The app's copy of one chat's window (chat.md, "Long chats stay fast"): the
+ * newest rows while it follows the end, or the rows around the one the user
+ * scrolled to. A batch changes the state once.
+ */
+class Transcript(private val request: (WindowRequest) -> Unit) {
+    var rows by mutableStateOf<List<TranscriptRow>>(emptyList())
+        private set
+
+    /** Rows in the whole chat. */
+    var total by mutableStateOf(0L)
+        private set
+
+    /** Rows after the window's last one. */
+    var newer by mutableStateOf(0L)
+        private set
+    var live by mutableStateOf<TranscriptLive?>(null)
+        private set
+    var streaming by mutableStateOf<Streaming?>(null)
+        private set
+    val hasLoaded get() = live != null
+
+    /** Set when a patch didn't fit; the next reset repairs it. */
+    var outOfSync = false
+        private set
+
+    /** The window asked for last, so that scrolling doesn't ask twice. */
+    private var asked: WindowRequest = tail
+
+    val hasOlder get() = rows.isNotEmpty() && rows.first().seq > 1uL
+
+    fun apply(patches: List<TranscriptPatch>) {
+        var next = rows
+        var stream = streaming
+        for (patch in patches) {
+            when (patch) {
+                is TranscriptPatch.Reset -> {
+                    next = patch.rows
+                    total = patch.total.toLong()
+                    newer = patch.newer.toLong()
+                    live = patch.live
+                    stream = patch.streaming
+                    outOfSync = false
+                }
+                is TranscriptPatch.Append -> {
+                    next = next + patch.rows
+                    total = maxOf(total, next.lastOrNull()?.seq?.toLong() ?: 0)
+                }
+                is TranscriptPatch.Prepend -> next = patch.rows + next
+                is TranscriptPatch.TrimFront -> next = trimmed(next, patch.count) { drop(it) }
+                is TranscriptPatch.TrimBack -> next = trimmed(next, patch.count) { dropLast(it) }
+                is TranscriptPatch.Update -> {
+                    val changed = patch.rows.associateBy { it.seq }
+                    if (changed.keys.any { seq -> next.none { it.seq == seq } }) outOfSync = true
+                    next = next.map { changed[it.seq] ?: it }
+                }
+                is TranscriptPatch.Counts -> {
+                    total = patch.total.toLong()
+                    newer = patch.newer.toLong()
+                }
+                is TranscriptPatch.Live -> live = patch.live
+                is TranscriptPatch.Stream -> stream = stream.after(patch.change)
+            }
+        }
+        rows = next
+        streaming = stream
+    }
+
+    private fun trimmed(rows: List<TranscriptRow>, count: UInt, cut: List<TranscriptRow>.(Int) -> List<TranscriptRow>): List<TranscriptRow> {
+        if (count.toLong() > rows.size) outOfSync = true
+        return rows.cut(count.toLong().coerceAtMost(rows.size.toLong()).toInt())
+    }
+
+    private fun Streaming?.after(change: StreamChange): Streaming? = when (change) {
+        is StreamChange.Start -> change.streaming
+        is StreamChange.Grow -> {
+            if (this == null) outOfSync = true
+            Streaming(this?.committed.orEmpty() + change.committed, change.tail)
+        }
+        is StreamChange.End -> null
+    }
+
+    /** Follows the end again. */
+    fun toEnd() = ask(tail)
+
+    /** Loads the rows around [seq], which the user scrolled to near an edge of the window. */
+    fun around(seq: ULong) = ask(WindowRequest.Around(seq, REACH, REACH))
+
+    private fun ask(window: WindowRequest) {
+        if (window == asked) return
+        asked = window
+        request(window)
+    }
+
+    companion object {
+        val tail = WindowRequest.Tail(200u)
+        private const val REACH = 150u
+    }
+}

@@ -1,0 +1,353 @@
+package app.aitvaras.android.ui.chat
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import app.aitvaras.android.R
+import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.StateDot
+import app.aitvaras.android.ui.Symbol
+import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.AttachmentView
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.MarkerTone
+import uniffi.aitvaras_viewmodels.MemoryLineKind
+import uniffi.aitvaras_viewmodels.MemoryLineView
+import uniffi.aitvaras_viewmodels.MemoryRefView
+import uniffi.aitvaras_viewmodels.MemoryUndoView
+import uniffi.aitvaras_viewmodels.QuestionAnswer
+import uniffi.aitvaras_viewmodels.ReviewStage
+import uniffi.aitvaras_viewmodels.ReviewingView
+import uniffi.aitvaras_viewmodels.ToolRowState
+import uniffi.aitvaras_viewmodels.TranscriptItem
+import uniffi.aitvaras_viewmodels.TranscriptRow
+
+/** What a row's buttons do. */
+interface RowActions {
+    fun approve(card: String, forProject: Boolean)
+    fun deny(card: String)
+    fun answerPlan(request: String, approve: Boolean)
+    fun answerQuestions(request: String, answers: List<QuestionAnswer>)
+    fun cancelMessage(id: String)
+    fun undoMemory(change: MemoryUndoView)
+    fun openMemory()
+}
+
+@Composable
+fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, actions: RowActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+        if (!row.grouped) Item(row.item, inputs, actions)
+        row.activity?.let { TurnPanel(it) }
+    }
+}
+
+@Composable
+private fun Item(item: TranscriptItem, inputs: (String) -> CardInputs, actions: RowActions) {
+    when (item) {
+        is TranscriptItem.User -> UserBubble(item)
+        is TranscriptItem.Assistant -> SelectionContainer {
+            MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary())
+        }
+        is TranscriptItem.Tool -> item.memory?.let { MemoryLine(it, actions) } ?: ToolRow(item)
+        is TranscriptItem.Conversation -> Opens(R.drawable.sym_chat_bubble, item.summary) {
+            Text(item.detail, color = T.Color.Text.primary(), style = chatText())
+            if (item.cancellable) LineButton("Cancel message") { actions.cancelMessage(item.id) }
+        }
+        is TranscriptItem.Command -> CodeBlock(
+            listOf("$ " + item.command, item.output).filter { it.isNotEmpty() }.joinToString("\n"),
+            T.Color.Surface.terminal(), T.Color.Text.terminal(),
+        )
+        is TranscriptItem.Approval -> Approval(item, inputs, actions)
+        is TranscriptItem.Plan -> AskCard(
+            R.drawable.sym_checklist, "Plan",
+            if (item.actionable) null else if (item.answered) "Answered" else "No longer waiting",
+            if (item.actionable) CardTone.NeedsYou else CardTone.Quiet,
+            if (!item.actionable) emptyList() else listOf(
+                CardButton("Keep planning", ButtonKind.Secondary) { actions.answerPlan(item.request, false) },
+                CardButton("Approve plan", ButtonKind.Primary) { actions.answerPlan(item.request, true) },
+            ),
+            inputs(item.request),
+        ) { SelectionContainer { MarkdownView(item.plan.blocks, T.Color.Text.primary()) } }
+        is TranscriptItem.Questions -> Questions(item, inputs(item.request), actions)
+        is TranscriptItem.Marker -> when (item.tone) {
+            MarkerTone.INFO -> QuietLine(R.drawable.sym_info, item.text, wraps = true)
+            MarkerTone.WARNING -> QuietLine(R.drawable.sym_pause, item.text, wraps = true, tint = T.Color.State.stopped())
+            MarkerTone.ERROR -> QuietLine(R.drawable.sym_error, item.text, wraps = true, tint = T.Color.State.failed())
+        }
+        is TranscriptItem.CaughtUp -> Opens(R.drawable.sym_swap_horiz, item.text) {
+            SelectionContainer { Text(item.handover, color = T.Color.Text.secondary(), style = monoText()) }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(item: TranscriptItem.User) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            Modifier.widthIn(max = maxWidth * 0.86f).clip(RoundedCornerShape(T.Radius.lg)).background(T.Color.Surface.userBubble())
+                .padding(horizontal = T.Space.md, vertical = T.Space.sm),
+            verticalArrangement = Arrangement.spacedBy(T.Space.s),
+        ) {
+            for (attachment in item.attachments) AttachmentLine(attachment)
+            if (item.text.isNotEmpty() || item.attachments.isEmpty()) {
+                SelectionContainer {
+                    Text(item.text, color = if (item.accepted) T.Color.Text.primary() else T.Color.Text.secondary(), style = chatText())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentLine(attachment: AttachmentView) = QuietLine(
+    when {
+        attachment.mediaType.startsWith("image/") -> R.drawable.sym_image
+        attachment.mediaType == "application/pdf" -> R.drawable.sym_picture_as_pdf
+        else -> R.drawable.sym_description
+    },
+    attachment.name,
+)
+
+@Composable
+private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInputs, actions: RowActions) {
+    val reviewing = item.reviewing
+    if (reviewing != null && !item.answered && !item.actionable) {
+        Column {
+            Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                StateDot(ChatState.RUNNING)
+                ToolText(RequestContent.plainName(item.tool), item.summary.ifEmpty { item.tool }, Modifier.weight(1f))
+            }
+            Text(reviewText("Reviewing", reviewing), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            Warnings(item.warnings)
+        }
+        return
+    }
+    val card = item.cardId
+    if (!item.actionable || card == null) {
+        Resolved(item.answered, RequestContent.visible(item.summary.ifEmpty { item.tool }))
+        return
+    }
+    val request = RequestContent.of(item.tool, item.summary, item.detail, item.warnings, item.blocked)
+    RequestCard(request, null, item.canAllowForProject, inputs(item.request), { actions.deny(card) }) { actions.approve(card, it) }
+}
+
+/** A tool the agent wants to use, in the chat and on the Activity screen. */
+@Composable
+fun RequestCard(request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, deny: () -> Unit, approve: (Boolean) -> Unit) = AskCard(
+    request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),
+    if (request.risky) CardTone.Risk else CardTone.NeedsYou,
+    buildList {
+        if (forProject) add(CardButton("Always allow in this project", ButtonKind.Plain) { approve(true) })
+        add(CardButton("Deny", ButtonKind.Secondary) { deny() })
+        add(CardButton("Allow once", ButtonKind.Primary) { approve(false) })
+    },
+    inputs,
+) { RequestBody(request) }
+
+/** "Reviewing, quick check 0:03", counting up. */
+@Composable
+fun reviewText(what: String, reviewing: ReviewingView): String {
+    val stage = when (reviewing.stage) {
+        ReviewStage.QUICK -> "quick check"
+        ReviewStage.REASONED -> "taking a closer look"
+    }
+    return "$what, $stage  ${clock(secondsNow(true) - reviewing.startedMs.toLong())}"
+}
+
+@Composable
+private fun Questions(item: TranscriptItem.Questions, inputs: CardInputs, actions: RowActions) {
+    if (!item.actionable) {
+        Resolved(item.answered, item.questions.joinToString("; ") { it.prompt })
+        return
+    }
+    AskCard(
+        R.drawable.sym_help, item.questions.singleOrNull()?.prompt ?: "${item.questions.size} questions", null, CardTone.NeedsYou,
+        listOf(CardButton("Answer", ButtonKind.Primary) { actions.answerQuestions(item.request, inputs.answers(item.questions)) }),
+        inputs, ready = inputs.isComplete(item.questions),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(T.Space.lg)) {
+            for (question in item.questions) QuestionBody(question, item.questions.size > 1, inputs)
+        }
+    }
+}
+
+@Composable
+private fun Resolved(answered: Boolean, what: String) = QuietLine(
+    if (answered) R.drawable.sym_check else R.drawable.sym_schedule, (if (answered) "Answered: " else "No longer waiting: ") + what, wraps = true,
+)
+
+/** One quiet row: a glyph and secondary text (transcript-and-cards.md, "Quiet rows"). */
+@Composable
+fun QuietLine(
+    @DrawableRes symbol: Int, text: String, wraps: Boolean = false, tint: Color = T.Color.Text.secondary(),
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = if (wraps) Alignment.Top else Alignment.CenterVertically) {
+        Symbol(symbol, tint = tint, size = T.Icon.frameMd)
+        Text(
+            text, Modifier.weight(1f, fill = trailing == null), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+            maxLines = if (wraps) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
+        )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun LineButton(title: String, onClick: () -> Unit) = TextButton(onClick, Modifier.heightIn(min = T.Control.touch)) {
+    Text(title, color = T.Color.Text.link(), style = TypeRole.Footnote.style(T.FontWeight.medium))
+}
+
+/** A quiet line whose content shows on Show. */
+@Composable
+private fun Opens(@DrawableRes symbol: Int, text: String, content: @Composable () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column {
+        QuietLine(symbol, text) { LineButton(if (open) "Hide" else "Show") { open = !open } }
+        if (open) Column(Modifier.padding(start = T.Space.s2xl)) { content() }
+    }
+}
+
+@Composable
+private fun ToolRow(item: TranscriptItem.Tool) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val opens = item.output.isNotEmpty() || !item.reason.isNullOrEmpty() || item.flagged != null
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.code()).padding(horizontal = T.Space.md, vertical = T.Space.xs),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { ToolLine(item.name, item.summary, item.state) }
+            if (opens) LineButton(if (open) "Hide" else "Show") { open = !open }
+        }
+        Warnings(item.warnings)
+        if (open) {
+            item.flagged?.let { RiskLine(R.drawable.sym_visibility, "The reviewer would have stopped this: $it", "The reviewer would have stopped this: $it") }
+            item.reason?.takeIf { it.isNotEmpty() }?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
+            if (item.output.isNotEmpty()) SelectionContainer { CodeBlock((if (item.outputCut) "…\n" else "") + item.output, color = T.Color.Text.secondary()) }
+        }
+    }
+}
+
+@Composable
+private fun Warnings(warnings: List<String>) {
+    if (warnings.isEmpty()) return
+    val text = warnings.joinToString(", ")
+    RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text")
+}
+
+/** A tool call in one line, with its one status (S2). */
+@Composable
+fun ToolLine(name: String, summary: String, state: ToolRowState) {
+    Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = T.Space.s2xl)) {
+        if (state == ToolRowState.RUNNING) {
+            Box(Modifier.size(T.Icon.frameMd), contentAlignment = Alignment.Center) { StateDot(ChatState.RUNNING) }
+        } else {
+            Symbol(toolSymbol(name), tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
+        }
+        ToolText(RequestContent.plainName(name), summary, Modifier.weight(1f))
+        val status = when (state) {
+            ToolRowState.RUNNING, ToolRowState.SUCCEEDED -> null
+            ToolRowState.WAITING_FOR_APPROVAL -> "Waiting for you"
+            ToolRowState.FAILED -> "Failed"
+            ToolRowState.DENIED -> "Denied"
+            ToolRowState.NOT_RUN -> "Not run"
+        }
+        if (status != null) {
+            Text(status, color = if (state == ToolRowState.FAILED) T.Color.Accent.destructive() else T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        }
+    }
+}
+
+@Composable
+private fun ToolText(name: String, target: String, modifier: Modifier = Modifier) = Text(
+    buildAnnotatedString {
+        withStyle(SpanStyle(color = T.Color.Text.primary(), fontWeight = T.FontWeight.medium)) { append(name) }
+        withStyle(SpanStyle(color = T.Color.Text.secondary(), fontFamily = FontFamily.Monospace)) { append("  $target") }
+    },
+    modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
+)
+
+@DrawableRes
+fun toolSymbol(name: String): Int = when (name.lowercase()) {
+    "bash", "shell", "bashoutput", "killshell" -> R.drawable.sym_terminal
+    "read", "notebookread" -> R.drawable.sym_description
+    "edit", "multiedit", "write", "notebookedit" -> R.drawable.sym_edit
+    "grep", "glob", "ls", "toolsearch" -> R.drawable.sym_search
+    "webfetch", "websearch" -> R.drawable.sym_language
+    "task", "agent" -> R.drawable.sym_group
+    "todowrite" -> R.drawable.sym_checklist
+    else -> R.drawable.sym_extension
+}
+
+/** The words of a memory line (D20). An erased memory reads "Erased". */
+fun memoryWords(memory: MemoryLineView): String {
+    fun title(reference: MemoryRefView?) = if (reference == null) "a sensitive memory" else reference.title ?: "Erased"
+    val first = memory.memories.firstOrNull()
+    return when (memory.kind) {
+        MemoryLineKind.SAVED -> "Saved: ${title(first)}"
+        MemoryLineKind.CHANGED -> "Changed: ${title(first)}"
+        MemoryLineKind.TRASHED -> "Moved to trash: ${title(first)}"
+        MemoryLineKind.FOUND -> when (memory.memories.size) {
+            0 -> "Recalled no memories"
+            1 -> "Recalled: ${title(first)}"
+            else -> "Recalled ${memory.memories.size} memories"
+        }
+    }
+}
+
+@Composable
+private fun MemoryLine(memory: MemoryLineView, actions: RowActions) {
+    val symbol = when (memory.kind) {
+        MemoryLineKind.SAVED -> R.drawable.sym_lightbulb
+        MemoryLineKind.CHANGED -> R.drawable.sym_edit
+        MemoryLineKind.TRASHED -> R.drawable.sym_delete
+        MemoryLineKind.FOUND -> R.drawable.sym_search
+    }
+    val undo = memory.undo
+    Column {
+        QuietLine(symbol, memoryWords(memory)) {
+            when {
+                undo != null -> LineButton("Undo") { actions.undoMemory(undo) }
+                memory.undone -> Text("Undone", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                memory.kind == MemoryLineKind.FOUND && memory.memories.isNotEmpty() -> LineButton("Show") { actions.openMemory() }
+                memory.alwaysKnown -> Text("Always known", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            }
+        }
+        memory.details?.let { Text(it.text, Modifier.padding(start = T.Space.s2xl), color = T.Color.Text.primary(), style = chatText()) }
+        for (replacement in memory.replacements) {
+            QuietLine(R.drawable.sym_delete, "Moved to trash: ${replacement.memory.title ?: "Erased"}") {
+                val change = replacement.undo
+                if (change != null) LineButton("Undo") { actions.undoMemory(change) }
+                if (replacement.undone) Text("Undone", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            }
+        }
+    }
+}

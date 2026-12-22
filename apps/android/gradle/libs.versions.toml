@@ -2,6 +2,8 @@
 # minSdk also stands in scripts/core-android.sh (api=).
 minSdk = "31"
 compileSdk = "37"
+compileSdkMinor = "1"
+targetSdk = "37"
 agp = "9.5.3"
 kotlin = "2.5.0"
 composeBom = "2026.12.00"

@@ -13982,10 +13982,10 @@ sealed class CoreException: kotlin.Exception() {
      */
     class NotFound(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : CoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -13993,10 +13993,10 @@ sealed class CoreException: kotlin.Exception() {
      */
     class AlreadyDecided(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : CoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -14004,10 +14004,10 @@ sealed class CoreException: kotlin.Exception() {
      */
     class Invalid(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : CoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -14015,10 +14015,10 @@ sealed class CoreException: kotlin.Exception() {
      */
     class Storage(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : CoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -14026,10 +14026,10 @@ sealed class CoreException: kotlin.Exception() {
      */
     class Unreachable(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : CoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -14038,10 +14038,10 @@ sealed class CoreException: kotlin.Exception() {
      */
     class NotAllowed(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : CoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -14051,10 +14051,10 @@ sealed class CoreException: kotlin.Exception() {
      */
     class GitStateChanged(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : CoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
 
@@ -14106,37 +14106,37 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
             is CoreException.NotFound -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is CoreException.AlreadyDecided -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is CoreException.Invalid -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is CoreException.Storage -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is CoreException.Unreachable -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is CoreException.NotAllowed -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is CoreException.GitStateChanged -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
         }
     }
@@ -14145,37 +14145,37 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
         when(value) {
             is CoreException.NotFound -> {
                 buf.putInt(1)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is CoreException.AlreadyDecided -> {
                 buf.putInt(2)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is CoreException.Invalid -> {
                 buf.putInt(3)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is CoreException.Storage -> {
                 buf.putInt(4)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is CoreException.Unreachable -> {
                 buf.putInt(5)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is CoreException.NotAllowed -> {
                 buf.putInt(6)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is CoreException.GitStateChanged -> {
                 buf.putInt(7)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -14970,10 +14970,10 @@ sealed class KeyStoreException: kotlin.Exception() {
      */
     class Unavailable(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : KeyStoreException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
 
@@ -15007,7 +15007,7 @@ public object FfiConverterTypeKeyStoreError : FfiConverterRustBuffer<KeyStoreExc
             is KeyStoreException.Unavailable -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
         }
     }
@@ -15016,7 +15016,7 @@ public object FfiConverterTypeKeyStoreError : FfiConverterRustBuffer<KeyStoreExc
         when(value) {
             is KeyStoreException.Unavailable -> {
                 buf.putInt(1)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -16775,10 +16775,10 @@ sealed class OpenException: kotlin.Exception() {
      */
     class AlreadyRunning(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : OpenException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -16786,10 +16786,10 @@ sealed class OpenException: kotlin.Exception() {
      */
     class NewerData(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : OpenException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -16797,10 +16797,10 @@ sealed class OpenException: kotlin.Exception() {
      */
     class NoBackup(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : OpenException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
     /**
@@ -16809,12 +16809,12 @@ sealed class OpenException: kotlin.Exception() {
      */
     class UpdateFailed(
         
-        val `message`: kotlin.String, 
+        val `text`: kotlin.String, 
         
         val `backups`: kotlin.String
         ) : OpenException() {
         override val message
-            get() = "message=${ `message` }, backups=${ `backups` }"
+            get() = "text=${ `text` }, backups=${ `backups` }"
     }
     
     /**
@@ -16822,10 +16822,10 @@ sealed class OpenException: kotlin.Exception() {
      */
     class Failed(
         
-        val `message`: kotlin.String
+        val `text`: kotlin.String
         ) : OpenException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "text=${ `text` }"
     }
     
 
@@ -16872,28 +16872,28 @@ public object FfiConverterTypeOpenError : FfiConverterRustBuffer<OpenException> 
             is OpenException.AlreadyRunning -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is OpenException.NewerData -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is OpenException.NoBackup -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
             is OpenException.UpdateFailed -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
                 + FfiConverterString.allocationSize(value.`backups`)
             )
             is OpenException.Failed -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`text`)
             )
         }
     }
@@ -16902,28 +16902,28 @@ public object FfiConverterTypeOpenError : FfiConverterRustBuffer<OpenException> 
         when(value) {
             is OpenException.AlreadyRunning -> {
                 buf.putInt(1)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is OpenException.NewerData -> {
                 buf.putInt(2)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is OpenException.NoBackup -> {
                 buf.putInt(3)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is OpenException.UpdateFailed -> {
                 buf.putInt(4)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 FfiConverterString.write(value.`backups`, buf)
                 Unit
             }
             is OpenException.Failed -> {
                 buf.putInt(5)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

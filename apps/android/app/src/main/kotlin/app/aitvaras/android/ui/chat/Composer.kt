@@ -1,0 +1,181 @@
+package app.aitvaras.android.ui.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.aitvaras.android.R
+import app.aitvaras.android.session.OpenChat
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.Symbol
+import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.tokens.AitvarasTokens as T
+import java.text.DateFormat
+import java.util.Date
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.QueuedMessage
+import uniffi.aitvaras_viewmodels.StopActions
+import uniffi.aitvaras_viewmodels.TurnAction
+import uniffi.aitvaras_viewmodels.UsageLimitOptions
+
+val ChatAgent.title: String
+    get() = when (this) {
+        ChatAgent.CLAUDE_CODE -> "Claude Code"
+        ChatAgent.CODEX -> "Codex"
+    }
+
+/** The panel under the transcript (composer.md; android.md, "Composer"). */
+@Composable
+fun Composer(session: Session, chat: OpenChat) {
+    val shape = RoundedCornerShape(T.Radius.lg)
+    val live = chat.transcript.live
+    val runs = live?.state?.runs == true
+    fun turn(action: TurnAction) = session.act { chat.device.core.turnAction(chat.id, action) }
+    Column(
+        Modifier.fillMaxWidth().padding(T.Space.sm).clip(shape).background(T.Color.Surface.card()).border(0.5.dp, T.Color.Line.separator(), shape)
+            .padding(T.Space.md),
+        verticalArrangement = Arrangement.spacedBy(T.Space.sm),
+    ) {
+        if (chat.summary?.archived == true) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("This chat is archived.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                AitvarasButton("Unarchive") { session.act { chat.device.core.setChatArchived(chat.id, false) } }
+            }
+            return@Column
+        }
+        live?.reviewing?.forEach { QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${it.title}", it.reviewing)) }
+        if (live != null && live.queue.isNotEmpty()) Queue(live.queue, live.queuePaused, ::turn)
+        live?.stop?.let { StopRow(it, ::turn) }
+        if (live?.automationPaused == true) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Automation paused until you resume or send a message.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                AitvarasButton("Resume", kind = ButtonKind.Plain) { turn(TurnAction.Resume) }
+            }
+        }
+        BasicTextField(
+            chat.draft, { chat.draft = it },
+            Modifier.fillMaxWidth().heightIn(min = T.Control.touch, max = 200.dp).padding(vertical = T.Space.sm).semantics { contentDescription = "Message" },
+            textStyle = chatText().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Text.link()),
+            decorationBox = { field ->
+                Box {
+                    if (chat.draft.isEmpty()) Text("Message", color = T.Color.Text.tertiary(), style = chatText())
+                    field()
+                }
+            },
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            SettingsPill(session, chat)
+            Spacer(Modifier.weight(1f))
+            if (runs) AitvarasButton("Stop") { session.act { chat.device.core.stopChat(chat.id) } }
+            if (!runs || chat.draft.isNotBlank()) {
+                AitvarasButton(if (runs) "Queue" else "Send", kind = ButtonKind.Primary, enabled = chat.draft.isNotBlank() && !chat.sending) { chat.send(session) }
+            }
+        }
+    }
+}
+
+/** Messages that wait for their turn (chat.md, "Queue"). */
+@Composable
+private fun Queue(queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit) {
+    var editing by remember { mutableStateOf<QueuedMessage?>(null) }
+    if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
+    for (message in queue) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Symbol(R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
+            Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
+                Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
+                val note = message.waitingOn?.let { "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
+                if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
+            }
+            if (message.waitingOn == null) {
+                if (!message.held) IconAction(R.drawable.sym_bolt, "Stop the running turn and send this message now") { turn(TurnAction.SendQueuedNow(message.id)) }
+                IconAction(R.drawable.sym_edit, "Edit") {
+                    turn(TurnAction.HoldQueued(message.id))
+                    editing = message
+                }
+            }
+            IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }
+        }
+    }
+    editing?.let { message ->
+        var text by remember(message.id) { mutableStateOf(message.text) }
+        fun release() {
+            turn(TurnAction.ReleaseQueued(message.id))
+            editing = null
+        }
+        AlertDialog(
+            onDismissRequest = ::release,
+            title = { Text("Edit message", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
+            text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = chatText()) },
+            confirmButton = {
+                AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.isNotBlank()) {
+                    turn(TurnAction.SaveQueued(message.id, text))
+                    editing = null
+                }
+            },
+            dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain, onClick = ::release) },
+        )
+    }
+}
+
+/** What the last stopped turn offers (chat.md, "Stopped turns", "Usage limits"). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StopRow(stop: StopActions, turn: (TurnAction) -> Unit) {
+    val limit = stop.usageLimit
+    Column {
+        QuietLine(
+            if (limit == null) R.drawable.sym_pause else R.drawable.sym_hourglass_empty, if (limit == null) "Stopped by you" else limitTitle(limit),
+            wraps = true, tint = T.Color.State.stopped(),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.xs)) {
+            if (limit == null) {
+                if (stop.canRetry) AitvarasButton("Retry", kind = ButtonKind.Plain) { turn(TurnAction.Retry(stop.afterSeq)) }
+                AitvarasButton("Continue", kind = ButtonKind.Plain) { turn(TurnAction.Continue(stop.afterSeq)) }
+            } else {
+                for (agent in limit.continueWith) {
+                    AitvarasButton("Continue with ${agent.title}", kind = ButtonKind.Plain) { turn(TurnAction.ContinueWith(stop.afterSeq, agent)) }
+                }
+                if (limit.continuesAtMs != null || limit.autoContinue) {
+                    AitvarasButton(if (limit.autoContinue) "Don't continue then" else "Continue then", kind = ButtonKind.Plain) {
+                        turn(TurnAction.AutoContinue(!limit.autoContinue))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun limitTitle(limit: UsageLimitOptions): String {
+    val at = limit.continuesAtMs ?: return "Usage limit reached."
+    return "Usage limit reached. It resets at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))}."
+}

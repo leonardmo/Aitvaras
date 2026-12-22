@@ -8070,7 +8070,7 @@ public interface MemoryScreenSubscriptionInterface {
     /**
      * Stops it. When this returns, the listener won't be called again.
      */
-    suspend fun `close`()
+    suspend fun `end`()
     
     /**
      * Shows other memories: answered with patches; never blocks.
@@ -8194,7 +8194,7 @@ open class MemoryScreenSubscription: Disposable, AutoCloseable, MemoryScreenSubs
      * Stops it. When this returns, the listener won't be called again.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `close`() {
+    override suspend fun `end`() {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_memoryscreensubscription_close(
@@ -10603,7 +10603,7 @@ public interface ScreenSubscriptionInterface {
      * Stops it. When this returns, the listener won't be called again.
      * Closing twice is fine.
      */
-    suspend fun `close`()
+    suspend fun `end`()
     
     companion object
 }
@@ -10724,7 +10724,7 @@ open class ScreenSubscription: Disposable, AutoCloseable, ScreenSubscriptionInte
      * Closing twice is fine.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `close`() {
+    override suspend fun `end`() {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_screensubscription_close(
@@ -10886,7 +10886,7 @@ public interface WindowScreenSubscriptionInterface {
     /**
      * Stops it. When this returns, the listener won't be called again.
      */
-    suspend fun `close`()
+    suspend fun `end`()
     
     /**
      * Follow the end (`Tail`) or show the rows around one entry
@@ -11012,7 +11012,7 @@ open class WindowScreenSubscription: Disposable, AutoCloseable, WindowScreenSubs
      * Stops it. When this returns, the listener won't be called again.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `close`() {
+    override suspend fun `end`() {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_windowscreensubscription_close(

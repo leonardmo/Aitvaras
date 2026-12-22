@@ -19,6 +19,7 @@ import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.ChatsPatch
+import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesListener
@@ -27,9 +28,14 @@ import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.GroupPatch
 import uniffi.aitvaras_viewmodels.GroupState
 import uniffi.aitvaras_viewmodels.GroupView
+import uniffi.aitvaras_viewmodels.KeyStoreException
+import uniffi.aitvaras_viewmodels.OpenException
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProjectsPatch
+
+/** The four places of the navigation bar (android.md, "Shape"). */
+enum class Place { Chats, Memory, Activity, Settings }
 
 /**
  * The open core and the screens the app shows. Used on the main thread only;
@@ -54,6 +60,32 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
 
     /** The last action that failed, in words for the user. */
     var lastError by mutableStateOf<String?>(null)
+
+    var place by mutableStateOf(Place.Chats)
+        private set
+    var chat by mutableStateOf<OpenChat?>(null)
+        private set
+
+    fun show(place: Place) {
+        closeChat()
+        this.place = place
+    }
+
+    fun open(device: PairedDevice, id: String) {
+        if (chat?.id == id && chat?.device === device) return
+        closeChat()
+        try {
+            chat = OpenChat(id, device, main)
+        } catch (error: Exception) {
+            lastError = error.words()
+        }
+    }
+
+    fun closeChat() {
+        val closing = chat ?: return
+        chat = null
+        main.launch { closing.close() }
+    }
 
     private val subscriptions = mutableListOf<ScreenSubscription>()
 
@@ -98,6 +130,7 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
                     .getOrNull()
         }
         devicesLoaded = true
+        if (chat?.device?.row?.id in gone) closeChat()
         for (id in gone) main.launch { known.getValue(id).close() }
     }
 
@@ -115,8 +148,9 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
     }
 
     suspend fun close() {
+        chat?.close()
         for (device in devices) device.close()
-        for (subscription in subscriptions) subscription.close()
+        for (subscription in subscriptions) subscription.end()
         core.shutdown()
     }
 
@@ -153,9 +187,24 @@ class PairedDevice(val core: RemoteCore, row: DeviceRow, private val main: Corou
     )
 
     suspend fun close() {
-        for (subscription in subscriptions) subscription.close()
+        for (subscription in subscriptions) subscription.end()
     }
 }
 
-/** The core's errors carry a message written for the user. */
-fun Exception.words(): String = message?.takeIf { it.isNotBlank() } ?: "That didn't work (${javaClass.simpleName})."
+/** The core's errors carry a sentence written for the user. */
+fun Exception.words(): String = when (this) {
+    is CoreException.NotFound -> text
+    is CoreException.AlreadyDecided -> text
+    is CoreException.Invalid -> text
+    is CoreException.Storage -> text
+    is CoreException.Unreachable -> text
+    is CoreException.NotAllowed -> text
+    is CoreException.GitStateChanged -> text
+    is OpenException.AlreadyRunning -> text
+    is OpenException.NewerData -> text
+    is OpenException.NoBackup -> text
+    is OpenException.UpdateFailed -> text
+    is OpenException.Failed -> text
+    is KeyStoreException.Unavailable -> text
+    else -> "That didn't work (${message ?: javaClass.simpleName})."
+}

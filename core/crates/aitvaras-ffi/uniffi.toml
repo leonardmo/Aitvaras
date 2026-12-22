@@ -1,0 +1,6 @@
+# Kotlin only: its objects already have a close() that frees the handle, so
+# ending a subscription needs another name there. Swift keeps close().
+[bindings.kotlin.rename]
+"ScreenSubscription.close" = "end"
+"WindowScreenSubscription.close" = "end"
+"MemoryScreenSubscription.close" = "end"

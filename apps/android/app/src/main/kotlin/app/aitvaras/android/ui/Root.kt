@@ -11,8 +11,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.chat.ChatScreen
 import app.aitvaras.android.ui.chats.ChatsScreen
 import app.aitvaras.android.ui.pairing.PairingScreen
+import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.GroupState
 
 @Composable
@@ -27,7 +29,7 @@ fun Root(session: Session?, problem: String?) {
                 textAlign = TextAlign.Center,
             )
             session == null || (!session.devicesLoaded && session.devicesProblem == null) -> {}
-            session.group.state == GroupState.Member -> ChatsScreen(session)
+            session.group.state == GroupState.Member -> session.chat?.let { ChatScreen(session, it) } ?: ChatsScreen(session)
             else -> PairingScreen(session)
         }
         session?.lastError?.let { error ->

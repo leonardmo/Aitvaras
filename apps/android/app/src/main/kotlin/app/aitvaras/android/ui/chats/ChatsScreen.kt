@@ -21,16 +21,15 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
-import app.aitvaras.android.ui.T
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.drawable
 import app.aitvaras.tokens.AitvarasGlyph
-import uniffi.aitvaras_viewmodels.ChatState
+import app.aitvaras.tokens.AitvarasTokens as T
 
 @Composable
 fun ChatsScreen(session: Session) {
@@ -52,7 +51,9 @@ fun ChatsScreen(session: Session) {
             item(key = "project ${folder.id}") {
                 FolderRow(folder, isClosed) { closed[folder.id] = !isClosed }
             }
-            if (!isClosed) items(folder.chats, key = { "chat ${it.device} ${it.chat.id}" }) { ChatRow(it) }
+            if (!isClosed) items(folder.chats, key = { "chat ${it.device} ${it.chat.id}" }) { row ->
+                ChatRow(row) { session.devices.firstOrNull { it.row.id == row.device }?.let { session.open(it, row.chat.id) } }
+            }
         }
     }
 }
@@ -74,15 +75,14 @@ private fun FolderRow(folder: ChatFolder, closed: Boolean, onToggle: () -> Unit)
 }
 
 @Composable
-private fun ChatRow(row: ChatOnDevice) {
-    val context = LocalContext.current
+private fun ChatRow(row: ChatOnDevice, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.lg, vertical = T.Space.xs),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.lg, vertical = T.Space.xs),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Symbol(context.glyph(AitvarasGlyph.of(row.chat.glyph)))
+            Symbol(AitvarasGlyph.of(row.chat.glyph).drawable)
             StateDot(row.chat.state, Modifier.align(Alignment.BottomEnd))
         }
         Column(Modifier.weight(1f)) {
@@ -101,6 +101,3 @@ private fun ChatRow(row: ChatOnDevice) {
         )
     }
 }
-
-private fun android.content.Context.glyph(glyph: AitvarasGlyph): Int =
-    resources.getIdentifier("sym_${glyph.symbol}", "drawable", R::class.java.`package`!!.name).takeIf { it != 0 } ?: R.drawable.sym_chat

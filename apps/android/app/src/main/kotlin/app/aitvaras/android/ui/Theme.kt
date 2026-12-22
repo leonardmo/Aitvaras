@@ -12,10 +12,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
-import app.aitvaras.tokens.AitvarasTokens
+import app.aitvaras.tokens.AitvarasTokens as T
 import app.aitvaras.tokens.LocalDarkAppearance
-
-typealias T = AitvarasTokens
 
 /** The type roles, in sp so they follow the system's font size. */
 enum class TypeRole(private val size: Dp) {
