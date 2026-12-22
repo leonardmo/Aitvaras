@@ -74,6 +74,7 @@ extension GallerySample {
     ) -> ActivityEntry {
         ActivityEntry(
             seq: seq, at: UInt32(seq * 7), kind: kind, name: name, text: text,
+            files: kind == .read || kind == .edit ? [text] : [],
             state: kind == .narration ? nil : state, detail: detail)
     }
 
