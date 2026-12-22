@@ -254,12 +254,12 @@ tag_run() { # <workflow> [<tag> [<event>]] → the version it goes on with, or "
         bash -e "$tmp/version.sh" > "$tmp/out" 2>&1 && sed 's/^version=//' "$tmp/output" || echo stops
 }
 for name in mac-release.yml server-release.yml; do
-    printf '## [Unreleased]\n\n## [1.2.3] - 2026-01-31\n\n## [1.2.2] - 2026-01-01\n' > CHANGELOG.md
+    printf '## [Unreleased]\n\n### Fixed\n\n## [1.2.3] - 2026-01-31\n\n- A bug.\n\n## [1.2.2] - 2026-01-01\n' > CHANGELOG.md
     is "$name: a version with its heading" "$(tag_run "$name")" 1.2.3
     while IFS='|' read -r what text; do
         printf '%b' "$text" > CHANGELOG.md
         is "$name: $what" "$(tag_run "$name")" stops
-        grep -q '::error::CHANGELOG.md has' "$tmp/out" || wrong "$name: $what, but not because of the changelog"
+        grep -q '::error::CHANGELOG.md ' "$tmp/out" || wrong "$name: $what, but not because of the changelog"
     done <<'CASES'
 only Unreleased|## [Unreleased]\n\n- 1.2.3 is next\n
 an empty changelog|
@@ -268,6 +268,7 @@ a version that only looks alike|## [1x2y3] - 2026-01-31\n
 no date|## [1.2.3]\n
 a date still to fill in|## [1.2.3] - YYYY-MM-DD\n
 a smaller heading|### [1.2.3] - 2026-01-31\n
+entries still under Unreleased|## [Unreleased]\n\n### Fixed\n\n- A bug.\n\n## [1.2.3] - 2026-01-31\n
 the heading twice|## [1.2.3] - 2026-01-31\n## [1.2.3] - 2026-02-01\n
 CASES
     rm CHANGELOG.md
@@ -276,10 +277,12 @@ CASES
         "$(sed 's/#.*//' "$root/.github/workflows/$name" | grep -oE 'check-changelog|cargo build|brew install|xcodebuild|docker build|make ' | head -n 1)" check-changelog
 done
 is "server-release.yml: a manual run needs no heading" "$(tag_run server-release.yml main workflow_dispatch)" 0.1.0+2
-cd "$root"
-for released in $(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' CHANGELOG.md); do
+# The file's own headings; what waits under Unreleased is fine between releases.
+for released in $(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$root/CHANGELOG.md"); do
+    sed '/^## \[Unreleased\]/,/^## \[[0-9]/{/^- /d;}' "$root/CHANGELOG.md" > CHANGELOG.md
     scripts/check-changelog.sh "$released" > /dev/null && ok "CHANGELOG.md: $released" || wrong "CHANGELOG.md: $released"
 done
+cd "$root"
 
 [ "$FAILED" -eq 0 ] && echo "✓ release publishing tests passed"
 exit "$FAILED"

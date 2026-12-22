@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fails unless CHANGELOG.md has exactly one dated heading for a version:
+# Fails unless CHANGELOG.md has exactly one dated heading for a version, and
+# nothing is left under Unreleased:
 #
 #   ## [1.2.3] - 2026-01-31
 #
@@ -19,5 +20,13 @@ count=$(awk -v heading="## [$version] - " '
     END { print n + 0 }' "$file")
 if [ "$count" -ne 1 ]; then
     echo "::error::CHANGELOG.md has $count headings \"## [$version] - YYYY-MM-DD\", not one. Move the Unreleased items under it and merge that, then tag that commit."
+    exit 1
+fi
+waiting=$(awk '
+    /^## / { on = ($0 ~ /^## \[Unreleased\]/) }
+    on && /^[-*] / { n++ }
+    END { print n + 0 }' "$file")
+if [ "$waiting" -ne 0 ]; then
+    echo "::error::CHANGELOG.md still has $waiting entries under Unreleased, which the tag for $version would release. Move them under its heading and merge that, then tag that commit."
     exit 1
 fi
