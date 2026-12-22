@@ -263,7 +263,14 @@ left, and removes the `Reviewed up to` line of an earlier round: it doesn't
 stand for this one, even on the same commit. A new `Reviewed up to` line goes
 below the level line once no Must fix is open. Each goes on a line of its own,
 in exactly this form: CI reads the last of each, wants the same commit in both
-and no Must fix open. Don't
+and no Must fix open.
+
+`<n> Must fix open` counts every Must fix of the PR that isn't settled, also
+those an earlier round found: a follow-up round checks each of them and adds the
+ones still open to its own. The caller passes them in the arguments; if the line
+says some are open and nobody names them, carry the number over. A finding is settled when it is fixed, or noted as
+"not reproducible: <why>" (section 5) and the next round agrees. Only a completed round
+changes the number, never the author by hand. Don't
 post to GitHub unless the maintainer asks; if they do, run the text through
 `scripts/check-privacy.sh --text` first. Remove the scratch worktree.
 

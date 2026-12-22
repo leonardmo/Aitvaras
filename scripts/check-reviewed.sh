@@ -108,17 +108,23 @@ fi
 
 line='^[[:space:]]*Reviewed up to `?([0-9a-f]{7,40})`?[.]?[[:space:]]*$'
 level_line='^[[:space:]]*Review level: (standard|critical), round [0-9]+, up to `?([0-9a-f]{7,40})`?([^0-9a-zA-Z].*)?$'
+any_level_line='^[[:space:]>*_`-]*Review level:' # also in a list or bold, which then can't be read
 must_fix_part='^, ([0-9]+) Must fix open'
 reviewed="" level="" level_sha="" level_text="" must_fix=0
 while IFS= read -r text; do
     text=${text%$'\r'}
     if [[ "$text" =~ $line ]]; then reviewed=${BASH_REMATCH[1]}; fi
-    if [[ "$text" =~ ^[[:space:]]*Review\ level: ]]; then
+    if [[ "$text" =~ $any_level_line ]]; then
         # A last line that can't be read must not leave an older one counting.
         level_text=$text level="" level_sha="" reviewed="" must_fix=0
         if [[ "$text" =~ $level_line ]]; then
             level=${BASH_REMATCH[1]} level_sha=${BASH_REMATCH[2]}
-            if [[ "${BASH_REMATCH[3]}" =~ $must_fix_part ]]; then must_fix=${BASH_REMATCH[1]}; fi
+            tail=${BASH_REMATCH[3]}
+            if [[ "$tail" =~ $must_fix_part ]]; then
+                must_fix=${BASH_REMATCH[1]}
+            elif [[ "$tail" =~ [Mm]ust\ [Ff]ix && "$tail" != *"(no Must fix)"* ]]; then
+                level="" # a count in other words must not read as zero
+            fi
         fi
     fi
 done <<< "${PR_BODY:-}"

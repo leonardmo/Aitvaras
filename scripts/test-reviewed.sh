@@ -79,6 +79,12 @@ SAYS="Must fix open" expect fail "a round with a Must fix above an older record"
 Reviewed up to $first"
 SAYS="Must fix open" expect fail "ten Must fixes" "Review level: critical, round 1, up to $first, 10 Must fix open (opus), a reason
 Reviewed up to $first"
+for tail in ", 2 Must fixes open (opus), why" ", 1 must fix open (opus), why" " (opus), 1 Must fix open" ", <n> Must fix open (opus), why"; do
+    SAYS="isn't 'Review level" expect fail "a Must fix count it can't read: '$tail'" "Review level: critical, round 1, up to $first$tail
+Reviewed up to $first"
+done
+SAYS="below the last 'Review level'" expect fail "a newer level line written as a list item" "$(record "$first")
+- Review level: critical, round 1, up to $first, 1 Must fix open (opus), a reason"
 expect pass "no Must fix open" "Review level: critical, round 1, up to $first, 0 Must fix open (opus), a reason
 Reviewed up to $first"
 SAYS="critical review" LABELED=true expect fail "a standard review of a labeled PR" "$(record "$first")"
@@ -223,8 +229,6 @@ broken_git nothing pass "the git stub alone changes nothing" "$(record "$kept")"
 for call in rev-list merge-tree diff-tree log diff merge-base; do
     broken_git "$call" fail "git $call fails" "$(record "$kept")"
 done
-# The second merge-base call, which asks whether the base holds the commit.
-SAYS="git failed" broken_git "last:$(git rev-parse main)" fail "git fails on the base branch check" "$(record "$kept")"
 SAYS="git failed" broken_git rev-list fail "git rev-list fails in Dependabot's PR" "Bumps a crate" "dependabot[bot]"
 
 # Paths that always need a critical review, from the skill and from
@@ -246,6 +250,9 @@ SAYS=".githooks/pre-push" expect fail "a standard review of a guard moved away" 
 git switch -qC pr main
 plain=$(commit docs.txt x)
 expect pass "a guard changed only on the base branch" "$(record "$plain")"
+# The call that asks whether the base holds the reviewed commit. A critical
+# review and no merge, so no later call ends with the same commit.
+SAYS="git failed" broken_git "last:$(git rev-parse main)" fail "git fails on the base branch check" "$(record "$plain" critical)"
 
 # Without a readable list, nothing counts as standard.
 copy="$tmp/.git/copy"
