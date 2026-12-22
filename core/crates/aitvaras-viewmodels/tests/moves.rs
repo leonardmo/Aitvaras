@@ -1006,15 +1006,25 @@ async fn a_failed_chats_queue_waits_where_it_arrives() {
     use aitvaras_store::turns;
     let (server, mac, _net, project) = pair().await;
     linked(&mac, &server, &project).await;
-    let chat = chat_on(&mac, &project).await;
-    let id: ChatId = chat.parse().unwrap();
-    mac.store()
-        .write(move |ctx| {
-            turns::enqueue(ctx, id, "Then add tests")?;
-            chats::set_status(ctx, id, chats::ChatStatus::Failed, None)
-        })
+    // Queued while the turn runs, and that turn fails: a failed turn
+    // never starts the queue, so nothing races with the Move.
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
         .await
         .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    mac.core
+        .send_message(&chat, "Then add tests")
+        .await
+        .unwrap();
+    agent.emit(aitvaras_testkit::agent::turn_ended(
+        aitvaras_agents::TurnOutcome::Failed(aitvaras_agents::FailureKind::Provider),
+    ));
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Failed)).await;
+    assert_eq!(agent.sent().len(), 1);
 
     mac.core
         .move_chat(&chat, &server.id(), MoveOptions::default())
