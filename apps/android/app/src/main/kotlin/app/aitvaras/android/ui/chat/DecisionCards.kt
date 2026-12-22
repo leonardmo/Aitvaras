@@ -23,9 +23,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import app.aitvaras.android.R
+import app.aitvaras.android.session.Approvals
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.ListRow
@@ -46,7 +48,6 @@ import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalToolChoice
 import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.ToolMarkKind
-import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.WorkerCard
 import uniffi.aitvaras_viewmodels.WorkerChoice
@@ -59,12 +60,13 @@ import uniffi.aitvaras_viewmodels.WorkerState
  * the composer stays reachable.
  */
 @Composable
-fun DecisionCards(session: Session, device: PairedDevice, chat: String, live: TranscriptLive?, height: Dp) {
+fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcript: Transcript, height: Dp) {
+    val live = transcript.live
     val core = device.core
     val overBudget = live?.handover?.takeIf { it.card != null }
     // Another chat's worker is decided there.
     val worker = live?.worker?.takeIf { it.creator == chat }
-    val waiting = device.approvals.rows.filter { it.chat == chat }
+    val waiting = Approvals.outsideTranscript(device.approvals.rows, chat, transcript.rows)
     val proposals = live?.proposals.orEmpty()
     if (worker == null && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
     Column(

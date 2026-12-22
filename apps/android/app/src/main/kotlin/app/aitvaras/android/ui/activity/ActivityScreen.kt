@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.approve
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.EmptyState
 import app.aitvaras.android.ui.GroupTitle
@@ -55,7 +56,7 @@ fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardVi
     RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title),
     listOfNotNull(card.projectName, "on ${device.row.name}").joinToString(" "), card.canAllowForProject, inputs, conversation = card.conversation,
     deny = { session.act { device.core.deny(card.id, null) } },
-    approve = { forProject -> session.act { device.core.approve(card.id, forProject) } },
+    approve = { forProject -> session.act { device.core.approve(card, forProject) } },
 )
 
 /**

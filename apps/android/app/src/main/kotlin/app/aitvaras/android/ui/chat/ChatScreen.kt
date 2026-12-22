@@ -72,7 +72,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
         if (chat.finds) FindBar(chat)
         HorizontalDivider(color = T.Color.Line.separator())
         Box(Modifier.weight(1f)) { Rows(chat, actions) }
-        chat.device?.let { DecisionCards(session, it, chat.id, chat.transcript.live, half) }
+        chat.device?.let { DecisionCards(session, it, chat.id, chat.transcript, half) }
         Composer(session, chat)
     }
     }
