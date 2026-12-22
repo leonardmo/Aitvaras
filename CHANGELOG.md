@@ -41,6 +41,11 @@ Notable changes per release. The format follows
 - A message sent while a card waits no longer cancels the card.
 - The composer no longer promises Full access for the next turn after a Stop
   that didn't reach the agent, or a restart, had already dropped it.
+- Full access chosen while a message waited for its handover card was dropped
+  without a word, and after a restart the composer still showed it as coming.
+  It is now refused there with the reason.
+- A server that updates on its own no longer restarts while an agent sign-in
+  is open.
 - Codex asked for a sign-in while its status was still being read.
 - **Security:** closed ways for an agent on macOS to read or write what the
   sandbox denies. 0.1.0 is affected; update.
