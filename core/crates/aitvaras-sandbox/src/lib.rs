@@ -45,6 +45,7 @@ pub const VERSION: &str = match option_env!("AITVARASD_VERSION") {
 };
 
 pub use policy::{Missing, Network, Placeholder, Policy, container_mode, container_mode_in};
+pub use real::real_path;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
