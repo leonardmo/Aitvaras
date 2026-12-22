@@ -7416,6 +7416,12 @@ data class ActivityEntry (
     var `text`: kotlin.String
     , 
     /**
+     * The files a Read or an edit names, one each: a name may hold ", ",
+     * so nothing splits `text` again.
+     */
+    var `files`: List<kotlin.String>
+    , 
+    /**
      * A call's state.
      */
     var `state`: ToolRowState?
@@ -7446,6 +7452,7 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterTypeActivityKind.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
             FfiConverterOptionalTypeToolRowState.read(buf),
             FfiConverterString.read(buf),
         )
@@ -7457,6 +7464,7 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterTypeActivityKind.allocationSize(value.`kind`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterSequenceString.allocationSize(value.`files`) +
             FfiConverterOptionalTypeToolRowState.allocationSize(value.`state`) +
             FfiConverterString.allocationSize(value.`detail`)
     )
@@ -7467,6 +7475,7 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterTypeActivityKind.write(value.`kind`, buf)
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`text`, buf)
+            FfiConverterSequenceString.write(value.`files`, buf)
             FfiConverterOptionalTypeToolRowState.write(value.`state`, buf)
             FfiConverterString.write(value.`detail`, buf)
     }
