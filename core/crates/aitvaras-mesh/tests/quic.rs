@@ -2,6 +2,7 @@
 //! from the #108 attack pass. Every attack here is a regression test.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -406,6 +407,409 @@ async fn restarted_device_replaces_its_old_connection() {
     );
     assert_eq!(count(&seen_new), 1);
     server.close().await;
+}
+
+/// A device that was killed without a goodbye dials back in while the other
+/// one still holds the connection it had opened to it before. That one is
+/// dead, so the new one counts, whichever of the two has the smaller id.
+#[tokio::test]
+async fn a_restarted_device_is_reached_though_the_other_opened_the_dead_connection() {
+    for survivor_smaller in [true, false] {
+        let store = aitvaras_mesh::MemorySecretStore::new();
+        let restarting = DeviceIdentity::load_or_create(&store).expect("identity");
+        let id = restarting.id();
+        let mine = loop {
+            let mine = DeviceIdentity::generate().expect("identity");
+            if (mine.id() < id) == survivor_smaller {
+                break mine;
+            }
+        };
+        let (survivor, rx) =
+            QuicMesh::start(mine, TrustStore::new(), QuicConfig::listener(loopback()))
+                .await
+                .expect("start");
+        let _seen = echo(rx);
+
+        // A runtime of its own, so it ends like a killed process.
+        let old = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let link = old
+            .spawn(async move {
+                let (mesh, rx) = QuicMesh::start(
+                    restarting,
+                    TrustStore::new(),
+                    QuicConfig::listener(loopback()),
+                )
+                .await
+                .expect("start");
+                echo(rx);
+                let link = link_for(&mesh);
+                tokio::spawn(async move {
+                    let _alive = mesh;
+                    std::future::pending::<()>().await;
+                });
+                link
+            })
+            .await
+            .expect("old");
+        survivor.pair(&link).await.expect("pair");
+        survivor
+            .request(id, b"before".to_vec(), DEADLINE)
+            .await
+            .expect("before");
+        old.shutdown_background();
+
+        let again = DeviceIdentity::load_or_create(&store).expect("identity");
+        let (back, back_rx) =
+            QuicMesh::start(again, TrustStore::new(), QuicConfig::listener(loopback()))
+                .await
+                .expect("start");
+        let _seen = echo(back_rx);
+        back.trust().pin(survivor.local_id());
+        back.set_peer_addrs(
+            survivor.local_id(),
+            vec![survivor.local_addr().expect("addr")],
+        );
+        back.request(survivor.local_id(), b"back".to_vec(), DEADLINE)
+            .await
+            .expect("it reaches the other one");
+        // Now, and after the time a duplicate gets.
+        for wait in [Duration::ZERO, Duration::from_millis(2500)] {
+            tokio::time::sleep(wait).await;
+            let reply = survivor.request(id, b"news".to_vec(), DEADLINE).await;
+            assert_eq!(
+                reply,
+                Ok(b"echo:news".to_vec()),
+                "smaller id: {survivor_smaller}, after {wait:?}"
+            );
+        }
+        survivor.close().await;
+        back.close().await;
+    }
+}
+
+/// Answers every request with `name`, to tell which end answered: "slow"
+/// after a while, "never" not at all.
+fn say(name: &'static str, mut rx: mpsc::Receiver<Incoming>) {
+    tokio::spawn(async move {
+        let mut kept = Vec::new();
+        while let Some(msg) = rx.recv().await {
+            match msg.body.as_slice() {
+                b"never" => kept.push(msg),
+                b"slow" => {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        msg.reply(name.into());
+                    });
+                }
+                _ => msg.reply(name.into()),
+            }
+        }
+    });
+}
+
+/// A relay to `target` that drops everything while its switch is off.
+async fn switched_relay(target: SocketAddr) -> (SocketAddr, Arc<AtomicBool>) {
+    let sock = UdpSocket::bind(loopback()).await.expect("relay");
+    let addr = sock.local_addr().expect("addr");
+    let on = Arc::new(AtomicBool::new(true));
+    let passes = on.clone();
+    tokio::spawn(async move {
+        let mut client = None;
+        let mut buf = vec![0u8; 65_536];
+        while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+            if from != target {
+                client = Some(from);
+            }
+            let to = if from == target { client } else { Some(target) };
+            if let (true, Some(to)) = (passes.load(Ordering::SeqCst), to) {
+                let _ = sock.send_to(&buf[..n], to).await;
+            }
+        }
+    });
+    (addr, on)
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A device in doubt: `me` (the smaller id) opened a connection to it that
+/// is silent for now, and the device came in with a new one.
+struct Doubt {
+    me: QuicMesh,
+    seen: Seen,
+    device: DeviceId,
+    /// The device's two ends: the silent connection's and the new one's.
+    old: QuicMesh,
+    new: QuicMesh,
+    /// Lets the silent one through again.
+    heard: Arc<AtomicBool>,
+}
+
+/// `busy` requests stay open on the first connection.
+async fn doubt(busy: usize) -> Doubt {
+    let store = aitvaras_mesh::MemorySecretStore::new();
+    let load = || DeviceIdentity::load_or_create(&store).expect("identity");
+    let device = load().id();
+    let mine = loop {
+        let mine = DeviceIdentity::generate().expect("identity");
+        if mine.id() < device {
+            break mine;
+        }
+    };
+    let start = |id| QuicMesh::start(id, TrustStore::new(), QuicConfig::listener(loopback()));
+    let (me, rx) = start(mine).await.expect("start");
+    let seen = echo(rx);
+    let (old, rx) = start(load()).await.expect("start");
+    say("old", rx);
+    let (relay, heard) = switched_relay(old.local_addr().expect("addr")).await;
+    me.pair(&old.open_pairing(vec![relay])).await.expect("pair");
+    assert_eq!(ask(&me, device).await, Ok(b"old".to_vec()));
+    for _ in 0..busy {
+        let me = me.clone();
+        let wait = Duration::from_secs(60);
+        tokio::spawn(async move { me.request(device, b"never".to_vec(), wait).await });
+    }
+    // They are on their way before the relay goes silent.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    heard.store(false, Ordering::SeqCst);
+    let (new, rx) = start(load()).await.expect("start");
+    say("new", rx);
+    new.trust().pin(me.local_id());
+    new.set_peer_addrs(me.local_id(), vec![me.local_addr().expect("addr")]);
+    ask(&new, me.local_id()).await.expect("it comes in");
+    assert_eq!(ask(&me, device).await, Ok(b"new".to_vec()));
+    Doubt {
+        me,
+        seen,
+        device,
+        old,
+        new,
+        heard,
+    }
+}
+
+async fn ask(mesh: &QuicMesh, to: DeviceId) -> Result<Vec<u8>, MeshError> {
+    mesh.request(to, b"who".to_vec(), DEADLINE).await
+}
+
+#[tokio::test]
+async fn a_connection_that_answers_again_is_kept_and_the_new_one_ends() {
+    let d = doubt(0).await;
+    let asked = count(&d.seen);
+    d.heard.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while ask(&d.me, d.device).await != Ok(b"old".to_vec()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("back on the old one");
+    until("one left", || d.me.open_connections() == 1).await;
+    assert_eq!(ask(&d.me, d.device).await, Ok(b"old".to_vec()));
+    assert_eq!(
+        count(&d.seen),
+        asked,
+        "asking whether it's there is no request"
+    );
+    for mesh in [&d.me, &d.old, &d.new] {
+        mesh.close().await;
+    }
+}
+
+/// The device keeps the older connection up, but it's so full that no
+/// answer comes: it ends all the same, so these can't pile up.
+#[tokio::test]
+async fn a_connection_that_stays_up_without_an_answer_ends() {
+    let d = doubt(32).await;
+    d.heard.store(true, Ordering::SeqCst);
+    until("one left", || d.me.open_connections() == 1).await;
+    assert_eq!(ask(&d.me, d.device).await, Ok(b"new".to_vec()));
+    for mesh in [&d.me, &d.old, &d.new] {
+        mesh.close().await;
+    }
+}
+
+/// Revoked while its older connection is in doubt: the answer that comes
+/// later brings nothing back, not even once it's paired again.
+#[tokio::test]
+async fn a_device_revoked_while_in_doubt_stays_out() {
+    let d = doubt(0).await;
+    d.me.revoke(&d.device);
+    let asked = count(&d.seen);
+    d.heard.store(true, Ordering::SeqCst);
+    assert_eq!(
+        ask(&d.me, d.device).await,
+        Err(MeshError::NotPaired(d.device))
+    );
+    assert!(ask(&d.new, d.me.local_id()).await.is_err());
+    until("all ended", || d.me.open_connections() == 0).await;
+    assert_eq!(count(&d.seen), asked);
+
+    d.me.set_peer_addrs(d.device, Vec::new());
+    d.me.trust().pin(d.device);
+    assert!(ask(&d.me, d.device).await.is_err(), "nothing was kept");
+    for mesh in [&d.me, &d.old, &d.new] {
+        mesh.close().await;
+    }
+}
+
+/// Keys that aren't paired (never, or no longer) dial again and again, with
+/// a pairing window open and without: the paired device's connection is the
+/// same one all along and answers.
+#[tokio::test]
+async fn keys_that_arent_paired_cant_replace_or_stall_a_connection() {
+    let (me, rx) = listener().await;
+    let _seen = echo(rx);
+    let (paired, rx) = listener().await;
+    say("paired", rx);
+    me.pair(&link_for(&paired)).await.expect("pair");
+    let (revoked, _rx) = phone().await;
+    revoked.pair(&link_for(&me)).await.expect("pair");
+    me.revoke(&revoked.local_id());
+    let (stranger, _rx) = phone().await;
+    let before = me.stats().connections;
+    let at = me.local_addr().expect("addr");
+    for open in [false, true] {
+        if open {
+            me.open_pairing(vec![at]);
+        } else {
+            me.close_pairing();
+        }
+        for mesh in [&revoked, &stranger] {
+            for _ in 0..3 {
+                mesh.trust().pin(me.local_id());
+                // Clears "offline", so each one dials.
+                mesh.set_peer_addrs(me.local_id(), vec![at]);
+                assert!(ask(mesh, me.local_id()).await.is_err());
+                let reply = me
+                    .request(paired.local_id(), vec![1], Duration::from_secs(1))
+                    .await;
+                assert_eq!(reply, Ok(b"paired".to_vec()));
+            }
+        }
+    }
+    assert_eq!(me.stats().connections, before, "none of theirs counted");
+    for mesh in [&me, &paired] {
+        mesh.close().await;
+    }
+}
+
+/// A paired device that connects over and over only replaces its own
+/// connection.
+#[tokio::test]
+async fn a_paired_device_cant_displace_another_ones_connection() {
+    let (me, rx) = listener().await;
+    let _seen = echo(rx);
+    let (quiet, rx) = listener().await;
+    say("quiet", rx);
+    me.pair(&link_for(&quiet)).await.expect("pair");
+    let store = aitvaras_mesh::MemorySecretStore::new();
+    let mut busy = Vec::new();
+    for _ in 0..5 {
+        let id = DeviceIdentity::load_or_create(&store).expect("identity");
+        let (mesh, rx) = QuicMesh::start(id, TrustStore::new(), QuicConfig::listener(loopback()))
+            .await
+            .expect("start");
+        say("busy", rx);
+        mesh.pair(&link_for(&me)).await.expect("pair");
+        assert_eq!(ask(&me, mesh.local_id()).await, Ok(b"busy".to_vec()));
+        assert_eq!(ask(&me, quiet.local_id()).await, Ok(b"quiet".to_vec()));
+        busy.push(mesh);
+    }
+    until("one each", || me.open_connections() == 2).await;
+    assert_eq!(ask(&me, quiet.local_id()).await, Ok(b"quiet".to_vec()));
+    assert_eq!(quiet.stats().connections, 1);
+    for mesh in busy.iter().chain([&me, &quiet]) {
+        mesh.close().await;
+    }
+}
+
+/// The other one connects in while this one dials it: that connection is
+/// new, so the rule applies at once and the request isn't cut off with the
+/// duplicate.
+#[tokio::test]
+async fn a_request_that_dialed_goes_on_the_connection_that_stays() {
+    let (a, b) = (listener().await, listener().await);
+    let ((small, small_rx), (big, _rx)) = if a.0.local_id() < b.0.local_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    say("small", small_rx);
+    let (relay, on) = switched_relay(small.local_addr().expect("addr")).await;
+    on.store(false, Ordering::SeqCst);
+    big.trust().pin(small.local_id());
+    big.set_peer_addrs(small.local_id(), vec![relay]);
+    let slow = tokio::spawn({
+        let (big, to) = (big.clone(), small.local_id());
+        async move { big.request(to, b"slow".to_vec(), 2 * DEADLINE).await }
+    });
+    until("it dials", || big.stats().connect_attempts == 1).await;
+    small.trust().pin(big.local_id());
+    small.set_peer_addrs(big.local_id(), vec![big.local_addr().expect("addr")]);
+    let _none = small
+        .request(big.local_id(), Vec::new(), Duration::from_millis(500))
+        .await;
+    assert_eq!(big.stats().connections, 1, "it came in first");
+    on.store(true, Ordering::SeqCst);
+    let reply = slow.await.expect("join");
+    assert_eq!(big.stats().connections, 2, "and the dial got through");
+    assert_eq!(reply, Ok(b"small".to_vec()));
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// Both dial at once, many times: every request is answered, and both end
+/// up with the same single connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_devices_that_dial_at_once_end_up_with_one_connection() {
+    let rounds = (0..40).map(|_| {
+        tokio::spawn(async {
+            let (a, rx) = listener().await;
+            say("a", rx);
+            let (b, rx) = listener().await;
+            say("b", rx);
+            for (one, other) in [(&a, &b), (&b, &a)] {
+                one.trust().pin(other.local_id());
+                one.set_peer_addrs(other.local_id(), vec![other.local_addr().expect("addr")]);
+            }
+            let (to_b, to_a) = tokio::join!(ask(&a, b.local_id()), ask(&b, a.local_id()));
+            assert_eq!(to_b, Ok(b"b".to_vec()));
+            assert_eq!(to_a, Ok(b"a".to_vec()));
+            let crossed = a.stats().connections == 2;
+            until("one left", || {
+                a.open_connections() == 1 && b.open_connections() == 1
+            })
+            .await;
+            let dialed = a.stats().connect_attempts + b.stats().connect_attempts;
+            assert_eq!(ask(&a, b.local_id()).await, Ok(b"b".to_vec()));
+            assert_eq!(ask(&b, a.local_id()).await, Ok(b"a".to_vec()));
+            assert_eq!(
+                a.stats().connect_attempts + b.stats().connect_attempts,
+                dialed,
+                "both still use the one that's left"
+            );
+            a.close().await;
+            b.close().await;
+            crossed
+        })
+    });
+    let mut crossed = 0;
+    for round in rounds.collect::<Vec<_>>() {
+        crossed += usize::from(round.await.expect("round"));
+    }
+    assert!(crossed > 0, "they never dialed at once");
 }
 
 /// A UDP relay between the phone and the server. Records what the phone

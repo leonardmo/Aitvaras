@@ -38,6 +38,8 @@ Notable changes per release. The format follows
   picked there.
 - A Mac could end up on a port another program already used for IPv4, and
   then no device reached it there. It now takes another port.
+- A device that crashed or lost power and came right back could stay
+  unreachable for up to a minute.
 - An agent that ended without a word left the chat "working"; it now says
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.

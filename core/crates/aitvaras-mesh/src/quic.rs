@@ -642,7 +642,7 @@ impl QuicMesh {
             Ok(Ok(())) => {
                 inner.trust.paired(listener);
                 self.set_peer_addrs(listener, link.addrs.clone());
-                inner.register(listener, conn, me);
+                inner.register(listener, conn, me, false);
                 Ok(())
             }
             Ok(Err(e)) => {
@@ -706,6 +706,13 @@ impl QuicMesh {
         })
         .await
         .map_err(|_| MeshError::Timeout)?
+    }
+
+    #[doc(hidden)]
+    /// For tests: connections not ended yet, duplicates included.
+    pub fn open_connections(&self) -> usize {
+        let endpoints = self.inner.endpoints();
+        endpoints.iter().map(Endpoint::open_connections).sum()
     }
 
     #[doc(hidden)]
@@ -963,7 +970,8 @@ impl Inner {
                 conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
                 Err(MeshError::NotPaired(to))
             }
-            Ok(conn) => Ok(self.register(to, conn, me)),
+            // Any other connection came in during this dial.
+            Ok(conn) => Ok(self.register(to, conn, me, true)),
             // It connected in while we dialed (it was just starting up,
             // say): that connection counts, the failed dial doesn't.
             Err(_) if let Some(conn) = self.cached(&to) => Ok(conn),
@@ -981,7 +989,7 @@ impl Inner {
         };
         if self.trust.may_connect(&peer) {
             let initiator = if inbound { peer } else { self.identity().id() };
-            self.register(peer, conn, initiator);
+            self.register(peer, conn, initiator, false);
         } else if inbound && self.pairing.is_open() {
             let Ok(slot) = self.pairing_slots.clone().try_acquire_owned() else {
                 bump(&self.counters.pairing_failures);
@@ -1004,11 +1012,17 @@ impl Inner {
     /// with the smaller id, so they agree without talking; when the same
     /// device opened both, the newer one. The other one is closed after a
     /// grace period for requests already on it.
+    ///
+    /// An older connection the rule would keep may be dead: a device that
+    /// was killed dials back in while its old connection still looks open
+    /// here (#414). Unless `other_is_new`, the new one is used until the
+    /// older one has answered.
     fn register(
         self: &Arc<Self>,
         peer: DeviceId,
         conn: Connection,
         initiator: DeviceId,
+        other_is_new: bool,
     ) -> Connection {
         bump(&self.counters.connections);
         self.offline.clear(&peer);
@@ -1024,7 +1038,16 @@ impl Inner {
             // Both dialed at once: the smaller id's connection wins on both
             // sides. Same opener twice (an app restart, a re-pair): the new
             // one wins, the old one is usually dead.
-            Some((old, old_initiator)) if old_initiator < initiator => (old, Some(conn)),
+            Some((old, old_initiator)) if old_initiator < initiator => {
+                if other_is_new {
+                    (old, Some(conn))
+                } else {
+                    conns.insert(peer, (conn.clone(), initiator));
+                    let kept = (old, old_initiator);
+                    tokio::spawn(self.clone().settle(peer, kept, conn.clone()));
+                    (conn, None)
+                }
+            }
             Some((old, _)) => {
                 conns.insert(peer, (conn.clone(), initiator));
                 (conn, Some(old))
@@ -1035,12 +1058,32 @@ impl Inner {
             }
         };
         if let Some(extra) = extra {
-            tokio::spawn(async move {
-                tokio::time::sleep(DUPLICATE_GRACE).await;
-                extra.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
-            });
+            tokio::spawn(close_duplicate(extra));
         }
         keep
+    }
+
+    /// Goes back to `old`, the connection the rule keeps, once it has
+    /// answered, and closes `new`. If `new` is no longer the one in use
+    /// (closed, revoked, replaced), `old` is closed instead, as it is
+    /// when no answer comes.
+    async fn settle(self: Arc<Self>, peer: DeviceId, old: (Connection, DeviceId), new: Connection) {
+        let idle = Duration::from_millis(IDLE_TIMEOUT_MS.into());
+        if !timeout(idle, answers(&old.0)).await.unwrap_or(false) {
+            old.0.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
+            return;
+        }
+        let extra = match self.conns.lock() {
+            Ok(mut conns) => match conns.get_mut(&peer) {
+                Some(used) if used.0.stable_id() == new.stable_id() => {
+                    *used = old;
+                    new
+                }
+                _ => old.0,
+            },
+            Err(_) => return,
+        };
+        close_duplicate(extra).await;
     }
 
     /// Listener side of pairing, on a connection from an unpinned key. The
@@ -1070,7 +1113,7 @@ impl Inner {
                 // Pinned (or waiting) before the answer, so the joiner's
                 // first request is let in.
                 self.trust.paired(joiner);
-                self.register(joiner, conn, joiner);
+                self.register(joiner, conn, joiner, false);
                 send_reply(&mut send, &reply).await;
             }
             // The stream is kept open until the close: dropped first, it
@@ -1182,6 +1225,23 @@ impl Inner {
             _ => reject(&mut send),
         }
     }
+}
+
+async fn close_duplicate(conn: Connection) {
+    tokio::time::sleep(DUPLICATE_GRACE).await;
+    conn.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
+}
+
+/// Whether the device at the other end still has this connection. Asks
+/// with an empty stream, which every version resets, so it's no request
+/// there; waits until that comes or the connection ends.
+async fn answers(conn: &Connection) -> bool {
+    let Ok((mut send, mut recv)) = conn.open_bi().await else {
+        return false;
+    };
+    let _ = send.finish();
+    let _ = recv.read_to_end(0).await;
+    conn.close_reason().is_none()
 }
 
 /// IPv6 hosts usually own a whole /64 (privacy addresses), so they count
