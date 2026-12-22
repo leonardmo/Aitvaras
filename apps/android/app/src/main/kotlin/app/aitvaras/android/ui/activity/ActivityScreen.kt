@@ -71,7 +71,7 @@ import uniffi.aitvaras_viewmodels.ApprovalCardView
 @Composable
 fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardView, inputs: CardInputs, open: (() -> Unit)? = null, chat: String? = null) = RequestCard(
     RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title),
-    listOfNotNull(card.projectName, chat ?: "on ${device.row.name}").joinToString(if (chat == null) " " else ", "), card.canAllowForProject, inputs,
+    ActivityWords.place(card.projectName, chat, device.row.name), card.canAllowForProject, inputs,
     conversation = card.conversation, open = open,
     deny = { session.act { device.core.deny(card.id, null) } },
     approve = { forProject -> session.act { device.core.approve(card, forProject) } },
@@ -214,6 +214,10 @@ private fun OutcomeTile(outcome: ActivityOutcome) {
 }
 
 object ActivityWords {
+    /** "Website, Draft release notes, on Server": what is allowed there runs there. */
+    fun place(project: String?, chat: String?, device: String) =
+        if (chat == null) listOfNotNull(project, "on $device").joinToString(" ") else listOfNotNull(project, chat, "on $device").joinToString(", ")
+
     /** "Website, ran automatically". */
     fun line(project: String?, outcome: String) = if (project == null) outcome else "$project, ${outcome.replaceFirstChar { it.lowercase() }}"
 

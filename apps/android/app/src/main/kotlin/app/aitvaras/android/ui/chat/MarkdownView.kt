@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -153,38 +152,37 @@ private fun Table(table: MdBlockKind.Table) {
     val rows = listOf(table.header) + table.rows
     val line = T.Color.Line.separator()
     val lines = remember { mutableListOf<Float>() }
-    BoxWithConstraints {
-        val room = constraints.maxWidth
-        Layout(
-            {
-                for ((index, row) in rows.withIndex()) for (column in 0 until columns) Cell(
-                    row.getOrElse(column) { emptyList() }, header = index == 0,
-                    align = when (table.alignments.getOrNull(column)) {
-                        ColumnAlignment.CENTER -> TextAlign.Center
-                        ColumnAlignment.RIGHT -> TextAlign.End
-                        else -> TextAlign.Start
-                    },
-                )
-            },
-            Modifier.horizontalScroll(rememberScrollState()).drawBehind { for (y in lines) drawRect(line, Offset(0f, y), Size(size.width, 1.dp.toPx())) },
-        ) { cells, _ ->
-            val needs = List(columns) { column -> rows.indices.maxOf { cells[it * columns + column].maxIntrinsicWidth(Constraints.Infinity) } }
-            val spare = (room - needs.sum()).coerceAtLeast(0)
-            val widths = needs.map { it + (spare.toLong() * it / needs.sum().coerceAtLeast(1)).toInt() }
-            val placed = cells.mapIndexed { index, cell -> cell.measure(Constraints.fixedWidth(widths[index % columns])) }.chunked(columns)
-            val heights = placed.map { row -> row.maxOf { it.height } }
-            layout(maxOf(widths.sum(), 0), heights.sum()) {
-                lines.clear()
-                var y = 0
-                for ((index, row) in placed.withIndex()) {
-                    var x = 0
-                    for ((column, cell) in row.withIndex()) {
-                        cell.place(x, y)
-                        x += widths[column]
-                    }
-                    y += heights[index]
-                    lines += y - 1.dp.toPx()
+    Layout(
+        {
+            for ((index, row) in rows.withIndex()) for (column in 0 until columns) Cell(
+                row.getOrElse(column) { emptyList() }, header = index == 0,
+                align = when (table.alignments.getOrNull(column)) {
+                    ColumnAlignment.CENTER -> TextAlign.Center
+                    ColumnAlignment.RIGHT -> TextAlign.End
+                    else -> TextAlign.Start
+                },
+            )
+        },
+        // The scroll hands its own width on as the least one. No BoxWithConstraints: the row around it asks for heights beforehand.
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).drawBehind { for (y in lines) drawRect(line, Offset(0f, y), Size(size.width, 1.dp.toPx())) },
+    ) { cells, constraints ->
+        val room = constraints.minWidth
+        val needs = List(columns) { column -> rows.indices.maxOf { cells[it * columns + column].maxIntrinsicWidth(Constraints.Infinity) } }
+        val spare = (room - needs.sum()).coerceAtLeast(0)
+        val widths = needs.map { it + (spare.toLong() * it / needs.sum().coerceAtLeast(1)).toInt() }
+        val placed = cells.mapIndexed { index, cell -> cell.measure(Constraints.fixedWidth(widths[index % columns])) }.chunked(columns)
+        val heights = placed.map { row -> row.maxOf { it.height } }
+        layout(maxOf(widths.sum(), 0), heights.sum()) {
+            lines.clear()
+            var y = 0
+            for ((index, row) in placed.withIndex()) {
+                var x = 0
+                for ((column, cell) in row.withIndex()) {
+                    cell.place(x, y)
+                    x += widths[column]
                 }
+                y += heights[index]
+                lines += y - 1.dp.toPx()
             }
         }
     }

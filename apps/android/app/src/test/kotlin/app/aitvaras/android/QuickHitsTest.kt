@@ -51,6 +51,13 @@ class QuickHitsTest {
     }
 
     @Test
+    fun aWaitingCardNamesItsDevice() {
+        assertEquals("Website on Server", ActivityWords.place("Website", null, "Server"))
+        assertEquals("Website, Draft release notes, on Server", ActivityWords.place("Website", "Draft release notes", "Server"))
+        assertEquals("on Server", ActivityWords.place(null, null, "Server"))
+    }
+
+    @Test
     fun anActivityLineReadsAsOne() {
         assertEquals("Website, ran automatically", ActivityWords.line("Website", "Ran automatically"))
         assertEquals("Ran automatically", ActivityWords.line(null, "Ran automatically"))

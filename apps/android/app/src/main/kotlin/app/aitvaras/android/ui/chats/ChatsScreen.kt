@@ -84,7 +84,7 @@ fun ChatsScreen(session: Session) {
     val nothing = session.devices.all { it.chats.hasLoaded || !it.isOnline } && folders.size <= 1 && folders.all { it.chats.isEmpty() }
     fun toggled(list: List<String>, id: String) = if (id in list) list - id else list + id
     PlacePage("Chats", { IconAction(R.drawable.sym_search, "Search chats", onClick = session::startSearch) }) {
-        items(notices, key = { "notice ${it.text}" }) { NoticeRow(it) }
+        items(notices, key = { "notice ${it.key}" }) { NoticeRow(it) }
         if (nothing) item(key = "empty") {
             EmptyState("No chats yet", "Press the dragon to start one, or start it on your Mac. It shows up on both.", Modifier.animateItem())
         } else for (folder in folders) {
@@ -200,7 +200,7 @@ fun ChatRow(
     }
 }
 
-private class Notice(@param:DrawableRes val symbol: Int, val text: String, val button: String?, val press: () -> Unit)
+private class Notice(val key: String, @param:DrawableRes val symbol: Int, val text: String, val button: String?, val press: () -> Unit)
 
 /** What the user should know before anything else (android.md, "Chats"). */
 @Composable
@@ -212,15 +212,15 @@ private fun notices(session: Session): List<Notice> {
         onPauseOrDispose {}
     }
     return buildList {
-        for (joining in session.devicesToLetIn) add(Notice(R.drawable.sym_devices, "${joining.name.ifEmpty { "A device" }} wants to join", "Review") { session.show(Place.Settings) })
-        if (!allowed && activity != null) add(Notice(R.drawable.sym_wifi_off, "Android keeps Aitvaras from devices on your network", "Allow") {
+        for (joining in session.devicesToLetIn) add(Notice("join ${joining.id}", R.drawable.sym_devices, "${joining.name.ifEmpty { "A device" }} wants to join", "Review") { session.show(Place.Settings) })
+        if (!allowed && activity != null) add(Notice("network", R.drawable.sym_wifi_off, "Android keeps Aitvaras from devices on your network", "Allow") {
             session.act {
                 activity.allowLocalNetworkOrOpenSettings()
                 allowed = activity.localNetworkAllowed()
             }
         }) else for (device in session.devices) {
             val text = device.trouble ?: continue
-            add(Notice(R.drawable.sym_cloud, text, null) { session.showDevice(device) })
+            add(Notice("device ${device.id}", R.drawable.sym_cloud, text, null) { session.showDevice(device) })
         }
     }
 }

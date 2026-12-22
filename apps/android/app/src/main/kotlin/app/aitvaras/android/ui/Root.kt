@@ -176,7 +176,7 @@ private fun Member(session: Session) {
 }
 
 @Composable
-private fun BackLayer(session: Session) {
+internal fun BackLayer(session: Session) {
     val kept = rememberSaveableStateHolder()
     AnimatedContent(Behind.of(session), Modifier.fillMaxSize(), transitionSpec = { change(initialState, targetState) }, label = "place") { behind ->
         when (behind) {

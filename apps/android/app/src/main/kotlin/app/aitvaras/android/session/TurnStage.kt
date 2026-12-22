@@ -114,6 +114,12 @@ object TurnWords {
 
     fun label(entry: ActivityEntry) = if (entry.text.isEmpty() || entry.text == entry.name) name(entry) else "${name(entry)}: ${entry.text}"
 
+    /** The panel gets a turn's newest calls only. */
+    fun earlier(activity: TurnActivity): String? {
+        val missing = activity.calls.toInt() - activity.entries.count { it.kind != ActivityKind.NARRATION }
+        return if (missing > 0) "$missing earlier ${if (missing == 1) "call" else "calls"} not shown" else null
+    }
+
     fun title(phase: TurnPhase) = when (phase) {
         TurnPhase.WORKING, TurnPhase.WAITING -> "Working"
         TurnPhase.FINISHED -> "Finished"

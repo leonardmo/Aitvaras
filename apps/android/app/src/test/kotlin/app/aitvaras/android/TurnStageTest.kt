@@ -86,6 +86,13 @@ class TurnStageTest {
     }
 
     @Test
+    fun theHistorySaysWhatItLeavesOut() {
+        assertEquals("3 earlier calls not shown", TurnWords.earlier(turn(call(1), all = 4)))
+        assertEquals("1 earlier call not shown", TurnWords.earlier(turn(call(1), all = 2)))
+        assertEquals(null, TurnWords.earlier(turn(call(1))))
+    }
+
+    @Test
     fun thePillSaysWhatWasDone() {
         val done = TurnPhase.FINISHED
         assertEquals("Read 2 files, edited 1", TurnWords.doing(turn(call(1), call(2), call(3, kind = ActivityKind.EDIT), phase = done, files = 1)))

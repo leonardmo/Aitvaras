@@ -36,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Approvals
@@ -81,11 +80,11 @@ import uniffi.aitvaras_viewmodels.WorkerState
 
 /**
  * What the chat waits for apart from its transcript: a worker to start,
- * configuration changes, Aitvaras's own tools, a catch-up over budget. They scroll in [height], so
- * the composer stays reachable.
+ * configuration changes, Aitvaras's own tools, a catch-up over budget. They scroll in
+ * the room they get, so the composer stays reachable.
  */
 @Composable
-fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcript: Transcript, height: Dp) {
+fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcript: Transcript) {
     val live = transcript.live
     val core = device.core
     val overBudget = live?.handover?.takeIf { it.card != null }
@@ -95,7 +94,7 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     val proposals = live?.proposals.orEmpty()
     if (worker == null && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
     Column(
-        Modifier.fillMaxWidth().heightIn(max = height).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
         if (worker != null) key(worker.id) { WorkerStart(worker) { session.act { core.decideWorker(worker.creator, worker.id, it) } } }

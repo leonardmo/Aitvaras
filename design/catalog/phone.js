@@ -295,7 +295,7 @@ export function addPhone(helpers) {
     () => onPlace('memory', memoryPlace, { caption: 'Memory' }),
     () => onPlace('activity', activityPlace, { caption: 'Activity', note: 'What waits for you comes first; its title opens the chat' }),
     () => onPlace('settings', settingsPlace, { caption: 'Settings', note: 'Devices first: they’re what you check on a phone' }),
-    () => page('Garden planner', '', `${group('Instructions', setting('Short answers. Metric units. The garden is in zone 7b.', '', next()))}
+    () => page('Garden planner', '', `${group('Instructions', setting('Short answers. Metric units. Name plants in English.', '', next()))}
       ${group('Folders', setting('Home server', '~/projects/garden', next(), { lead: tile('server') }), setting('Mac', 'No folder yet', btn('Choose…'), { lead: tile('laptop') }))}
       ${group('New chats', setting('Model', '', next('Opus, Medium')), setting('Permissions', '', next('Auto')))}
       ${group('', setting('Archived chats', '', next('4')))}`, { caption: 'Project' })));

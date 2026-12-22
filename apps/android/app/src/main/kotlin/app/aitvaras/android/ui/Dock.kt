@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui
 
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
@@ -300,11 +301,15 @@ internal fun PlacesBar(current: Place, waiting: Int, show: (Place) -> Unit) = Bo
     }
 }
 
+private const val DOUBLE_TAP = 500L
+
 /** The Aitvaras button. It opens the start page; where something is written it is Send, and Stop while an agent runs. */
 @Composable
 private fun Orb(session: Session, state: DockState, face: DockFace, modifier: Modifier) {
     val send = sendOf(face, session)
     val stops = send != null && send.runs && !send.ready
+    // Stop takes Send's place, so the second press of a double tap would end what the first one started.
+    val sent = remember { longArrayOf(0) }
     val lit by animateFloatAsState(if (send == null || send.ready) 1f else 0f, Motion.fade(), label = "lit")
     val label = when {
         send == null -> "Aitvaras: start something"
@@ -322,8 +327,11 @@ private fun Orb(session: Session, state: DockState, face: DockFace, modifier: Mo
             .clickable(send == null || send.ready || stops, onClickLabel = label, role = Role.Button) {
                 when {
                     send == null -> session.startNewChat()
-                    stops -> send.stop()
-                    else -> send.send()
+                    stops -> if (SystemClock.uptimeMillis() - sent[0] > DOUBLE_TAP) send.stop()
+                    else -> {
+                        sent[0] = SystemClock.uptimeMillis()
+                        send.send()
+                    }
                 }
             }.semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

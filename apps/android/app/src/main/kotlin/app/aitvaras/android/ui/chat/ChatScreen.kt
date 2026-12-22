@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
@@ -93,20 +94,31 @@ fun ChatScreen(session: Session, chat: OpenChat) {
     val usual = systemTop + 68.dp
     var header by remember { mutableIntStateOf(with(density) { usual.roundToPx() }) }
     var cards by remember { mutableIntStateOf(0) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
         val room = { dock.room + cards }
         Rows(
             chat.transcript, chat.jump, chat::inputs, actions, room,
             DockRoom(room, density, with(density) { header.toDp() } + 10.dp, 20.dp, 42.dp),
         )
-        val half = maxHeight / 2
         chat.device?.let { device ->
             Box(
-                Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.onSizeChanged { cards = it.height },
-            ) { DecisionCards(session, device, chat.id, chat.transcript, half) }
+                Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.onSizeChanged { cards = it.height }
+                    .cardRoom { header + dock.room + T.Space.sm.roundToPx() },
+            ) { DecisionCards(session, device, chat.id, chat.transcript) }
         }
         Header(session, chat, Modifier.onSizeChanged { header = it.height })
     }
+}
+
+/**
+ * At most half the screen, and never more than what the header, the composer
+ * and the keyboard leave ([taken]): what a card asks for must be readable
+ * wherever its buttons are.
+ */
+internal fun Modifier.cardRoom(taken: Density.() -> Int) = layout { measurable, constraints ->
+    val room = minOf(constraints.maxHeight / 2, constraints.maxHeight - taken()).coerceAtLeast(0)
+    val placed = measurable.measure(constraints.copy(minHeight = 0, maxHeight = room))
+    layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
 /** No line or bar: the transcript fades out beneath it. A tap on the name opens the chat's menu. */

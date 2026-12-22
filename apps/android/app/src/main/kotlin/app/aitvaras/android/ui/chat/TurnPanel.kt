@@ -457,7 +457,7 @@ private fun StageBox(stage: TurnStage, history: Boolean) {
                 ) { live -> if (live != null) LiveView(live.calls) else Spacer(Modifier.fillMaxSize()) }
             }
             1 -> Summary(activity)
-            else -> History(activity.entries)
+            else -> History(activity.entries, TurnWords.earlier(activity))
         }
     }
 }
@@ -544,10 +544,11 @@ private val ToolRowState.word
 
 /** One line per entry: when, what it was, its text. The newest is in view. */
 @Composable
-private fun History(entries: List<ActivityEntry>) {
+private fun History(entries: List<ActivityEntry>, earlier: String?) {
     val scroll = rememberScrollState()
     LaunchedEffect(entries.size, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 2.dp, vertical = T.Space.xs), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (earlier != null) Text(earlier, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         for (entry in entries) Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
             val says = entry.kind == ActivityKind.NARRATION
             Text(
