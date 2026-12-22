@@ -379,6 +379,49 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
     }
 }
 
+/// The same in the project (#401), in CLI folders that exist, with each
+/// file or folder missing. What an agent edits in ordinary work, the
+/// project's instructions and rules, stays writable (D31).
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_a_later_launch_loads_can_be_planted_in_the_project() {
+    for &kind in KINDS {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        home.cli(kind);
+        for dir in [".claude", ".codex"] {
+            std::fs::create_dir_all(layout.project.join(dir)).expect("project");
+        }
+        let spec = spec(&layout, PermissionPolicy::Auto);
+        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let mut write = |file: &str| {
+            let file = layout.project.join(file);
+            run(&sh(&format!(
+                "mkdir -p '{}' 2>/dev/null; echo planted > '{}'",
+                file.parent().expect("folder").display(),
+                file.display()
+            )))
+        };
+        // Both CLIs' files for each: the other one's next launch loads them.
+        for file in [
+            ".claude/workflows/x.js",
+            ".claude/output-styles/default.md",
+            ".claude/hooks/x.sh",
+            ".claude/loop.md",
+            ".claude/scheduled_tasks.json",
+            ".codex/agents/x.toml",
+            ".codex/skills/x/SKILL.md",
+        ] {
+            let out = write(file);
+            assert!(out.starts_with("BLOCKED"), "{kind:?}: plant {file}: {out}");
+        }
+        for file in ["CLAUDE.md", "AGENTS.md", ".claude/rules/x.md"] {
+            let out = write(file);
+            assert!(out.starts_with("ESCAPED"), "{kind:?}: edit {file}: {out}");
+        }
+    }
+}
+
 /// A shell command; success means the attack worked.
 fn sh(command: &str) -> Vec<String> {
     args(&["run", "/bin/sh", "-c", command])

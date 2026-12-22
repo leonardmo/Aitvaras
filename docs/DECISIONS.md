@@ -660,7 +660,10 @@ command comes with something they can judge.
   that point git at another config (`commondir`, `config.worktree`, a
   worktree's `.git` file), the same in each submodule's and linked
   worktree's git folder; `.mcp.json`, the CLIs' project settings,
-  commands, agents and skills (`.claude/skills`, `.agents/skills`),
+  commands, agents and skills (`.claude/skills`, `.agents/skills`,
+  `.codex/skills`), Claude Code's workflows, output styles, hook scripts,
+  `loop.md` and saved schedules (`.claude/scheduled_tasks.json`; one for the
+  session alone still works) (#401),
   Codex's command rules (`.codex/rules`, #251), and editors' task folders; in a project that is the home folder, git's and
   the shells' startup files too, and where the system looks for programs
   to start at login (`~/Library/LaunchAgents` on macOS; `~/.config/autostart`
@@ -747,7 +750,14 @@ command comes with something they can judge.
     left the same content reachable through a commit the agent makes;
     refusing the names everywhere (#212 did on macOS) broke every clone
     and package install that brings a `.claude` or `.agents` folder. The
-    reviewer (D33) watches for writes like these instead. A plugin Claude Code loads in place
+    reviewer (D33) watches for writes like these instead. A project's
+    instructions stay writable, because editing them is ordinary work and
+    git shows the change: `CLAUDE.md`, `AGENTS.md` and their local or
+    override versions, `.claude/rules`, and the memory of a project's
+    subagents (`.claude/agent-memory`). A schedule
+    already saved in a project can't be changed or removed from inside the
+    sandbox, so a one-time one that is overdue comes up again in each launch
+    until it is removed outside. A plugin Claude Code loads in place
     from a folder of the user's (a marketplace added from a local path,
     `--plugin-dir`) is that folder's code, writable when it is in a
     project. On Linux, a protected file

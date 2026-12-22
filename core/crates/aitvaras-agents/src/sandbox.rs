@@ -78,12 +78,26 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     (".claude/commands", Missing::Folder),
     (".claude/agents", Missing::Folder),
     (".claude/skills", Missing::Folder),
+    // Like their namesakes in the CLI's home (#401).
+    (".claude/workflows", Missing::Folder),
+    (".claude/output-styles", Missing::Folder),
+    (".claude/hooks", Missing::Folder),
+    (".claude/loop.md", Missing::File("")),
+    // Claude Code's saved schedules, which any launch in the project
+    // carries out by itself. A schedule for the session alone is never
+    // written, so it works in the sandbox.
+    (".claude/scheduled_tasks.json", Missing::File("{}")),
     // Codex's project skills (and other CLIs' that share the folder).
     (".agents/skills", Missing::Folder),
     (".codex/config.toml", Missing::File("")),
     // Codex's command rules: an allow rule there runs a command without
     // asking Aitvaras, even with `untrusted` (#251).
     (".codex/rules", Missing::Folder),
+    (".codex/agents", Missing::Folder),
+    // Codex still loads skills from here too.
+    (".codex/skills", Missing::Folder),
+    // Not `.codex/hooks.json`: Codex runs a project's hook only once the
+    // user has trusted that version of it.
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
 ];
