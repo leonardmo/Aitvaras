@@ -387,6 +387,23 @@ async fn the_probe_and_the_login_start_from_a_clean_home() {
     assert!(login::start(&command(LoginCli::ClaudeCode)).is_err());
     home.plant();
     let mut session = login::start(&command(LoginCli::ClaudeCode)).unwrap();
+    assert!(ends_well(&mut session).await);
+
+    // Claude Code's damaged home is none of Codex's business.
+    std::fs::write(home.state(), "{").unwrap();
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
+         echo 'Logged in using ChatGPT'\n",
+    )
+    .unwrap();
+    let state = probe::probe(AgentKind::Codex, Some(&program), &home.env()).await;
+    assert!(matches!(state, SetupState::Ready { .. }), "{state:?}");
+    let mut session = login::start(&command(LoginCli::Codex)).unwrap();
+    assert!(ends_well(&mut session).await);
+}
+
+async fn ends_well(session: &mut login::LoginSession) -> bool {
     let ended = async {
         loop {
             if let LoginEvent::Exited { success } = session.next().await.expect("an end") {
@@ -394,6 +411,7 @@ async fn the_probe_and_the_login_start_from_a_clean_home() {
             }
         }
     };
-    let succeeded = tokio::time::timeout(Duration::from_secs(10), ended).await;
-    assert!(succeeded.unwrap());
+    tokio::time::timeout(Duration::from_secs(10), ended)
+        .await
+        .unwrap()
 }
