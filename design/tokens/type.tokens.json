@@ -62,11 +62,40 @@
       "$value": "22px"
     }
   },
+  "textTouch": {
+    "$type": "dimension",
+    "$description": "Text sizes on phones, in sp there: they grow with the system's font size.",
+    "caption": {
+      "$value": "12px"
+    },
+    "footnote": {
+      "$value": "13px"
+    },
+    "body": {
+      "$value": "15px"
+    },
+    "headline": {
+      "$value": "15px"
+    },
+    "title3": {
+      "$value": "17px"
+    },
+    "title2": {
+      "$value": "20px"
+    },
+    "title1": {
+      "$value": "26px"
+    }
+  },
   "chat": {
     "$type": "dimension",
     "size": {
       "$value": "13px",
       "$description": "Default chat text size (Actual Size, Cmd 0)."
+    },
+    "sizeTouch": {
+      "$value": "16px",
+      "$description": "Default chat text size on phones, in sp."
     },
     "sizeMin": {
       "$value": "11px"

@@ -160,7 +160,9 @@ feel cluttered, so nothing is pushed into the transcript by default.
   - **Mac:** a button at the top of the sidebar opens it as its own view,
     with an animation (design system). The overlay shortcut opens a quick
     input to it.
-  - **Android:** it's the app's start screen, with projects one tap away.
+  - **Android:** a round button with the dragon, in reach from every place,
+    opens a start page. Its field goes to this chat by default, or to a new
+    chat in a project. The chat itself is the first row of the chat list.
   - **Share to Aitvaras** on every platform goes here by default, with the
     option to send the content straight into a project chat instead.
 - **Its name in the UI is Aitvaras**, with no new term for it. "Dispatcher"

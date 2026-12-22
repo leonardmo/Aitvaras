@@ -7,6 +7,21 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Android app:** chats, approvals, memory, projects and settings of your
+  devices on the phone. Agents run on a Mac or a server, not on the phone.
+
+### Security
+
+- A device that lost its access while its files were on their way could still
+  send them with a message to a chat here.
+
+### Fixed
+
+- "The reviewer would have stopped this" was hidden inside the activity panel
+  when the call had no other warning; the call now stays in the chat.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

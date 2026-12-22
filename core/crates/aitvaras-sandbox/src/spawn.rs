@@ -11,6 +11,9 @@
 //!
 //! On Linux there are no such grants, and Tokio's spawn is used.
 //!
+//! Everywhere else (Android, until its spike decides how agents run there,
+//! D31) nothing is ever started: every spawn fails.
+//!
 //! Every process gets its own process group. When the process exits, or
 //! [`Child::kill`] ends it, the rest of its group is killed too, so
 //! commands an agent (or a command run outside the sandbox) left running
@@ -82,6 +85,7 @@ impl Child {
 }
 
 /// Sends SIGKILL to a process group.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 #[allow(unsafe_code)]
 fn kill_group(pid: u32) {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
@@ -101,6 +105,7 @@ fn kill_group(pid: u32) {
 /// Blocks until our child `pid` has exited, without reaping it: until it
 /// is reaped, its group id can't belong to anyone else. False when it was
 /// reaped elsewhere first.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 #[allow(unsafe_code)]
 fn wait_unreaped(pid: u32) -> bool {
     let id: libc::id_t = pid;
@@ -275,6 +280,36 @@ mod platform {
                 dropped,
             },
         })
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+mod platform {
+    use super::*;
+
+    /// No process is ever started, so there is never one of these.
+    #[derive(Debug)]
+    pub(super) enum Inner {}
+
+    impl Inner {
+        pub(super) fn id(&self) -> u32 {
+            match *self {}
+        }
+
+        pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            match *self {}
+        }
+
+        pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
+            match *self {}
+        }
+    }
+
+    pub(super) fn spawn(_command: &Command) -> io::Result<Child> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Aitvaras can't start programs on this operating system",
+        ))
     }
 }
 

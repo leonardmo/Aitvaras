@@ -220,6 +220,31 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "startChatWithOptions",
+      "project": "p",
+      "agent": "codex",
+      "text": "Look at this",
+      "mode": "ask",
+      "model": null,
+      "effort": null,
+      "account": "codex:work",
+      "worktree": true,
+      "transfer": "00000000-0000-0000-0000-000000000000",
+      "attachments": [
+        {
+          "id": "00000000-0000-0000-0000-000000000000",
+          "name": "notes.txt",
+          "info": {
+            "bytes": 3,
+            "sha256": "ab"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "setChatModel",
       "chat": "c",
       "model": "big-1",

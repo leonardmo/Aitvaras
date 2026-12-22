@@ -1,0 +1,244 @@
+package app.aitvaras.android.ui
+
+import android.Manifest
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.coerceAtLeast
+import androidx.compose.ui.unit.dp
+import app.aitvaras.android.device.ask
+import app.aitvaras.android.session.ChatFinder
+import app.aitvaras.android.session.NewChat
+import app.aitvaras.android.session.OpenChat
+import app.aitvaras.android.session.Place
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.activity.ActivityScreen
+import app.aitvaras.android.ui.chat.ChatScreen
+import app.aitvaras.android.ui.chats.ChatsScreen
+import app.aitvaras.android.ui.chats.MoveSheet
+import app.aitvaras.android.ui.chats.SearchHits
+import app.aitvaras.android.ui.chats.StartPage
+import app.aitvaras.android.ui.memory.MemoryScreen
+import app.aitvaras.android.ui.pairing.PairingScreen
+import app.aitvaras.android.ui.projects.NewProjectSheet
+import app.aitvaras.android.ui.projects.ProjectScreen
+import app.aitvaras.android.ui.settings.SettingsScreen
+import app.aitvaras.tokens.AitvarasTokens as T
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.launch
+import uniffi.aitvaras_viewmodels.GroupState
+
+@Composable
+fun Root(session: Session?, problem: String?) {
+    Box(Modifier.fillMaxSize().background(T.Color.Surface.content())) {
+        when {
+            problem != null -> Text(
+                problem,
+                Modifier.align(Alignment.Center).padding(T.Space.xl),
+                color = T.Color.Text.primary(),
+                style = TypeRole.Body.style(),
+                textAlign = TextAlign.Center,
+            )
+            session == null || (!session.devicesLoaded && session.devicesProblem == null) -> BackdropPicture(session?.settings?.rows.orEmpty())
+            session.group.state == GroupState.Member -> Member(session)
+            else -> Box(Modifier.fillMaxSize()) {
+                BackdropPicture(session.settings.rows)
+                PairingScreen(session)
+            }
+        }
+        session?.lastError?.let { error ->
+            Ask(null, { session.lastError = null }, null, { AitvarasButton("OK", kind = ButtonKind.Plain) { session.lastError = null } }) {
+                Text(error, color = T.Color.Text.primary(), style = TypeRole.Body.style())
+            }
+        }
+    }
+}
+
+/** What lies on the backdrop, under a chat. */
+private sealed interface Behind {
+    data class Of(val place: Place) : Behind
+    data class Start(val chat: NewChat) : Behind
+    data class Project(val id: String) : Behind
+    data class Page(val id: String) : Behind
+    data class Hits(val finder: ChatFinder) : Behind
+
+    companion object {
+        fun of(session: Session): Behind {
+            val start = session.newChat
+            val project = session.projectActions.page
+            val page = session.settingsPage
+            val search = session.search
+            return when {
+                start != null -> Start(start)
+                project != null -> Project(project)
+                page != null -> Page(page)
+                search != null -> Hits(search)
+                else -> Of(session.place)
+            }
+        }
+    }
+}
+
+/**
+ * The Mac's window, folded onto one screen (android.md, "Shape"): the places
+ * on the backdrop, a chat as a sheet that slides over them, and the dock,
+ * which floats above both.
+ */
+@Composable
+private fun Member(session: Session) {
+    val activity = LocalActivity.current as? ComponentActivity
+    // Asked for once there is something to notify about: after pairing. Android remembers the answer.
+    LaunchedEffect(activity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity?.ask(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val source = rememberBlurSource()
+    val dock = remember { DockState() }
+
+    /** 0: the chat covers the screen. 1: it is out of sight at the right. */
+    val away = remember { Animatable(if (session.chat == null) 1f else 0f) }
+    var last by remember { mutableStateOf(session.chat) }
+    val open = session.chat
+    LaunchedEffect(open) {
+        if (open != null) {
+            last = open
+            away.animateTo(0f, Motion.snappy())
+        } else {
+            away.animateTo(1f, Motion.snappy())
+            last = null
+        }
+    }
+    CompositionLocalProvider(LocalDock provides dock) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val width = with(LocalDensity.current) { maxWidth.toPx() }
+            // A cutout at the side of a phone held sideways stays free.
+            val sides = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            Box(Modifier.fillMaxSize().blurSource(source)) {
+                BackdropPicture(session.settings.rows)
+                val covered = open != null && away.value == 0f
+                Box(
+                    Modifier.graphicsLayer { translationX = -84.dp.toPx() * (1 - away.value.coerceIn(0f, 1f)) }.then(sides)
+                        .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier),
+                ) { BackLayer(session) }
+                val shown = open ?: last
+                if (shown != null) Box(
+                    Modifier.graphicsLayer { translationX = width * 1.02f * away.value }.softShadow(T.Shadow.popover, 0.dp).background(T.Color.Surface.content())
+                        // Nothing under it can be pressed through it.
+                        .pointerInput(Unit) {}.then(sides),
+                ) { ChatScreen(session, shown) }
+            }
+            Box(sides) { Dock(session, source, dock) }
+        }
+        BackHandlers(session, dock, away::snapTo) { away.animateTo(0f, Motion.snappy()) }
+    }
+    session.moving?.let { MoveSheet(session, it) }
+    session.projectActions.draft?.let { NewProjectSheet(session, it) }
+}
+
+@Composable
+internal fun BackLayer(session: Session) {
+    val kept = rememberSaveableStateHolder()
+    AnimatedContent(Behind.of(session), Modifier.fillMaxSize(), transitionSpec = { change(initialState, targetState) }, label = "place") { behind ->
+        when (behind) {
+            is Behind.Of -> kept.SaveableStateProvider(behind.place) {
+                when (behind.place) {
+                    Place.Chats -> ChatsScreen(session)
+                    Place.Memory -> MemoryScreen(session)
+                    Place.Activity -> ActivityScreen(session)
+                    Place.Settings -> SettingsScreen(session, null)
+                }
+            }
+            is Behind.Start -> StartPage(session, behind.chat)
+            is Behind.Project -> ProjectScreen(session, behind.id)
+            is Behind.Page -> SettingsScreen(session, behind.id)
+            is Behind.Hits -> kept.SaveableStateProvider("hits") { SearchHits(session, behind.finder) }
+        }
+    }
+}
+
+/** `phone.start` for the start page, `phone.changePlace` between everything else. */
+private fun change(from: Behind, to: Behind): ContentTransform = when {
+    to is Behind.Start && from is Behind.Start -> EnterTransition.None togetherWith fadeOut(Motion.quickFade())
+    to is Behind.Start -> fadeIn(Motion.fade()) + slideInVertically(Motion.snappy()) { it / 100 } togetherWith fadeOut(Motion.quickFade())
+    else -> fadeIn(Motion.fade()) togetherWith fadeOut(Motion.fade())
+}
+
+/** Back undoes the last step. One that is on top is registered later, so it is asked first. */
+@Composable
+private fun BackHandlers(session: Session, dock: DockState, drag: suspend (Float) -> Unit, putBack: suspend () -> Unit) {
+    BackHandler(session.place != Place.Chats) { session.show(Place.Chats) }
+    if (session.search != null) BackHandler { session.endSearch() }
+    if (session.settingsPage != null) BackHandler { session.settingsPage = null }
+    if (session.projectActions.page != null) BackHandler { session.projectActions.close() }
+    if (session.newChat != null) BackHandler { session.leaveNewChat() }
+    val chat = session.chat ?: return
+    if (chat.finds) BackHandler { chat.endFind() } else ChatBack(session, chat, dock, drag, putBack)
+}
+
+/** The chat follows the finger, and the composer turns back into the bar on the way. */
+@Composable
+private fun ChatBack(session: Session, chat: OpenChat, dock: DockState, drag: suspend (Float) -> Unit, putBack: suspend () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val width = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1).toFloat()
+    PredictiveBackHandler { events ->
+        val bar = Behind.of(session) is Behind.Of
+        try {
+            events.collect { event ->
+                val by = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) width - event.touchX else event.touchX
+                val part = (by / width).coerceIn(0f, 1f)
+                drag(part)
+                if (bar) {
+                    dock.peeks = true
+                    dock.wide.snapTo(1 - (part / 0.4f).coerceIn(0f, 1f))
+                }
+            }
+            if (session.chat === chat) session.closeChat()
+        } catch (stopped: CancellationException) {
+            scope.launch { putBack() }
+            scope.launch { dock.wide.animateTo(1f, Motion.snappy()) }
+            throw stopped
+        } finally {
+            dock.peeks = false
+        }
+    }
+}

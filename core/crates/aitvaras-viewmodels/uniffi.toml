@@ -1,0 +1,15 @@
+# Kotlin only: every exception already has a `message` there.
+[bindings.kotlin.rename]
+"CoreError.NotFound.message" = "text"
+"CoreError.AlreadyDecided.message" = "text"
+"CoreError.Invalid.message" = "text"
+"CoreError.Storage.message" = "text"
+"CoreError.Unreachable.message" = "text"
+"CoreError.NotAllowed.message" = "text"
+"CoreError.GitStateChanged.message" = "text"
+"OpenError.AlreadyRunning.message" = "text"
+"OpenError.NewerData.message" = "text"
+"OpenError.NoBackup.message" = "text"
+"OpenError.UpdateFailed.message" = "text"
+"OpenError.Failed.message" = "text"
+"KeyStoreError.Unavailable.message" = "text"

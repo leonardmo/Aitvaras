@@ -107,6 +107,14 @@ function pairs(get, mode) {
   for (const [i, s] of get('color.accent.primary').entries()) {
     list.push([`text.onAccent on accent.primary stop ${i}`, get('color.text.onAccent'), [content, s.color], TEXT]);
   }
+  // The dragon on the phone's round button: white that thins out to 60% along
+  // the button's own gradient. The round mark covers 15% to 85% of its
+  // gradient and the middle 40% of the button's.
+  const mix = (a, b, t) => { const [x, y] = [parseColor(a), parseColor(b)]; return `rgba(${x.map((v, i) => v + (y[i] - v) * t).join(',')})`; };
+  const fill = get('color.accent.primary').map((s) => s.color);
+  for (const [name, t] of [['start', 0], ['middle', 0.5], ['end', 1]]) {
+    list.push([`dragon on accent.primary, ${name}`, withAlpha(get('color.text.onAccent'), 1 - 0.4 * (0.15 + 0.7 * t)), [content, mix(fill[0], fill.at(-1), 0.3 + 0.4 * t)], ICON]);
+  }
   for (const state of ['running', 'needsYou', 'finished', 'failed', 'stopped']) {
     list.push([`state.${state} on surface.content`, get(`color.state.${state}`), [content], ICON]);
   }
@@ -130,6 +138,17 @@ function pairs(get, mode) {
     // Diff lines: added on the finished tint, removed on the risk fill.
     list.push([`text.${fg} on added line`, get(`color.text.${fg}`), [content, get('color.state.finishedTint')], TEXT]);
     list.push([`text.${fg} on removed line`, get(`color.text.${fg}`), [content, get('color.risk.fill')], TEXT]);
+  }
+  // The phone: glass groups and the bar over the backdrop, and the composer's
+  // risk chip on that glass while a chat slides away.
+  for (const [name, layers] of sidebars) {
+    const glassOver = [...layers, get('color.surface.glass')];
+    for (const fg of ['primary', 'secondary', 'link']) list.push([`text.${fg} on surface.glass over ${name}`, get(`color.text.${fg}`), glassOver, TEXT]);
+    list.push([`text.primary on surface.selection on surface.glass over ${name}`, get('color.text.primary'), [...glassOver, get('color.surface.selection')], TEXT]);
+    list.push([`risk.text on risk.fill on surface.glass over ${name}`, get('color.risk.text'), [...glassOver, get('color.risk.fill')], TEXT]);
+    for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on fill.secondary over ${name}`, get(`color.text.${fg}`), [...layers, get('color.fill.secondary')], fg === 'primary' ? TEXT : ICON]);
+    // Red and link text isn't strong enough on the bare backdrop: always on glass.
+    list.push([`accent.destructive on surface.glass over ${name}`, get('color.accent.destructive'), glassOver, TEXT]);
   }
   return list.map(([label, fg, bg, min]) => ({ label: `${label} (${mode})`, fg, bg, min }));
 }
