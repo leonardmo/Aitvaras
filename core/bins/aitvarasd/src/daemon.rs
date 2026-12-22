@@ -16,7 +16,7 @@ use aitvaras_store::backup::{MigrateError, MigrationOutcome, migrate_with_backup
 use aitvaras_store::{SCHEMA_VERSION, StoreError};
 use aitvaras_viewmodels::{Core, CoreConfig, DeviceRole, GatewayHelper, GroupState, MeshSetup};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::mpsc;
 
 use crate::install;
@@ -440,6 +440,14 @@ pub enum Control {
     },
     /// Stop waiting for the user's OK, on this device only.
     StopWaiting,
+    /// The agents set up here and their accounts.
+    Accounts,
+    /// Signs an account in. The connection stays open: prompts one way,
+    /// pasted codes the other ([`crate::accounts`]).
+    Login {
+        agent: aitvaras_viewmodels::ChatAgent,
+        which: crate::accounts::Which,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -467,6 +475,19 @@ pub enum ControlReply {
     Unpaired,
     Allowed,
     StoppedWaiting,
+    Accounts {
+        accounts: Vec<crate::accounts::AccountHere>,
+    },
+    Login {
+        prompt: crate::accounts::Prompt,
+    },
+    /// The pasted code wasn't taken; the sign-in goes on.
+    NotTaken {
+        message: String,
+    },
+    SignedIn {
+        account: String,
+    },
     Error {
         message: String,
     },
@@ -511,14 +532,16 @@ async fn start_control(
                     return;
                 }
                 let reply = match serde_json::from_str::<Control>(&line) {
+                    Ok(Control::Login { agent, which }) => {
+                        crate::accounts::serve(&core, agent, which, reader, &mut write).await;
+                        return;
+                    }
                     Ok(command) => control(command, &mesh, &host, &core).await,
                     Err(_) => ControlReply::Error {
                         message: "unknown command".into(),
                     },
                 };
-                let mut bytes = serde_json::to_vec(&reply).unwrap_or_default();
-                bytes.push(b'\n');
-                let _ = write.write_all(&bytes).await;
+                crate::accounts::send(&mut write, &reply).await;
             });
         }
     }))
@@ -579,6 +602,11 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
             Err(error) => ControlReply::Error {
                 message: error.to_string(),
             },
+        },
+        Control::Accounts => crate::accounts::list(core).await,
+        // Answered where the connection is.
+        Control::Login { .. } => ControlReply::Error {
+            message: "unknown command".into(),
         },
         Control::StopWaiting => match core.stop_waiting().await {
             Ok(()) => {

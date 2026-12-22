@@ -1836,6 +1836,23 @@ impl Core {
         self.logins.cancel(login, &self.store.device_hex()).await
     }
 
+    /// This device's accounts, with each sign-in asked for now. A CLI that
+    /// doesn't answer `within` this time shows its last known state.
+    pub async fn check_accounts(
+        &self,
+        within: Duration,
+    ) -> Result<Vec<crate::AgentAccount>, CoreError> {
+        let _ = tokio::time::timeout(within, self.logins.refresh(true)).await;
+        let (store, logins) = (self.store.clone(), self.logins.clone());
+        Ok(tokio::task::spawn_blocking(move || {
+            store.read(|conn| crate::accounts::load(conn, &logins))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "cancelled".into(),
+        })??)
+    }
+
     /// This device's agents, their accounts and its own sign-ins.
     pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Subscription {
         let (store, logins) = (self.store.clone(), self.logins.clone());

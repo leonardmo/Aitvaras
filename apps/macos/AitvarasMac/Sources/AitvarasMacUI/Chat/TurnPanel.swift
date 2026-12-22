@@ -763,8 +763,8 @@ private struct History: View {
                     .frame(width: 16, height: 16)
                     .background(Tokens.Color.Fill.pressed, in: .circle)
                 VStack(alignment: .leading, spacing: 2) {
-                    if entry.kind == .read || entry.kind == .edit, !entry.text.isEmpty {
-                        FileTargets(name: entry.plainName, text: entry.text, codex: entry.kind == .edit)
+                    if !entry.files.isEmpty {
+                        FileTargets(name: entry.plainName, files: entry.files)
                     } else {
                         Text(verbatim: RequestContent.visible("\(entry.plainName) \(entry.text)"))
                             .lineLimit(3)
@@ -794,21 +794,13 @@ private struct History: View {
 /// Space once focused (chat.md, "File previews").
 struct FileTargets: View {
     let name: String
-    let text: String
-    /// A Codex edit names its files joined by ", ".
-    let codex: Bool
-
-    /// The files a Read or Edit entry names, each its own Quick Look target.
-    static func paths(_ text: String, codex: Bool) -> [String] {
-        codex ? text.components(separatedBy: ", ") : [text]
-    }
-
-    private var paths: [String] { Self.paths(text, codex: codex) }
+    /// The entry's files as the core lists them: a name may hold ", ".
+    let files: [String]
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
             Text(verbatim: name).foregroundStyle(Tokens.Color.Text.secondary)
-            ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
+            ForEach(Array(files.enumerated()), id: \.offset) { _, path in
                 FileTarget(path: path)
             }
         }

@@ -13,6 +13,9 @@ Notable changes per release. The format follows
   devices on the phone. Agents run on a Mac or a server, not on the phone.
 - **Agents per device:** add, rename and remove agents and several accounts of
   one CLI. A fresh install starts with none.
+- **Accounts from the server's terminal:** `aitvarasd accounts` lists them,
+  `aitvarasd login` signs any of them in or adds one (`--add`), so a server
+  can be set up without the app.
 - **Project page:** New Project… and the project's settings are one page, with
   a folder per device.
 - **Linked projects:** a chat can read another project's files after one
@@ -22,6 +25,14 @@ Notable changes per release. The format follows
 - **Reachable on and Port** for each device, **Update on its own**, and
   notification settings.
 
+### Security
+
+- An agent can no longer plant rules, workflows, hooks, subagents, plugins or
+  an `AGENTS.override.md` in its CLI's home for later launches to load.
+  Files planted before the update stay: look through `~/.aitvaras/claude` and
+  `~/.aitvaras/codex`. An existing server volume must also be prepared once
+  ([deploy/README.md](deploy/README.md)).
+
 ### Fixed
 
 - Package installs work in the sandbox, with caches of the project's own.
@@ -30,6 +41,8 @@ Notable changes per release. The format follows
 - An agent that ended without a word left the chat "working"; it now says
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
+- The composer no longer promises Full access for the next turn after a Stop
+  that didn't reach the agent, or a restart, had already dropped it.
 - Codex asked for a sign-in while its status was still being read.
 - "The reviewer would have stopped this" was hidden inside the activity panel
   when the call had no other warning; the call now stays in the chat.

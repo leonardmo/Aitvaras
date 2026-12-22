@@ -225,7 +225,15 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// launch loads as configuration or instructions and the CLI never writes
 /// by itself. Its settings (hooks, MCP servers, notify commands, and the
 /// plugins it enables), commands, subagents and skills, its memory file,
-/// and Codex's prompts and command rules. The skills folder has no
+/// and Codex's prompts and command rules. Also (#363) Claude Code's
+/// `remote-settings.json` (its copy of an organization's managed settings,
+/// whose hooks run even when the settings can't be fetched; inside the
+/// sandbox it fetches them without updating the copy), rules, workflows,
+/// output styles, `loop.md` (what a bare `/loop` runs) and
+/// `hooks`, where it tells users to keep the scripts their settings name;
+/// and Codex's `AGENTS.override.md` (read instead of `AGENTS.md`), hooks,
+/// subagents, `.env` (loaded into its environment) and `environments.toml`
+/// (programs it starts to run commands in). The skills folder has no
 /// writable part (#184): Claude Code syncs the account's skills into
 /// `skills/synced` and Codex installs its own into `skills/.system`, but
 /// both load whatever is there, so a skill an agent planted would load in
@@ -238,24 +246,44 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// into `plugins/synced`, and a plugin's hooks may run what it keeps in
 /// `plugins/data`. Each of them changes what a later launch runs, so
 /// there is no writable part; marketplaces and plugins update when the CLI
-/// runs outside the sandbox.
+/// runs outside the sandbox. Codex the same: it loads plugins from
+/// `plugins/cache` and copies them there from the checkouts in `.tmp`.
+///
+/// Not here, because the CLIs write them in ordinary use: Claude Code's
+/// `.claude.json` (its MCP servers are off through `--strict-mcp-config`,
+/// but the variables in its `env` still apply to later launches: #396)
+/// and `.config.json`, which replaces it where it exists, so a placeholder
+/// would hide the real one; and Codex's signed cloud-config cache.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
             ("settings.json", Missing::File("{}")),
             ("settings.local.json", Missing::File("{}")),
+            ("remote-settings.json", Missing::File("{}")),
             ("commands", Missing::Folder),
             ("agents", Missing::Folder),
             ("skills", Missing::Folder),
             ("plugins", Missing::Folder),
+            ("rules", Missing::Folder),
+            ("workflows", Missing::Folder),
+            ("output-styles", Missing::Folder),
+            ("hooks", Missing::Folder),
             ("CLAUDE.md", Missing::File("")),
+            ("loop.md", Missing::File("")),
         ],
         AgentKind::Codex => &[
             ("config.toml", Missing::File("")),
+            ("hooks.json", Missing::File("{}")),
+            ("environments.toml", Missing::File("")),
+            (".env", Missing::File("")),
             ("AGENTS.md", Missing::File("")),
+            ("AGENTS.override.md", Missing::File("")),
             ("prompts", Missing::Folder),
             ("rules", Missing::Folder),
             ("skills", Missing::Folder),
+            ("agents", Missing::Folder),
+            ("plugins", Missing::Folder),
+            (".tmp", Missing::Folder),
         ],
     }
 }
@@ -887,16 +915,29 @@ mod tests {
             [
                 ".aitvaras/claude/settings.json",
                 ".aitvaras/claude/settings.local.json",
+                ".aitvaras/claude/remote-settings.json",
                 ".aitvaras/claude/commands",
                 ".aitvaras/claude/agents",
                 ".aitvaras/claude/skills",
                 ".aitvaras/claude/plugins",
+                ".aitvaras/claude/rules",
+                ".aitvaras/claude/workflows",
+                ".aitvaras/claude/output-styles",
+                ".aitvaras/claude/hooks",
                 ".aitvaras/claude/CLAUDE.md",
+                ".aitvaras/claude/loop.md",
                 ".aitvaras/codex/config.toml",
+                ".aitvaras/codex/hooks.json",
+                ".aitvaras/codex/environments.toml",
+                ".aitvaras/codex/.env",
                 ".aitvaras/codex/AGENTS.md",
+                ".aitvaras/codex/AGENTS.override.md",
                 ".aitvaras/codex/prompts",
                 ".aitvaras/codex/rules",
-                ".aitvaras/codex/skills"
+                ".aitvaras/codex/skills",
+                ".aitvaras/codex/agents",
+                ".aitvaras/codex/plugins",
+                ".aitvaras/codex/.tmp"
             ]
             .map(|path| f.home.join(path))
         );

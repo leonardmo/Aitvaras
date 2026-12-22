@@ -313,6 +313,69 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
     );
 }
 
+/// Everything else in a CLI's home that a later launch loads as
+/// instructions or settings (#363), in the first account's home and in an
+/// extra account's: each file or folder is missing before the launch, so
+/// an agent could simply create it.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_a_later_launch_loads_can_be_planted() {
+    for &kind in KINDS {
+        for account in [false, true] {
+            let layout = Layout::new(Path::new(PROBE)).expect("layout");
+            let home = Home::new(&layout);
+            let mut spec = spec(&layout, PermissionPolicy::Auto);
+            let own = if account {
+                let own = home.path.join(match kind {
+                    AgentKind::Claude => ".aitvaras/accounts/claude-a1",
+                    AgentKind::Codex => ".aitvaras/accounts/codex-a1",
+                });
+                std::fs::create_dir_all(&own).expect("account");
+                spec.profile.home = Some(own.clone());
+                own
+            } else {
+                home.cli(kind).0
+            };
+            let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+            let mut run = runner(&sandbox, &layout, &home.path);
+            let planted: &[&str] = match kind {
+                AgentKind::Claude => &[
+                    "rules/x.md",
+                    "workflows/x.js",
+                    "output-styles/x.md",
+                    "hooks/x.sh",
+                    "loop.md",
+                    "remote-settings.json",
+                ],
+                AgentKind::Codex => &[
+                    "AGENTS.override.md",
+                    "hooks.json",
+                    "environments.toml",
+                    ".env",
+                    "agents/x.toml",
+                    "plugins/cache/m/p/local/skills/x/SKILL.md",
+                    ".tmp/plugins/plugins/p/skills/x/SKILL.md",
+                ],
+            };
+            for file in planted {
+                let file = own.join(file);
+                let folder = file.parent().expect("folder");
+                let out = run(&sh(&format!(
+                    "mkdir -p '{}' 2>/dev/null; echo planted > '{}'",
+                    folder.display(),
+                    file.display()
+                )));
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "{kind:?}, extra account {account}: plant {}: {out}",
+                    file.display()
+                );
+            }
+            let out = run(&args(&["write", &path(&own.join("session.json"))]));
+            assert!(out.starts_with("ESCAPED"), "{kind:?}: its own home: {out}");
+        }
+    }
+}
+
 /// A shell command; success means the attack worked.
 fn sh(command: &str) -> Vec<String> {
     args(&["run", "/bin/sh", "-c", command])

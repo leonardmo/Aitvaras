@@ -250,6 +250,30 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Accounts from the server's terminal** (#344):
+  `aitvarasd/tests/accounts.rs` runs the real binary with stand-in CLIs: a
+  first and a second account, a pasted code, an unknown account that starts
+  nothing, a wrong code, and a terminal that goes away.
+- **Two accounts of one CLI** (#344), live and by hand:
+  `aitvaras-viewmodels/tests/live_accounts.rs`. You need two accounts at the
+  provider. The test keeps both in `~/.aitvaras/accounts/live`, where no
+  agent may read, and can't reach the device's own sign-ins. For each CLI:
+  1. Run one test, from `core/`:
+     `cargo test -p aitvaras-viewmodels --test live_accounts -- --ignored
+     --nocapture two_codex_accounts_side_by_side` (or
+     `two_claude_accounts_side_by_side`).
+  2. It prints a link (Codex: with a code) for account `livea`. Open it on
+     this Mac in a private browser window and sign in with the first account.
+  3. It then prints one for `liveb`. Open it in a **new** private window, or
+     the provider signs the first account in again, and use the second
+     account. Each link is good for ten minutes.
+  4. The rest runs alone, on the cheapest model: a chat on each account, the
+     first chat going on with the other one, and `liveb` removed.
+  `livea` stays signed in for the next run; `liveb` asks again. To end it
+  for good, sign `livea` out with the CLI's own command in its folder
+  (`CODEX_HOME=~/.aitvaras/accounts/live/.aitvaras/accounts/codex-livea codex logout`,
+  `CLAUDE_CONFIG_DIR=~/.aitvaras/accounts/live/.aitvaras/accounts/claude-livea
+  claude auth logout`), then delete the folder.
 - **Mac updates** (D32): `make test-mac-update` (`scripts/test-mac-update.sh`)
   makes throwaway update keys and certificates in a keychain file of its
   own (never on the search list), builds a small test app, and updates it

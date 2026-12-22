@@ -344,6 +344,9 @@ pub struct Logins {
     runner: Arc<dyn LoginRunner>,
     scratch: PathBuf,
     window: Duration,
+    /// Held while the CLIs are asked, so an older answer never replaces a
+    /// newer one.
+    checking: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for Logins {
@@ -393,6 +396,7 @@ impl Logins {
             runner,
             scratch,
             window,
+            checking: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -489,46 +493,69 @@ impl Logins {
     }
 
     /// Checks every CLI again, at most every half minute unless `force`.
+    /// All are asked at once and each answer counts as it comes, so one
+    /// that hangs doesn't hold the others back.
     pub async fn refresh(self: &Arc<Self>, force: bool) {
+        let _checking = self.checking.lock().await;
+        if !force
+            && self
+                .lock()
+                .checked
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
         {
-            let mut inner = self.lock();
-            if !force
-                && inner
-                    .checked
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
-            {
-                return;
-            }
-            inner.checked = Some(Instant::now());
-        }
-        let mut states = Vec::new();
-        for cli in SignInCli::ALL {
-            states.push((cli, self.runner.check(cli.login(), None).await));
+            return;
         }
         let store = self.store.clone();
-        let known =
+        let known: Vec<Backend> =
             tokio::task::spawn_blocking(move || store.read(aitvaras_store::accounts::active))
                 .await
                 .ok()
                 .and_then(Result::ok)
-                .unwrap_or_default();
-        let mut accounts = HashMap::new();
-        for backend in known.iter().filter_map(|known| Backend::parse(&known.id)) {
-            let cli = crate::accounts::sign_in_cli(&backend);
-            let state = match backend.account() {
-                // Just checked, with its CLI.
-                None => states.iter().find(|(c, _)| *c == cli).map(|(_, s)| *s),
-                own => Some(self.runner.check(cli.login(), own).await),
-            };
-            accounts.insert(backend.name(), state.unwrap_or(SignInState::Unknown));
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|known| Backend::parse(&known.id))
+                .collect();
+        // Every CLI's first account, set up or not, and each further one.
+        let mut asked: Vec<(SignInCli, Option<String>)> =
+            SignInCli::ALL.into_iter().map(|cli| (cli, None)).collect();
+        asked.extend(known.iter().filter_map(|backend| {
+            let own = backend.account()?.to_owned();
+            Some((crate::accounts::sign_in_cli(backend), Some(own)))
+        }));
+        // Ends with this call, and the CLIs it started with it.
+        let mut checks = tokio::task::JoinSet::new();
+        for (cli, own) in asked {
+            let runner = self.runner.clone();
+            checks.spawn(async move {
+                let state = runner.check(cli.login(), own.as_deref()).await;
+                (cli, own, state)
+            });
         }
-        let mut inner = self.lock();
-        inner.accounts = accounts;
-        for (cli, state) in states {
-            if let Some(row) = inner.clis.iter_mut().find(|r| r.cli == cli) {
+        while let Some(done) = checks.join_next().await {
+            let Ok((cli, own, state)) = done else {
+                continue;
+            };
+            let mut inner = self.lock();
+            if own.is_none()
+                && let Some(row) = inner.clis.iter_mut().find(|row| row.cli == cli)
+            {
                 row.state = state;
             }
+            for backend in &known {
+                if backend.account() == own.as_deref()
+                    && crate::accounts::sign_in_cli(backend) == cli
+                {
+                    inner.accounts.insert(backend.name(), state);
+                }
+            }
+            drop(inner);
+            self.bump();
         }
+        let mut inner = self.lock();
+        inner
+            .accounts
+            .retain(|id, _| known.iter().any(|backend| backend.name() == *id));
+        inner.checked = Some(Instant::now());
         drop(inner);
         self.bump();
     }
@@ -677,8 +704,17 @@ impl Logins {
             }
         };
         let (control, commands) = mpsc::channel(4);
-        if let Some(entry) = self.lock().entries.get_mut(id) {
-            entry.control = Some(control);
+        // Cancelled while the CLI was starting: nobody could tell it yet.
+        let open = match self.lock().entries.get_mut(id) {
+            Some(entry) if entry.ended_at.is_none() => {
+                entry.control = Some(control);
+                true
+            }
+            _ => false,
+        };
+        if !open {
+            drop(session);
+            return Err("This sign-in was cancelled.".into());
         }
         tokio::spawn(
             self.clone()
@@ -1052,5 +1088,200 @@ mod tests {
         assert!(!matches_callback(&cb(), "/callback?state=abc&state=abc"));
         assert!(!matches_callback(&cb(), "/other?state=abc"));
         assert!(!matches_callback(&cb(), "/callback/../x?state=abc"));
+    }
+
+    /// A runner that stops where a test wants it to.
+    #[derive(Debug)]
+    struct Slow {
+        program: PathBuf,
+        /// `command` says it was reached, then waits.
+        reached: tokio::sync::Semaphore,
+        go_on: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        signed_in: std::sync::atomic::AtomicBool,
+        slow_check: std::sync::atomic::AtomicBool,
+        /// Claude Code, the first one asked, never answers.
+        hangs: std::sync::atomic::AtomicBool,
+    }
+
+    impl Default for Slow {
+        fn default() -> Self {
+            Slow {
+                program: PathBuf::new(),
+                reached: tokio::sync::Semaphore::new(0),
+                go_on: Mutex::default(),
+                signed_in: Default::default(),
+                slow_check: Default::default(),
+                hangs: Default::default(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl LoginRunner for Slow {
+        fn installed(&self, _cli: LoginCli) -> bool {
+            true
+        }
+        fn command(
+            &self,
+            cli: LoginCli,
+            _account: Option<&str>,
+            scratch: PathBuf,
+        ) -> Option<LoginCommand> {
+            self.reached.add_permits(1);
+            let go_on = self.go_on.lock().unwrap().take()?;
+            go_on.recv_timeout(Duration::from_secs(20)).ok()?;
+            Some(LoginCommand {
+                cli,
+                program: self.program.clone(),
+                args: Vec::new(),
+                env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+                scratch,
+            })
+        }
+        async fn check(&self, cli: LoginCli, _account: Option<&str>) -> SignInState {
+            use std::sync::atomic::Ordering::SeqCst;
+            let signed_in = self.signed_in.load(SeqCst);
+            if cli == LoginCli::ClaudeCode && self.hangs.load(SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            if cli == LoginCli::Codex && self.slow_check.swap(false, SeqCst) {
+                self.reached.add_permits(1);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            if signed_in {
+                SignInState::SignedIn
+            } else {
+                SignInState::SignedOut
+            }
+        }
+        async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> bool {
+            false
+        }
+    }
+
+    fn slow_logins(dir: &std::path::Path, runner: Arc<Slow>) -> Arc<Logins> {
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 2,
+        })
+        .unwrap();
+        Logins::new(store, runner, dir.join("scratch"), LOGIN_WINDOW)
+    }
+
+    /// The terminal or the app goes away while the CLI is only starting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_sign_in_cancelled_while_it_starts_leaves_no_cli_running() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (program, pid) = (dir.path().join("codex"), dir.path().join("pid"));
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 20\n", pid.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (go, go_on) = std::sync::mpsc::channel();
+        let runner = Arc::new(Slow {
+            program,
+            go_on: Mutex::new(Some(go_on)),
+            ..Slow::default()
+        });
+        let logins = slow_logins(dir.path(), runner.clone());
+        logins
+            .request(SignInCli::Codex, None, "me".into(), "l1".into())
+            .unwrap();
+        let starting = tokio::spawn({
+            let logins = logins.clone();
+            async move { logins.begin("l1").await }
+        });
+        let _ = runner.reached.acquire().await.unwrap();
+        logins.cancel("l1", "me").await.unwrap();
+        go.send(()).unwrap();
+        assert!(starting.await.unwrap().is_err());
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let running = std::fs::read_to_string(&pid).is_ok_and(|pid| {
+            std::process::Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        });
+        assert!(!running, "the CLI still runs");
+    }
+
+    /// The first check asks before the sign-in and answers after the second.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_older_check_never_replaces_a_newer_one() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner.slow_check.store(true, SeqCst);
+        let logins = slow_logins(dir.path(), runner.clone());
+        let older = tokio::spawn({
+            let logins = logins.clone();
+            async move { logins.refresh(true).await }
+        });
+        let _ = runner.reached.acquire().await.unwrap();
+        runner.signed_in.store(true, SeqCst);
+        logins.refresh(true).await;
+        older.await.unwrap();
+        let codex = logins
+            .clis()
+            .into_iter()
+            .find(|row| row.cli == SignInCli::Codex)
+            .unwrap();
+        assert_eq!(codex.state, SignInState::SignedIn);
+    }
+
+    /// One CLI hangs until the caller gives up: the others' answers count,
+    /// and the next look asks again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cli_that_hangs_costs_only_its_own_state() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner.signed_in.store(true, SeqCst);
+        runner.hangs.store(true, SeqCst);
+        let logins = slow_logins(dir.path(), runner.clone());
+        let state = |cli| {
+            let rows = logins.clis();
+            rows.into_iter().find(|row| row.cli == cli).unwrap().state
+        };
+        let gave_up = tokio::time::timeout(Duration::from_millis(500), logins.refresh(true)).await;
+        assert!(gave_up.is_err());
+        assert_eq!(state(SignInCli::Codex), SignInState::SignedIn);
+        assert_eq!(state(SignInCli::ClaudeCode), SignInState::Unknown);
+        runner.hangs.store(false, SeqCst);
+        logins.refresh(false).await;
+        assert_eq!(state(SignInCli::ClaudeCode), SignInState::SignedIn);
+    }
+
+    /// Added again, an account doesn't show the sign-in it had before.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_removed_accounts_state_is_forgotten() {
+        use aitvaras_store::accounts;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner
+            .signed_in
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let logins = slow_logins(dir.path(), runner);
+        let store = logins.store.clone();
+        store
+            .write(|ctx| accounts::add(ctx, "codex", "", "a1"))
+            .await
+            .unwrap();
+        logins.refresh(true).await;
+        assert_eq!(logins.account_state("codex"), SignInState::SignedIn);
+        store
+            .write(|ctx| accounts::remove(ctx, "codex"))
+            .await
+            .unwrap();
+        logins.refresh(true).await;
+        assert_eq!(logins.account_state("codex"), SignInState::Unknown);
     }
 }

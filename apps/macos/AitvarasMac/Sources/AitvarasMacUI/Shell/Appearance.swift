@@ -77,6 +77,11 @@ final class Appearance {
     var peeking = false
     @ObservationIgnored private var peekTask: Task<Void, Never>?
     @ObservationIgnored private var floatingHeld = false
+    /// The wait before each look at the pointer while the bar is open.
+    /// Replaced in tests, which count the looks.
+    @ObservationIgnored var untilNextLook: @MainActor () async -> Void = {
+        try? await Task.sleep(for: .milliseconds(60))
+    }
     /// Covers the folded bar, open or not.
     @ObservationIgnored weak var barView: NSView?
     /// Replaced in tests.
@@ -208,7 +213,8 @@ final class Appearance {
             var visited = visited
             var outside = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(60))
+                guard let wait = self?.untilNextLook else { return }
+                await wait()
                 guard let self, !Task.isCancelled else { return }
                 // An open menu or a drag tracks the pointer itself.
                 let tracking = RunLoop.main.currentMode == .eventTracking
