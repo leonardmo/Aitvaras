@@ -150,6 +150,9 @@ async fn chat_patches_as_json() {
                 // The card's row is updated after the denial on its own;
                 // the snapshot below must not race it.
                 matches!(&row.item, TranscriptItem::Approval { answered: true, .. })
+            }) && mirror.window().rows.iter().any(|row| {
+                // So is the first message's, once the agent has it.
+                matches!(&row.item, TranscriptItem::User { accepted: true, .. })
             })
         })
         .await;
