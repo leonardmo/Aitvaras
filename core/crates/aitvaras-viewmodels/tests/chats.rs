@@ -1368,8 +1368,8 @@ async fn a_block_shows_the_reviewers_reason_on_both_cards() {
     let card = cards.cards()[0].clone();
     assert_eq!(card.blocked.as_deref(), Some(reason.as_str()));
     assert!(!card.can_allow_for_project);
-    // S1: the card names its chat, so the chat shows it, not only Activity.
-    assert_eq!(card.chat.as_deref(), Some(chat.as_str()));
+    // The transcript has this one with its buttons: not a second time (S1).
+    assert_eq!(card.chat, None);
     core.shutdown().await;
 }
 

@@ -76,7 +76,11 @@ pub async fn let_in_by_any(others: &[&Arc<Core>], new: &Arc<Core>) {
         for other in others {
             let waiting = other.waiting_devices().await.unwrap();
             if let Some(w) = waiting.iter().find(|w| w.code == code && w.can_approve) {
-                other.approve_device(&w.id, w.has_screen).await.unwrap();
+                match other.approve_device(&w.id, w.has_screen).await {
+                    // Another one's yes got here in between.
+                    Ok(_) | Err(aitvaras_viewmodels::CoreError::NotFound { .. }) => {}
+                    Err(error) => panic!("{error}"),
+                }
             }
         }
         assert!(tokio::time::Instant::now() < deadline, "nobody could");
