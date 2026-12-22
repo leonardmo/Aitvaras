@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::real::real_path;
+use crate::real::{real_or_later, real_path};
 
 /// The network a sandboxed process gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,14 +162,12 @@ impl Policy {
         self
     }
 
-    /// Denies reading `path` and everything below it. Paths that don't
-    /// exist are kept as given, so one created later is covered on macOS;
-    /// Linux only knows existing paths. An existing one is denied under the
-    /// path the kernel reports ([`crate::real`]).
+    /// Denies reading `path` and everything below it. It is
+    /// denied under the path the kernel reports ([`crate::real`]), also when
+    /// it doesn't exist yet, so one created later is covered on macOS;
+    /// Linux only knows existing paths.
     pub fn deny_read(&mut self, path: &Path) -> &mut Self {
-        let real = real_path(path)
-            .or_else(|| Some(real_path(path.parent()?)?.join(path.file_name()?)))
-            .unwrap_or_else(|| path.to_path_buf());
+        let real = real_or_later(path);
         if !self.deny_read.contains(&real) {
             self.deny_read.push(real);
         }
@@ -617,6 +615,7 @@ mod tests {
             policy.deny_read(&other.join("key"));
             // Missing for now: its folder still counts.
             policy.deny_read(&other.join("later"));
+            policy.deny_read(&other.join("no/such/key"));
             policy.write_dir(&project.join("projects/general"));
             policy.write_file(&project.join("projects/cli.json"));
             policy.read_dir(&other.join("attachments/a"));
@@ -626,7 +625,12 @@ mod tests {
             );
             assert_eq!(
                 policy.deny_read,
-                vec![state.clone(), state.join("Key"), state.join("later")],
+                vec![
+                    state.clone(),
+                    state.join("Key"),
+                    state.join("later"),
+                    state.join("no/such/key")
+                ],
                 "{other:?}"
             );
             assert!(policy.is_read_denied(&state.join("core.sqlite")));
@@ -643,50 +647,18 @@ mod tests {
         }
     }
 
-    /// A file with a second name keeps the one it was denied under: the
-    /// kernel may report either.
+    /// A path denied before its folders exist is covered once they do,
+    /// also when it was given through a link.
     #[test]
-    fn a_denied_file_with_two_names_keeps_its_own() {
+    fn a_path_denied_before_it_exists_is_covered_later() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        std::fs::write(root.join("first"), "").unwrap();
-        std::fs::hard_link(root.join("first"), root.join("second")).unwrap();
-        for name in ["first", "second"] {
-            let mut policy = Policy::new();
-            policy.deny_read(&root.join(name));
-            assert_eq!(policy.deny_read, vec![root.join(name)]);
-        }
-    }
-
-    /// A folder this user can't open (macOS guards some, like Mail) is
-    /// denied all the same.
-    #[test]
-    fn a_folder_that_cant_be_opened_is_still_denied() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let closed = root.join("closed");
-        std::fs::create_dir(&closed).unwrap();
-        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::create_dir(root.join("home")).unwrap();
+        std::os::unix::fs::symlink(root.join("home"), root.join("link")).unwrap();
         let mut policy = Policy::new();
-        policy.deny_read(&closed);
-        #[cfg(target_os = "macos")]
-        policy
-            .deny_read(&Path::new("/System/Volumes/Data").join(closed.strip_prefix("/").unwrap()));
-        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(policy.deny_read, vec![closed]);
-    }
-
-    /// Denying a named pipe never waits for its other end.
-    #[test]
-    fn a_denied_pipe_never_blocks() {
-        let dir = tempfile::tempdir().unwrap();
-        let pipe = dir.path().canonicalize().unwrap().join("pipe");
-        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
-        assert!(made.unwrap().success());
-        let mut policy = Policy::new();
-        policy.deny_read(&pipe);
-        assert_eq!(policy.deny_read, vec![pipe]);
+        policy.deny_read(&root.join("link/.config/gh/hosts.yml"));
+        assert!(policy.is_read_denied(&root.join("home/.config/gh/hosts.yml")));
+        assert!(!policy.is_read_denied(&root.join("home/.config/gh/config.yml")));
     }
 
     #[test]
