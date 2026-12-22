@@ -68,6 +68,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
     val half = maxHeight * 0.5f
     Column(Modifier.fillMaxSize()) {
         Header(session, chat)
+        LinkedChats(session, chat)
         if (chat.finds) FindBar(chat)
         HorizontalDivider(color = T.Color.Line.separator())
         Box(Modifier.weight(1f)) { Rows(chat, actions) }
@@ -93,16 +94,32 @@ private fun Header(session: Session, chat: OpenChat) {
                 summary?.title ?: "Chat", color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TypeRole.Body.style(T.FontWeight.semibold),
             )
-            val from = summary?.continuedFrom?.let { link ->
-                val name = session.devices.firstOrNull { it.row.id == link.device }?.row?.name
-                if (name == null) "continued from another chat" else "continued from $name"
-            }
             Text(
-                listOfNotNull(summary?.agentTitle, chat.device?.row?.name ?: session.copy(chat.id)?.ownerName, from).joinToString(" · "), color = T.Color.Text.secondary(),
+                listOfNotNull(summary?.agentTitle, chat.device?.row?.name ?: session.copy(chat.id)?.ownerName).joinToString(" · "), color = T.Color.Text.secondary(),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
             )
         }
         IconAction(R.drawable.sym_search, "Find in chat") { if (chat.finds) chat.endFind() else chat.find() }
+    }
+}
+
+/** The chat this one continues, and the ones that continue it. Tap opens them, when this phone has them. */
+@Composable
+private fun LinkedChats(session: Session, chat: OpenChat) {
+    val summary = chat.summary ?: return
+    val links = listOfNotNull(summary.continuedFrom?.let { it to true }) + summary.continuedAs.map { it to false }
+    if (links.isEmpty()) return
+    val all = session.allChats
+    Column(Modifier.fillMaxWidth().padding(horizontal = T.Space.sm)) {
+        for ((link, from) in links) {
+            // Without a device it is on the one that has this chat.
+            val target = all.firstOrNull { it.chat.id == link.chat && (link.device == null || it.device == link.device) } ?: all.firstOrNull { it.chat.id == link.chat }
+            if (target != null) LineButton("${if (from) "Continued from" else "Continued as"} ${target.chat.title}") { session.open(target) }
+            else Text(
+                if (from) "Continued from another chat" else "Continued in another chat", Modifier.padding(horizontal = T.Space.sm), color = T.Color.Text.secondary(),
+                style = TypeRole.Footnote.style(),
+            )
+        }
     }
 }
 

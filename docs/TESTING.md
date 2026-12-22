@@ -70,7 +70,12 @@ Jobs run in parallel and each is required:
      pixel-exact in an offscreen window, the session against the real core
      with 100,000 entries), the gallery against its
      screenshots, app build (`make app-mac`).
-   - Android (Linux runner): build + unit tests (JVM) + screenshot tests.
+   - Android (Linux runner), on changes to `apps/android`, any of `core/`,
+     the generated Kotlin tokens or `scripts/core-android.sh`: the core built
+     for arm64, binding drift, unit and layout tests on the JVM (Robolectric:
+     the app's logic, touch targets and nothing cut off at 200% text), app
+     build. Screens against a real server are checked by hand on the emulator
+     until the weekly UI drive.
 5. **Only what changed is tested.** On PRs, the Core job's tests cover the
    crates whose files changed plus every workspace crate that depends on
    them, directly or through others, by any dependency kind
@@ -155,7 +160,8 @@ and compares it with the pictures in
 |---|---|---|
 | `make core` | Rust: fmt, clippy, tests (nextest when installed), cargo-deny when installed | ✅ |
 | `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
-| `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
+| `make app-mac` | the Mac app's build | ✅ |
+| `make bindings-android` / `make test-android` / `make app-android` | the core for Android with its Kotlin bindings / the Android app's unit and layout tests / its debug build | ✅ |
 | `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move per storage mode in `move_chats`; mirrors, Delete and Continue through the server, and removed devices coming back, in `mirror_chats`) |
 | `make e2e-mac-server` | the Mac app's session paired with a real `aitvarasd` (skipped in `make test-mac` without `AITVARASD_BIN`) | ✅ (pair by link, device page, project sync, server folder picker and default folder, reconnect, unpair) |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |

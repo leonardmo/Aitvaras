@@ -8645,6 +8645,11 @@ data class ChatSummary (
      * When Full access ends (unix ms), in a chat in Full access.
      */
     var `fullAccessEndsMs`: kotlin.ULong? = null 
+    , 
+    /**
+     * A mode chosen during the running turn, which applies when it ends.
+     */
+    var `pendingMode`: ChatMode? = null 
     
 ){
     
@@ -8681,6 +8686,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalTypeChatMode.read(buf),
         )
     }
 
@@ -8704,7 +8710,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterBoolean.allocationSize(value.`keepAwake`) +
             FfiConverterString.allocationSize(value.`model`) +
             FfiConverterString.allocationSize(value.`effort`) +
-            FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`)
+            FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`) +
+            FfiConverterOptionalTypeChatMode.allocationSize(value.`pendingMode`)
     )
 
     override fun write(value: ChatSummary, buf: ByteBuffer) {
@@ -8728,6 +8735,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.write(value.`model`, buf)
             FfiConverterString.write(value.`effort`, buf)
             FfiConverterOptionalULong.write(value.`fullAccessEndsMs`, buf)
+            FfiConverterOptionalTypeChatMode.write(value.`pendingMode`, buf)
     }
 }
 
@@ -8916,7 +8924,8 @@ data class DeviceDetails (
     , 
     /**
      * Whether the device looking may use this one. Without it the page
-     * says only what this device is and who may use it (D35).
+     * says only what this device is and who may use it (D35). A peer from
+     * before that rule doesn't say it, and lets every paired device.
      */
     var `mayUse`: kotlin.Boolean = false 
     , 

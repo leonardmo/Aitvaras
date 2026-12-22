@@ -178,11 +178,14 @@ fun QuestionBody(question: QuestionView, showsPrompt: Boolean, inputs: CardInput
             Row(Modifier.well(typed.isNotEmpty()), horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically) {
                 Symbol(R.drawable.sym_edit, tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
                 BasicTextField(
-                    typed, { inputs.type(it, question) }, Modifier.weight(1f).semantics { contentDescription = "Your own answer" },
+                    // As high as the well, so a tap anywhere in it starts typing.
+                    typed, { inputs.type(it, question) }, Modifier.weight(1f).heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
                     textStyle = TypeRole.Body.style().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Text.link()),
                     decorationBox = { field ->
-                        if (typed.isEmpty()) Text("Something else…", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
-                        field()
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (typed.isEmpty()) Text("Something else…", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+                            field()
+                        }
                     },
                 )
             }

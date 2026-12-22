@@ -67,6 +67,8 @@ class RunSettings(
     val setModel: (ChatModel) -> Unit,
     val setEffort: (String) -> Unit,
     val setMode: (ChatMode) -> Unit,
+    /** The mode was chosen during the running turn and applies when it ends. */
+    val modeWaits: Boolean = false,
     /** Only the agent and its model, for a project's default. */
     val onlyAgent: Boolean = false,
 )
@@ -82,12 +84,13 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
     val row = chat.summary ?: return null
     val core = device.core
     return RunSettings(
-        device, (listOf(device) + session.moveTargets(device)).takeIf { it.size > 1 }.orEmpty(), row.agent, row.model, row.effort, row.mode,
+        device, (listOf(device) + session.moveTargets(device)).takeIf { it.size > 1 }.orEmpty(), row.agent, row.model, row.effort, row.pendingMode ?: row.mode,
         { if (it !== device) session.moving = MoveRequest(row, device, it) },
         { session.act { core.setChatAgent(chat.id, it, "", "") } },
         { session.act { core.setChatModel(chat.id, it.id, if (row.effort in it.efforts) row.effort else "") } },
         { session.act { core.setChatModel(chat.id, row.model, it) } },
         { session.act { core.setChatMode(chat.id, it) } },
+        modeWaits = row.pendingMode != null,
     )
 }
 
@@ -103,7 +106,7 @@ fun SettingsPill(settings: RunSettings, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
     ) {
         val ink = if (risky) T.Color.Risk.text() else T.Color.Text.primary()
-        Symbol(settings.mode.symbol, tint = ink, size = T.Icon.frameMd)
+        Symbol(if (settings.modeWaits) R.drawable.sym_schedule else settings.mode.symbol, tint = ink, size = T.Icon.frameMd)
         Text(
             listOfNotNull(settings.agent?.title, settings.mode.title).joinToString(", "), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TypeRole.Footnote.style(T.FontWeight.medium),
@@ -151,7 +154,7 @@ private fun SettingsSheet(settings: RunSettings, close: () -> Unit) {
                 if (model?.efforts?.isNotEmpty() == true) {
                     ListRow("Effort", effortTitle(settings.effort.ifEmpty { model.defaultEffort.orEmpty() }), onClick = { step = Step.Effort }) { Opens() }
                 }
-                if (!settings.onlyAgent) ListRow("Permissions", settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
+                if (!settings.onlyAgent) ListRow("Permissions", if (settings.modeWaits) "${settings.mode.title} from the next turn" else settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
             }
             Step.Device -> OptionList(settings.devices.map { Option(it.id, it.row.name, if (it.isOnline && it.isBlocked) "Not allowed" else it.row.status) }, settings.device?.id) { id ->
                 settings.devices.firstOrNull { it.id == id }?.let(settings.setDevice)

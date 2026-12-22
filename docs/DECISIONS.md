@@ -997,7 +997,9 @@ background process, or a job that runs on a schedule or a trigger.
      yet, so D4's local-only mode comes with M1.1.
    - **M1.1:** what is left to replace the Swift app.
 2. Meeting mode on Mac.
-3. Android (after a feasibility spike for on-device CLI agents), as a full peer.
+3. Android as a full peer. It starts next to M1.1 instead of after meeting
+   mode, without agents on the phone: chats run on the user's Mac or server.
+   Agents on the phone follow the feasibility spike (#110).
 4. Web UI + Tauri desktop app (Windows/Linux, and browser access to the server).
 5. iOS: client plus capability provider; it can't run CLI agents.
 

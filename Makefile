@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: bindings-android test-android app-android sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -201,6 +201,17 @@ test-mac-signing: ## Tests the release signing scripts (mac-sign.sh, mac-sign-ch
 
 test-mac-update: ## Mac updates end to end with throwaway keys: good update, tampered, downgrade, garbage feed
 	scripts/test-mac-update.sh
+
+# The Android app (apps/android). The core is a shared library for arm64; its
+# Kotlin bindings are checked in and must match the core.
+bindings-android: ## Build the core for Android and regenerate its Kotlin bindings
+	scripts/core-android.sh
+
+test-android: ## Android app unit and layout tests on the JVM (no emulator, no core library)
+	cd apps/android && ./gradlew -q :app:testDebugUnitTest
+
+app-android: bindings-android ## Debug build of the Android app
+	cd apps/android && ./gradlew -q :app:assembleDebug
 
 # The design system (design/README.md): tokens, generated code, contrast,
 # motion choreography and the composer sizing tests. npm ci runs only when

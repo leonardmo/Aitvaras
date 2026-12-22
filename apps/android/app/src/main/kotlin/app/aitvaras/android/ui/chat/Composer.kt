@@ -86,10 +86,10 @@ fun Composer(session: Session, chat: OpenChat) {
         StagedFiles(chat.attachments)
         BasicTextField(
             chat.draft, { chat.draft = it },
-            Modifier.fillMaxWidth().heightIn(min = T.Control.touch, max = 200.dp).padding(vertical = T.Space.sm).semantics { contentDescription = "Message" },
+            Modifier.fillMaxWidth().heightIn(min = T.Control.touch, max = 200.dp).semantics { contentDescription = "Message" },
             textStyle = chatText().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Text.link()),
             decorationBox = { field ->
-                Box {
+                Box(Modifier.padding(vertical = T.Space.sm), contentAlignment = Alignment.CenterStart) {
                     if (chat.draft.isEmpty()) Text("Message", color = T.Color.Text.tertiary(), style = chatText())
                     field()
                 }

@@ -67,13 +67,15 @@ jobs:
     # `code` means the Swift app or its build inputs changed (macOS jobs);
     # `core` means the Rust workspace changed (Linux job); `design` means the
     # design system changed (Linux job); `mac` means the new Mac app, its
-    # FFI surface or its generated tokens changed (macOS job). A change to
-    # this workflow counts as all of them.
+    # FFI surface or its generated tokens changed (macOS job); `android` the
+    # same for the Android app (Linux job). A change to this workflow counts
+    # as all of them.
     outputs:
       code: ${{ steps.diff.outputs.code }}
       core: ${{ steps.diff.outputs.core }}
       design: ${{ steps.diff.outputs.design }}
       mac: ${{ steps.diff.outputs.mac }}
+      android: ${{ steps.diff.outputs.android }}
       package: ${{ steps.diff.outputs.code == 'true' && steps.diff.outputs.package != 'false' && (github.event_name != 'pull_request' || vars.PR_PACKAGE_TESTS != 'off') }}
     steps:
       - uses: actions/checkout@v7
@@ -90,30 +92,33 @@ jobs:
           case "$EVENT" in
             pull_request) range="$PR_BASE...$PR_HEAD" ;;
             push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
-            *) printf 'code=true\ncore=true\ndesign=true\nmac=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *) printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           # Unknown ranges (new branch, force push) count as code changes.
           if ! files="$(git diff --name-only "$range" 2>/dev/null)"; then
-            printf 'code=true\ncore=true\ndesign=true\nmac=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           code=false
           core=false
           design=false
           mac=false
+          android=false
           while IFS= read -r file; do
             case "$file" in
               # Read by aitvaras-agents' tests (scripts/ci-core-select.py, EXTRA_INPUTS).
               docs/features/agent-capabilities.md) core=true ;;
               "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
-              .github/workflows/ci.yml) code=true; core=true; design=true; mac=true ;;
+              .github/workflows/ci.yml) code=true; core=true; design=true; mac=true; android=true ;;
               scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) code=true; core=true ;;
               # The Mac app links the core and its tests run against it, so
               # any core change can break them (store, policy, bindings).
-              core/*) core=true; mac=true ;;
+              core/*) core=true; mac=true; android=true ;;
+              apps/android/* | scripts/core-android.sh) android=true ;;
+              design/generated/kotlin/*) design=true; android=true ;;
               apps/macos/* | scripts/core-bindings.sh | scripts/test-mac-update.sh | scripts/sparkle-tools.sh | scripts/mac-appcast.sh | scripts/update-key.sh | scripts/mac-sign.sh | scripts/mac-sign-check.sh | scripts/test-mac-sign-check.sh | scripts/install-mac.sh | scripts/mac-version.sh | scripts/test-install-mac.sh) mac=true ;;
               design/generated/swift/*) design=true; mac=true ;;
               design/*) design=true ;;
-              Makefile) code=true; mac=true ;;
+              Makefile) code=true; mac=true; android=true ;;
               *) code=true ;;
             esac
           done <<< "$files"
@@ -123,6 +128,8 @@ jobs:
           echo "Design changed: $design"
           echo "mac=$mac" >> "$GITHUB_OUTPUT"
           echo "Mac app changed: $mac"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "Android app changed: $android"
           if [[ "$code" == true && "$EVENT" == pull_request ]]; then
             skip="$(git log -1 --format='%(trailers:key=CI-Build,valueonly)' "$PR_HEAD" | head -1)"
             all='^skip([[:space:]]|[(]|$)'
@@ -280,6 +287,59 @@ jobs:
         if: env.DESIGN == 'true'
         working-directory: design
         run: node --test test/*.test.mjs
+
+  # The Android app (apps/android): the core for arm64, binding drift, unit and
+  # layout tests on the JVM and the app build. Linux; success without work when
+  # neither the app nor the FFI surface changed.
+  android:
+    name: Android app
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID: ${{ needs.changes.outputs.android }}
+    steps:
+      - name: Require change detection
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::Detect code changes ended with '${{ needs.changes.result }}'; not reporting the Android app as passed."
+          exit 1
+      - name: Not needed
+        if: env.ANDROID != 'true'
+        run: echo "Android app and FFI surface unchanged; skipped."
+      - uses: actions/checkout@v7
+        if: env.ANDROID == 'true'
+      - uses: actions/setup-java@v5
+        if: env.ANDROID == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.ANDROID == 'true'
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        if: env.ANDROID == 'true'
+        with:
+          workspaces: core
+          key: android-debug
+          save-if: ${{ github.event_name != 'pull_request' }}
+      # Builds the library and writes the bindings in place; asking git is the
+      # same check as `scripts/core-android.sh --check` without a second build.
+      - name: Core and bindings
+        if: env.ANDROID == 'true'
+        run: |
+          make bindings-android
+          if [[ -n "$(git status --porcelain -- apps/android/core)" ]]; then
+            git diff --stat -- apps/android/core
+            echo "::error::The Kotlin bindings are out of date: run make bindings-android and commit apps/android/core."
+            exit 1
+          fi
+      - name: Tests and build
+        if: env.ANDROID == 'true'
+        run: make test-android app-android -o bindings-android
 
   # The new Mac app (apps/macos): binding drift, its package tests against
   # the real core, and the app build. Success without work when neither the

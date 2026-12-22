@@ -80,9 +80,11 @@ project's chat and knowledge, and the handoff of finished meetings to the
 Aitvaras chat ([features/voice-and-meetings.md](features/voice-and-meetings.md)).
 
 ## M3: Android
-- **Spike first:** on-device CLI agents (Codex static build; Claude Code
-  through a bundled loader), plus size, login and store-policy checks. The
-  result decides whether the first Android release offers on-device agents.
+- **The first app** shows what the first build shows on the Mac, for chats
+  that run on the user's Mac or server (`design/components/android.md`).
+- **Spike before agents on the phone** (#110): on-device CLI agents (Codex
+  static build; Claude Code through a bundled loader), plus size, login and
+  store-policy checks.
 - **A full peer:** the Aitvaras chat as the start screen, chats (local and remote), approvals, accounts, memory,
   notifications, Android capabilities for the mesh (location, notifications,
   files, system triggers).
