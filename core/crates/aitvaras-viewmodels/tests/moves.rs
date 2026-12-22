@@ -795,6 +795,75 @@ async fn a_move_during_a_turn_waits_for_it_and_a_waiting_card_comes_first() {
     assert!(!mac.owns(&chat));
 }
 
+/// #418: a message held for its over-budget handover card keeps the chat
+/// here, also when the chat itself no longer works (the card's summary
+/// failed or was stopped). The card wouldn't arrive with the message, so it
+/// is answered first, like every waiting card. Nothing moves, nothing is
+/// lost; without the card the chat moves and the message arrives once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handover_card_is_answered_before_its_chat_moves() {
+    use aitvaras_store::{backends, turns};
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let id: ChatId = chat.parse().unwrap();
+    mac.core.stop_chat(&chat).await.unwrap();
+    mac.store()
+        .write(move |ctx| {
+            let held = turns::enqueue(ctx, id, "go on")?;
+            backends::hold(ctx, id, &format!(r#"{{"queued":"{held}"}}"#))?;
+            // Its summary turn failed: the card is open on a failed chat.
+            chats::set_status(ctx, id, chats::ChatStatus::Failed, None)
+        })
+        .await
+        .unwrap();
+
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    let refused = preview.refused.unwrap_or_default();
+    assert!(refused.contains("waiting card"), "{refused}");
+    let refused = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("waiting card"), "{refused}");
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Failed));
+    assert!(!server.owns(&chat) && !server.arriving(&chat));
+    let (queue, card) = mac
+        .store()
+        .read(|conn| Ok((turns::queue(conn, id)?, backends::wait(conn, id)?)))
+        .unwrap();
+    assert_eq!(queue.len(), 1, "the message stays");
+    assert!(card.is_some(), "and its card");
+
+    // The card is answered (the message given back to the queue here).
+    mac.store()
+        .write(move |ctx| backends::discard_wait(ctx, id))
+        .await
+        .unwrap();
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    let queue = server.store().read(|conn| turns::queue(conn, id)).unwrap();
+    assert_eq!(
+        queue.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(),
+        ["go on"]
+    );
+    assert!(!mac.owns(&chat));
+    assert!(
+        mac.store()
+            .read(|conn| turns::queue(conn, id))
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// A Move that waited for the turn and then failed leaves a notice in the
 /// transcript, and the chat's next message goes after it, never over it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

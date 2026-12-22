@@ -523,6 +523,18 @@ impl Mover {
             ChatStatus::Moving => return Some("The chat is already moving.".into()),
             _ => {}
         }
+        // A message held for its handover card: the card stays open when its
+        // summary failed or was stopped, on a chat that no longer works.
+        // It wouldn't arrive with the message, so it is answered first.
+        let chat = record.id;
+        match self
+            .read(move |conn| aitvaras_store::backends::wait(conn, chat))
+            .await
+        {
+            Ok(None) => {}
+            Ok(Some(_)) => return Some("Answer the waiting card first.".into()),
+            Err(error) => return Some(error.to_string()),
+        }
         // Every Move adds a handover that mirrors carry and check; past the
         // limit they could no longer prove whose chat it is.
         let chat = record.id;

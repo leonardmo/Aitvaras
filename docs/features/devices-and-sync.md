@@ -386,7 +386,9 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   times, as many handovers as its mirrors carry; after that a Move is
   refused with a reason. While a turn runs, the
   action reads "Move when this turn ends"; a waiting card must be answered
-  first. It can be started from any device; the source's policy checks it
+  first. That includes the handover card of a message held over budget
+  (chat.md), also when its summary failed and the chat itself no longer
+  works: the card would not arrive with the message. It can be started from any device; the source's policy checks it
   (`chat.move`, `reversibleWrite`), the target's policy checks taking it
   (`chat.receive`), and both sides log it. Only paired devices can ask, and
   only a paired device can be the target.

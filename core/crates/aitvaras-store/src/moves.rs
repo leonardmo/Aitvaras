@@ -227,7 +227,8 @@ pub fn check_worker_move(conn: &rusqlite::Connection, chat: ChatId) -> Result<()
 }
 
 /// Freezes an idle chat for a Move to `peer`. Refused while a turn runs or
-/// waits, or while another Move of it is open.
+/// waits, while a message is held for its handover card, or while another
+/// Move of it is open.
 pub fn freeze(
     ctx: &mut WriteCtx<'_>,
     id: Uuid,
@@ -242,6 +243,10 @@ pub fn freeze(
         return Err(StoreError::Refused("the chat is already moving"));
     }
     check_worker_move(ctx.conn(), chat)?;
+    // The card for a held message stays here, so the message does too.
+    if crate::backends::wait(ctx.conn(), chat)?.is_some() {
+        return Err(StoreError::Refused("Answer the waiting card first."));
+    }
     if crate::proposals::has_unresolved(ctx.conn(), chat)? {
         return Err(StoreError::Refused(
             "Resolve the chat's configuration proposal before moving it.",
