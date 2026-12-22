@@ -104,6 +104,9 @@ pub struct ChatRecord {
     pub full_access_until_ms: Option<u64>,
     /// The mode the chat goes back to when Full access ends.
     pub mode_before: Option<Mode>,
+    /// A mode the user chose during a turn that can't take it (it moves the
+    /// sandbox): it applies once the turn has ended.
+    pub mode_next: Option<Mode>,
 }
 
 impl ChatRecord {
@@ -202,7 +205,7 @@ pub struct StoredRow {
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
      mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision, \
-     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before";
+     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, mode_next";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -240,6 +243,10 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
         full_access_until_ms: row.get::<_, Option<i64>>(24)?.map(|ms| ms.max(0) as u64),
         mode_before: row
             .get::<_, Option<String>>(25)?
+            .as_deref()
+            .and_then(Mode::parse),
+        mode_next: row
+            .get::<_, Option<String>>(26)?
             .as_deref()
             .and_then(Mode::parse),
     })
@@ -479,7 +486,7 @@ pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, 
 pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), StoreError> {
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
     ctx.conn().execute(
-        "UPDATE chats SET mode = ?2 WHERE id = ?1",
+        "UPDATE chats SET mode = ?2, mode_next = NULL WHERE id = ?1",
         params![id.as_bytes().as_slice(), mode.as_str()],
     )?;
     if mode != Mode::FullAccess {
@@ -502,6 +509,24 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
     )?;
     ctx.changed(Change::Chats);
     ctx.changed(Change::Projects);
+    Ok(())
+}
+
+/// The user chose `mode` during a turn that can't take it: it waits for
+/// the turn's end ([`set_mode`] applies and clears it). `None`, or the
+/// chat's own mode, drops a waiting one.
+pub fn set_mode_next(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    mode: Option<Mode>,
+) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    let next = mode.filter(|mode| *mode != chat.mode);
+    ctx.conn().execute(
+        "UPDATE chats SET mode_next = ?2 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), next.map(Mode::as_str)],
+    )?;
+    ctx.changed(Change::Chats);
     Ok(())
 }
 

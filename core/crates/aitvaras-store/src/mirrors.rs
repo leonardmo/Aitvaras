@@ -138,6 +138,7 @@ impl Mirror {
             ran_effort: String::new(),
             full_access_until_ms: None,
             mode_before: None,
+            mode_next: None,
         }
     }
 }
