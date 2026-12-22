@@ -31,6 +31,8 @@ Notable changes per release. The format follows
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
 - Codex asked for a sign-in while its status was still being read.
+- "The reviewer would have stopped this" was hidden inside the activity panel
+  when the call had no other warning; the call now stays in the chat.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.
 - A server built from a checkout says so in its version (0.1.0+7) instead of
