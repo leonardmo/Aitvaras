@@ -864,11 +864,13 @@ async fn a_handover_card_is_answered_before_its_chat_moves() {
     );
 }
 
-/// Review of #418: while the old agent writes the card's summary, a turn
-/// runs and the card can't be answered. The Move waits for that turn, as
-/// for any other, instead of asking for an answer nobody can give.
+/// Review of #418: while the old agent writes the card's summary, the card
+/// can't be answered, so the reason names the summary instead. A Move
+/// accepted then would be dropped at that turn's end, when the held
+/// message goes on by itself. An open card with another turn running (the
+/// old agent's own) is still answered first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_move_waits_for_a_handover_summary_being_written() {
+async fn a_move_during_a_handover_summary_says_so() {
     use aitvaras_store::backends;
     let (server, mac, _net, project) = pair().await;
     linked(&mac, &server, &project).await;
@@ -879,24 +881,37 @@ async fn a_move_waits_for_a_handover_summary_being_written() {
         .unwrap();
     let id: ChatId = chat.parse().unwrap();
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
-    mac.store()
-        .write(move |ctx| {
-            backends::set_wait(
-                ctx,
-                id,
-                r#"{"queued":null,"choice":null,"summarizing_from":1}"#,
-            )
-        })
-        .await
-        .unwrap();
-
-    let preview = mac
-        .core
-        .preview_move(&chat, &server.id(), None)
-        .await
-        .unwrap();
-    assert_eq!(preview.refused, None);
-    assert!(preview.after_turn, "\"Move when this turn ends\"");
+    for (wait, reason) in [
+        (
+            r#"{"queued":null,"choice":null,"summarizing_from":1}"#,
+            "summary is being written",
+        ),
+        (r#"{"queued":null,"choice":null}"#, "waiting card"),
+        (
+            r#"{"queued":null,"choice":null,"summarizing_from":1,"failed":"no"}"#,
+            "waiting card",
+        ),
+    ] {
+        mac.store()
+            .write(move |ctx| backends::set_wait(ctx, id, wait))
+            .await
+            .unwrap();
+        let preview = mac
+            .core
+            .preview_move(&chat, &server.id(), None)
+            .await
+            .unwrap();
+        let refused = preview.refused.unwrap_or_default();
+        assert!(refused.contains(reason), "{wait}: {refused}");
+        let refused = mac
+            .core
+            .move_chat(&chat, &server.id(), MoveOptions::default())
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains(reason), "{wait}: {refused}");
+    }
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Running));
+    assert!(!server.owns(&chat) && !server.arriving(&chat));
 }
 
 /// A Move that waited for the turn and then failed leaves a notice in the
