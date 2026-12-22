@@ -677,7 +677,7 @@ impl RemoteClient {
     ) -> Result<(), CoreError> {
         let busy = || CoreError::Invalid {
             message: format!(
-                "Port {port} is taken on this Mac, so the browser can't hand the sign-in back \
+                "Port {port} is taken on this device, so the browser can't hand the sign-in back \
                  here. Use the code below instead."
             ),
         };
