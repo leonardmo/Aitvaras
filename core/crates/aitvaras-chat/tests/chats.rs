@@ -2503,10 +2503,17 @@ async fn the_clis_own_turn_doesnt_run_in_ended_full_access() {
         origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
     });
 
-    s.wait_until("the agent outside ends", |_| {
-        outside.shut_down.load(Ordering::SeqCst).then_some(())
-    })
-    .await;
+    // The shutdown is no store change, so `wait_until` could miss it.
+    for _ in 0..2000 {
+        if outside.shut_down.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the agent outside ends"
+    );
     assert_ne!(s.chat(chat).status, ChatStatus::Running);
     assert_eq!(s.chat(chat).mode, Mode::Ask);
     assert_eq!(s.chat(chat).full_access_until_ms, None);
