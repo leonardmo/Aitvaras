@@ -17,7 +17,7 @@ use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{Connection, ConnectionError, Endpoint, TransportConfig, VarInt};
 use rustls::pki_types::CertificateDer;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::mesh::check_size;
 use crate::offline::OfflineTracker;
@@ -66,6 +66,10 @@ const MAX_HANDSHAKES_PER_IP: usize = 4;
 const CONNECT_STAGGER: Duration = Duration::from_millis(250);
 /// How long a duplicate connection stays open for its in-flight requests.
 const DUPLICATE_GRACE: Duration = Duration::from_secs(2);
+/// How long requests wait to hear whether an older connection is still
+/// there. Below the grace period, so what goes out on the new one before
+/// has time to finish.
+const ANSWER_WAIT: Duration = Duration::from_secs(1);
 
 /// Where and whether to listen.
 #[derive(Debug, Clone)]
@@ -149,6 +153,16 @@ fn bump(c: &AtomicU64) {
     c.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The connection used with a device.
+struct Used {
+    conn: Connection,
+    /// The device that opened it.
+    opener: DeviceId,
+    /// Set while an older connection is asked whether it's still there:
+    /// ends when that's settled, and how long requests wait for it.
+    asking: Option<(watch::Receiver<()>, Instant)>,
+}
+
 struct Inner {
     endpoint: Endpoint,
     /// Replaced when this device gets a new key ([`QuicMesh::replace_identity`]).
@@ -167,8 +181,10 @@ struct Inner {
     trust: TrustStore,
     pairing: PairingState,
     peers: Mutex<HashMap<DeviceId, Vec<SocketAddr>>>,
-    /// The one connection per device, with the device that opened it.
-    conns: Mutex<HashMap<DeviceId, (Connection, DeviceId)>>,
+    /// The one connection per device that requests go out on.
+    conns: Mutex<HashMap<DeviceId, Used>>,
+    /// Every connection that is served, duplicates about to close included.
+    open: Mutex<Vec<(DeviceId, Connection)>>,
     /// One outgoing dial per device at a time.
     dials: Mutex<HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>>,
     handshakes_by_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
@@ -310,6 +326,7 @@ impl QuicMesh {
             pairing,
             peers: Mutex::new(HashMap::new()),
             conns: Mutex::new(HashMap::new()),
+            open: Mutex::new(Vec::new()),
             dials: Mutex::new(HashMap::new()),
             handshakes_by_ip: Arc::new(Mutex::new(HashMap::new())),
             offline: OfflineTracker::default(),
@@ -479,7 +496,7 @@ impl QuicMesh {
 
     /// When the open pairing window ends; `None` once it was used or
     /// closed.
-    pub fn pairing_window(&self) -> watch::Receiver<Option<tokio::time::Instant>> {
+    pub fn pairing_window(&self) -> watch::Receiver<Option<Instant>> {
         self.inner.pairing.window()
     }
 
@@ -490,18 +507,13 @@ impl QuicMesh {
         }
     }
 
-    /// Unpins a device and drops its connection.
+    /// Unpins a device and drops its connections.
     pub fn revoke(&self, id: &DeviceId) {
         self.inner.trust.revoke(id);
-        if let Some(conn) = self
-            .inner
-            .conns
-            .lock()
-            .ok()
-            .and_then(|mut c| c.remove(id).map(|(c, _)| c))
-        {
-            conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
+        if let Ok(mut conns) = self.inner.conns.lock() {
+            conns.remove(id);
         }
+        self.inner.end_open(Some(id), CLOSE_REVOKED);
     }
 
     /// Like [`QuicMesh::remove`], and tells the device in the closing of
@@ -550,14 +562,10 @@ impl QuicMesh {
             }
         }
         drop(listening);
-        let open: Vec<Connection> = inner
-            .conns
-            .lock()
-            .map(|mut c| c.drain().map(|(_, (conn, _))| conn).collect())
-            .unwrap_or_default();
-        for conn in open {
-            conn.close(VarInt::from_u32(CLOSE_SHUTDOWN), b"");
+        if let Ok(mut conns) = inner.conns.lock() {
+            conns.clear();
         }
+        inner.end_open(None, CLOSE_SHUTDOWN);
         if let Ok(mut peers) = inner.peers.lock() {
             peers.clear();
         }
@@ -933,15 +941,42 @@ impl Inner {
         let conns = self.conns.lock().ok()?;
         conns
             .get(to)
-            .map(|(c, _)| c.clone())
+            .map(|used| used.conn.clone())
             .filter(|c| c.close_reason().is_none())
+    }
+
+    /// Closes every open connection with `peer`, or with all devices.
+    fn end_open(&self, peer: Option<&DeviceId>, code: u32) {
+        let Ok(open) = self.open.lock() else { return };
+        for (id, conn) in open.iter() {
+            if peer.is_none_or(|peer| peer == id) {
+                conn.close(VarInt::from_u32(code), b"");
+            }
+        }
+    }
+
+    /// The connection a request goes out on, if there is one. While an
+    /// older one is asked whether it's still there, waits a moment for the
+    /// answer: when both devices dialed at once, the other one is about to
+    /// close the new one.
+    async fn settled(&self, to: &DeviceId) -> Option<Connection> {
+        let conn = self.cached(to)?;
+        let asking = {
+            let conns = self.conns.lock().ok()?;
+            conns.get(to).and_then(|used| used.asking.clone())
+        };
+        let Some((mut done, until)) = asking else {
+            return Some(conn);
+        };
+        let _ = timeout_at(until, done.changed()).await;
+        self.cached(to)
     }
 
     /// A live connection to a pinned device, opening one if needed. Calls
     /// that arrive while a dial is running wait for it instead of dialing
     /// again.
     async fn connection(self: &Arc<Self>, to: DeviceId) -> Result<Connection, MeshError> {
-        if let Some(conn) = self.cached(&to) {
+        if let Some(conn) = self.settled(&to).await {
             return Ok(conn);
         }
         let lock = {
@@ -952,7 +987,7 @@ impl Inner {
             dials.entry(to).or_default().clone()
         };
         let _dialing = lock.lock().await;
-        if let Some(conn) = self.cached(&to) {
+        if let Some(conn) = self.settled(&to).await {
             return Ok(conn);
         }
         // The dial we waited for failed: fail the same way, at once.
@@ -1015,7 +1050,7 @@ impl Inner {
     ///
     /// An older connection the rule would keep may be dead: a device that
     /// was killed dials back in while its old connection still looks open
-    /// here (#414). Unless `other_is_new`, the new one is used until the
+    /// here (#414). Unless `other_is_new`, the new one takes over until the
     /// older one has answered.
     fn register(
         self: &Arc<Self>,
@@ -1026,63 +1061,78 @@ impl Inner {
     ) -> Connection {
         bump(&self.counters.connections);
         self.offline.clear(&peer);
+        if let Ok(mut open) = self.open.lock() {
+            open.push((peer, conn.clone()));
+        }
         tokio::spawn(self.clone().serve(conn.clone(), peer));
         let Ok(mut conns) = self.conns.lock() else {
             return conn;
         };
-        let live_other = conns
+        let new = |asking| Used {
+            conn: conn.clone(),
+            opener: initiator,
+            asking,
+        };
+        let other = conns
             .get(&peer)
-            .filter(|(old, _)| old.close_reason().is_none() && old.stable_id() != conn.stable_id())
-            .cloned();
-        let (keep, extra) = match live_other {
+            .filter(|used| used.conn.close_reason().is_none())
+            .map(|used| (used.conn.clone(), used.opener));
+        match other {
             // Both dialed at once: the smaller id's connection wins on both
-            // sides. Same opener twice (an app restart, a re-pair): the new
-            // one wins, the old one is usually dead.
-            Some((old, old_initiator)) if old_initiator < initiator => {
+            // sides.
+            Some((old, opener)) if opener < initiator => {
                 if other_is_new {
-                    (old, Some(conn))
-                } else {
-                    conns.insert(peer, (conn.clone(), initiator));
-                    let kept = (old, old_initiator);
-                    tokio::spawn(self.clone().settle(peer, kept, conn.clone()));
-                    (conn, None)
+                    tokio::spawn(close_duplicate(conn));
+                    return old;
+                }
+                let (settled, asking) = watch::channel(());
+                conns.insert(peer, new(Some((asking, Instant::now() + ANSWER_WAIT))));
+                let old = Used {
+                    conn: old,
+                    opener,
+                    asking: None,
+                };
+                tokio::spawn(self.clone().settle(peer, old, conn.clone(), settled));
+            }
+            other => {
+                conns.insert(peer, new(None));
+                // Same opener twice (an app restart, a re-pair): the old one
+                // is usually dead.
+                if let Some((old, _)) = other {
+                    tokio::spawn(close_duplicate(old));
                 }
             }
-            Some((old, _)) => {
-                conns.insert(peer, (conn.clone(), initiator));
-                (conn, Some(old))
-            }
-            None => {
-                conns.insert(peer, (conn.clone(), initiator));
-                (conn, None)
-            }
-        };
-        if let Some(extra) = extra {
-            tokio::spawn(close_duplicate(extra));
         }
-        keep
+        conn
     }
 
     /// Goes back to `old`, the connection the rule keeps, once it has
     /// answered, and closes `new`. If `new` is no longer the one in use
     /// (closed, revoked, replaced), `old` is closed instead, as it is
-    /// when no answer comes.
-    async fn settle(self: Arc<Self>, peer: DeviceId, old: (Connection, DeviceId), new: Connection) {
+    /// when no answer comes. Drops `settled` when that's decided.
+    async fn settle(
+        self: Arc<Self>,
+        peer: DeviceId,
+        old: Used,
+        new: Connection,
+        settled: watch::Sender<()>,
+    ) {
         let idle = Duration::from_millis(IDLE_TIMEOUT_MS.into());
-        if !timeout(idle, answers(&old.0)).await.unwrap_or(false) {
-            old.0.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
+        if !timeout(idle, answers(&old.conn)).await.unwrap_or(false) {
+            old.conn.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
             return;
         }
         let extra = match self.conns.lock() {
             Ok(mut conns) => match conns.get_mut(&peer) {
-                Some(used) if used.0.stable_id() == new.stable_id() => {
+                Some(used) if used.conn.stable_id() == new.stable_id() => {
                     *used = old;
                     new
                 }
-                _ => old.0,
+                _ => old.conn,
             },
             Err(_) => return,
         };
+        drop(settled);
         close_duplicate(extra).await;
     }
 
@@ -1144,9 +1194,12 @@ impl Inner {
             }));
         }
         if let Ok(mut conns) = self.conns.lock()
-            && conns.get(&peer).map(|(c, _)| c.stable_id()) == Some(conn.stable_id())
+            && conns.get(&peer).map(|used| used.conn.stable_id()) == Some(conn.stable_id())
         {
             conns.remove(&peer);
+        }
+        if let Ok(mut open) = self.open.lock() {
+            open.retain(|(_, c)| c.stable_id() != conn.stable_id());
         }
     }
 

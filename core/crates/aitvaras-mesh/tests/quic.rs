@@ -511,9 +511,10 @@ fn say(name: &'static str, mut rx: mpsc::Receiver<Incoming>) {
     });
 }
 
-/// A relay to `target` that drops everything while its switch is off.
-async fn switched_relay(target: SocketAddr) -> (SocketAddr, Arc<AtomicBool>) {
-    let sock = UdpSocket::bind(loopback()).await.expect("relay");
+/// A relay to `target` that drops everything while its switch is off and
+/// takes `delay` each way.
+async fn switched_relay(target: SocketAddr, delay: Duration) -> (SocketAddr, Arc<AtomicBool>) {
+    let sock = Arc::new(UdpSocket::bind(loopback()).await.expect("relay"));
     let addr = sock.local_addr().expect("addr");
     let on = Arc::new(AtomicBool::new(true));
     let passes = on.clone();
@@ -526,7 +527,11 @@ async fn switched_relay(target: SocketAddr) -> (SocketAddr, Arc<AtomicBool>) {
             }
             let to = if from == target { client } else { Some(target) };
             if let (true, Some(to)) = (passes.load(Ordering::SeqCst), to) {
-                let _ = sock.send_to(&buf[..n], to).await;
+                let (sock, data) = (sock.clone(), buf[..n].to_vec());
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    let _ = sock.send_to(&data, to).await;
+                });
             }
         }
     });
@@ -552,6 +557,7 @@ struct Doubt {
     new: QuicMesh,
     /// Lets the silent one through again.
     heard: Arc<AtomicBool>,
+    store: aitvaras_mesh::MemorySecretStore,
 }
 
 /// `busy` requests stay open on the first connection.
@@ -570,7 +576,7 @@ async fn doubt(busy: usize) -> Doubt {
     let seen = echo(rx);
     let (old, rx) = start(load()).await.expect("start");
     say("old", rx);
-    let (relay, heard) = switched_relay(old.local_addr().expect("addr")).await;
+    let (relay, heard) = switched_relay(old.local_addr().expect("addr"), Duration::ZERO).await;
     me.pair(&old.open_pairing(vec![relay])).await.expect("pair");
     assert_eq!(ask(&me, device).await, Ok(b"old".to_vec()));
     for _ in 0..busy {
@@ -595,6 +601,15 @@ async fn doubt(busy: usize) -> Doubt {
         old,
         new,
         heard,
+        store,
+    }
+}
+
+impl Doubt {
+    async fn close(&self) {
+        for mesh in [&self.me, &self.old, &self.new] {
+            mesh.close().await;
+        }
     }
 }
 
@@ -621,9 +636,7 @@ async fn a_connection_that_answers_again_is_kept_and_the_new_one_ends() {
         asked,
         "asking whether it's there is no request"
     );
-    for mesh in [&d.me, &d.old, &d.new] {
-        mesh.close().await;
-    }
+    d.close().await;
 }
 
 /// The device keeps the older connection up, but it's so full that no
@@ -634,9 +647,7 @@ async fn a_connection_that_stays_up_without_an_answer_ends() {
     d.heard.store(true, Ordering::SeqCst);
     until("one left", || d.me.open_connections() == 1).await;
     assert_eq!(ask(&d.me, d.device).await, Ok(b"new".to_vec()));
-    for mesh in [&d.me, &d.old, &d.new] {
-        mesh.close().await;
-    }
+    d.close().await;
 }
 
 /// Revoked while its older connection is in doubt: the answer that comes
@@ -658,9 +669,56 @@ async fn a_device_revoked_while_in_doubt_stays_out() {
     d.me.set_peer_addrs(d.device, Vec::new());
     d.me.trust().pin(d.device);
     assert!(ask(&d.me, d.device).await.is_err(), "nothing was kept");
-    for mesh in [&d.me, &d.old, &d.new] {
-        mesh.close().await;
+    d.close().await;
+}
+
+/// Cutting a device off, or getting a new key, ends all its connections at
+/// once: nothing it asked before on the one in doubt is still answered.
+#[tokio::test]
+async fn cutting_a_device_off_ends_the_connection_in_doubt_too() {
+    type Cut = fn(&QuicMesh, &DeviceId);
+    let cuts: [Cut; 4] = [
+        |me, id| me.revoke(id),
+        |me, id| me.remove(id),
+        |me, id| me.dismiss(id, "Test"),
+        |me, _| {
+            me.replace_identity(DeviceIdentity::generate().expect("identity"))
+                .expect("new key");
+        },
+    ];
+    for cut in cuts {
+        // So full that it can't answer, and would only end after 15 s.
+        let d = doubt(32).await;
+        d.heard.store(true, Ordering::SeqCst);
+        cut(&d.me, &d.device);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            until("all ended", || d.me.open_connections() == 0),
+        )
+        .await
+        .expect("at once");
+        d.close().await;
     }
+}
+
+/// The device comes in twice while its first connection is in doubt: when
+/// that one answers, the newest stays.
+#[tokio::test]
+async fn a_second_new_connection_is_not_replaced_by_the_oldest() {
+    let d = doubt(0).await;
+    let id = DeviceIdentity::load_or_create(&d.store).expect("identity");
+    let (third, rx) = QuicMesh::start(id, TrustStore::new(), QuicConfig::listener(loopback()))
+        .await
+        .expect("start");
+    say("third", rx);
+    third.trust().pin(d.me.local_id());
+    third.set_peer_addrs(d.me.local_id(), vec![d.me.local_addr().expect("addr")]);
+    ask(&third, d.me.local_id()).await.expect("it comes in");
+    d.heard.store(true, Ordering::SeqCst);
+    until("one left", || d.me.open_connections() == 1).await;
+    assert_eq!(ask(&d.me, d.device).await, Ok(b"third".to_vec()));
+    third.close().await;
+    d.close().await;
 }
 
 /// Keys that aren't paired (never, or no longer) dial again and again, with
@@ -746,7 +804,7 @@ async fn a_request_that_dialed_goes_on_the_connection_that_stays() {
         (b, a)
     };
     say("small", small_rx);
-    let (relay, on) = switched_relay(small.local_addr().expect("addr")).await;
+    let (relay, on) = switched_relay(small.local_addr().expect("addr"), Duration::ZERO).await;
     on.store(false, Ordering::SeqCst);
     big.trust().pin(small.local_id());
     big.set_peer_addrs(small.local_id(), vec![relay]);
@@ -765,6 +823,44 @@ async fn a_request_that_dialed_goes_on_the_connection_that_stays() {
     let reply = slow.await.expect("join");
     assert_eq!(big.stats().connections, 2, "and the dial got through");
     assert_eq!(reply, Ok(b"small".to_vec()));
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// Both dialed at once, and the smaller id's connection was there first: a
+/// request it starts before it heard back goes on that one too, not on the
+/// one the other device is about to close.
+#[tokio::test]
+async fn a_request_right_after_both_dialed_is_not_cut_off() {
+    let (a, b) = (listener().await, listener().await);
+    let ((small, _rx), (big, big_rx)) = if a.0.local_id() < b.0.local_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    say("big", big_rx);
+    let far = Duration::from_millis(100);
+    let (to_big, _on) = switched_relay(big.local_addr().expect("addr"), far).await;
+    let (to_small, on) = switched_relay(small.local_addr().expect("addr"), Duration::ZERO).await;
+    on.store(false, Ordering::SeqCst);
+    for (one, other, at) in [(&small, &big, to_big), (&big, &small, to_small)] {
+        one.trust().pin(other.local_id());
+        one.set_peer_addrs(other.local_id(), vec![at]);
+    }
+    let dials = tokio::spawn({
+        let (big, to) = (big.clone(), small.local_id());
+        async move { big.send(to, Vec::new(), DEADLINE).await }
+    });
+    until("it dials", || big.stats().connect_attempts == 1).await;
+    ask(&small, big.local_id()).await.expect("its own is there");
+    on.store(true, Ordering::SeqCst);
+    until("both are", || small.stats().connections == 2).await;
+    let reply = small
+        .request(big.local_id(), b"slow".to_vec(), 2 * DEADLINE)
+        .await;
+    assert_eq!(reply, Ok(b"big".to_vec()));
+    let _ = dials.await;
     for mesh in [&small, &big] {
         mesh.close().await;
     }
