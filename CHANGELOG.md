@@ -67,6 +67,9 @@ Notable changes per release. The format follows
 - A chat could be moved while a message waited for its handover card after a
   failed summary; the message arrived without its card. The card is answered
   first now.
+- With a handover card open, a failed turn the old agent had started itself
+  offered Retry for the message before it, and answering the card could end
+  that turn in the middle.
 
 ## [0.1.0] - 2026-12-21
 
