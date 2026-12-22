@@ -1,13 +1,24 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.ui.settings.symbol
+import app.aitvaras.android.ui.LineButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,8 +30,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.coerceAtLeast
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.MoveRequest
@@ -30,12 +52,18 @@ import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.words
 import app.aitvaras.android.ui.AitvarasButton
-import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.Chip
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
+import app.aitvaras.android.ui.OptionTile
+import app.aitvaras.android.ui.Segments
 import app.aitvaras.android.ui.Sheet
+import app.aitvaras.android.ui.SheetGroupTitle
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
@@ -50,10 +78,17 @@ val ChatMode.title: String
         ChatMode.FULL_ACCESS -> "Full access"
     }
 
+val ChatMode.hint: String
+    get() = when (this) {
+        ChatMode.ASK -> "Asks before every change"
+        ChatMode.AUTO -> "Works alone, asks when it’s risky"
+        ChatMode.FULL_ACCESS -> "Never asks, for 60 minutes"
+    }
+
 val ChatMode.symbol: Int
     get() = when (this) {
         ChatMode.ASK -> R.drawable.sym_shield
-        ChatMode.AUTO -> R.drawable.sym_verified
+        ChatMode.AUTO -> R.drawable.sym_auto_awesome
         ChatMode.FULL_ACCESS -> R.drawable.sym_gpp_maybe
     }
 
@@ -141,35 +176,77 @@ private fun minutesLeft(settings: RunSettings): Int? {
     return minutesLeft(ends, now)
 }
 
-/** The composer's one settings control: it shows the agent and the mode, and opens the sheet. */
+/** The models of the chosen agent there. */
 @Composable
-fun SettingsPill(settings: RunSettings, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    val risky = settings.mode == ChatMode.FULL_ACCESS
+private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(settings.device, settings.agent) {
+    val device = settings.device
+    val agent = settings.agent
+    if (device == null || agent == null) Result.success(emptyList()) else runCatching { device.core.agentModels(agent) }
+}
+
+private fun RunSettings.chosen(models: List<ChatModel>) = models.firstOrNull { it.id == model } ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
+
+/** "Opus, Medium". Without a model list it is the agent. */
+@Composable
+fun modelTitle(settings: RunSettings, effort: Boolean = true): String {
+    val model = settings.chosen(rememberModels(settings).getOrDefault(emptyList()))
+    val name = model?.name ?: settings.model.ifEmpty { settings.agent?.title ?: "None" }
+    val level = settings.effort.ifEmpty { model?.defaultEffort.orEmpty() }
+    return if (effort && level.isNotEmpty()) "$name, ${effortTitle(level)}" else name
+}
+
+/** The same for a choice that belongs to no chat, by the list of [device]. */
+@Composable
+fun agentTitle(device: PairedDevice?, choice: AgentChoice): String =
+    modelTitle(RunSettings(device, emptyList(), choice.agent, choice.model, choice.effort, ChatMode.ASK, {}, {}, {}, {}, {}, onlyAgent = true))
+
+/** What answers, beside the text while the user writes. */
+@Composable
+fun ModelChip(settings: RunSettings, open: () -> Unit) = Box(
+    Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch),
+    contentAlignment = Alignment.Center,
+) {
     Row(
-        modifier.clip(RoundedCornerShape(T.Radius.full)).background(if (risky) T.Color.Risk.fill() else T.Color.Fill.secondary())
-            .clickable(onClickLabel = "Change the chat's settings", role = Role.Button) { open = true }
-            .heightIn(min = T.Control.touch).padding(horizontal = T.Space.md),
-        horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
+        Modifier.background(T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = T.Space.md),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        val ink = if (risky) T.Color.Risk.text() else T.Color.Text.primary()
-        Symbol(if (settings.modeWaits) R.drawable.sym_schedule else settings.mode.symbol, tint = ink, size = T.Icon.frameMd)
-        val left = minutesLeft(settings)
+        Symbol(R.drawable.sym_cloud, size = 14.dp)
         Text(
-            // Next to the minutes there is no room for both, and the header names the agent.
-            listOfNotNull(settings.agent?.title.takeIf { left == null }, settings.mode.title).joinToString(", "), Modifier.weight(1f, fill = false), color = ink, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(T.FontWeight.medium),
+            // Next to the minutes there is no room for both.
+            modelTitle(settings, effort = settings.mode != ChatMode.FULL_ACCESS), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TypeRole.Footnote.style(T.FontWeight.medium),
         )
-        left?.let {
-            Text("$it min", color = if (it <= 5) T.Color.State.needsYou() else ink, maxLines = 1, style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
+    }
+}
+
+/** What it may do, as an icon; in Full access in red with the minutes left. */
+@Composable
+fun ModeChip(settings: RunSettings, open: () -> Unit) {
+    val risky = settings.mode == ChatMode.FULL_ACCESS
+    val left = minutesLeft(settings)
+    val name = listOfNotNull("Permissions: ${settings.mode.title}", if (settings.modeWaits) "from the next turn" else null, left?.let { "$it minutes left" }).joinToString(", ")
+    Box(
+        Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
+            .clearAndSetSemantics {
+                contentDescription = name
+                role = Role.Button
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val ink = if (risky) T.Color.Risk.text() else T.Color.Text.secondary()
+        Row(
+            Modifier.background(if (risky) T.Color.Risk.fill() else T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Symbol(if (settings.modeWaits) R.drawable.sym_schedule else settings.mode.symbol, tint = ink, size = 17.dp)
+            if (left != null) Text("${left}m", color = ink, maxLines = 1, style = TypeRole.Footnote.style(T.FontWeight.medium).copy(fontFeatureSettings = "tnum"))
         }
     }
-    if (open) SettingsSheet(settings) { open = false }
 }
 
 /** The agent, model and effort new chats of a project start with. The models are those of [device]. */
 @Composable
-fun AgentSheet(device: PairedDevice?, chosen: AgentChoice?, close: () -> Unit, set: (AgentChoice) -> Unit) {
+fun AgentSheet(device: PairedDevice?, chosen: AgentChoice?, close: () -> Unit, set: (AgentChoice) -> Unit, below: @Composable () -> Unit = {}) {
     val choice = chosen ?: AgentChoice(ChatAgent.CLAUDE_CODE)
     SettingsSheet(
         RunSettings(
@@ -177,73 +254,96 @@ fun AgentSheet(device: PairedDevice?, chosen: AgentChoice?, close: () -> Unit, s
             { set(AgentChoice(it)) }, { set(choice.copy(model = it.id, effort = if (choice.effort in it.efforts) choice.effort else "")) },
             { set(choice.copy(effort = it)) }, {}, onlyAgent = true,
         ),
-        close,
+        close, below,
     )
 }
 
-private enum class Step(val title: String) { Device("Device"), Agent("Agent"), Model("Model"), Effort("Effort"), Permissions("Permissions") }
-
-/** One sheet: a row per setting, each opening its list in the same sheet. */
+/** Everything a chat is set to, on one sheet (android.md, "Composer"). */
 @Composable
-private fun SettingsSheet(settings: RunSettings, close: () -> Unit) {
-    var step by remember { mutableStateOf<Step?>(null) }
-    val models = remember(settings.device, settings.agent) {
-        val device = settings.device
-        val agent = settings.agent
-        if (device == null || agent == null) Result.success(emptyList()) else runCatching { device.core.agentModels(agent) }
+fun SettingsSheet(settings: RunSettings, close: () -> Unit, below: @Composable () -> Unit = {}) =
+    Sheet(if (settings.onlyAgent) "Model" else "Chat settings", close, title = null) {
+        SettingsBody(settings)
+        below()
     }
-    val known = models.getOrDefault(emptyList())
-    val model = known.firstOrNull { it.id == settings.model } ?: known.firstOrNull { it.isDefault }.takeIf { settings.model.isEmpty() }
-    fun back() {
-        step = null
+
+@Composable
+internal fun SettingsBody(settings: RunSettings) {
+    val models = rememberModels(settings)
+    if (!settings.onlyAgent) {
+        SheetGroupTitle("Device", first = true)
+        // A chat that can't go anywhere else still says where it is.
+        val devices = settings.devices.ifEmpty { listOfNotNull(settings.device) }
+        Choice(devices.map { Option(it.id, it.row.name, if (it.isOnline && it.isBlocked) "Not allowed" else if (it.isOnline) "" else it.row.status, it.row.symbol) }, settings.device?.id) { id ->
+            devices.firstOrNull { it.id == id }?.let(settings.setDevice)
+        }
     }
-    Sheet(step?.title ?: if (settings.onlyAgent) "Agent" else "Chat settings", { if (step == null) close() else back() }) {
-        when (step) {
-            null -> Column {
-                if (!settings.onlyAgent) ListRow("Device", settings.device?.row?.name ?: "None", onClick = if (settings.devices.isEmpty()) null else ({ step = Step.Device })) { if (settings.devices.isNotEmpty()) Opens() }
-                ListRow("Agent", settings.agent?.title ?: "None", onClick = { step = Step.Agent }) { Opens() }
-                ListRow("Model", model?.name ?: settings.model.ifEmpty { "Agent's default" }, onClick = { step = Step.Model }) { Opens() }
-                if (model?.efforts?.isNotEmpty() == true) {
-                    ListRow("Effort", effortTitle(settings.effort.ifEmpty { model.defaultEffort.orEmpty() }), onClick = { step = Step.Effort }) { Opens() }
-                }
-                if (!settings.onlyAgent) ListRow("Permissions", if (settings.modeWaits) "${settings.mode.title} from the next turn" else settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
-                minutesLeft(settings)?.let { ListRow("Full access ends in $it min") { AitvarasButton("Add an Hour") { settings.addHour() } } }
-            }
-            Step.Device -> OptionList(settings.devices.map { Option(it.id, it.row.name, if (it.isOnline && it.isBlocked) "Not allowed" else it.row.status) }, settings.device?.id) { id ->
-                settings.devices.firstOrNull { it.id == id }?.let(settings.setDevice)
-                close()
-            }
-            Step.Agent -> OptionList(ChatAgent.entries.map { Option<ChatAgent?>(it, it.title) }, settings.agent) {
-                if (it != null && it != settings.agent) settings.setAgent(it)
-                back()
-            }
-            Step.Model -> {
-                val problem = models.exceptionOrNull()
-                if (known.isEmpty()) {
-                    Text(
-                        (problem as? Exception)?.words() ?: "This device hasn't sent its models yet.",
-                        Modifier.padding(horizontal = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Body.style(),
-                    )
-                }
-                OptionList(known.map { Option(it.id, it.name, it.description) }, model?.id.orEmpty()) { id ->
-                    known.firstOrNull { it.id == id }?.let(settings.setModel)
-                    back()
-                }
-            }
-            Step.Effort -> OptionList(model?.efforts.orEmpty().map { Option(it, effortTitle(it)) }, settings.effort.ifEmpty { model?.defaultEffort.orEmpty() }) {
-                settings.setEffort(it)
-                back()
-            }
-            Step.Permissions -> OptionList(ChatMode.entries.map { Option(it, it.title, symbol = it.symbol, risky = it == ChatMode.FULL_ACCESS) }, settings.mode) {
-                if (it != settings.mode) settings.setMode(it)
-                close()
-            }
+    SheetGroupTitle("Model", first = settings.onlyAgent)
+    Segments(ChatAgent.entries.map { Option<ChatAgent?>(it, it.title) }, settings.agent) { if (it != null && it != settings.agent) settings.setAgent(it) }
+    Models(settings, models)
+    if (settings.onlyAgent) return
+    SheetGroupTitle("Permissions")
+    OptionList(ChatMode.entries.map { Option(it, it.title, it.hint, it.symbol, it == ChatMode.FULL_ACCESS) }, settings.mode) { if (it != settings.mode) settings.setMode(it) }
+    if (settings.modeWaits) SheetLine { Text("${settings.mode.title} starts with the next turn.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) }
+    minutesLeft(settings)?.let {
+        SheetLine {
+            Text(
+                buildAnnotatedString {
+                    append("Ends in ")
+                    withStyle(SpanStyle(fontWeight = T.FontWeight.semibold)) { append("$it min") }
+                },
+                Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style(),
+            )
+            AitvarasButton("Add an Hour") { settings.addHour() }
         }
     }
 }
 
+/** Two or three beside each other; more than that below each other. */
 @Composable
-private fun Opens() = Symbol(R.drawable.sym_chevron_right, tint = T.Color.Text.tertiary())
+private fun <Value> Choice(options: List<Option<Value>>, chosen: Value, pick: (Value) -> Unit) =
+    if (options.size <= 3 && options.all { it.hint.isEmpty() }) Segments(options, chosen, pick = pick) else OptionList(options, chosen, pick)
+
+@Composable
+private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
+    val models = result.getOrDefault(emptyList())
+    val model = settings.chosen(models)
+    var all by remember(settings.agent) { mutableStateOf(false) }
+    if (models.isEmpty()) return Text(
+        (result.exceptionOrNull() as? Exception)?.words() ?: "This device hasn't sent its models yet.", Modifier.padding(horizontal = 14.dp, vertical = T.Space.md),
+        color = T.Color.Text.secondary(), style = TypeRole.Body.style(),
+    )
+    val first = models.filterNot { it.more }.ifEmpty { models }
+    // The chosen one is always in view.
+    val shown = if (all) models else first + listOfNotNull(model?.takeIf { it !in first })
+    Column(Modifier.padding(top = T.Space.sm).selectableGroup(), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+        val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 3
+        for (line in shown.chunked(columns)) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            for (one in line) OptionTile(one.name, one.description, one.id == model?.id, Modifier.weight(1f).fillMaxHeight(), compact = true) { settings.setModel(one) }
+            repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+        }
+        if (shown.size < models.size) Box(Modifier.padding(start = 6.dp)) { LineButton("More models") { all = true } }
+    }
+    val efforts = model?.efforts.orEmpty()
+    if (efforts.isEmpty()) return
+    val chosen = settings.effort.ifEmpty { model?.defaultEffort.orEmpty() }
+    val options = efforts.map { Option(it, effortTitle(it)) }
+    if (efforts.size > 4 || LocalDensity.current.fontScale > 1.3f) {
+        SheetGroupTitle("Effort")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) { for (one in options) Chip(one.title, on = one.value == chosen, height = 40.dp) { settings.setEffort(one.value) } }
+    } else Row(
+        Modifier.padding(start = 14.dp, top = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Effort", color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        Segments(options, chosen, Modifier.weight(1f), small = true, pick = settings.setEffort)
+    }
+}
+
+/** A line of a sheet that says something and may have a button. */
+@Composable
+fun SheetLine(content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(start = 14.dp, top = T.Space.sm).heightIn(min = T.Control.touch), horizontalArrangement = Arrangement.spacedBy(T.Space.md),
+    verticalAlignment = Alignment.CenterVertically, content = content,
+)
 
 private fun effortTitle(effort: String) = when (effort) {
     "" -> "Agent's default"

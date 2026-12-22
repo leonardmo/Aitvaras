@@ -1,51 +1,86 @@
 package app.aitvaras.android.ui.settings
 
-import androidx.activity.compose.BackHandler
+import app.aitvaras.android.ui.LineButton
+import android.provider.Settings
 import androidx.activity.compose.LocalActivity
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.BuildConfig
 import app.aitvaras.android.R
 import app.aitvaras.android.device.Trust
+import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.AskText
+import app.aitvaras.android.ui.Backdrop
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.EmptyState
-import app.aitvaras.android.ui.GroupTitle
+import app.aitvaras.android.ui.GlassButton
+import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
-import app.aitvaras.android.ui.ScreenTitle
+import app.aitvaras.android.ui.PlacePage
 import app.aitvaras.android.ui.Sheet
+import app.aitvaras.android.ui.SubPage
 import app.aitvaras.android.ui.SwitchRow
-import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TextDialog
+import app.aitvaras.android.ui.Tile
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chat.AskCard
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
-import app.aitvaras.android.ui.chat.LineButton
+import app.aitvaras.android.ui.chat.agentTitle
+import app.aitvaras.android.ui.chat.hint
+import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.diagonal
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.group
+import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.pairing.AddDevicePage
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AccessRow
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.SettingControl
@@ -54,57 +89,94 @@ import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.WaitingDevice
 
 /**
- * Settings: a list of pages, then the page (settings-and-empty-states.md).
- * Every setting comes from the core's registry; the phone leaves out what
- * only a Mac or a server does.
+ * Settings (settings-and-empty-states.md): the four places' list, or the
+ * [page] that is open. Every setting comes from the core's registry; the
+ * phone leaves out what only a Mac or a server does.
  */
 @Composable
-fun SettingsScreen(session: Session) {
+fun SettingsScreen(session: Session, page: String?) {
     val leave = { session.settingsPage = null }
-    BackHandler(session.settingsPage != null, leave)
-    when (val open = session.settingsPage) {
+    when (page) {
         null -> Pages(session) { session.settingsPage = it }
-        CHATS -> RegistryPage(session, "Chats", SettingsPage.CHATS, leave)
+        CHATS -> RegistryPage(session, "Chats", listOf(SettingsPage.CHATS), leave)
         PERMISSIONS -> Permissions(session, leave)
-        PHONE -> RegistryPage(session, "This phone", SettingsPage.DEVICE, leave)
-        APPEARANCE -> RegistryPage(session, "Appearance", SettingsPage.APPEARANCE, leave)
+        PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave) {
+            item(key = "version") { Group(title = "Version") { ListRow("Aitvaras") { Text(BuildConfig.VERSION_NAME, color = T.Color.Text.secondary(), style = TypeRole.Body.style()) } } }
+        }
         ADD_DEVICE -> AddDevicePage(session, leave)
         SERVERS -> ServersPage(session, leave)
-        else -> DevicePage(session, session.devices.firstOrNull { it.id == open }, leave)
+        else -> DevicePage(session, session.devices.firstOrNull { it.id == page }, leave)
     }
 }
 
 private const val CHATS = "chats"
 private const val PERMISSIONS = "permissions"
 private const val PHONE = "phone"
-private const val APPEARANCE = "appearance"
 private const val SERVERS = "servers"
 private const val ADD_DEVICE = "add-device"
 
 @Composable
-private fun Pages(session: Session, open: (String) -> Unit) = LazyColumn(Modifier.fillMaxSize()) {
-    item { ScreenTitle("Settings") }
+private fun Pages(session: Session, open: (String) -> Unit) = PlacePage("Settings") {
     items(session.group.waiting, key = { "waiting ${it.id}" }) {
-        Box(Modifier.padding(horizontal = T.Space.lg, vertical = T.Space.sm)) { JoinCard(session, it) }
+        Box(Modifier.animateItem().padding(bottom = T.Space.xl)) { JoinCard(session, it) }
     }
-    item { GroupTitle("All devices") }
-    item { ListRow("Chats", symbol = R.drawable.sym_chat, onClick = { open(CHATS) }) { Opens() } }
-    item { ListRow("Permissions", symbol = R.drawable.sym_verified, onClick = { open(PERMISSIONS) }) { Opens() } }
-    item { ListRow("MCP servers", symbol = R.drawable.sym_extension, onClick = { open(SERVERS) }) { Opens() } }
-    item { GroupTitle("Devices") }
-    item { ListRow("This phone", symbol = R.drawable.sym_mobile, onClick = { open(PHONE) }) { Opens() } }
-    items(session.devices, key = { it.id }) { device ->
-        val symbol = if (device.row.hasScreen == false) R.drawable.sym_dns else R.drawable.sym_laptop_mac
-        ListRow(device.row.name, device.row.status, symbol = symbol, onClick = { open(device.id) }) { Opens() }
+    item(key = "devices") {
+        Group(title = "Devices") {
+            for (device in session.devices) ListRow(
+                device.row.name, listOfNotNull(device.row.status, device.running).joinToString(", "), symbol = device.row.symbol, online = device.isOnline,
+                onClick = { open(device.id) },
+            ) { Next() }
+            ListRow("This phone", "Notifications, appearance", symbol = R.drawable.sym_mobile, onClick = { open(PHONE) }) { Next() }
+            ListRow("Add device", symbol = R.drawable.sym_add, onClick = { open(ADD_DEVICE) }) { Next() }
+        }
     }
-    item { ListRow("Add device", symbol = R.drawable.sym_add, onClick = { open(ADD_DEVICE) }) { Opens() } }
-    item { GroupTitle("This phone") }
-    item { ListRow("Appearance", symbol = R.drawable.sym_brush, onClick = { open(APPEARANCE) }) { Opens() } }
-    item { ListRow("Version", BuildConfig.VERSION_NAME, symbol = R.drawable.sym_info) }
+    item(key = "all devices") {
+        val grants = session.grants.rows.size
+        val servers = session.servers.rows.count { server -> server.projects.any { it.on } }
+        Group(title = "All devices") {
+            ListRow("Chats", startsWith(session), symbol = R.drawable.sym_chat_bubble, onClick = { open(CHATS) }) { Next() }
+            ListRow("Permissions", if (grants == 0) "Nothing allowed for good" else "$grants allowed for good", symbol = R.drawable.sym_shield, onClick = { open(PERMISSIONS) }) { Next() }
+            ListRow("MCP servers", if (servers == 0) "None on" else "$servers on", symbol = R.drawable.sym_auto_awesome, onClick = { open(SERVERS) }) { Next() }
+        }
+    }
+    session.settings.rows.firstOrNull { it.id == Backdrop.SETTING }?.let { row -> item(key = "backdrop") { Backdrops(session, row) } }
 }
 
+/** "Opus, Medium, Auto": what new chats start with. */
 @Composable
-private fun Opens() = Symbol(R.drawable.sym_chevron_right, tint = T.Color.Text.tertiary())
+private fun startsWith(session: Session): String {
+    val rows = session.settings.rows
+    fun value(id: String) = rows.firstOrNull { it.id == id }?.let { SettingValues.string(it.valueJson) }.orEmpty()
+    val agent = if (value("chats.agent") == "codex") ChatAgent.CODEX else ChatAgent.CLAUDE_CODE
+    val model = agentTitle(session.devices.firstOrNull { it.takesChats }, AgentChoice(agent, value("chats.model"), value("chats.effort")))
+    return listOf(model, SettingValues.title(value("chats.mode"))).filter { it.isNotEmpty() }.joinToString(", ")
+}
+
+/** "2 chats running". */
+private val PairedDevice.running: String?
+    get() = chats.rows.count { it.state == ChatState.RUNNING && !it.archived }.takeIf { it > 0 && isOnline }?.let { if (it == 1) "1 chat running" else "$it chats running" }
+
+/** This phone's gradient; each device has its own. */
+@Composable
+private fun Backdrops(session: Session, row: SettingRow) = Group(title = "Backdrop") {
+    val chosen = SettingValues.string(row.valueJson)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 15.dp, vertical = T.Space.xs).selectableGroup(), Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        for (backdrop in Backdrop.entries) Box(
+            Modifier.size(T.Control.touch).clip(CircleShape).selectable(backdrop.id == chosen, role = Role.RadioButton) { session.set(row, SettingValues.quoted(backdrop.id)) }
+                .semantics { contentDescription = backdrop.name },
+            contentAlignment = Alignment.Center,
+        ) {
+            val ring = if (backdrop.id == chosen) Modifier.border(2.dp, T.Color.Line.focus(), CircleShape) else Modifier
+            Box(Modifier.size(38.dp).background(backdrop.colors().diagonal(), CircleShape).then(ring))
+        }
+    }
+}
+
+val DeviceRow.symbol: Int
+    @DrawableRes get() = if (hasScreen == false) R.drawable.sym_dns else R.drawable.sym_laptop_mac
 
 /** How it's reached. A device this phone can't reach itself still syncs, through the server. */
 val DeviceRow.status: String
@@ -118,26 +190,26 @@ val DeviceRow.status: String
 /** What does something on a phone. The updater, the Mac's backdrop and its shortcuts don't. */
 fun SettingRow.isForPhone() = id !in setOf(
     "device.updates.check", "device.updates.automatic", "device.updates.keepVersion", "device.notifications.sound",
-    "appearance.backdrop", "appearance.backdropColors", "appearance.alwaysAnimate", "appearance.chatTextSize",
+    // The backdrop has its own swatches.
+    Backdrop.SETTING, "appearance.backdropColors", "appearance.alwaysAnimate", "appearance.chatTextSize",
 ) && when (control) {
     is SettingControl.Toggle, is SettingControl.Choice, is SettingControl.Text -> true
     is SettingControl.ColorPair, is SettingControl.Addresses, is SettingControl.Port, is SettingControl.Action -> false
 }
 
 @Composable
-private fun RegistryPage(session: Session, title: String, page: SettingsPage, back: () -> Unit) {
-    val rows = session.settings.rows.filter { it.page == page && it.isForPhone() }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "title") { ScreenTitle(title, back = back) }
+private fun RegistryPage(session: Session, title: String, pages: List<SettingsPage>, back: () -> Unit, more: LazyListScope.() -> Unit = {}) {
+    val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }
+    SubPage(title, back) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
         registry(rows) { row, json -> session.set(row, json) }
+        more()
     }
 }
 
 private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, change: (SettingRow, String) -> Unit) {
-    for ((group, inside) in rows.groupBy { it.group }) {
-        item(key = "group $group") { GroupTitle(group) }
-        items(inside, key = { it.id }) { SettingControlRow(it, enabled) { json -> change(it, json) } }
+    for ((group, inside) in rows.groupBy { it.group }) item(key = "group $group") {
+        Group(title = group) { for (row in inside) key(row.id) { SettingControlRow(row, enabled) { json -> change(row, json) } } }
     }
 }
 
@@ -148,7 +220,7 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
         is SettingControl.Toggle -> SwitchRow(row.name, row.hint, SettingValues.bool(row.valueJson) ?: false, enabled) { change(it.toString()) }
         is SettingControl.Choice -> {
             val value = SettingValues.string(row.valueJson).orEmpty()
-            ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Value(SettingValues.title(value)) }
+            ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Next(SettingValues.title(value)) }
             if (open) Sheet(row.name, { open = false }) {
                 OptionList(control.choices.map { Option(it, SettingValues.title(it)) }, value) {
                     open = false
@@ -158,7 +230,7 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
         }
         is SettingControl.Text -> {
             val value = SettingValues.string(row.valueJson).orEmpty()
-            ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Value(value.ifEmpty { "Default" }) }
+            ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Next(value.ifEmpty { "Default" }) }
             if (open) TextDialog(row.name, value, control.maxLength.toInt(), "Agent's default", close = { open = false }) { change(SettingValues.quoted(it)) }
         }
         else -> {}
@@ -166,63 +238,57 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
 }
 
 @Composable
-private fun Value(text: String) = Text(text, color = T.Color.Text.secondary(), style = TypeRole.Body.style())
-
-@Composable
-private fun Permissions(session: Session, back: () -> Unit) = LazyColumn(Modifier.fillMaxSize()) {
-    item(key = "title") { ScreenTitle("Permissions", back = back) }
+private fun Permissions(session: Session, back: () -> Unit) = SubPage("Permissions", back) {
     val grants = session.grants.rows
     if (grants.isEmpty()) item(key = "empty") { EmptyState("Nothing yet", "Always Allow on a card adds it here.") }
-    for ((project, inside) in grants.groupBy { it.projectId }) {
-        item(key = "project $project") { GroupTitle(inside.first().projectName) }
-        items(inside, key = { it.id }) { grant ->
-            ListRow(grant.tool, "Always allowed") { LineButton("Remove") { session.act { session.core.removeGrant(grant.id) } } }
-        }
+    for ((project, inside) in grants.groupBy { it.projectId }) group("project $project", inside.first().projectName, inside, { it.id }) { grant ->
+        ListRow(grant.tool, "Always allowed") { LineButton("Remove") { session.act { session.core.removeGrant(grant.id) } } }
     }
 }
 
+/** A device's page starts with how it is doing. */
 @Composable
 private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit) {
     var unpairing by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "title") { ScreenTitle(device?.row?.name ?: "Device", back = back) }
+    SubPage(device?.row?.name ?: "Device", back) {
         if (device == null) {
             item { EmptyState("This device is no longer paired.") }
-            return@LazyColumn
+            return@SubPage
         }
         val online = device.isOnline
-        item { ListRow("Connection", device.row.status) }
-        device.row.appVersion?.let { item { ListRow("Version", it) } }
+        item(key = "state") { DeviceState(device) }
         if (device.takesChats) item(key = "agents") { AgentRows(session, device) }
         val access = device.details?.access.orEmpty()
-        if (online && access.isNotEmpty()) {
-            item { GroupTitle("May use this device") }
-            items(access, key = { "access ${it.device}" }) { AccessSwitch(session, device, it) }
+        if (online && access.isNotEmpty()) item(key = "access") {
+            Group(title = "May use ${device.row.name}") { for (row in access) key(row.device) { AccessSwitch(session, device, row) } }
         }
         // Appearance belongs to the screen in front of the user.
         val rows = device.settings.rows.filter {
             it.page != SettingsPage.APPEARANCE && (it.control is SettingControl.Toggle || it.control is SettingControl.Choice || it.control is SettingControl.Text)
         }
         registry(rows, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
-        item {
-            Box(Modifier.padding(T.Space.lg)) { AitvarasButton("Unpair…", Modifier.fillMaxWidth(), ButtonKind.Destructive) { unpairing = true } }
-        }
+        item(key = "unpair") { GlassButton("Unpair…") { unpairing = true } }
     }
-    if (unpairing && device != null) {
-        AlertDialog(
-            onDismissRequest = { unpairing = false },
-            title = { Text("Unpair ${device.row.name}?", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
-            text = { Text("It can't reach this phone or your chats until you pair it again.", style = TypeRole.Body.style()) },
-            confirmButton = {
-                AitvarasButton("Unpair", kind = ButtonKind.DestructiveConfirm) {
-                    unpairing = false
-                    back()
-                    session.act { session.core.unpair(device.id) }
-                }
-            },
-            dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain) { unpairing = false } },
-        )
-    }
+    if (unpairing && device != null) Ask(
+        "Unpair ${device.row.name}?", { unpairing = false },
+        confirm = {
+            AitvarasButton("Unpair", kind = ButtonKind.DestructiveConfirm) {
+                unpairing = false
+                back()
+                session.act { session.core.unpair(device.id) }
+            }
+        },
+    ) { AskText("It can't reach this phone or your chats until you pair it again.") }
+}
+
+@Composable
+private fun DeviceState(device: PairedDevice) = Column(
+    Modifier.fillMaxWidth().padding(top = T.Space.xs, bottom = T.Space.xl), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally,
+) {
+    Tile(device.row.symbol, Modifier.padding(bottom = T.Space.sm), device.isOnline, 76.dp, 32.dp, raised = true)
+    Text(device.row.status, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold), textAlign = TextAlign.Center)
+    val more = listOfNotNull(device.running, device.row.appVersion?.let { "version $it" }).joinToString(", ").replaceFirstChar { it.uppercase() }
+    if (more.isNotEmpty()) Text(more, color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center)
 }
 
 /** Always or Never (D35). Turning it on needs the user's check; the used device decides. */
@@ -231,8 +297,8 @@ private fun AccessSwitch(session: Session, device: PairedDevice, row: AccessRow)
     val activity = LocalActivity.current as? FragmentActivity ?: return
     val mine = row.device == session.core.deviceId()
     val hint = when {
-        row.allowed -> "Runs chats, changes settings and answers questions there."
-        row.canAllow -> "Syncs, and reads copies of chats."
+        row.allowed -> "Run chats, change settings, answer"
+        row.canAllow -> "Sync and copies only"
         else -> "Allow it on ${device.row.name} or on another device with a screen."
     }
     SwitchRow(if (mine) "This phone" else row.name, hint, row.allowed, row.allowed || row.canAllow) { allow ->

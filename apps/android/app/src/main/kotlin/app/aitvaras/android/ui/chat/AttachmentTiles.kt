@@ -13,10 +13,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,20 +31,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.aitvaras.android.R
 import app.aitvaras.android.device.ask
 import app.aitvaras.android.session.Attachments
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.IconAction
-import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.drawable
 import app.aitvaras.tokens.AitvarasTokens as T
+import kotlinx.coroutines.launch
 import uniffi.aitvaras_viewmodels.AttachmentKind
 import uniffi.aitvaras_viewmodels.AttachmentView
 
@@ -49,12 +58,13 @@ import uniffi.aitvaras_viewmodels.AttachmentView
 @Composable
 fun StagedFiles(attachments: Attachments) {
     if (attachments.items.isEmpty()) return
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.s), verticalArrangement = Arrangement.spacedBy(T.Space.s)) {
+    // Two beside each other; one alone, or a third, takes the row's width.
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalArrangement = Arrangement.spacedBy(T.Space.sm), maxItemsInEachRow = 2) {
         for (item in attachments.items) {
             val view = item.ready
             FileChip(
                 item.name, item.refused ?: view?.let { fileDetail(it) } ?: "Adding…",
-                if (item.refused != null) R.drawable.sym_error else fileSymbol(view?.kind), item.refused != null, remove = { attachments.remove(item) },
+                if (item.refused != null) R.drawable.sym_error else fileSymbol(view?.kind), Modifier.weight(1f), item.refused != null, remove = { attachments.remove(item) },
             )
         }
     }
@@ -62,21 +72,26 @@ fun StagedFiles(attachments: Attachments) {
 
 /** A file: its name, and its kind and size, where it is, or why it can't go. */
 @Composable
-fun FileChip(name: String, detail: String, symbol: Int, refused: Boolean = false, remove: (() -> Unit)? = null, open: (() -> Unit)? = null) = Row(
-    Modifier.widthIn(max = 260.dp).clip(RoundedCornerShape(T.Radius.sm)).background(if (refused) T.Color.Surface.cardWell() else T.Color.Fill.secondary())
+fun FileChip(
+    name: String, detail: String, symbol: Int, modifier: Modifier = Modifier, refused: Boolean = false, remove: (() -> Unit)? = null, open: (() -> Unit)? = null,
+) = Row(
+    modifier.clip(RoundedCornerShape(18.dp)).background(T.Color.Fill.secondary())
         .then(if (open == null) Modifier else Modifier.clickable(onClickLabel = "Open", role = Role.Button, onClick = open))
-        .heightIn(min = T.Control.touch).padding(start = T.Space.md, end = if (remove == null) T.Space.md else T.Space.xxs),
-    horizontalArrangement = Arrangement.spacedBy(T.Space.s), verticalAlignment = Alignment.CenterVertically,
+        .heightIn(min = 52.dp).padding(start = T.Space.md, end = if (remove == null) 14.dp else 0.dp),
+    horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
 ) {
-    Symbol(symbol, tint = if (refused) T.Color.Accent.destructive() else T.Color.Text.secondary())
-    Column(Modifier.weight(1f, fill = false).padding(vertical = T.Space.xs)) {
-        Text(name, color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = TypeRole.Footnote.style())
+    Symbol(symbol, tint = if (refused) T.Color.Accent.destructive() else T.Color.Text.primary(), size = 18.dp)
+    Column(Modifier.weight(1f, fill = remove != null).padding(vertical = T.Space.xs)) {
+        Text(
+            name, color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+            style = TypeRole.Footnote.style(T.FontWeight.medium).copy(lineHeight = 17.sp),
+        )
         Text(
             detail, color = if (refused) T.Color.Accent.destructive() else T.Color.Text.secondary(), maxLines = 2, overflow = TextOverflow.Ellipsis,
             style = TypeRole.Caption.style(),
         )
     }
-    if (remove != null) IconAction(R.drawable.sym_close, "Remove $name", onClick = remove)
+    if (remove != null) IconAction(R.drawable.sym_close, "Remove $name", Modifier.offset(6.dp), size = 14.dp, onClick = remove)
 }
 
 fun fileSymbol(kind: AttachmentKind?) = when (kind) {
@@ -103,21 +118,36 @@ fun AttachButton(session: Session, attachments: Attachments) {
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attachments.add(it) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken -> if (taken) photo?.let { attachments.add(listOf(it)) } }
     IconAction(R.drawable.sym_attach_file, "Attach") { open = true }
-    if (open) Sheet("Attach", { open = false }) {
-        ListRow("Photos", symbol = R.drawable.sym_image, onClick = {
-            open = false
-            pictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        })
-        ListRow("Camera", symbol = R.drawable.sym_photo_camera, onClick = {
-            open = false
-            session.act {
-                if (activity.ask(Manifest.permission.CAMERA)) photo = session.files.forCamera().also(camera::launch)
-                else session.lastError = "Android doesn't let Aitvaras use the camera. Allow it for Aitvaras in Android's settings."
-            }
-        })
-        ListRow("Files", symbol = R.drawable.sym_folder, onClick = {
-            open = false
-            documents.launch(arrayOf("*/*"))
-        })
+    if (open) Sheet("Attach", { open = false }, title = null) {
+        AttachBody(
+            {
+                open = false
+                pictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            {
+                open = false
+                session.act {
+                    if (activity.ask(Manifest.permission.CAMERA)) photo = session.files.forCamera().also(camera::launch)
+                    else session.lastError = "Android doesn't let Aitvaras use the camera. Allow it for Aitvaras in Android's settings."
+                }
+            },
+            {
+                open = false
+                documents.launch(arrayOf("*/*"))
+            },
+        )
     }
 }
+
+@Composable
+internal fun AttachBody(photos: () -> Unit, camera: () -> Unit, files: () -> Unit) =
+    Row(Modifier.padding(top = 6.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+        for ((symbol, name, pick) in listOf(Triple(R.drawable.sym_image, "Photos", photos), Triple(R.drawable.sym_photo_camera, "Camera", camera), Triple(R.drawable.sym_description, "Files", files))) Column(
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(T.Color.Surface.cardWell()).clickable(role = Role.Button, onClick = pick).heightIn(min = 104.dp)
+                .padding(T.Space.sm),
+            Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+        ) {
+            Symbol(symbol, size = 24.dp)
+            Text(name, color = T.Color.Text.primary(), textAlign = TextAlign.Center, style = TypeRole.Body.style(T.FontWeight.medium))
+        }
+    }

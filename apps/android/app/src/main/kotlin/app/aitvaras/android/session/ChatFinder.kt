@@ -83,6 +83,12 @@ class ChatFinder(
                 hits = found.associateBy { it.chatId }
                 excerpt = if (selected != null) found.firstOrNull()?.preview.orEmpty() else ""
                 problem = null
+                // A search over all chats says only where. The text around each first match comes one by one.
+                if (chat == null) for (match in found.take(MOST_EXCERPTS)) {
+                    val first = match.rows.firstOrNull() ?: continue
+                    val text = find(request.copy(chatId = match.chatId, selected = first)).firstOrNull()?.preview.orEmpty()
+                    hits = hits + (match.chatId to match.copy(preview = text))
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -96,6 +102,7 @@ class ChatFinder(
     private companion object {
         /** Typing goes on for a moment before it searches. */
         const val PAUSE_MS = 150L
+        const val MOST_EXCERPTS = 40
     }
 }
 

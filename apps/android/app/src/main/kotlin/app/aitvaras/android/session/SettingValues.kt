@@ -1,5 +1,6 @@
 package app.aitvaras.android.session
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -9,6 +10,9 @@ object SettingValues {
     fun string(json: String): String? = parse(json) as? String
 
     fun bool(json: String): Boolean? = parse(json) as? Boolean
+
+    /** A list of texts; empty when it is anything else. */
+    fun strings(json: String): List<String> = (parse(json) as? JSONArray)?.let { list -> (0 until list.length()).mapNotNull { list.opt(it) as? String } }.orEmpty()
 
     fun quoted(value: String): String = JSONObject.quote(value)
 

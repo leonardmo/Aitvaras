@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui.settings
 
+import app.aitvaras.android.ui.LineButton
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
@@ -12,10 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,10 +23,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PairedDevice
@@ -36,22 +35,30 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SignIns
 import app.aitvaras.android.session.ended
 import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.AskText
 import app.aitvaras.android.ui.ButtonKind
-import app.aitvaras.android.ui.GroupTitle
+import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.GroupNote
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.MenuRow
+import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
-import app.aitvaras.android.ui.OptionList
+import app.aitvaras.android.ui.Segments
 import app.aitvaras.android.ui.Sheet
-import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.activity.WaitingCardView
 import app.aitvaras.android.ui.chat.AskCard
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
-import app.aitvaras.android.ui.chat.LineButton
 import app.aitvaras.android.ui.chat.RiskLine
+import app.aitvaras.android.ui.chat.SecretField
+import app.aitvaras.android.ui.chat.command
 import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.rememberField
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.AgentAccount
@@ -72,31 +79,38 @@ fun AgentRows(session: Session, device: PairedDevice) {
     var renaming by remember { mutableStateOf<AgentAccount?>(null) }
     var removing by remember { mutableStateOf<AgentAccount?>(null) }
     var adding by remember { mutableStateOf(false) }
-    Column {
-        GroupTitle("Agents")
+    Group(title = "Agents") {
         for (account in details.accounts) ListRow(
             account.title,
-            if (account.state == SignInState.API_KEY) "Signed in with an API key. Sign In switches to your subscription." else account.version?.let { "Version $it" }.orEmpty(),
-            onClick = { options = account },
+            when (account.state) {
+                SignInState.SIGNED_IN -> "Signed in"
+                SignInState.SIGNED_OUT -> "Not signed in"
+                SignInState.API_KEY -> "Signed in with an API key. Sign In switches to your subscription."
+                SignInState.MISSING -> "Not installed"
+                // Not checked yet: never shown as signed out.
+                SignInState.UNKNOWN -> "Checking…"
+            },
+            symbol = R.drawable.sym_cloud, onClick = { options = account },
         ) { SignInStatus(account.state, signIns.isBusy(account.agent.cli, account.id)) { signIns.start(account.agent.cli, account.id) } }
-        ListRow("Add agent", if (details.accounts.isEmpty()) "Chats on ${device.row.name} need one." else "Another agent or account", symbol = R.drawable.sym_add, onClick = { adding = true })
         details.clis.firstOrNull { it.cli == SignInCli.GIT_HUB && it.state != SignInState.MISSING }?.let { gitHub ->
-            ListRow(gitHub.title, "For pull requests and private repositories.") {
+            ListRow(gitHub.title, "For pull requests and private repositories", symbol = R.drawable.sym_commit) {
                 SignInStatus(gitHub.state, signIns.isBusy(SignInCli.GIT_HUB, null)) { signIns.start(SignInCli.GIT_HUB, null) }
             }
         }
-        for (login in details.logins) Box(Modifier.padding(horizontal = T.Space.lg, vertical = T.Space.sm)) { SignInCard(session, device, signIns, login) }
+        ListRow("Add agent", if (details.accounts.isEmpty()) "Chats on ${device.row.name} need one." else "", symbol = R.drawable.sym_add, onClick = { adding = true }) { Next() }
     }
+    for (login in details.logins) Box(Modifier.padding(bottom = T.Space.xl)) { SignInCard(session, device, signIns, login) }
     options?.let { account ->
         Sheet(account.title, { options = null }) {
-            ListRow("Rename", symbol = R.drawable.sym_edit, onClick = {
+            account.version?.let { AskText("Version $it", Modifier.padding(start = 10.dp, end = 10.dp, bottom = T.Space.sm)) }
+            MenuRow("Rename", R.drawable.sym_edit) {
                 options = null
                 renaming = account
-            })
-            ListRow("Remove…", symbol = R.drawable.sym_delete, onClick = {
+            }
+            MenuRow("Remove…", R.drawable.sym_delete, danger = true) {
                 options = null
                 removing = account
-            })
+            }
         }
     }
     renaming?.let { account ->
@@ -105,29 +119,23 @@ fun AgentRows(session: Session, device: PairedDevice) {
         }
     }
     removing?.let { account ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("Remove ${account.title}?", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
-            text = { Text("It's signed out and new chats can't use it. Its chats stay readable.", style = TypeRole.Body.style()) },
-            confirmButton = {
+        Ask(
+            "Remove ${account.title}?", { removing = null },
+            confirm = {
                 AitvarasButton("Remove", kind = ButtonKind.DestructiveConfirm) {
                     removing = null
                     session.act { device.core.removeAgent(account.id) }
                 }
             },
-            dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain) { removing = null } },
-        )
+        ) { AskText("It's signed out and new chats can't use it. Its chats stay readable.") }
     }
     if (adding) AddAgent(session, device) { adding = false }
 }
 
+/** Only what can be done; the row says how it stands. */
 @Composable
-private fun SignInStatus(state: SignInState, busy: Boolean, signIn: () -> Unit) = when (state) {
-    SignInState.SIGNED_IN -> Symbol(R.drawable.sym_check_circle, label = "Signed in", tint = T.Color.State.finished())
-    SignInState.MISSING -> Text("Not installed", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-    // Not checked yet: never shown as signed out.
-    SignInState.UNKNOWN -> Text("Checking…", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-    SignInState.API_KEY, SignInState.SIGNED_OUT -> AitvarasButton("Sign In…", enabled = !busy, onClick = signIn)
+private fun SignInStatus(state: SignInState, busy: Boolean, signIn: () -> Unit) {
+    if (state == SignInState.API_KEY || state == SignInState.SIGNED_OUT) AitvarasButton("Sign In…", enabled = !busy, small = true, onClick = signIn)
 }
 
 @Composable
@@ -139,17 +147,21 @@ private fun AddAgent(session: Session, device: PairedDevice, close: () -> Unit) 
     val cli = details.clis.firstOrNull { it.cli == agent.cli }
     val needsName = details.accounts.any { it.agent == agent }
     Sheet("Add an agent on ${device.row.name}", close) {
-        OptionList(ChatAgent.entries.map { Option(it, it.title) }, agent) { agent = it }
-        Column(Modifier.padding(T.Space.lg), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
+        Segments(ChatAgent.entries.map { Option(it, it.title) }, agent) { agent = it }
+        Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
             if (cli?.state == SignInState.MISSING) {
                 Text("${agent.title} isn't installed on ${device.row.name}. Install it there, then come back.", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
                 details.tools.firstOrNull { it.name == cli.title }?.install?.let { command ->
                     SelectionContainer { Text(command, color = T.Color.Text.primary(), style = TypeRole.Footnote.style().copy(fontFamily = FontFamily.Monospace)) }
                 }
-            } else if (needsName) OutlinedTextField(
-                name, { name = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name, such as Work") },
-                supportingText = { Text("${agent.title} is set up here already. This adds another account.") },
-            )
+            } else if (needsName) {
+                var field by rememberField(name)
+                WellField(field, "Name, such as Work") {
+                    field = it
+                    name = it.text.take(60)
+                }
+                GroupNote("${agent.title} is set up here already. This adds another account.")
+            }
             AitvarasButton(
                 "Add", Modifier.fillMaxWidth(), ButtonKind.Primary,
                 enabled = !adding && cli != null && cli.state != SignInState.MISSING && (!needsName || name.isNotBlank()),
@@ -234,10 +246,7 @@ private fun SignInSteps(session: Session, signIns: SignIns, login: LoginRow) {
         if (login.acceptsCode) {
             if (asksCode || !signIns.offersBrowser(login)) {
                 login.fallbackLink?.let { link -> LineButton("Open the page with the code") { browse(link) } }
-                OutlinedTextField(
-                    code, { code = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Paste the code") },
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-                )
+                SecretField("Paste the code", code) { code = it }
                 AitvarasButton("Send", enabled = code.isNotBlank()) {
                     val sent = code
                     // The code never stays on screen or in state.

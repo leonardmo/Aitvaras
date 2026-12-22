@@ -1,5 +1,7 @@
 package app.aitvaras.android.ui.chat
 
+import androidx.compose.ui.geometry.Size
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,13 +25,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.UsageReading
 import app.aitvaras.android.ui.Sheet
@@ -81,7 +91,7 @@ fun UsagePill(usage: AgentUsage?, context: ContextGauge?) {
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.size(T.Composer.usageMiniWidth, T.Space.xl).clip(CircleShape).background(T.Color.Fill.pressed()).border(0.5.dp, T.Color.Surface.glassShade(), CircleShape),
+            Modifier.size(46.dp, 26.dp).clip(CircleShape).background(T.Color.Fill.pressed()).border(0.5.dp, T.Color.Surface.glassShade(), CircleShape),
         ) {
             if (readings.isNotEmpty()) Row(Modifier.weight(1f)) {
                 for (reading in readings) Box(Modifier.weight(1f).fillMaxHeight().background(reading.fill()))
@@ -89,23 +99,24 @@ fun UsagePill(usage: AgentUsage?, context: ContextGauge?) {
             if (context != null) Box(Modifier.weight(1f).fillMaxWidth()) { Bar(context.share ?: 0.0, T.Gradient.dusk().horizontal(), Modifier.fillMaxHeight()) }
         }
     }
-    if (open) Sheet(if (usage?.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage", { open = false }) {
-        Column(Modifier.padding(horizontal = T.Space.lg), verticalArrangement = Arrangement.spacedBy(T.Space.lg)) {
-            val zone = ZoneId.systemDefault()
-            val locale = Locale.current.platformLocale
-            for (reading in readings) Meter(
-                reading.name, reading.text, (reading.percent ?: 0) / 100.0, reading.fill(), reading.resetText(now, zone, locale),
-                reading.paceText(now, zone, locale),
-            )
-            if (context != null) {
-                val used = context.usedTokens
-                val window = context.windowTokens
-                Meter(
-                    "Context", context.share?.let(::percent) ?: "–", context.share ?: 0.0, T.Gradient.dusk().horizontal(),
-                    if (used != null && window != null) "${HandoverWords.tokens(used)} of ${HandoverWords.tokens(window)} tokens" else "Not reported yet",
-                )
-            }
-        }
+    if (open) Sheet("Usage", { open = false }, title = if (usage?.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage") { UsageBody(readings, context, now) }
+}
+
+@Composable
+internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now: Instant) {
+    val zone = ZoneId.systemDefault()
+    val locale = Locale.current.platformLocale
+    for (reading in readings) Meter(
+        reading.name, reading.text, (reading.percent ?: 0) / 100.0, reading.fill(), reading.resetText(now, zone, locale), reading.paceText(now, zone, locale),
+        reading.elapsed(now)?.toFloat(),
+    )
+    if (context != null) {
+        val used = context.usedTokens
+        val window = context.windowTokens
+        Meter(
+            "Context", context.share?.let(::percent) ?: "–", context.share ?: 0.0, T.Gradient.dusk().horizontal(),
+            "How full this chat is" + if (used != null && window != null) ", ${HandoverWords.tokens(used)} of ${HandoverWords.tokens(window)} tokens" else ". Not reported yet",
+        )
     }
 }
 
@@ -114,15 +125,27 @@ private fun percent(share: Double) = "%.0f%%".format(share * 100)
 @Composable
 private fun Bar(share: Double, fill: Brush, modifier: Modifier) = Box(modifier.fillMaxWidth(share.coerceIn(0.0, 1.0).toFloat()).background(fill))
 
+/** One limit: how much is used, and a tick for how much of its time has passed. */
 @Composable
-private fun Meter(name: String, value: String, share: Double, fill: Brush, note: String, warning: String? = null) = Column(
-    Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(T.Space.xs),
+private fun Meter(name: String, value: String, share: Double, fill: Brush, note: String, pace: String? = null, passed: Float? = null) = Column(
+    Modifier.padding(start = 10.dp, end = 10.dp, bottom = 20.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(T.Space.sm),
 ) {
     Row {
-        Text(name, Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
-        Text(value, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
+        Text(name, Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
+        Text(value, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold).copy(fontFeatureSettings = "tnum"))
     }
-    Box(Modifier.fillMaxWidth().height(T.Space.s).clip(CircleShape).background(T.Color.Fill.pressed())) { Bar(share, fill, Modifier.fillMaxHeight()) }
-    if (warning != null) Text(warning, color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.medium))
-    Text(note, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+    val tick = T.Color.Text.primary()
+    Box(
+        Modifier.fillMaxWidth().height(14.dp).drawWithContent {
+            drawContent()
+            if (passed != null) drawRect(tick, Offset(size.width * passed, -3.dp.toPx()), Size(2.dp.toPx(), size.height + 6.dp.toPx()))
+        }.clip(CircleShape).background(T.Color.Fill.secondary()),
+    ) { Bar(share, fill, Modifier.fillMaxHeight().clip(CircleShape)) }
+    Text(
+        buildAnnotatedString {
+            if (pace != null) withStyle(SpanStyle(color = T.Color.Text.primary())) { append(pace.trimEnd('.') + ". ") }
+            append(note)
+        },
+        color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+    )
 }

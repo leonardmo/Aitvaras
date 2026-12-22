@@ -1,7 +1,9 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.ui.LineButton
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,30 +14,40 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
@@ -67,10 +79,13 @@ interface RowActions {
 }
 
 @Composable
-fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, actions: RowActions) {
-    Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, actions: RowActions, grew: (by: Float, top: Float) -> Unit = { _, _ -> }) {
+    Column(verticalArrangement = Arrangement.spacedBy(T.Space.lg)) {
         if (!row.grouped) Item(row.seq, row.item, inputs, actions)
-        row.activity?.let { TurnPanel(it) }
+        row.activity?.let { activity ->
+            val top = remember { floatArrayOf(0f) }
+            TurnPanel(activity, Modifier.onGloballyPositioned { top[0] = it.positionInRoot().y }) { grew(it, top[0]) }
+        }
     }
 }
 
@@ -86,21 +101,19 @@ private fun Item(seq: ULong, item: TranscriptItem, inputs: (String) -> CardInput
             Text(item.detail, color = T.Color.Text.primary(), style = chatText())
             if (item.cancellable) LineButton("Cancel message") { actions.cancelMessage(item.id) }
         }
-        is TranscriptItem.Command -> CodeBlock(
-            listOf("$ " + item.command, item.output).filter { it.isNotEmpty() }.joinToString("\n"),
-            T.Color.Surface.terminal(), T.Color.Text.terminal(),
-        )
+        is TranscriptItem.Command -> Terminal(item.command, item.output)
         is TranscriptItem.Approval -> Approval(item, inputs, actions)
-        is TranscriptItem.Plan -> AskCard(
-            R.drawable.sym_checklist, "Plan",
-            if (item.actionable) null else if (item.answered) "Answered" else "No longer waiting",
-            if (item.actionable) CardTone.NeedsYou else CardTone.Quiet,
-            if (!item.actionable) emptyList() else listOf(
-                CardButton("Keep planning", ButtonKind.Secondary) { actions.answerPlan(item.request, false) },
-                CardButton("Approve plan", ButtonKind.Primary) { actions.answerPlan(item.request, true) },
-            ),
-            inputs(item.request),
-        ) { SelectionContainer { MarkdownView(item.plan.blocks, T.Color.Text.primary()) } }
+        is TranscriptItem.Plan -> {
+            val plan = @Composable { SelectionContainer { MarkdownView(item.plan.blocks, T.Color.Text.primary()) } }
+            if (item.actionable) AskCard(
+                R.drawable.sym_checklist, "Plan", null, CardTone.NeedsYou,
+                listOf(
+                    CardButton("Keep planning", ButtonKind.Secondary) { actions.answerPlan(item.request, false) },
+                    CardButton("Approve plan", ButtonKind.Primary) { actions.answerPlan(item.request, true) },
+                ),
+                inputs(item.request),
+            ) { plan() } else Opens(resolvedGlyph(item.answered), resolvedLine(item.answered, "plan"), plan)
+        }
         is TranscriptItem.Questions -> Questions(item, inputs(item.request), actions)
         is TranscriptItem.Marker -> when (item.tone) {
             MarkerTone.INFO -> QuietLine(R.drawable.sym_info, item.text, wraps = true)
@@ -117,8 +130,8 @@ private fun Item(seq: ULong, item: TranscriptItem, inputs: (String) -> CardInput
 private fun UserBubble(seq: ULong, item: TranscriptItem.User, actions: RowActions) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(
-            Modifier.widthIn(max = maxWidth * 0.86f).clip(RoundedCornerShape(T.Radius.lg)).background(T.Color.Surface.userBubble())
-                .padding(horizontal = T.Space.md, vertical = T.Space.sm),
+            Modifier.widthIn(max = maxWidth * 0.86f).clip(RoundedCornerShape(20.dp)).background(T.Color.Surface.userBubble())
+                .padding(horizontal = T.Space.lg, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(T.Space.s),
         ) {
             for (file in item.attachments) {
@@ -163,7 +176,7 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
 /** A tool the agent wants to use, in the chat and on the Activity screen. */
 @Composable
 fun RequestCard(
-    request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, conversation: Boolean = false, deny: () -> Unit,
+    request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, conversation: Boolean = false, open: (() -> Unit)? = null, deny: () -> Unit,
     approve: (Boolean) -> Unit,
 ) = AskCard(
     request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),
@@ -174,7 +187,7 @@ fun RequestCard(
         add(CardButton("Deny", ButtonKind.Secondary) { deny() })
         add(CardButton(if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },
-    inputs,
+    inputs, open = open,
 ) { RequestBody(request) }
 
 /** "Reviewing, quick check 0:03", counting up. */
@@ -205,9 +218,11 @@ private fun Questions(item: TranscriptItem.Questions, inputs: CardInputs, action
 }
 
 @Composable
-private fun Resolved(answered: Boolean, what: String) = QuietLine(
-    if (answered) R.drawable.sym_check else R.drawable.sym_schedule, (if (answered) "Answered: " else "No longer waiting: ") + what, wraps = true,
-)
+private fun Resolved(answered: Boolean, what: String) = QuietLine(resolvedGlyph(answered), resolvedLine(answered, what), wraps = true)
+
+private fun resolvedGlyph(answered: Boolean) = if (answered) R.drawable.sym_check else R.drawable.sym_schedule
+
+private fun resolvedLine(answered: Boolean, what: String) = (if (answered) "Answered: " else "No longer waiting: ") + what
 
 /** One quiet row: a glyph and secondary text (transcript-and-cards.md, "Quiet rows"). */
 @Composable
@@ -216,7 +231,7 @@ fun QuietLine(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = if (wraps) Alignment.Top else Alignment.CenterVertically) {
-        Symbol(symbol, tint = tint, size = T.Icon.frameMd)
+        Symbol(symbol, Modifier.padding(top = if (wraps) 1.dp else 0.dp), tint = tint, size = 15.dp)
         Text(
             text, Modifier.weight(1f, fill = trailing == null), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
             maxLines = if (wraps) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
@@ -225,18 +240,24 @@ fun QuietLine(
     }
 }
 
-@Composable
-fun LineButton(title: String, onClick: () -> Unit) = TextButton(onClick, Modifier.heightIn(min = T.Control.touch)) {
-    Text(title, color = T.Color.Text.link(), style = TypeRole.Footnote.style(T.FontWeight.medium))
-}
-
 /** A quiet line whose content shows on Show. */
 @Composable
 private fun Opens(@DrawableRes symbol: Int, text: String, content: @Composable () -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Column {
         QuietLine(symbol, text) { LineButton(if (open) "Hide" else "Show") { open = !open } }
-        if (open) Column(Modifier.padding(start = T.Space.s2xl)) { content() }
+        if (open) Column(Modifier.padding(start = 23.dp)) { content() }
+    }
+}
+
+/** What the user ran themself. */
+@Composable
+private fun Terminal(line: String, output: String) = SelectionContainer {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(terminalGround()).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = T.Space.md),
+    ) {
+        Text(command(line), style = monoText(CODE), softWrap = false)
+        if (output.isNotEmpty()) Text(output.removeSuffix("\n"), color = T.Color.Text.terminal(), style = monoText(CODE), softWrap = false)
     }
 }
 
@@ -245,7 +266,7 @@ internal fun ToolRow(item: TranscriptItem.Tool) {
     var open by rememberSaveable { mutableStateOf(false) }
     val opens = item.output.isNotEmpty() || !item.reason.isNullOrEmpty()
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.code()).padding(horizontal = T.Space.md, vertical = T.Space.xs),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(T.Color.Surface.code()).padding(horizontal = T.Space.md, vertical = T.Space.xs),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { ToolLine(item.name, item.summary, item.state) }

@@ -1,7 +1,6 @@
 package app.aitvaras.android.session
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
@@ -16,35 +15,14 @@ import uniffi.aitvaras_viewmodels.SettingsPatch
 /** An agent with its model; empty model and effort leave them to the agent. */
 data class AgentChoice(val agent: ChatAgent, val model: String = "", val effort: String = "")
 
-/** The page of Chats that is open over the list (projects.md, "One home for project settings"). */
-sealed interface ProjectPage {
-    class New(val draft: ProjectDraft) : ProjectPage
-    data class Existing(val id: String) : ProjectPage
-}
-
-/** A project that isn't created yet. */
-class ProjectDraft {
+/** A project that isn't created yet: a name, and a folder on one device. */
+class ProjectDraft(device: String?) {
     var name by mutableStateOf("")
-    var instructions by mutableStateOf("")
+    var device by mutableStateOf(device)
 
-    /** A folder per device that gets one; null is the default one there. */
-    val folders = mutableStateMapOf<String, String?>()
-
-    /** MCP servers switched here; the others stay as they are for a new project. */
-    val servers = mutableStateMapOf<String, Boolean>()
-
-    /** Null: what was used last. */
-    var agent by mutableStateOf<AgentChoice?>(null)
-    var mode by mutableStateOf<ChatMode?>(null)
+    /** Null is the default folder there. */
+    var path by mutableStateOf<String?>(null)
     var creating by mutableStateOf(false)
-
-    /** What is still missing, or null when it can be created. */
-    val missing: String?
-        get() = when {
-            name.isBlank() -> "Give it a name first."
-            folders.isEmpty() -> "It needs a folder on at least one device."
-            else -> null
-        }
 }
 
 /** "New chats start with": the four settings behind it, by id. */

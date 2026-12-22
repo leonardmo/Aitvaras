@@ -1,27 +1,26 @@
 package app.aitvaras.android.ui.settings
 
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
+import app.aitvaras.android.ui.LineButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
+import app.aitvaras.android.R
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.approve
 import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.AskText
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.EmptyState
-import app.aitvaras.android.ui.GroupTitle
+import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.ListRow
-import app.aitvaras.android.ui.ScreenTitle
+import app.aitvaras.android.ui.SubPage
 import app.aitvaras.android.ui.SwitchRow
-import app.aitvaras.android.ui.TypeRole
-import app.aitvaras.android.ui.chat.LineButton
-import app.aitvaras.tokens.AitvarasTokens as T
+import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.drawable
 import uniffi.aitvaras_viewmodels.McpServerKind
 import uniffi.aitvaras_viewmodels.McpServerRow
 
@@ -29,32 +28,27 @@ import uniffi.aitvaras_viewmodels.McpServerRow
 @Composable
 fun ServersPage(session: Session, back: () -> Unit) {
     var removing by remember { mutableStateOf<McpServerRow?>(null) }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "title") { ScreenTitle("MCP servers", back = back) }
+    SubPage("MCP servers", back) {
         if (session.servers.rows.isEmpty()) item(key = "empty") { EmptyState("No servers yet", "Ask an agent to set one up; you approve it on a card.") }
-        for (server in session.servers.rows) {
-            item(key = "server ${server.id}") {
-                GroupTitle(server.name)
-                ListRow(server.target, kind(server)) { LineButton("Remove…") { removing = server } }
-            }
-            items(server.projects, key = { "server ${server.id} ${it.projectId}" }) { project ->
-                SwitchRow(project.projectName, "", project.on) { session.act { session.core.setMcpServerOn(server.id, project.projectId, it) } }
+        for (server in session.servers.rows) item(key = "server ${server.id}") {
+            Group(title = server.name) {
+                ListRow(server.target, kind(server), symbol = R.drawable.sym_extension) { LineButton("Remove…") { removing = server } }
+                for (project in server.projects) key(project.projectId) {
+                    SwitchRow(project.projectName, "", project.on) { session.act { session.core.setMcpServerOn(server.id, project.projectId, it) } }
+                }
             }
         }
     }
     removing?.let { server ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("Remove ${server.name}?", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
-            text = { Text("Agents can no longer use it on any of your devices.", style = TypeRole.Body.style()) },
-            confirmButton = {
+        Ask(
+            "Remove ${server.name}?", { removing = null },
+            confirm = {
                 AitvarasButton("Remove", kind = ButtonKind.DestructiveConfirm) {
                     removing = null
                     session.act { session.core.deleteMcpServer(server.id) }
                 }
             },
-            dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain) { removing = null } },
-        )
+        ) { AskText("Agents can no longer use it on any of your devices.") }
     }
 }
 

@@ -27,8 +27,19 @@ class ChatFinderTest {
         val finder = ChatFinder(null, this) { answer(it) }
         for (text in listOf("t", "te", "tea")) finder.ask(text)
         advanceUntilIdle()
-        assertEquals(listOf("tea"), asked.map { it.query })
+        assertEquals(1, asked.count { it.chatId == null })
+        assertEquals(setOf("tea"), asked.map { it.query }.toSet())
         assertEquals(setOf("c"), finder.hits.keys)
+    }
+
+    @Test
+    fun aSearchOverAllChatsShowsTheTextAroundEachFirstMatch() = runTest {
+        val finder = ChatFinder(null, this) { answer(it) }
+        finder.ask("tea")
+        advanceUntilIdle()
+        assertEquals(listOf(null to null, "c" to 2uL), asked.map { it.chatId to it.selected })
+        assertEquals("around 2", finder.hits["c"]?.preview)
+        assertEquals(listOf(2uL, 5uL, 9uL), finder.hits["c"]?.rows)
     }
 
     @Test

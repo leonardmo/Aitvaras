@@ -1,15 +1,21 @@
 package app.aitvaras.android.ui.chat
 
+import uniffi.aitvaras_viewmodels.ProposalChangeView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,25 +24,45 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Approvals
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Transcript
+import app.aitvaras.android.session.approve
+import app.aitvaras.android.session.edit
 import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.SwitchRow
+import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.activity.WaitingCardView
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.ChatMode
@@ -48,7 +74,6 @@ import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalToolChoice
 import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.ToolMarkKind
-import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.WorkerCard
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_viewmodels.WorkerEdit
@@ -70,7 +95,7 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     val proposals = live?.proposals.orEmpty()
     if (worker == null && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
     Column(
-        Modifier.fillMaxWidth().heightIn(max = height).verticalScroll(rememberScrollState()).padding(horizontal = T.Space.sm, vertical = T.Space.xs),
+        Modifier.fillMaxWidth().heightIn(max = height).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
         if (worker != null) key(worker.id) { WorkerStart(worker) { session.act { core.decideWorker(worker.creator, worker.id, it) } } }
@@ -123,12 +148,16 @@ private fun WorkerStart(card: WorkerCard, decide: (WorkerEdit?) -> Unit) {
         inputs,
         body = if (!draft) null else ({
             Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-                OutlinedTextField(edit.brief, { edit = edit.copy(brief = it) }, Modifier.fillMaxWidth(), label = { Text("Worker brief") }, minLines = 2, maxLines = 6)
-                ListRow("Run on", choice?.let { WorkerWords.choice(it, card.choices) } ?: "None", onClick = { choosing = true })
-                if (card.allowAuto) SwitchRow("Auto permissions", "Off: it asks you each time.", edit.mode == ChatMode.AUTO) {
+                var brief by rememberField(edit.brief)
+                WellField(brief, "Worker brief", lines = 2, maxLines = 6) {
+                    brief = it
+                    edit = edit.copy(brief = it.text)
+                }
+                WellRow("Run on", choice?.let { WorkerWords.choice(it, card.choices) } ?: "None") { choosing = true }
+                if (card.allowAuto) WellSwitch("Auto permissions", "Off: it asks you each time.", edit.mode == ChatMode.AUTO) {
                     edit = edit.copy(mode = if (it) ChatMode.AUTO else ChatMode.ASK)
                 }
-                if (choice?.worktrees == true) SwitchRow("Own worktree", "", edit.worktree) { edit = edit.copy(worktree = it) }
+                if (choice?.worktrees == true) WellSwitch("Own worktree", "", edit.worktree) { edit = edit.copy(worktree = it) }
                 Text("Start connects this chat and the worker for two-way messages.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
         }),
@@ -140,6 +169,16 @@ private fun WorkerStart(card: WorkerCard, decide: (WorkerEdit?) -> Unit) {
         }
     }
 }
+
+/** A row on a card that opens something. */
+@Composable
+private fun WellRow(label: String, hint: String, open: () -> Unit) = well { ListRow(label, hint, onClick = open) { Next() } }
+
+@Composable
+private fun WellSwitch(label: String, hint: String, on: Boolean, change: (Boolean) -> Unit) = well { SwitchRow(label, hint, on, change = change) }
+
+@Composable
+private fun well(content: @Composable () -> Unit) = Box(Modifier.clip(RoundedCornerShape(14.dp)).background(T.Color.Surface.cardWell())) { content() }
 
 /** A change to settings, servers or permissions an agent asks for (D16). Nothing changes before Approve. */
 @Composable
@@ -179,21 +218,31 @@ private fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView)
         ready = !pending || proposal.fields.none { credentials[it].isNullOrEmpty() },
         body = {
             Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
-                for (change in proposal.changes) Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
-                    Text(change.label, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
-                    Text("Before ${change.before}", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
-                    SelectionContainer { Text("After ${change.after}", color = T.Color.Text.primary(), style = TypeRole.Body.style()) }
-                    change.warning?.let { RiskLine(R.drawable.sym_warning, it, "Careful: $it") }
-                }
+                for (change in proposal.changes) Changed(change)
                 for (server in proposal.servers) key(server.id, server.status) { ServerReview(session, core, proposal.id, server) }
-                if (pending) for (field in proposal.fields) OutlinedTextField(
-                    credentials[field].orEmpty(), { credentials[field] = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("${field.server}: ${field.field}") }, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-                )
+                if (pending) for (field in proposal.fields) SecretField("${field.server}: ${field.field}", credentials[field].orEmpty()) { credentials[field] = it }
             }
         },
     )
+}
+
+/** A change of a value reads as one thing: what it is, then old and new. */
+@Composable
+private fun Changed(change: ProposalChangeView) = Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(T.Color.Surface.cardWell()).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text(change.label, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        SelectionContainer {
+            FlowRow(
+                Modifier.padding(top = 2.dp).semantics(mergeDescendants = true) { contentDescription = "Before ${change.before}, after ${change.after}" },
+                horizontalArrangement = Arrangement.spacedBy(T.Space.sm), itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(change.before, color = T.Color.Text.secondary(), style = TypeRole.Title3.style().copy(textDecoration = TextDecoration.LineThrough))
+                Symbol(R.drawable.sym_arrow_forward, tint = T.Color.Text.secondary(), size = 15.dp)
+                Text(change.after, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
+            }
+        }
+    }
+    change.warning?.let { Box(Modifier.clip(RoundedCornerShape(14.dp))) { RiskLine(R.drawable.sym_gpp_maybe, it, "Careful: $it") } }
 }
 
 @Composable
@@ -217,7 +266,7 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
             "enabled" -> QuietLine(R.drawable.sym_check_circle, "Server is on")
             "ready" -> {
                 if (server.tools.isEmpty()) Text("The server connected and reported no tools.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-                for (tool in server.tools) ListRow(tool.tool, ToolMarks.title(marks[tool.tool] ?: tool.mark), onClick = { choosing = tool.tool })
+                for (tool in server.tools) WellRow(tool.tool, ToolMarks.title(marks[tool.tool] ?: tool.mark)) { choosing = tool.tool }
                 AitvarasButton("Turn On Server", kind = ButtonKind.Primary, enabled = !working) {
                     submit(marks.map { ProposalToolChoice(it.key, ToolMarks.risk(it.value)) })
                 }
@@ -239,6 +288,26 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
         }
     }
 }
+
+/** A key or password. Only dots show, and it isn't kept here. */
+@Composable
+fun SecretField(name: String, value: String, change: (String) -> Unit) = BasicTextField(
+    value, change, Modifier.fillMaxWidth().semantics { contentDescription = name }, singleLine = true, textStyle = TypeRole.Row.style().copy(color = T.Color.Text.primary()),
+    cursorBrush = SolidColor(T.Color.Line.focus()), visualTransformation = PasswordVisualTransformation(),
+    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+    decorationBox = { field ->
+        Row(
+            Modifier.background(T.Color.Surface.cardWell(), RoundedCornerShape(14.dp)).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Symbol(R.drawable.sym_lock, tint = T.Color.Text.secondary(), size = 18.dp)
+            Box(Modifier.weight(1f)) {
+                if (value.isEmpty()) Text(name, color = T.Color.Text.secondary(), style = TypeRole.Row.style())
+                field()
+            }
+        }
+    },
+)
 
 object ToolMarks {
     fun title(mark: ToolMarkKind) = when (mark) {

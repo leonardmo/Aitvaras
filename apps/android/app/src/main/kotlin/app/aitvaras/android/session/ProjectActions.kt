@@ -25,49 +25,42 @@ class ProjectDeletion(val card: String, val name: String, val memories: UInt) {
 
 /** Projects, their page and their folders on the devices (projects.md). */
 class ProjectActions(private val session: Session, private val main: CoroutineScope) {
-    var page by mutableStateOf<ProjectPage?>(null)
+    /** The project whose page is open over the list (projects.md, "One home for project settings"). */
+    var page by mutableStateOf<String?>(null)
         private set
+
+    /** The project being created, while its sheet is open. */
+    var draft by mutableStateOf<ProjectDraft?>(null)
     var deletion by mutableStateOf<ProjectDeletion?>(null)
         private set
     private var deleting = false
 
     fun open(id: String) {
-        page = ProjectPage.Existing(id)
+        page = id
     }
 
     fun startNew() {
-        val draft = ProjectDraft()
-        session.devices.firstOrNull { it.takesChats }?.let { draft.folders[it.id] = null }
-        page = ProjectPage.New(draft)
+        draft = ProjectDraft(session.devices.firstOrNull { it.takesChats }?.id)
     }
 
     fun close() {
         page = null
     }
 
-    /** Creates it and opens a new chat in it. Its folders follow once the project has synced to their devices. */
-    fun create(draft: ProjectDraft) {
-        if (draft.missing != null || draft.creating) return
-        draft.creating = true
+    /** Creates it and opens a new chat in it. Its folder follows once the project has synced to its device. */
+    fun create(new: ProjectDraft) {
+        val device = new.device
+        if (new.name.isBlank() || device == null || new.creating) return
+        new.creating = true
         session.act {
-            val core = session.core
             val id = try {
-                core.createProjectWith(NewProject(draft.name.trim(), draft.instructions, NewProjectFolder.Elsewhere)).id
+                session.core.createProjectWith(NewProject(new.name.trim(), "", NewProjectFolder.Elsewhere)).id
             } finally {
-                draft.creating = false
+                new.creating = false
             }
-            // The project is there from here on: what fails now can be set again on its page.
-            session.act {
-                for (server in session.servers.rows) {
-                    val on = draft.servers[server.id] ?: continue
-                    if (on != server.allProjects) core.setMcpServerOn(server.id, id, on)
-                }
-                if (draft.agent != null) for ((setting, json) in ProjectStart.agent(draft.agent)) core.setSetting(setting, id, json)
-                if (draft.mode != null) ProjectStart.mode(draft.mode)?.let { (setting, json) -> core.setSetting(setting, id, json) }
-            }
-            for ((device, path) in draft.folders) folderOnceSynced(id, device, path)
+            folderOnceSynced(id, device, new.path)
             repeat(50) { if (session.projects.rows.none { it.id == id }) delay(20) }
-            page = null
+            if (draft === new) draft = null
             session.startNewChat(id)
         }
     }

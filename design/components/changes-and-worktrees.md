@@ -35,7 +35,8 @@ Only chats on this Mac have Changes: git runs where the folder is.
   says so in the archived bar, with Remove Worktree beside Unarchive.
 - New chats in git projects on this Mac get an "Own worktree" toggle chip in
   the composer, on by default when the core suggests it (another chat already
-  works in the checkout).
+  works in the checkout). The phone's start page has the same as a switch, for
+  the device the chat will run on.
 - The project's menu has Worktrees: choose their folder, go back to the
   default, and the worktrees no chat uses (Show in Finder; never removed
   from there).

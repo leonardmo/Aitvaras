@@ -2,13 +2,16 @@ package app.aitvaras.android.session
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
 
 /** A chat that isn't started yet: its first message and where and how it runs. */
 class NewChat(private val session: Session, project: ProjectRow) {
@@ -27,7 +30,24 @@ class NewChat(private val session: Session, project: ProjectRow) {
     var effort by mutableStateOf("")
     var mode by mutableStateOf(ChatMode.ASK)
     val starting get() = session.startingChat
-    private var account: String? = null
+
+    /** What is left of the limits on the device it would run on. */
+    val usage get() = device?.details?.usage?.firstOrNull { it.agent == agent && it.account == account }
+
+    /** The files of its first message, kept like its text. */
+    val attachments get() = session.newAttachments
+
+    /** A git project's chat can work in a folder and on a branch of its own. */
+    val offersWorktree get() = project.storage is ProjectStorage.Git
+
+    /** On as soon as another chat of the project already works in its folder there, until the user says otherwise. */
+    var worktree: Boolean
+        get() = offersWorktree && (ownWorktree ?: (device?.chats?.rows.orEmpty().any { it.projectId == project.id && it.worktree == null && !it.archived && it.state == ChatState.RUNNING }))
+        set(on) {
+            ownWorktree = on
+        }
+    private var ownWorktree by mutableStateOf<Boolean?>(null)
+    private var account by mutableStateOf<String?>(null)
 
     init {
         choose(project)
@@ -42,6 +62,22 @@ class NewChat(private val session: Session, project: ProjectRow) {
             if (this.project.id == project.id) use(defaults)
         }
     }
+
+    /** Why it can't start now. */
+    val problem: String?
+        get() {
+            val device = device
+            return when {
+                device == null -> "Pair a Mac or a server first. Agents don't run on the phone yet."
+                !device.isOnline -> "${device.row.name} can't be reached now."
+                device.isBlocked -> "${device.row.name} doesn't let this phone run chats yet."
+                !hasFolder(device) -> "${device.row.name} has no folder for ${project.name} yet."
+                else -> null
+            }
+        }
+
+    /** Files that are still being added go along, so it waits for them. */
+    val canStart get() = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && !attachments.adding && !starting && problem == null
 
     /** General has its own folder everywhere. */
     fun hasFolder(device: PairedDevice) = project.isGeneral || device.project(project.id)?.folder != null
@@ -74,11 +110,14 @@ class NewChat(private val session: Session, project: ProjectRow) {
         // As it was at Start: the user may choose other things while it starts.
         val chosen = Chosen(project.id, agent, model, effort, mode)
         val account = account
-        if (text.isEmpty() || starting) return
+        val ownFolder = worktree
+        val files = attachments.ready.map { it.id }
+        if (!canStart) return
         session.startingChat = true
         session.act {
             try {
-                val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account)
+                val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account, ownFolder, files)
+                attachments.sent(files.toSet())
                 if (draft.trim() == text) draft = ""
                 // Not over what the user went to meanwhile.
                 if (session.newChat === this@NewChat) {

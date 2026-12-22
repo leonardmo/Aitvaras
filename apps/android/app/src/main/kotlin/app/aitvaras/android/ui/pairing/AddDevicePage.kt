@@ -14,14 +14,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,6 +35,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.device.Trust
@@ -46,8 +43,9 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.GroupTitle
-import app.aitvaras.android.ui.ScreenTitle
+import app.aitvaras.android.ui.SubPage
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.chat.title
 import app.aitvaras.tokens.AitvarasTokens as T
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -70,24 +68,30 @@ fun AddDevicePage(session: Session, back: () -> Unit) {
         }
     }
     Scanning(form) {
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
-            ScreenTitle("Add device", back = back)
-            GroupTitle("Pair a device or server")
-            Column(Modifier.padding(horizontal = T.Space.lg), Arrangement.spacedBy(T.Space.md)) {
-                Note("Scan the code the other device shows, or paste its link. On a server, “aitvarasd pair” prints both.")
-                if (form.androidWillAsk) Note("Android will ask about nearby devices. Aitvaras only connects to the ones you pair.")
-                session.devicesProblem?.let { Note(it) }
-                PairButtons(session, form)
+        SubPage("Add device", back) {
+            item(key = "pair") {
+                Part("Pair a device or server") {
+                    Note("Scan the code the other device shows, or paste its link. On a server, “aitvarasd pair” prints both.")
+                    session.devicesProblem?.let { Note(it) }
+                    PairButtons(session, form)
+                }
             }
-            GroupTitle("Or show a code on this phone")
-            Column(Modifier.padding(horizontal = T.Space.lg).padding(bottom = T.Space.xl), Arrangement.spacedBy(T.Space.md)) {
-                when (val offer = session.pairingOffer) {
-                    null -> ShowCode(session, page)
-                    else -> Offer(session, offer)
+            item(key = "show") {
+                Part("Or show a code on this phone") {
+                    when (val offer = session.pairingOffer) {
+                        null -> ShowCode(session, page)
+                        else -> Offer(session, offer)
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Part(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(bottom = T.Space.s2xl), Arrangement.spacedBy(T.Space.sm)) {
+    GroupTitle(title, Modifier.padding(bottom = 0.dp))
+    content()
 }
 
 private class OpenPage {
@@ -98,7 +102,7 @@ private class OpenPage {
 private fun ShowCode(session: Session, page: OpenPage) {
     val activity = LocalActivity.current as? FragmentActivity
     Note("It works once, for 10 minutes.")
-    AitvarasButton("Show Code…", Modifier.fillMaxWidth(), enabled = activity != null && session.devicesProblem == null) {
+    HeroButton("Show Code…", ButtonKind.Plain, enabled = activity != null && session.devicesProblem == null) {
         session.act {
             Trust(activity!!) { session.lastError = it }.showCode {
                 session.showPairingCode()
@@ -144,7 +148,7 @@ private fun ColumnScope.Offer(session: Session, offer: PairingOffer) {
 }
 
 @Composable
-private fun Note(text: String) = Text(text, color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+private fun Note(text: String) = Text(text, Modifier.padding(start = 14.dp, end = 14.dp, bottom = T.Space.xs), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
 
 object PairingCode {
     /** One pixel per module, with the light margin a scanner needs. */

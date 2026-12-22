@@ -6,5 +6,5 @@
     android:autoMirrored="true">
   <path
       android:fillColor="@android:color/white"
-      android:pathData="M360,720L120,480L360,240L416,296L272,440L760,440L760,280L840,280L840,520L272,520L416,664L360,720Z"/>
+      android:pathData="M560,720L320,480L560,240L616,296L432,480L616,664L560,720Z"/>
 </vector>

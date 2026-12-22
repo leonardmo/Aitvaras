@@ -1,14 +1,18 @@
 package app.aitvaras.android.session
 
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.selected
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.DeviceChats
+import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.mergedChats
+import app.aitvaras.android.ui.group
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -166,6 +170,9 @@ class Session(
         Attachments(stage, files, main)
     }
 
+    /** The files of the first message of a chat that isn't started yet. */
+    val newAttachments get() = attachments("")
+
     /** Other devices' chats kept on this phone, read-only. */
     val copies = KeyedList<MirroredChat>()
 
@@ -279,8 +286,9 @@ class Session(
     var newChat by mutableStateOf<NewChat?>(null)
         private set
 
+    /** Without a [project] it starts on the one used last. */
     fun startNewChat(project: String? = null) {
-        val row = projects.rows.firstOrNull { it.id == project } ?: projects.rows.firstOrNull { it.isGeneral } ?: projects.rows.firstOrNull() ?: return
+        val row = projects.rows.firstOrNull { it.id == project } ?: byUse(projects.rows, allChats).firstOrNull() ?: return
         newChat = NewChat(this, row)
     }
 
@@ -399,15 +407,15 @@ class Session(
         for ((setting, value) in Choices.values(agent, model, effort, mode)) core.rememberChatChoice(project, setting, value)
     }
 
-    /** Runs an action and says so when it fails. */
-    fun act(work: suspend () -> Unit) {
+    /** Runs an action and says so when it fails. A [quiet] one is nothing the user asked for, so nobody waits for an answer. */
+    fun act(quiet: Boolean = false, work: suspend () -> Unit) {
         main.launch {
             try {
                 work()
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                lastError = error.words()
+                if (!quiet) lastError = error.words()
             }
         }
     }

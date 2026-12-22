@@ -1,6 +1,7 @@
 package app.aitvaras.android
 
 import app.aitvaras.android.ui.chats.DeviceChats
+import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.chatFolders
 import app.aitvaras.android.ui.chats.mergedChats
 import org.junit.Assert.assertEquals
@@ -38,6 +39,12 @@ class ChatFoldersTest {
         // Its last known row stays when there is no copy.
         val none = mergedChats(listOf(DeviceChats("mac", "Mac", chats, online = false)), emptyList())
         assertEquals(listOf(false to false), none.map { it.copy to it.online })
+    }
+
+    @Test
+    fun theStartPageOffersTheProjectUsedLastFirst() {
+        val chats = mergedChats(listOf(DeviceChats("mac", "Mac", listOf(chat("1", "a", 10u), chat("2", "c", 30u), chat("3", "a", 20u)))), emptyList())
+        assertEquals(listOf("c", "a", "b", "d"), byUse(listOf("a", "b", "c", "d").map(::project), chats).map { it.id })
     }
 
     @Test

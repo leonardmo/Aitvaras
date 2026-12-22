@@ -29,19 +29,27 @@ import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.GlassButton
+import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Next
+import app.aitvaras.android.ui.Option
+import app.aitvaras.android.ui.Segments
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.chat.AskCard
+import app.aitvaras.android.ui.chat.AttachBody
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.FileChip
-import app.aitvaras.android.ui.chat.LineButton
+import app.aitvaras.android.ui.chat.ModeChip
+import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
-import app.aitvaras.android.ui.chat.SettingsPill
+import app.aitvaras.android.ui.chat.SettingsBody
 import app.aitvaras.android.ui.chat.ToolRow
 import app.aitvaras.android.ui.chat.UnsandboxedChip
 import app.aitvaras.android.ui.chat.UsagePill
@@ -116,13 +124,16 @@ class LayoutTest {
         FileChip("a-long-name-of-a-file.pdf", "Too large: at most 100 MB", R.drawable.sym_error, refused = true, remove = {})
         SwitchRow("Update on its own", "Installs verified updates: a Mac when you quit the app, a server when no chat is working.", true) {}
         ListRow("Copies of chats", "Read-only, for when the device that runs them is offline.", onClick = {}) { LineButton("Remove") {} }
-        SettingsPill(RunSettings(null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {}))
-        SettingsPill(
-            RunSettings(
-                null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {},
-                fullAccessEndsMs = System.currentTimeMillis() + 3_590_000,
-            ),
+        val settings = RunSettings(
+            null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {}, fullAccessEndsMs = System.currentTimeMillis() + 3_590_000,
         )
+        ModelChip(settings) {}
+        ModeChip(settings) {}
+        SettingsBody(settings)
+        AttachBody({}, {}, {})
+        Segments(listOf(Option(1, "Claude Code"), Option(2, "Codex")), 1) {}
+        Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
+        GlassButton("Unpair…") {}
         UnsandboxedChip()
         UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false))
     }
@@ -190,11 +201,11 @@ class LayoutTest {
         val ends = System.currentTimeMillis() + 3_590_000
         show(1f) {
             for (mode in listOf(ChatMode.FULL_ACCESS, ChatMode.AUTO)) {
-                SettingsPill(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", mode, {}, {}, {}, {}, {}, fullAccessEndsMs = ends))
+                ModeChip(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", mode, {}, {}, {}, {}, {}, fullAccessEndsMs = ends)) {}
             }
         }
         // Only the one that has it.
-        compose.onNodeWithText("60 min", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("60m", useUnmergedTree = true).assertExists()
     }
 
     @Test

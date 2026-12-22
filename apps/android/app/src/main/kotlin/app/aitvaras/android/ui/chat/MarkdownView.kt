@@ -1,12 +1,17 @@
 package app.aitvaras.android.ui.chat
 
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,9 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -29,13 +39,20 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.aitvaras.android.ui.horizontal
 import app.aitvaras.tokens.AitvarasTokens as T
+import java.io.File
 import uniffi.aitvaras_viewmodels.ColumnAlignment
 import uniffi.aitvaras_viewmodels.ImageSource
 import uniffi.aitvaras_viewmodels.MdBlock
@@ -49,12 +66,26 @@ fun chatText(size: Float = T.Chat.sizeTouch.value) = TextStyle(fontSize = size.s
 fun monoText(size: Float = T.TextTouch.footnote.value) =
     TextStyle(fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = (size * 1.4f).sp)
 
+/** Code in the chat and commands on a card. */
+val CODE = T.Chat.sizeTouch.value * 0.875f
+
 /** The core's Markdown blocks (transcript-and-cards.md, "Text"). */
 @Composable
 fun MarkdownView(blocks: List<MdBlock>, color: Color, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-        for (block in blocks) Block(block, color)
+    Column(modifier) {
+        for ((index, block) in blocks.withIndex()) {
+            blocks.getOrNull(index - 1)?.let { Spacer(Modifier.height(room(it, block))) }
+            Block(block, color)
+        }
     }
+}
+
+/** The room between two blocks, in shares of the text size. */
+private fun room(before: MdBlock, next: MdBlock): Dp = T.Chat.sizeTouch * when {
+    next.kind is MdBlockKind.Heading -> T.ChatRatio.headingSpacing
+    before.kind is MdBlockKind.Heading -> 0.4f
+    before.depth > 0u && next.depth > 0u -> 0.25f
+    else -> T.ChatRatio.paragraphSpacing
 }
 
 @Composable
@@ -87,7 +118,7 @@ private fun Kind(kind: MdBlockKind, color: Color) {
     when (kind) {
         is MdBlockKind.Paragraph -> Text(styled(kind.spans), color = color, style = chatText())
         is MdBlockKind.Heading -> Text(
-            styled(kind.spans), Modifier.padding(top = T.Space.s), color = color,
+            styled(kind.spans), color = color,
             style = chatText(
                 when (kind.level.toInt()) {
                     1 -> T.TextTouch.title1
@@ -107,27 +138,52 @@ private fun Kind(kind: MdBlockKind, color: Color) {
 
 /** Code never wraps: it scrolls sideways in its own block. */
 @Composable
-fun CodeBlock(code: String, background: Color = T.Color.Surface.code(), color: Color = T.Color.Text.primary()) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.sm)).background(background).horizontalScroll(rememberScrollState())) {
-        Text(code.removeSuffix("\n"), Modifier.padding(T.Space.md), color = color, style = monoText(), softWrap = false)
+fun CodeBlock(code: String, modifier: Modifier = Modifier, color: Color = T.Color.Text.primary()) {
+    val shape = RoundedCornerShape(T.Radius.lg)
+    Box(modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.code()).border(1.dp, T.Color.Line.separator(), shape).horizontalScroll(rememberScrollState())) {
+        Text(code.removeSuffix("\n"), Modifier.padding(horizontal = 14.dp, vertical = T.Space.md), color = color, style = monoText(CODE), softWrap = false)
     }
 }
 
+/** Columns share the width by what is in them; when that isn't enough, the table scrolls sideways. */
 @Composable
 private fun Table(table: MdBlockKind.Table) {
-    fun align(column: Int) = when (table.alignments.getOrNull(column)) {
-        ColumnAlignment.CENTER -> TextAlign.Center
-        ColumnAlignment.RIGHT -> TextAlign.End
-        else -> TextAlign.Start
-    }
-    // Columns are as wide as their longest cell, so the table scrolls sideways when it must.
-    Row(Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Min)) {
-        for ((column, header) in table.header.withIndex()) {
-            Column(Modifier.width(IntrinsicSize.Max)) {
-                Cell(header, align(column), header = true)
-                for (row in table.rows) {
-                    HorizontalDivider(color = T.Color.Line.separator())
-                    Cell(row.getOrElse(column) { emptyList() }, align(column), header = false)
+    val columns = table.header.size
+    if (columns == 0) return
+    val rows = listOf(table.header) + table.rows
+    val line = T.Color.Line.separator()
+    val lines = remember { mutableListOf<Float>() }
+    BoxWithConstraints {
+        val room = constraints.maxWidth
+        Layout(
+            {
+                for ((index, row) in rows.withIndex()) for (column in 0 until columns) Cell(
+                    row.getOrElse(column) { emptyList() }, header = index == 0,
+                    align = when (table.alignments.getOrNull(column)) {
+                        ColumnAlignment.CENTER -> TextAlign.Center
+                        ColumnAlignment.RIGHT -> TextAlign.End
+                        else -> TextAlign.Start
+                    },
+                )
+            },
+            Modifier.horizontalScroll(rememberScrollState()).drawBehind { for (y in lines) drawRect(line, Offset(0f, y), Size(size.width, 1.dp.toPx())) },
+        ) { cells, _ ->
+            val needs = List(columns) { column -> rows.indices.maxOf { cells[it * columns + column].maxIntrinsicWidth(Constraints.Infinity) } }
+            val spare = (room - needs.sum()).coerceAtLeast(0)
+            val widths = needs.map { it + (spare.toLong() * it / needs.sum().coerceAtLeast(1)).toInt() }
+            val placed = cells.mapIndexed { index, cell -> cell.measure(Constraints.fixedWidth(widths[index % columns])) }.chunked(columns)
+            val heights = placed.map { row -> row.maxOf { it.height } }
+            layout(maxOf(widths.sum(), 0), heights.sum()) {
+                lines.clear()
+                var y = 0
+                for ((index, row) in placed.withIndex()) {
+                    var x = 0
+                    for ((column, cell) in row.withIndex()) {
+                        cell.place(x, y)
+                        x += widths[column]
+                    }
+                    y += heights[index]
+                    lines += y - 1.dp.toPx()
                 }
             }
         }
@@ -135,10 +191,10 @@ private fun Table(table: MdBlockKind.Table) {
 }
 
 @Composable
-private fun Cell(spans: List<MdSpan>, align: TextAlign, header: Boolean) = Text(
-    styled(spans), Modifier.fillMaxWidth().padding(horizontal = T.Space.sm, vertical = T.Space.s), color = T.Color.Text.primary(), textAlign = align,
-    style = chatText(T.TextTouch.footnote.value).copy(fontWeight = if (header) T.FontWeight.semibold else T.FontWeight.regular),
-    // One line per cell keeps the rows of all columns the same height.
+private fun Cell(spans: List<MdSpan>, header: Boolean, align: TextAlign) = Text(
+    styled(spans), Modifier.padding(horizontal = 11.dp, vertical = 7.dp), color = T.Color.Text.primary(), textAlign = align,
+    style = chatText(T.Chat.sizeTouch.value * 0.95f).copy(fontWeight = if (header) T.FontWeight.semibold else T.FontWeight.regular),
+    // One line per cell: a wide table scrolls.
     maxLines = 1, softWrap = false,
 )
 
@@ -172,6 +228,7 @@ fun styled(spans: List<MdSpan>): AnnotatedString {
                 fontStyle = if (span.italic) FontStyle.Italic else null,
                 textDecoration = if (span.strike) TextDecoration.LineThrough else null,
                 fontFamily = if (span.kind == SpanKind.TEXT) null else FontFamily.Monospace,
+                fontSize = if (span.kind == SpanKind.TEXT) TextUnit.Unspecified else T.ChatRatio.codeSize.em,
                 background = if (span.kind == SpanKind.TEXT) Color.Unspecified else code,
             )
             // The core only passes http, https and mailto targets on.

@@ -1,46 +1,60 @@
 package app.aitvaras.android.ui.memory
 
+import androidx.compose.foundation.layout.offset
+import app.aitvaras.android.ui.LineButton
 import android.text.format.DateUtils
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
+import app.aitvaras.android.session.Memories
 import app.aitvaras.android.session.MemoryWords
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.edit
 import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.AskText
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.Chip
 import app.aitvaras.android.ui.EmptyState
-import app.aitvaras.android.ui.GroupTitle
+import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
-import app.aitvaras.android.ui.ScreenTitle
-import app.aitvaras.android.ui.SearchField
+import app.aitvaras.android.ui.PageSearch
+import app.aitvaras.android.ui.PlacePage
 import app.aitvaras.android.ui.Sheet
+import app.aitvaras.android.ui.SheetGroupTitle
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.Tag
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.age
-import app.aitvaras.android.ui.chat.LineButton
+import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.group
+import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.rememberField
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.MemoryChangeRow
 import uniffi.aitvaras_viewmodels.MemoryEditInput
@@ -60,46 +74,79 @@ import uniffi.aitvaras_viewmodels.NewMemoryInput
 fun MemoryScreen(session: Session) {
     val memories = session.memories
     val filter = memories.filter
-    var filtering by remember { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(filter.search.isNotEmpty()) }
     var editing by remember { mutableStateOf<Editing?>(null) }
     val rows = memories.list.rows
 
-    LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "title") {
-            ScreenTitle("Memory") {
-                IconAction(R.drawable.sym_tune, "Filter") { filtering = true }
-                IconAction(R.drawable.sym_add, "Add a memory") { editing = Editing(null) }
-            }
+    PlacePage("Memory", {
+        IconAction(R.drawable.sym_search, "Search memory", size = 22.dp) {
+            if (searching) memories.show(filter.copy(search = ""))
+            searching = !searching
         }
-        item(key = "search") { SearchField(filter.search, "Search memory") { memories.show(filter.copy(search = it)) } }
+        IconAction(R.drawable.sym_add, "Add a memory", size = 22.dp) { editing = Editing(null) }
+    }) {
+        if (searching) item(key = "search") { PageSearch(filter.search, "Search memory", { searching = false }) { memories.show(filter.copy(search = it)) } }
+        item(key = "filter") { Filters(session, filter, memories::show) }
         if (memories.list.hasLoaded && rows.isEmpty()) item(key = "empty") { Empty(filter) }
-        for ((section, inside) in rows.groupBy { it.section }) {
-            item(key = "section $section") { GroupTitle(section.title) }
-            items(inside, key = { it.key }) { row ->
-                when (val item = row.item) {
-                    is MemoryPageItem.Change -> ChangeLine(item.change) { session.act { session.core.undoMemoryChange(item.change.memoryId, item.change.id) } }
-                    is MemoryPageItem.Memory -> MemoryLine(
-                        item.memory, open = { editing = Editing(item.memory) },
-                        restore = { session.act { session.core.restoreMemory(item.memory.id) } }, erase = { memories.erase(session, item.memory) },
-                    )
-                }
+        for ((section, inside) in rows.groupBy { it.section }) group("section $section", section.title, inside, { it.key }) { row ->
+            when (val item = row.item) {
+                is MemoryPageItem.Change -> ChangeLine(item.change) { session.act { session.core.undoMemoryChange(item.change.memoryId, item.change.id) } }
+                is MemoryPageItem.Memory -> MemoryLine(
+                    item.memory, section, open = { editing = Editing(item.memory) },
+                    restore = { session.act { session.core.restoreMemory(item.memory.id) } }, erase = { memories.erase(session, item.memory) },
+                )
             }
         }
     }
-    if (filtering) FilterSheet(session, filter, memories::show) { filtering = false }
     editing?.let { MemorySheet(session, it.memory) { editing = null } }
     memories.erasing?.let { question ->
-        AlertDialog(
-            onDismissRequest = { memories.answerErase(session, question, false) },
-            title = { Text("Delete this memory now?", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
-            text = {
-                Text("${question.summary}\n\nIt will be erased on all your devices, with its history. This can’t be undone.", style = TypeRole.Body.style())
-            },
-            confirmButton = {
-                AitvarasButton("Delete Now", kind = ButtonKind.DestructiveConfirm) { memories.answerErase(session, question, true) }
-            },
-            dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain) { memories.answerErase(session, question, false) } },
-        )
+        Ask(
+            "Delete this memory now?", { memories.answerErase(session, question, false) },
+            confirm = { AitvarasButton("Delete Now", kind = ButtonKind.DestructiveConfirm) { memories.answerErase(session, question, true) } },
+        ) { AskText("${question.summary}\n\nIt will be erased on all your devices, with its history. This can’t be undone.") }
+    }
+}
+
+private enum class Filtering { Scope, State, Kind }
+
+/** What is shown, as three chips; each opens its choices. */
+@Composable
+private fun Filters(session: Session, filter: MemoryFilter, show: (MemoryFilter) -> Unit) {
+    var choosing by remember { mutableStateOf<Filtering?>(null) }
+    val projects = session.projects.rows.filterNot { it.isGeneral }
+    val scopes = listOf<Option<MemoryScopeFilter>>(Option(MemoryScopeFilter.All, "Everywhere"), Option(MemoryScopeFilter.General, "General only")) +
+        projects.map { Option<MemoryScopeFilter>(MemoryScopeFilter.Project(it.id), it.name) }
+    val states = listOf(Option(MemoryStateFilter.IN_USE, "In use"), Option(MemoryStateFilter.ARCHIVED, "Archived"), Option(MemoryStateFilter.TRASH, "Trash"))
+    val kinds = listOf(
+        Option(MemoryKindFilter.ALL, "All kinds"), Option(MemoryKindFilter.ALWAYS_KNOWN, "Always known"), Option(MemoryKindFilter.LOCAL_MODELS_ONLY, "Local models only"),
+    )
+    fun <Value> name(options: List<Option<Value>>, value: Value) = options.firstOrNull { it.value == value }?.title ?: "A project"
+    FlowRow(Modifier.padding(bottom = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+        Chip(name(scopes, filter.scope), symbol = R.drawable.sym_folder) { choosing = Filtering.Scope }
+        Chip(name(states, filter.state)) { choosing = Filtering.State }
+        Chip(name(kinds, filter.kind)) { choosing = Filtering.Kind }
+    }
+    val close = { choosing = null }
+    when (choosing) {
+        Filtering.Scope -> Sheet("Used in", close) {
+            OptionList(scopes, filter.scope) {
+                close()
+                show(filter.copy(scope = it))
+            }
+        }
+        Filtering.State -> Sheet("Show", close) {
+            OptionList(states, filter.state) {
+                close()
+                show(filter.copy(state = it))
+            }
+        }
+        Filtering.Kind -> Sheet("Kind", close) {
+            OptionList(kinds, filter.kind) {
+                close()
+                show(filter.copy(kind = it))
+            }
+        }
+        null -> {}
     }
 }
 
@@ -126,57 +173,43 @@ private val MemorySection.title
 @Composable
 private fun ChangeLine(change: MemoryChangeRow, undo: (() -> Unit)?) =
     ListRow(MemoryWords.change(change), "${MemoryWords.by(change.by)}, ${age(change.atMs)}") {
-        if (change.canUndo && undo != null) LineButton("Undo", undo)
+        if (change.canUndo && undo != null) LineButton("Undo", onClick = undo)
     }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The fact; where it is used and what holds it back are tags below it. */
 @Composable
-private fun MemoryLine(memory: MemoryRow, open: () -> Unit, restore: () -> Unit, erase: () -> Unit) {
+private fun MemoryLine(memory: MemoryRow, section: MemorySection, open: () -> Unit, restore: () -> Unit, erase: () -> Unit) {
     val state = memory.state
     val context = LocalContext.current
-    Column(
-        Modifier.fillMaxWidth().then(if (state is MemoryStateView.Trashed) Modifier else Modifier.clickable(onClickLabel = "Edit", onClick = open))
-            .padding(horizontal = T.Space.lg, vertical = T.Space.sm),
-        verticalArrangement = Arrangement.spacedBy(T.Space.xs),
-    ) {
-        Text(memory.title, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.medium))
-        Text(memory.text, color = T.Color.Text.primary(), style = TypeRole.Body.style())
-        val hint = if (state is MemoryStateView.Trashed) {
-            "Erased on " + DateUtils.formatDateTime(context, state.eraseAtMs.toLong(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
-        } else {
-            "${MemoryWords.source(memory.source)}, ${age(memory.changedMs)}"
-        }
-        Text(hint, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.xs), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
-            Tag(MemoryWords.scope(memory), if (memory.projectId == null) null else R.drawable.sym_folder)
-            if (memory.sensitive) Tag("Local models only", R.drawable.sym_lock)
-        }
-        if (state is MemoryStateView.Trashed) FlowRow {
-            LineButton("Restore", restore)
-            LineButton("Delete Now…", erase)
-        }
-    }
-}
-
-@Composable
-private fun FilterSheet(session: Session, filter: MemoryFilter, show: (MemoryFilter) -> Unit, close: () -> Unit) = Sheet("Show", close) {
-    GroupTitle("State")
-    OptionList(
-        listOf(Option(MemoryStateFilter.IN_USE, "In use"), Option(MemoryStateFilter.ARCHIVED, "Archived"), Option(MemoryStateFilter.TRASH, "Trash")), filter.state,
-    ) { show(filter.copy(state = it)) }
-    GroupTitle("Kind")
-    OptionList(
-        listOf(
-            Option(MemoryKindFilter.ALL, "All kinds"), Option(MemoryKindFilter.ALWAYS_KNOWN, "Always known"),
-            Option(MemoryKindFilter.LOCAL_MODELS_ONLY, "Local models only"),
-        ),
-        filter.kind,
-    ) { show(filter.copy(kind = it)) }
-    GroupTitle("Used in")
-    val projects = session.projects.rows.filterNot { it.isGeneral }.map { Option<MemoryScopeFilter>(MemoryScopeFilter.Project(it.id), it.name) }
-    OptionList(listOf<Option<MemoryScopeFilter>>(Option(MemoryScopeFilter.All, "Everywhere"), Option(MemoryScopeFilter.General, "General only")) + projects, filter.scope) {
-        show(filter.copy(scope = it))
-    }
+    val known = section == MemorySection.ALWAYS_KNOWN
+    ListRow(
+        memory.title,
+        onClick = if (state is MemoryStateView.Trashed) null else open,
+        below = {
+            if (memory.text.isNotBlank() && memory.text.trim().trimEnd('.') != memory.title.trim().trimEnd('.')) Text(
+                memory.text, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+            )
+            if (known) Text("${MemoryWords.source(memory.source)}, ${age(memory.changedMs)}", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            val tags = memory.projectId != null || memory.sensitive
+            if (!known || tags) FlowRow(
+                Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalArrangement = Arrangement.spacedBy(T.Space.xs),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (memory.projectId != null) Tag(MemoryWords.scope(memory), R.drawable.sym_folder)
+                if (memory.sensitive) Tag("Local models only", R.drawable.sym_lock)
+                if (!known) Text(
+                    if (state is MemoryStateView.Trashed) {
+                        "Erased on " + DateUtils.formatDateTime(context, state.eraseAtMs.toLong(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
+                    } else age(memory.changedMs),
+                    color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+                )
+            }
+            if (state is MemoryStateView.Trashed) FlowRow(Modifier.offset(x = -T.Space.sm)) {
+                LineButton("Restore", onClick = restore)
+                LineButton("Delete Now…", onClick = erase)
+            }
+        },
+    )
 }
 
 /** The limits the core enforces. */
@@ -201,28 +234,41 @@ private fun MemorySheet(session: Session, memory: MemoryRow?, close: () -> Unit)
     val fits = title.codePointCount(0, title.length) <= MAX_TITLE && text.codePointCount(0, text.length) <= MAX_TEXT
     fun scope(id: String?) = if (id == null) MemoryScopeInput.General else MemoryScopeInput.Project(id)
 
-    Column(Modifier.padding(horizontal = T.Space.lg), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true, isError = !fits)
-        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("What to remember") }, minLines = 3, isError = !fits)
+    if (choosing) {
+        SheetGroupTitle("Used in", first = true)
+        val projects = session.projects.rows.filterNot { it.isGeneral }.map { Option<String?>(it.id, it.name, symbol = R.drawable.sym_folder) }
+        OptionList(listOf(Option<String?>(null, "Everywhere", symbol = R.drawable.sym_language)) + projects, project) {
+            project = it
+            choosing = false
+        }
+        return@Sheet
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+        var titleField by rememberField(title)
+        var textField by rememberField(text)
+        WellField(titleField, "Title") {
+            titleField = it
+            title = it.text
+        }
+        WellField(textField, "What to remember", lines = 3, maxLines = 10) {
+            textField = it
+            text = it.text
+        }
         if (!fits) {
             Text(
-                "At most $MAX_TITLE characters for the title and $MAX_TEXT for the text.", color = T.Color.State.failed(),
+                "At most $MAX_TITLE characters for the title and $MAX_TEXT for the text.", Modifier.padding(horizontal = 14.dp), color = T.Color.Accent.destructive(),
                 style = TypeRole.Footnote.style(),
             )
         }
     }
     val name = session.projects.rows.firstOrNull { it.id == project }?.name ?: if (project == null) "Everywhere" else "A project"
-    ListRow("Used in", name, onClick = { choosing = !choosing })
-    if (choosing) {
-        val projects = session.projects.rows.filterNot { it.isGeneral }.map { Option<String?>(it.id, it.name) }
-        OptionList(listOf(Option<String?>(null, "Everywhere")) + projects, project) {
-            project = it
-            choosing = false
-        }
+    Spacer(Modifier.height(T.Space.lg))
+    Group {
+        ListRow("Used in", onClick = { choosing = true }) { Next(name) }
+        SwitchRow("Always known", "", alwaysKnown) { alwaysKnown = it }
+        SwitchRow("Local models only", "", localOnly) { localOnly = it }
     }
-    SwitchRow("Always known", "", alwaysKnown) { alwaysKnown = it }
-    SwitchRow("Local models only", "", localOnly) { localOnly = it }
-    Column(Modifier.padding(horizontal = T.Space.lg), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+    Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
         AitvarasButton("Save", Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = fits && !saving && title.isNotBlank() && text.isNotBlank()) {
             saving = true
             session.act {
@@ -259,7 +305,7 @@ private fun MemorySheet(session: Session, memory: MemoryRow?, close: () -> Unit)
         }
     }
     if (history.isNotEmpty()) {
-        GroupTitle("History")
-        for (change in history) ChangeLine(change, null)
+        SheetGroupTitle("History")
+        Group { for (change in history) ChangeLine(change, null) }
     }
 }

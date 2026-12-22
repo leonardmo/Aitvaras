@@ -1,32 +1,31 @@
 package app.aitvaras.android.ui.pairing
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import app.aitvaras.android.R
 import app.aitvaras.android.device.Trust
 import app.aitvaras.android.device.ask
 import app.aitvaras.android.device.askForLocalNetwork
 import app.aitvaras.android.device.localNetworkAllowed
 import app.aitvaras.android.session.Session
-import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
-import app.aitvaras.tokens.AitvarasTokens as T
+import app.aitvaras.android.ui.WellField
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.keyboard
+import app.aitvaras.android.ui.rememberField
 import uniffi.aitvaras_viewmodels.CoreException
 
 /** Pairing with a device that shows a link. Kept by the screen, so it outlives the camera on top of it. */
@@ -38,6 +37,9 @@ class PairForm(private val session: Session, private val activity: FragmentActiv
     var scanning by mutableStateOf(false)
     var busy by mutableStateOf(false)
         private set
+
+    /** The link that waits for the user's word, on the page that says what comes next. */
+    var asked by mutableStateOf<String?>(null)
 
     val ready get() = !busy && activity != null && session.devicesProblem == null
 
@@ -91,33 +93,58 @@ fun rememberPairForm(session: Session, paired: () -> Unit = {}): PairForm {
 /** The camera while [form] scans, else [content]. */
 @Composable
 fun Scanning(form: PairForm, content: @Composable () -> Unit) {
-    if (!form.scanning) return content()
-    ScanScreen({ form.scanning = false }) { link ->
-        form.scanning = false
-        form.pair(link)
+    val asked = form.asked
+    when {
+        form.scanning -> ScanScreen({ form.scanning = false }) { link ->
+            form.scanning = false
+            form.asked = link
+        }
+        asked != null -> CheckPage(form, asked)
+        else -> content()
+    }
+}
+
+/** The user's own check, each time: said before Android asks for it. */
+@Composable
+private fun CheckPage(form: PairForm, link: String) {
+    val back = { form.asked = null }
+    BackHandler(onBack = back)
+    HeroPage({
+        Ring(R.drawable.sym_fingerprint, icon = 38.dp)
+        HeroTitle("Pair this phone?")
+        HeroText("Android asks for your fingerprint, face or PIN, so only you can pair this phone.")
+        if (form.androidWillAsk) HeroText("Then it asks about nearby devices. Aitvaras only connects to the ones you pair.")
+    }) {
+        HeroButton("Continue", ButtonKind.Primary) {
+            back()
+            form.pair(link)
+        }
+        HeroButton("Cancel", ButtonKind.Plain, onClick = back)
     }
 }
 
 /** Scan Code, or paste and Pair. */
 @Composable
-fun PairButtons(session: Session, form: PairForm) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(T.Space.md)) {
+fun PairButtons(session: Session, form: PairForm) {
     val clipboard = LocalClipboard.current
     if (form.typing) {
-        OutlinedTextField(
-            form.link, { form.link = it }, Modifier.fillMaxWidth(), enabled = !form.busy, label = { Text("Pairing link") }, singleLine = true,
+        var field by rememberField(form.link)
+        WellField(
+            field, "Pairing link", symbol = R.drawable.sym_link,
             // A link isn't prose: no corrections, and the keyboard learns nothing from it.
-            keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-        )
-        AitvarasButton(
-            if (form.busy) "Pairing…" else "Pair", Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = form.ready && form.link.isNotBlank(),
-        ) { form.pair(form.link) }
-        AitvarasButton("Scan Code", Modifier.fillMaxWidth(), enabled = form.ready) {
+            keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+        ) {
+            field = it
+            form.link = it.text
+        }
+        HeroButton(if (form.busy) "Pairing…" else "Pair", ButtonKind.Primary, enabled = form.ready && form.link.isNotBlank()) { form.asked = form.link }
+        HeroButton("Scan Code", ButtonKind.Plain, enabled = form.ready) {
             form.typing = false
             form.scan()
         }
     } else {
-        AitvarasButton(if (form.busy) "Pairing…" else "Scan Code", Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = form.ready) { form.scan() }
-        AitvarasButton("Paste Link", Modifier.fillMaxWidth(), enabled = form.ready) {
+        HeroButton(if (form.busy) "Pairing…" else "Scan Code", ButtonKind.Primary, enabled = form.ready, symbol = R.drawable.sym_qr_code_2) { form.scan() }
+        HeroButton("Paste Link", ButtonKind.Plain, enabled = form.ready) {
             form.typing = true
             session.act {
                 val copied = clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()

@@ -1,13 +1,13 @@
 package app.aitvaras.android.ui.chat
 
+import androidx.compose.ui.graphics.lerp
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,30 +18,44 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.Surfaces
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.angled
 import app.aitvaras.android.ui.diagonal
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.needsYouCard
+import app.aitvaras.android.ui.surface
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.QuestionOptionView
@@ -57,7 +71,6 @@ class CardButton(val title: String, val kind: ButtonKind, val needsReady: Boolea
  * and a headline, the thing itself, then the answer. One answer per card;
  * the buttons come back when nothing came of it (the device was unreachable).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AskCard(
     @DrawableRes symbol: Int,
@@ -68,6 +81,8 @@ fun AskCard(
     inputs: CardInputs,
     modifier: Modifier = Modifier,
     ready: Boolean = true,
+    /** Its head opens the chat it belongs to. */
+    open: (() -> Unit)? = null,
     body: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(inputs.sent) {
@@ -76,76 +91,101 @@ fun AskCard(
             inputs.sent = false
         }
     }
-    val shape = RoundedCornerShape(T.Radius.lg)
     val waits = tone != CardTone.Quiet
-    val wash = when (tone) {
-        CardTone.NeedsYou -> T.Color.State.needsYouCard()
-        CardTone.Risk -> T.Color.State.riskCard()
-        CardTone.Quiet -> Color.Transparent
-    }
+    val shape = RoundedCornerShape(CARD)
     Column(
-        modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.card()).background(wash).border(0.5.dp, T.Color.Line.separator(), shape)
+        modifier.fillMaxWidth().surface(Surfaces.card(), CARD).then(if (waits) Modifier.needsYouCard(tone == CardTone.Risk, CARD) else Modifier).clip(shape)
             .semantics { contentDescription = if (waits) "Needs you: $title" else title },
     ) {
         Row(
-            Modifier.padding(horizontal = T.Space.lg, vertical = T.Space.md),
+            Modifier.fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(onClickLabel = "Open the chat", role = Role.Button, onClick = open))
+                .padding(horizontal = T.Space.lg, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
         ) {
-            val tile = when (tone) {
-                CardTone.NeedsYou -> T.Gradient.needsYou().diagonal()
-                CardTone.Risk -> T.Gradient.risk().diagonal()
-                CardTone.Quiet -> SolidColor(T.Color.Fill.secondary())
-            }
-            Box(Modifier.size(T.Space.s4xl).clip(RoundedCornerShape(T.Radius.sm)).background(tile), contentAlignment = Alignment.Center) {
-                Symbol(symbol, tint = if (waits) T.Palette.Neutral.ink else T.Color.Text.primary())
-            }
+            CardTile(symbol, tone)
             Column(Modifier.weight(1f)) {
                 Text(title, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
                 if (!subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
         }
-        if (body != null) Box(Modifier.fillMaxWidth().padding(horizontal = T.Space.lg).padding(bottom = T.Space.md)) { body() }
-        if (buttons.isNotEmpty()) {
-            HorizontalDivider(color = T.Color.Line.separator())
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = T.Space.lg, vertical = T.Space.sm),
-                horizontalArrangement = Arrangement.spacedBy(T.Space.sm, Alignment.End), verticalArrangement = Arrangement.spacedBy(T.Space.sm),
-            ) {
-                for (button in buttons) {
-                    AitvarasButton(button.title, kind = button.kind, enabled = (ready || !button.needsReady) && !inputs.sent) {
-                        // Set before the action, so a second tap in the same frame does nothing.
-                        if (!inputs.sent) {
-                            inputs.sent = true
-                            button.action()
-                        }
-                    }
+        if (body != null) Box(Modifier.fillMaxWidth().padding(horizontal = T.Space.lg).padding(bottom = 14.dp)) { body() }
+        if (buttons.isNotEmpty()) Answers(buttons, inputs, ready)
+    }
+}
+
+private val CARD = 20.dp
+
+@Composable
+private fun CardTile(@DrawableRes symbol: Int, tone: CardTone) {
+    val shape = RoundedCornerShape(12.dp)
+    val gloss = T.Color.Surface.gloss()
+    val ground = when (tone) {
+        CardTone.NeedsYou -> Modifier.background(T.Gradient.needsYou().diagonal())
+        CardTone.Risk -> Modifier.background(T.Gradient.risk().diagonal())
+        CardTone.Quiet -> Modifier.background(T.Color.Fill.secondary())
+    }
+    Box(
+        Modifier.size(40.dp).clip(shape).then(ground).then(if (tone == CardTone.Quiet) Modifier else Modifier.drawBehind { drawRect(gloss, size = size.copy(height = 1.dp.toPx())) }),
+        contentAlignment = Alignment.Center,
+    ) { Symbol(symbol, tint = if (tone == CardTone.Quiet) T.Color.Text.primary() else T.Palette.Neutral.ink) }
+}
+
+/**
+ * The answers share the width, the main one at the right; a plain one is a
+ * quiet row below them. They stack when a label doesn't fit.
+ */
+@Composable
+private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolean) {
+    val (quiet, main) = buttons.partition { it.kind == ButtonKind.Plain }
+    val large = LocalDensity.current.fontScale > 1.3f
+
+    @Composable
+    fun Answer(button: CardButton, modifier: Modifier) =
+        AitvarasButton(button.title, modifier.fillMaxWidth(), button.kind, (ready || !button.needsReady) && !inputs.sent, height = if (large) 60.dp else T.Control.touch) {
+            // Set before the action, so a second tap in the same frame does nothing.
+            if (!inputs.sent) {
+                inputs.sent = true
+                button.action()
+            }
+        }
+    val gap = T.Space.sm
+    Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = if (quiet.isEmpty()) 14.dp else 6.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
+        Layout({ for (button in main) Answer(button, Modifier) }) { measurables, constraints ->
+            if (measurables.isEmpty()) return@Layout layout(constraints.maxWidth, 0) {}
+            val space = gap.roundToPx()
+            val each = (constraints.maxWidth - space * (measurables.size - 1)) / measurables.size
+            val stacks = measurables.any { it.maxIntrinsicWidth(Constraints.Infinity) > each }
+            val width = if (stacks) constraints.maxWidth else each
+            val high = measurables.maxOf { it.minIntrinsicHeight(width) }
+            // Stacked, the main one is at the top.
+            val placed = measurables.map { it.measure(Constraints(width, width, if (stacks) 0 else high)) }.let { if (stacks) it.reversed() else it }
+            layout(constraints.maxWidth, if (stacks) placed.sumOf { it.height } + space * (placed.size - 1) else high) {
+                var at = 0
+                for (one in placed) {
+                    if (stacks) one.placeRelative(0, at) else one.placeRelative(at, 0)
+                    at += space + if (stacks) one.height else one.width
                 }
             }
         }
+        for (button in quiet) Answer(button, Modifier)
     }
 }
 
 /** The exact request: the command in a terminal, the rest in a well, what makes it risky at the edges. */
 @Composable
 fun RequestBody(request: RequestContent) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.sm))) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
         request.stopped?.let { RiskLine(R.drawable.sym_visibility, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
         val terminal = request.command != null
-        val well = if (terminal) T.Color.Surface.terminal() else T.Color.Surface.cardWell()
+        val well = if (terminal) Modifier.background(terminalGround()) else Modifier.background(T.Color.Surface.cardWell())
         if (terminal || request.detail != null) {
             // It wraps instead of scrolling: nothing the user decides about may sit off-screen.
             SelectionContainer {
-                Column(Modifier.fillMaxWidth().background(well).padding(T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-                    request.command?.let { command ->
-                        Text(
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(color = T.Palette.Dusk.light)) { append("$ ") }
-                                withStyle(SpanStyle(color = Color.White, fontWeight = T.FontWeight.semibold)) { append(command) }
-                            },
-                            style = monoText(),
-                        )
+                Column(Modifier.fillMaxWidth().then(well).padding(horizontal = 14.dp, vertical = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+                    request.command?.let { line ->
+                        Text(command(line), style = monoText(CODE))
                     }
-                    request.detail?.let { Text(it, color = if (terminal) T.Color.Text.terminal() else T.Color.Text.primary(), style = monoText()) }
+                    request.detail?.let { Text(it, color = if (terminal) T.Color.Text.terminal() else T.Color.Text.primary(), style = monoText(CODE)) }
                 }
             }
         }
@@ -156,6 +196,19 @@ fun RequestBody(request: RequestContent) {
     }
 }
 
+/** What a terminal stands on: nearly black, with a hint of indigo at its corner. */
+@Composable
+fun terminalGround(): Brush {
+    val black = T.Color.Surface.terminal()
+    return listOf(0f to lerp(black, T.Palette.Dusk.deepIndigo, 0.22f), 0.7f to black, 1f to black).angled(160f)
+}
+
+@Composable
+fun command(line: String) = buildAnnotatedString {
+    withStyle(SpanStyle(color = T.Palette.Dusk.light)) { append("$ ") }
+    withStyle(SpanStyle(color = Color.White, fontWeight = T.FontWeight.semibold)) { append(line) }
+}
+
 @Composable
 fun RiskLine(@DrawableRes symbol: Int, text: String, spoken: String) {
     Row(
@@ -163,7 +216,7 @@ fun RiskLine(@DrawableRes symbol: Int, text: String, spoken: String) {
             .semantics(mergeDescendants = true) { contentDescription = spoken },
         horizontalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
-        Symbol(symbol, tint = T.Color.Risk.text(), size = T.Icon.frameMd)
+        Symbol(symbol, Modifier.padding(top = 1.dp), tint = T.Color.Risk.text(), size = T.Icon.frameSm)
         Text(text, color = T.Color.Risk.text(), style = TypeRole.Footnote.style(T.FontWeight.medium))
     }
 }
@@ -171,17 +224,17 @@ fun RiskLine(@DrawableRes symbol: Int, text: String, spoken: String) {
 /** One question: a well per option, and one to type in. */
 @Composable
 fun QuestionBody(question: QuestionView, showsPrompt: Boolean, inputs: CardInputs) {
-    Column(verticalArrangement = Arrangement.spacedBy(T.Space.s)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showsPrompt) Text(question.prompt, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
         for (option in question.options) Option(option, question, inputs)
         if (question.freeText) {
             val typed = inputs.typed(question)
             Row(Modifier.well(typed.isNotEmpty()), horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically) {
-                Symbol(R.drawable.sym_edit, tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
+                Symbol(R.drawable.sym_edit, tint = T.Color.Text.secondary(), size = T.Icon.frameSm)
                 BasicTextField(
                     // As high as the well, so a tap anywhere in it starts typing.
                     typed, { inputs.type(it, question) }, Modifier.weight(1f).heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
-                    textStyle = TypeRole.Body.style().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Text.link()),
+                    textStyle = TypeRole.Body.style().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Line.focus()),
                     decorationBox = { field ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (typed.isEmpty()) Text("Something else…", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
@@ -203,8 +256,8 @@ private fun Option(option: QuestionOptionView, question: QuestionView, inputs: C
     ) {
         val line = if (on) T.Color.Line.focus() else T.Color.Text.secondary()
         val shape = if (question.multiple) RoundedCornerShape(T.Space.xs) else CircleShape
-        Box(Modifier.size(T.Icon.frameMd).border(if (on && !question.multiple) 6.dp else 1.5.dp, line, shape), contentAlignment = Alignment.Center) {
-            if (on && question.multiple) Symbol(R.drawable.sym_check, tint = line, size = T.Icon.frameSm)
+        Box(Modifier.size(T.Icon.frameSm).border(if (on && !question.multiple) 5.dp else 1.5.dp, line, shape), contentAlignment = Alignment.Center) {
+            if (on && question.multiple) Symbol(R.drawable.sym_check, tint = line, size = 13.dp)
         }
         Column {
             Text(option.label, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.medium))
@@ -215,8 +268,8 @@ private fun Option(option: QuestionOptionView, question: QuestionView, inputs: C
 
 @Composable
 private fun Modifier.well(on: Boolean): Modifier {
-    val shape = RoundedCornerShape(T.Radius.sm)
+    val shape = RoundedCornerShape(14.dp)
     return fillMaxWidth().clip(shape).background(if (on) T.Color.Surface.selection() else T.Color.Surface.cardWell())
         .then(if (on) Modifier.border(1.5.dp, T.Color.Line.focus(), shape) else Modifier)
-        .heightIn(min = T.Control.touch).padding(horizontal = T.Space.md, vertical = T.Space.s)
+        .heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 14.dp, vertical = T.Space.xs)
 }

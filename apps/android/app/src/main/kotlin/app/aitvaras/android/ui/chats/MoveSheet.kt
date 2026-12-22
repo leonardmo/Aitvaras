@@ -1,9 +1,11 @@
 package app.aitvaras.android.ui.chats
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,19 +15,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.words
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chat.RiskLine
-import app.aitvaras.android.ui.projects.FolderSheet
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.projects.FolderBrowser
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.FolderDifferences
 import uniffi.aitvaras_viewmodels.MoveOptions
@@ -56,8 +64,18 @@ fun MoveSheet(session: Session, move: MoveRequest) {
     }
     val shown = preview
     val differences = shown?.differences?.takeUnless { MoveWords.same(it) }
-    Sheet(if (shown?.refused == null) "Move to $target" else "Can't move to $target", close) {
-        Column(Modifier.padding(horizontal = T.Space.lg), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
+    Sheet(if (picking) "Folder on $target" else if (shown?.refused == null) "Move to $target" else "Can't move to $target", close) {
+        if (picking) {
+            FolderBrowser(move.to, null) { path ->
+                picking = false
+                session.act {
+                    if (path == null) move.to.core.createProjectFolder(move.chat.projectId) else move.to.core.setProjectFolder(move.chat.projectId, path)
+                    round++
+                }
+            }
+            return@Sheet
+        }
+        Column(Modifier.padding(horizontal = 10.dp).padding(bottom = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
             Text(
                 problem ?: when {
                     shown == null -> "Checking…"
@@ -69,7 +87,7 @@ fun MoveSheet(session: Session, move: MoveRequest) {
             )
             if (differences != null) {
                 val text = MoveWords.differences(differences, target)
-                RiskLine(R.drawable.sym_warning, text, "Careful: $text")
+                Box(Modifier.clip(RoundedCornerShape(14.dp))) { RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text") }
                 for (path in differences.paths.take(8)) Text(
                     path, color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                     style = TypeRole.Footnote.style().copy(fontFamily = FontFamily.Monospace),
@@ -78,7 +96,7 @@ fun MoveSheet(session: Session, move: MoveRequest) {
             if (shown?.needsFolder != null && shown.refused == null) AitvarasButton("Choose Folder…", Modifier.fillMaxWidth(), ButtonKind.Primary) { picking = true }
         }
         if (shown != null && shown.refused == null && shown.needsFolder == null) {
-            SwitchRow("Let the agent prepare", "One more turn here, then it moves.", prepare) { prepare = it }
+            Group { SwitchRow("Let the agent prepare", "One more turn here, then it moves.", prepare) { prepare = it } }
             AitvarasButton(
                 when {
                     differences != null -> "Move Anyway"
@@ -86,7 +104,7 @@ fun MoveSheet(session: Session, move: MoveRequest) {
                     prepare -> "Prepare and Move"
                     else -> "Move"
                 },
-                Modifier.fillMaxWidth().padding(horizontal = T.Space.lg), ButtonKind.Primary, enabled = !moving,
+                Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = !moving,
             ) {
                 moving = true
                 session.act {
@@ -99,12 +117,6 @@ fun MoveSheet(session: Session, move: MoveRequest) {
                     }
                 }
             }
-        }
-    }
-    if (picking) FolderSheet(move.to, session.projects.rows.firstOrNull { it.id == move.chat.projectId }?.name ?: "the project", null, { picking = false }) { path ->
-        session.act {
-            if (path == null) move.to.core.createProjectFolder(move.chat.projectId) else move.to.core.setProjectFolder(move.chat.projectId, path)
-            round++
         }
     }
 }

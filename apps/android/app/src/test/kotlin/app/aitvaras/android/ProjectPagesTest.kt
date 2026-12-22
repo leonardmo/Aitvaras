@@ -2,7 +2,6 @@ package app.aitvaras.android
 
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.ProjectDeletion
-import app.aitvaras.android.session.ProjectDraft
 import app.aitvaras.android.session.ProjectStart
 import app.aitvaras.android.session.SignIns
 import app.aitvaras.android.ui.chats.MoveWords
@@ -26,18 +25,6 @@ import uniffi.aitvaras_viewmodels.SignInCli
 
 @RunWith(RobolectricTestRunner::class)
 class ProjectPagesTest {
-    @Test
-    fun aNewProjectNeedsANameAndAFolder() {
-        val draft = ProjectDraft()
-        draft.name = "  "
-        assertEquals("Give it a name first.", draft.missing)
-        draft.name = "Notes"
-        assertEquals("It needs a folder on at least one device.", draft.missing)
-        // Null is the default folder there, and counts.
-        draft.folders["server"] = null
-        assertNull(draft.missing)
-    }
-
     @Test
     fun fullAccessIsNeverAProjectsDefault() {
         assertNull(ProjectStart.mode(ChatMode.FULL_ACCESS))

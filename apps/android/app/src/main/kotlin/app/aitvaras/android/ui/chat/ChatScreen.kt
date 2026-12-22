@@ -1,7 +1,9 @@
 package app.aitvaras.android.ui.chat
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.offset
+import app.aitvaras.android.ui.LineButton
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,21 +12,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,9 +34,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.OpenChat
@@ -42,14 +53,23 @@ import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.session.isShown
-import app.aitvaras.android.ui.AitvarasButton
-import app.aitvaras.android.ui.IconAction
-import app.aitvaras.android.ui.SearchField
-import app.aitvaras.android.ui.StateDot
+import app.aitvaras.android.ui.ChatGlyph
+import app.aitvaras.android.ui.Chip
+import app.aitvaras.android.ui.Dock
+import app.aitvaras.android.ui.DockRoom
+import app.aitvaras.android.ui.GlassAction
+import app.aitvaras.android.ui.LocalDock
+import app.aitvaras.android.ui.Surfaces
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
-import app.aitvaras.android.ui.chats.SearchOptions
+import app.aitvaras.android.ui.chats.ChatMenu
+import app.aitvaras.android.ui.chats.marked
+import app.aitvaras.android.ui.chats.whereabouts
 import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.fadedEnd
+import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.surface
+import app.aitvaras.android.ui.systemTop
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_ffi.RemoteCore
@@ -58,112 +78,94 @@ import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 
+/** One chat: the transcript over the whole screen, its header and the dock floating above it (android.md, "Chat"). */
 @Composable
 fun ChatScreen(session: Session, chat: OpenChat) {
-    BackHandler { if (chat.finds) chat.endFind() else session.closeChat() }
     val summary = chat.summary
     // What the user reads isn't news any more, also when it arrives while they look.
     LaunchedEffect(chat, summary?.unseen) {
-        if (summary?.unseen == true) chat.device?.let { session.act { it.core.markChatSeen(chat.id) } }
+        if (summary?.unseen == true) chat.device?.let { session.act(quiet = true) { it.core.markChatSeen(chat.id) } }
     }
     val actions = remember(chat) { Actions(session, chat) }
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-    val half = maxHeight * 0.5f
-    Column(Modifier.fillMaxSize()) {
-        Header(session, chat)
-        LinkedChats(session, chat)
-        if (chat.finds) FindBar(chat)
-        HorizontalDivider(color = T.Color.Line.separator())
-        Box(Modifier.weight(1f)) { Rows(chat.transcript, chat.jump, chat::inputs, actions) }
-        chat.device?.let { DecisionCards(session, it, chat.id, chat.transcript, half) }
-        Composer(session, chat)
-    }
+    val dock = LocalDock.current
+    // Before they are laid out for the first time: what they usually take.
+    val density = LocalDensity.current
+    val usual = systemTop + 68.dp
+    var header by remember { mutableIntStateOf(with(density) { usual.roundToPx() }) }
+    var cards by remember { mutableIntStateOf(0) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val room = { dock.room + cards }
+        Rows(
+            chat.transcript, chat.jump, chat::inputs, actions, room,
+            DockRoom(room, density, with(density) { header.toDp() } + 10.dp, 20.dp, 42.dp),
+        )
+        val half = maxHeight / 2
+        chat.device?.let { device ->
+            Box(
+                Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.onSizeChanged { cards = it.height },
+            ) { DecisionCards(session, device, chat.id, chat.transcript, half) }
+        }
+        Header(session, chat, Modifier.onSizeChanged { header = it.height })
     }
 }
 
+/** No line or bar: the transcript fades out beneath it. A tap on the name opens the chat's menu. */
 @Composable
-private fun Header(session: Session, chat: OpenChat) {
+private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
     val summary = chat.summary
-    Row(Modifier.fillMaxWidth().padding(end = T.Space.lg), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-        IconAction(R.drawable.sym_arrow_back, "Back") { session.closeChat() }
-        if (summary != null) {
-            Box {
-                Symbol(AitvarasGlyph.of(summary.glyph).drawable)
-                StateDot(summary.state, Modifier.align(Alignment.BottomEnd))
+    val device = chat.device
+    var menu by remember { mutableStateOf(false) }
+    val ground = T.Color.Surface.content()
+    // Where the text is very large, the name counts more than the place.
+    val large = LocalDensity.current.fontScale > 1.5f
+    Column(
+        modifier.fillMaxWidth().background(Brush.verticalGradient(0f to ground, 0.62f to ground, 1f to ground.copy(alpha = 0f)))
+            .padding(start = Dock.edge - 2.dp, end = Dock.edge - 2.dp, top = systemTop + T.Space.xs, bottom = T.Space.lg),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+            GlassAction(R.drawable.sym_chevron_left, "Back", null) { session.closeChat() }
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(T.Radius.lg)).clickable(summary != null && device != null, onClickLabel = "Open the chat's menu", role = Role.Button) { menu = true }
+                    .heightIn(min = T.Control.touch),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (summary != null) ChatGlyph(AitvarasGlyph.of(summary.glyph).drawable, summary.state, ring = ground)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        summary?.title ?: "Chat", Modifier.semantics { heading() }, color = T.Color.Text.primary(), maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis,
+                        style = TypeRole.Row.style(T.FontWeight.semibold),
+                    )
+                    if (summary != null && !large) Text(
+                        session.whereabouts(summary, device?.row?.name ?: session.copy(chat.id)?.ownerName ?: "Another device"), color = T.Color.Text.secondary(), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
+                    )
+                }
             }
+            GlassAction(R.drawable.sym_search, "Find in chat", null) { if (chat.finds) chat.endFind() else chat.find() }
         }
-        Column(Modifier.weight(1f)) {
-            Text(
-                summary?.title ?: "Chat", color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = TypeRole.Body.style(T.FontWeight.semibold),
-            )
-            Text(
-                listOfNotNull(summary?.agentTitle, chat.device?.row?.name ?: session.copy(chat.id)?.ownerName).joinToString(" · "), color = T.Color.Text.secondary(),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
-            )
-            if (summary?.sandboxed == false) UnsandboxedChip()
+        Column(Modifier.padding(start = 94.dp)) {
+            if (summary?.sandboxed == false) UnsandboxedChip(Modifier.padding(top = T.Space.xs))
+            LinkedChats(session, chat)
         }
-        IconAction(R.drawable.sym_search, "Find in chat") { if (chat.finds) chat.endFind() else chat.find() }
     }
+    if (menu && summary != null && device != null) ChatMenu(session, device, summary) { menu = false }
 }
 
 /** Full access in a chat the user started runs without Aitvaras's sandbox; the header always says so (D31). */
 @Composable
-internal fun UnsandboxedChip() = Row(
-    Modifier.padding(top = T.Space.xxs).clip(RoundedCornerShape(T.Radius.full)).background(T.Color.Risk.fill()).padding(horizontal = T.Space.sm, vertical = T.Space.xxs),
-    horizontalArrangement = Arrangement.spacedBy(T.Space.xs), verticalAlignment = Alignment.CenterVertically,
-) {
-    Symbol(R.drawable.sym_gpp_maybe, tint = T.Color.Risk.text(), size = T.Icon.frameSm)
-    Text("Outside the sandbox", color = T.Color.Risk.text(), style = TypeRole.Caption.style(T.FontWeight.medium))
-}
+internal fun UnsandboxedChip(modifier: Modifier = Modifier) = Chip("Outside the sandbox", modifier, R.drawable.sym_gpp_maybe, risky = true, height = 28.dp)
 
 /** The chat this one continues, and the ones that continue it. Tap opens them, when this phone has them. */
 @Composable
 private fun LinkedChats(session: Session, chat: OpenChat) {
     val summary = chat.summary ?: return
     val links = listOfNotNull(summary.continuedFrom?.let { it to true }) + summary.continuedAs.map { it to false }
-    if (links.isEmpty()) return
     val all = session.allChats
-    Column(Modifier.fillMaxWidth().padding(horizontal = T.Space.sm)) {
-        for ((link, from) in links) {
-            // Without a device it is on the one that has this chat.
-            val target = all.firstOrNull { it.chat.id == link.chat && (link.device == null || it.device == link.device) } ?: all.firstOrNull { it.chat.id == link.chat }
-            if (target != null) LineButton("${if (from) "Continued from" else "Continued as"} ${target.chat.title}") { session.open(target) }
-            else Text(
-                if (from) "Continued from another chat" else "Continued in another chat", Modifier.padding(horizontal = T.Space.sm), color = T.Color.Text.secondary(),
-                style = TypeRole.Footnote.style(),
-            )
-        }
-    }
-}
-
-/** Find in this chat: also in what isn't loaded. The text around the match shows here, as it can be inside a folded panel. */
-@Composable
-private fun FindBar(chat: OpenChat) {
-    val finder = chat.finder
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(chat) { if (finder.query.isEmpty()) focus.requestFocus() }
-    Column(Modifier.fillMaxWidth().padding(bottom = T.Space.sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).focusRequester(focus)) { SearchField(finder.query, "Find in chat") { finder.ask(it) } }
-            SearchOptions(finder)
-        }
-        if (finder.active) Row(Modifier.padding(start = T.Space.xl, end = T.Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    finder.problem ?: if (finder.searching && finder.rows.isEmpty()) "Searching…" else finder.position,
-                    color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(T.FontWeight.medium),
-                )
-                if (finder.excerpt.isNotEmpty()) Text(
-                    finder.excerpt, color = T.Color.Text.secondary(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
-                )
-            }
-            if (finder.rows.isNotEmpty()) {
-                IconAction(R.drawable.sym_expand_less, "Previous match") { finder.step(back = true) }
-                IconAction(R.drawable.sym_expand_more, "Next match") { finder.step(back = false) }
-            }
-        }
-        HorizontalDivider(Modifier.padding(top = T.Space.xs), color = T.Color.Line.separator())
+    for ((link, from) in links) {
+        // Without a device it is on the one that has this chat.
+        val target = all.firstOrNull { it.chat.id == link.chat && (link.device == null || it.device == link.device) } ?: all.firstOrNull { it.chat.id == link.chat }
+        if (target != null) LineButton("${if (from) "Continued from" else "Continued as"} ${target.chat.title}", Modifier.offset(x = -T.Space.sm)) { session.open(target) }
+        else Text(if (from) "Continued from another chat" else "Continued in another chat", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
     }
 }
 
@@ -173,11 +175,15 @@ private fun FindBar(chat: OpenChat) {
  * starts anew.
  */
 @Composable
-internal fun Rows(transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions) =
-    key(transcript) { TranscriptList(transcript, jump, inputs, actions) }
+internal fun Rows(
+    transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions, room: () -> Int = { 0 },
+    padding: PaddingValues = PaddingValues(20.dp),
+) = key(transcript) { TranscriptList(transcript, jump, inputs, actions, room, padding) }
 
 @Composable
-private fun TranscriptList(transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions) {
+private fun TranscriptList(
+    transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions, room: () -> Int, padding: PaddingValues,
+) {
     val list = rememberLazyListState()
     var follows by remember { mutableStateOf(true) }
     val rows = remember(transcript.rows) { transcript.rows.filter { it.isShown }.asReversed() }
@@ -211,9 +217,19 @@ private fun TranscriptList(transcript: Transcript, jump: OpenChat.Jump?, inputs:
             Text("Nothing here yet.", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
         }
     }
+    val header = with(LocalDensity.current) { padding.calculateTopPadding().toPx() }
+
+    /** An activity panel fills the room below, then opens upwards until its head would leave the screen: from there it goes down. */
+    fun grew(by: Float, top: Float) {
+        val up = by - list.roomLeft
+        val beyond = header - (top - up)
+        if (up <= 0 || beyond <= 0) return
+        list.dispatchRawDelta(minOf(up, beyond))
+        follows = false
+    }
     LazyColumn(
-        Modifier.fillMaxSize(), list, contentPadding = PaddingValues(T.Space.lg), reverseLayout = true,
-        verticalArrangement = Arrangement.spacedBy(T.Space.md, Alignment.Top),
+        Modifier.fillMaxSize().fadedEnd(room), list, contentPadding = padding, reverseLayout = true,
+        verticalArrangement = Arrangement.spacedBy(T.Space.lg, Alignment.Top),
     ) {
         val streaming = transcript.streaming
         if (streaming != null && transcript.newer == 0L) {
@@ -223,18 +239,34 @@ private fun TranscriptList(transcript: Transcript, jump: OpenChat.Jump?, inputs:
         }
         items(rows, key = { it.seq.toLong() }) { row ->
             val marked = if (row.seq == match?.seq) Modifier.clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.selection()) else Modifier
-            Box(marked.fillMaxWidth()) { TranscriptRowView(row, inputs, actions) }
+            Box(marked.fillMaxWidth()) { TranscriptRowView(row, inputs, actions, ::grew) }
         }
     }
     val away by remember(list, transcript) { derivedStateOf { !list.atEnd || transcript.newer > 0 } }
     if (!follows && away) {
-        Box(Modifier.fillMaxSize().padding(T.Space.md), contentAlignment = Alignment.BottomCenter) {
-            AitvarasButton("Jump to latest") {
+        Box(Modifier.fillMaxSize().offset { IntOffset(0, -room() - T.Space.xs.roundToPx()) }, contentAlignment = Alignment.BottomCenter) {
+            val jumpTo = {
                 transcript.toEnd()
                 follows = true
             }
+            Row(
+                Modifier.clip(CircleShape).surface(Surfaces.floating().copy(fill = T.Color.Surface.card()), 24.dp).clickable(role = Role.Button, onClick = jumpTo).heightIn(min = T.Control.touch)
+                    .padding(horizontal = T.Space.lg),
+                horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Symbol(R.drawable.sym_arrow_downward, size = 18.dp)
+                Text("Jump to latest", color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
+            }
         }
     }
+}
+
+/** The free space below a chat that doesn't fill the screen. */
+private val LazyListState.roomLeft get() = with(layoutInfo) {
+    val newest = visibleItemsInfo.firstOrNull()
+    val oldest = visibleItemsInfo.lastOrNull()
+    if (newest == null || oldest == null || newest.index != 0 || oldest.index != totalItemsCount - 1) 0
+    else (viewportSize.height - beforeContentPadding - afterContentPadding - (oldest.offset + oldest.size - newest.offset)).coerceAtLeast(0)
 }
 
 private val LazyListState.atEnd get() = firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset < 40

@@ -128,7 +128,7 @@ The one entry for everything the user wants done.
 - **Cards** (approval, plan, questions, proposal, worker) are as wide as the
   transcript. Their buttons share the row, the main one at the right; an
   "Always allow" is a quiet row below them. They stack when a label doesn't fit.
-  A decided card becomes one quiet line.
+  A decided card becomes one quiet line; a plan's has **Show** for its text.
 - **Activity panel** starts as the working pill and opens in place.
 - **Cards the chat waits for outside its transcript** (worker, configuration
   proposal, Aitvaras's own tools, catch-up over budget) sit between transcript

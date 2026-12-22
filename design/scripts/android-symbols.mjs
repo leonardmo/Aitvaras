@@ -13,13 +13,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '../apps/android/app/src/main/res/drawable');
 const source = 'https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android';
 const interfaceIcons = `
-  add archive arrow_back arrow_downward arrow_upward attach_file bolt check check_circle chat
-  chevron_right close cloud computer content_copy content_paste delete description devices dns edit
-  edit_square error expand_less expand_more folder gpp_maybe help history hourglass_empty image info
-  link lock memory more_vert notifications pause photo_camera picture_as_pdf qr_code_scanner refresh
-  schedule search send settings shield smartphone stop subdirectory_arrow_right swap_horiz terminal
-  travel_explore tune unfold_more visibility vital_signs warning wifi_off keyboard_return account_tree
-  open_in_new swap_vert fork_right undo dark_mode light_mode
+  add archive arrow_downward arrow_forward arrow_upward attach_file auto_awesome bolt check
+  check_circle chevron_left chevron_right close close_fullscreen cloud content_copy
+  create_new_folder delete description devices dns edit edit_square error expand_less expand_more
+  fingerprint folder fork_right gpp_maybe help history hourglass_empty image info link lock
+  open_in_full pause photo_camera picture_as_pdf priority_high qr_code_2 schedule search settings
+  shield swap_horiz terminal tune visibility vital_signs warning wifi_off
 `.trim().split(/\s+/);
 
 const { glyphs } = JSON.parse(await readFile(join(root, 'glyphs.json'), 'utf8'));
