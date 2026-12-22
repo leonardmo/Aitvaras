@@ -671,6 +671,7 @@ impl ChatService {
                 // restart: the chat stays here, unfrozen.
                 moves::abort_offered(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
+                    chats::drop_waiting_full_access(ctx, chat)?;
                     let record =
                         chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
                     if let Some(json) = chats::edit_audit(ctx.conn(), chat)? {
@@ -3362,6 +3363,13 @@ impl ChatService {
             self.finish_edits(session, &mut state, Some(status));
             let _ = self.flush(session, &mut state).await;
         }
+        // The CLI didn't report this end, so a waiting Full access doesn't
+        // apply (`apply_next_mode`).
+        let chat = session.chat;
+        let _ = self
+            .store
+            .write(move |ctx| chats::drop_waiting_full_access(ctx, chat))
+            .await;
         self.update_live(session).await;
     }
 

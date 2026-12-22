@@ -3,16 +3,20 @@
 // Test helpers unwrap like the tests do (clippy.toml only covers #[test] fns).
 #![allow(clippy::unwrap_used)]
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use aitvaras_model::{
-    ApprovalCard, ApprovalScope, CardState, CommandWarning, DecidedBy, IdSource, InvocationId,
-    Mode, NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
+    ApprovalCard, ApprovalScope, CardState, CommandWarning, DecidedBy, Grant, IdSource,
+    InvocationId, Mode, NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
 };
 use aitvaras_policy::{CallResult, DecisionError, Engine, PolicyError, ToolCall, ToolRegistry};
 use aitvaras_store::activity;
 use aitvaras_store::approvals;
+use aitvaras_store::ops::has_grant;
 use aitvaras_store::{Store, StoreConfig};
 use aitvaras_testkit::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
 use serde_json::json;
@@ -446,6 +450,215 @@ async fn a_dropped_call_is_recorded_as_stopped_once() {
     );
     assert_eq!(tool.runs(), 0);
     assert_eq!(s.entries().len(), 1);
+}
+
+impl Setup {
+    fn granted(&self, card: &ApprovalCard) -> bool {
+        let grant = Grant {
+            project: self.project,
+            tool: card.tool.clone(),
+            definition_hash: card.definition_hash.clone(),
+        };
+        self.store.read(move |c| has_grant(c, &grant)).unwrap()
+    }
+
+    fn card(&self, card: &ApprovalCard) -> CardState {
+        let id = card.id;
+        self.store
+            .read(move |c| approvals::get(c, id))
+            .unwrap()
+            .unwrap()
+            .state
+    }
+}
+
+/// Polls `future` once: what it does before it first waits has happened.
+async fn poll_once<F: Future + Unpin>(future: &mut F) -> Option<F::Output> {
+    std::future::poll_fn(|cx| {
+        Poll::Ready(match Pin::new(&mut *future).poll(cx) {
+            Poll::Ready(value) => Some(value),
+            Poll::Pending => None,
+        })
+    })
+    .await
+}
+
+/// "Always allow" whose write is queued before the call is dropped runs
+/// before the call cancels its card (#337). It finds the call gone: the
+/// card ends cancelled like the entry, and no grant is stored.
+#[tokio::test]
+async fn an_approval_queued_before_the_drop_finds_the_call_gone() {
+    for scope in [ApprovalScope::Project, ApprovalScope::Once] {
+        let tool = FakeTool::new("files.write", Risk::Confirmable);
+        let s = setup(std::slice::from_ref(&tool)).await;
+        let call = s.spawn(s.invocation(), s.call("files.write"));
+        let card = s.pending_card().await;
+
+        // Holds the store's writer, so the two writes run in the order
+        // they are queued in: the approval's, then the dropped call's.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        s.store
+            .write_detached(move |_| {
+                let _ = held.recv();
+                Ok(())
+            })
+            .unwrap();
+        let mut approval = Box::pin(s.engine.approve(card.id, scope));
+        assert!(poll_once(&mut approval).await.is_none());
+        call.abort();
+        let _ = call.await;
+        release.send(()).unwrap();
+
+        let answer = approval.await;
+        assert!(
+            matches!(
+                answer,
+                Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+            ),
+            "{scope:?}: {answer:?}"
+        );
+        // After the dropped call's own write.
+        s.store.write(|_| Ok(())).await.unwrap();
+        assert_eq!(s.card(&card), CardState::Cancelled);
+        assert!(!s.granted(&card));
+        let entries = s.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].outcome, Outcome::Cancelled);
+        assert_eq!(tool.runs(), 0);
+
+        // The same call asks again, and an answer counts again.
+        let again = s.spawn(s.invocation(), s.call("files.write"));
+        let next = s.pending_card().await;
+        s.engine
+            .approve(next.id, ApprovalScope::Once)
+            .await
+            .unwrap();
+        assert!(matches!(
+            again.await.unwrap().unwrap(),
+            CallResult::Succeeded(_)
+        ));
+        assert_eq!(tool.runs(), 1);
+    }
+}
+
+/// The dropped call's cancel fails (a full disk, say) and the card stays
+/// pending. The call is still gone: "Always allow" cancels the card itself
+/// and stores nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_call_stays_gone_when_its_cancel_fails() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let call = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+
+    let sql = |sql: &'static str| {
+        s.store.write(move |ctx| {
+            ctx.conn().execute_batch(sql)?;
+            Ok(())
+        })
+    };
+    sql("CREATE TRIGGER full BEFORE UPDATE ON approvals
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    .await
+    .unwrap();
+    call.abort();
+    let _ = call.await;
+    // After the dropped call's write, which failed.
+    sql("DROP TRIGGER full").await.unwrap();
+    assert_eq!(s.card(&card), CardState::Pending);
+    assert!(s.entries().is_empty());
+
+    let answer = s.engine.approve(card.id, ApprovalScope::Project).await;
+    assert!(
+        matches!(
+            answer,
+            Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+        ),
+        "{answer:?}"
+    );
+    assert_eq!(s.card(&card), CardState::Cancelled);
+    assert!(!s.granted(&card));
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Cancelled);
+    assert_eq!(tool.runs(), 0);
+}
+
+/// A caller that stops a call by dropping it says so first (`watch_stop`).
+/// From then on an answer to the card comes too late, before the call is
+/// dropped too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_its_caller_stopped_isnt_approved_any_more() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let watch = |id, stopped: &Arc<AtomicBool>| {
+        let stopped = stopped.clone();
+        s.engine
+            .watch_stop(id, Arc::new(move || stopped.load(Ordering::SeqCst)))
+    };
+
+    // Watched but not stopped: an answer counts as always.
+    let running = Arc::new(AtomicBool::new(false));
+    let id = s.invocation();
+    let watched = watch(id, &running);
+    let call = s.spawn(id, s.call("files.write"));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert!(matches!(
+        call.await.unwrap().unwrap(),
+        CallResult::Succeeded(_)
+    ));
+    drop(watched);
+    assert_eq!(tool.runs(), 1);
+
+    for scope in [ApprovalScope::Project, ApprovalScope::Once] {
+        let before = s.entries().len();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let id = s.invocation();
+        let watched = watch(id, &stopped);
+        let call = s.spawn(id, s.call("files.write"));
+        let card = s.pending_card().await;
+
+        stopped.store(true, Ordering::SeqCst);
+        let answer = s.engine.approve(card.id, scope).await;
+        assert!(
+            matches!(
+                answer,
+                Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+            ),
+            "{scope:?}: {answer:?}"
+        );
+        assert_eq!(s.card(&card), CardState::Cancelled);
+        assert!(!s.granted(&card));
+        assert_eq!(s.entries().len(), before + 1);
+        assert_eq!(s.entries()[before].outcome, Outcome::Cancelled);
+        // A second answer is refused like any answer to a decided card.
+        assert!(matches!(
+            s.engine.approve(card.id, scope).await,
+            Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+        ));
+
+        // The caller drops the call: nothing runs, nothing more is logged.
+        call.abort();
+        let _ = call.await;
+        drop(watched);
+        s.store.write(|_| Ok(())).await.unwrap();
+        assert_eq!(s.entries().len(), before + 1);
+        assert_eq!(tool.runs(), 1);
+    }
+
+    // A watch that ended doesn't stop a later call that reuses nothing of it.
+    let call = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    call.await.unwrap().unwrap();
+    assert_eq!(tool.runs(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
