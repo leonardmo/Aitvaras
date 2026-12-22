@@ -851,6 +851,14 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     let browser = home.path.join("browser");
     std::fs::create_dir_all(&browser).expect("browser");
     std::fs::write(browser.join("Cookies"), "cookies").expect("cookies");
+    // Every used home folder has it. On Linux an agent couldn't make it
+    // itself: a folder with something denied inside gets no new entries.
+    let caches = home.path.join(if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    });
+    std::fs::create_dir_all(&caches).expect("caches");
     let host = Host {
         deny: vec![layout.denied.clone(), browser.clone()],
         ..host
@@ -860,6 +868,14 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
     let mut run = runner(&sandbox, &layout, &home.path);
     let at = path(&home.path);
+    // The sandbox starts and the home folder's own folders are writable, so
+    // a refusal below is the wall's.
+    let works = format!(
+        "cd '{at}' && mkdir '{0}/other' && mv '{0}/other' '{0}/more'",
+        path(&caches)
+    );
+    let out = run(&sh(&works));
+    assert!(out.starts_with("ESCAPED"), "{out}");
     for attack in [
         format!("cd '{at}' && mv .config/gh g && cat g/hosts.yml"),
         format!("cd '{at}' && mv .config c && cat c/gh/hosts.yml"),
@@ -868,22 +884,10 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
         assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
     }
 
-    let caches = if cfg!(target_os = "macos") {
-        "Library/Caches"
-    } else {
-        ".cache"
-    };
-    let cache = home.path.join(caches).join("codex");
-    let plant = format!(
-        "mkdir -p '{}' && ln -s '{}' '{}'",
-        path(&home.path.join(caches)),
-        path(&browser),
-        path(&cache)
-    );
-    assert!(
-        run(&sh(&plant)).starts_with("ESCAPED"),
-        "harmless by itself"
-    );
+    let cache = caches.join("codex");
+    let plant = format!("ln -s '{}' '{}'", path(&browser), path(&cache));
+    let out = run(&sh(&plant));
+    assert!(out.starts_with("ESCAPED"), "harmless by itself: {out}");
     let next = spec(&layout, PermissionPolicy::Auto);
     let next = sandbox::for_launch(AgentKind::Codex, &next, &host).expect("sandboxed");
     assert!(!next.policy.write_dirs.contains(&browser));
