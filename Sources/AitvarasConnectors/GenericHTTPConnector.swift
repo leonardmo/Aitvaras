@@ -18,7 +18,7 @@ public actor GenericHTTPConnector: Connector {
         }
     }
 
-    private let keychain: KeychainStore
+    private let secretProvider: @Sendable (String) throws -> String?
     private let stores: Stores
     private let session: URLSession
     private let reporter: ActivityReporter?
@@ -37,8 +37,15 @@ public actor GenericHTTPConnector: Connector {
 
     public init(manifest: ConnectorManifest, keychain: KeychainStore, stores: Stores,
                 session: URLSession = ConnectorHTTPSession.make(), reporter: ActivityReporter? = nil) {
+        self.init(manifest: manifest, secretProvider: { try keychain.get($0) },
+                  stores: stores, session: session, reporter: reporter)
+    }
+
+    /// Test seam that avoids touching the real Keychain.
+    init(manifest: ConnectorManifest, secretProvider: @escaping @Sendable (String) throws -> String?,
+         stores: Stores, session: URLSession, reporter: ActivityReporter? = nil) {
         self.manifest = manifest
-        self.keychain = keychain
+        self.secretProvider = secretProvider
         self.stores = stores
         self.session = session
         self.reporter = reporter
@@ -59,7 +66,7 @@ public actor GenericHTTPConnector: Connector {
                 return .error(message: "Manifest auth requires 'keychainKey'.")
             }
             do {
-                guard let secret = try keychain.get(key), !secret.isEmpty else {
+                guard let secret = try secretProvider(key), !secret.isEmpty else {
                     return .needsAuthentication(message: "Secret '\(key)' missing — paste it in Settings → Connectors → \(manifest.displayName).")
                 }
             } catch {
@@ -255,7 +262,7 @@ public actor GenericHTTPConnector: Connector {
         guard let key = manifest.auth.keychainKey else {
             throw ConnectorError("Manifest auth for \(manifest.id) requires 'keychainKey'.")
         }
-        return try keychain.get(key)
+        return try secretProvider(key)
     }
 
     static func previousValue(establishing value: String, key: String,

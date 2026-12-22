@@ -429,7 +429,10 @@ private final class BoundedURLProtocol: URLProtocol, @unchecked Sendable {
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
     let connector = GenericHTTPConnector(
-        manifest: manifest, keychain: KeychainStore(), stores: stores, session: session)
+        manifest: manifest, secretProvider: { key in
+            Issue.record("A connector without auth read the secret \(key)")
+            return nil
+        }, stores: stores, session: session)
 
     ConnectorURLProtocol.stub(status: 503, json: #"{"state":"down"}"#)
     await connector.pollTrigger(trigger)

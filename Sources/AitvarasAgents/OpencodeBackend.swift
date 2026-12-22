@@ -208,6 +208,7 @@ actor OpencodeRun: AgentRun {
     private var tools: [String: AgentTool] = [:]
     private var mode: AgentMode
     private var closed = false
+    var isClosed: Bool { closed }
     private var sending = false
     private var draining = false
     private var rejectingUnknown = false

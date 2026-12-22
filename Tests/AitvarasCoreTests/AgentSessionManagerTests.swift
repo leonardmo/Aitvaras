@@ -847,6 +847,7 @@ private actor ManagerTestRun: AgentRun {
     private let hungShutdown: Bool
     private var shutdownWaiter: CheckedContinuation<Void, Never>?
     private(set) var isShutdown = false
+    private(set) var isClosed = false
     private(set) var writes = 0
     private(set) var inputs: [AgentInput] = []
     private(set) var responses: [AgentResponse] = []
@@ -855,6 +856,7 @@ private actor ManagerTestRun: AgentRun {
         (events, continuation) = AsyncThrowingStream.makeStream()
     }
     func send(_ input: AgentInput, willDeliver: @escaping @Sendable () async throws -> Void) async throws {
+        if isClosed { throw AgentFailure.invalidTransition }
         if failure == .before { throw AgentFailure.offline }
         if failure == .auth { throw AgentFailure.authRequired }
         try await willDeliver()
@@ -872,6 +874,12 @@ private actor ManagerTestRun: AgentRun {
         isShutdown = true
         if hungShutdown { await withCheckedContinuation { shutdownWaiter = $0 } }
         continuation.finish()
+    }
+    /// The process is gone and its turn has failed, but the event stream has
+    /// not finished yet.
+    func crash(input: UUID) {
+        isClosed = true
+        emit(.turnEnded(.failed(.crashed(exitCode: 7))), input: input)
     }
     func releaseShutdown() { shutdownWaiter?.resume(); shutdownWaiter = nil }
     func emit(_ kind: AgentEvent.Kind, input: UUID, run: UUID? = nil) {
@@ -895,6 +903,38 @@ private actor ManagerTestRun: AgentRun {
 }
 
 extension AgentSessionManagerTests {
+    @Test func continueRightAfterACrashStartsANewTransport() async throws {
+        let stores = try inMemoryStores()
+        let (chat, _) = try agentStoreChat(stores, provider: .codex, cwd: "/tmp/project")
+        let backend = ManagerTestBackend()
+        let manager = try AgentSessionManager(persistence: stores, backend: { _ in backend },
+                                              audit: { _ = try stores.record($0) })
+        let native = AgentSessionID(provider: .codex, profile: "default", nativeID: "crashed-thread")
+        let first = AgentInput(text: "Start")
+        try await manager.send(chatID: chat.id, provider: .codex, input: first)
+        let crashed = try #require(await backend.runs.last)
+        await crashed.emit(.sessionStarted(native), input: first.id)
+        await crashed.emit(.delivery(.acknowledged), input: first.id)
+        await crashed.crash(input: first.id)
+        try await waitManager { try await manager.state(chatID: chat.id).currentStoppedTurn != nil }
+
+        let row = try #require(try stores.agentEntries(chatID: chat.id).last { $0.kind == "stopped" })
+        try await manager.recover(chatID: chat.id, stoppedEntryID: row.id, action: .continueTurn)
+        #expect(await backend.runs.count == 2)
+        let resumed = try #require(await backend.runs.last)
+        #expect(await crashed.writes == 1)
+        #expect(await crashed.isShutdown)
+        let input = try #require(await resumed.inputs.first)
+        #expect(input.text == AgentStoppedTurn.continuationText)
+
+        // The old stream ending late must not end the new turn.
+        await resumed.emit(.sessionStarted(native), input: input.id)
+        await resumed.emit(.delivery(.acknowledged), input: input.id)
+        await resumed.emit(.turnEnded(.completed), input: input.id)
+        try await waitManager { try await manager.state(chatID: chat.id).outcome == .completed }
+        try await manager.shutdown()
+    }
+
     @Test func codexLocalClaudeShareOneChatAndLocalResumesWithoutDuplicateContext() async throws {
         let stores = try inMemoryStores()
         let (chat, _) = try agentStoreChat(stores, provider: .codex, cwd: "/tmp/project")

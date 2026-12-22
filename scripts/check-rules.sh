@@ -87,8 +87,8 @@ fi
 # Tests never reach the user's Keychain items or bring up a macOS prompt:
 # test scripts use a keychain file of their own (signing only), app tests a
 # stubbed Keychain. Only these paths are scanned: Rust unit tests inside
-# src/ and the frozen app's KeychainStore are not. MCP secrets go through
-# the app's device key store. scripts/rules-regression.sh tests these checks.
+# src/ are not. MCP secrets go through the app's device key store.
+# scripts/rules-regression.sh tests these checks.
 KEYCHAIN_TEST_PATHS=(
     'scripts/test-*.sh' 'scripts/fixtures/**' Tests apps/macos/AitvarasMac/Tests
     'core/crates/*/tests/**' 'core/bins/*/tests/**'
@@ -115,6 +115,12 @@ refuse() {
     sed 's/^/    /' <<< "$2" >&2
     FAILED=1
 }
+
+# The frozen app's KeychainStore reads the user's Keychain directly, so tests
+# pass a stub closure. Only checking the service name it computed is safe.
+matching 'KeychainStore([[:space:]]*=[[:space:]]*)?(\.init)?\(|keychain:[[:space:]]*\.init\(' Tests
+HITS=$(awk '!/KeychainStore\(service: [A-Za-z]+\)\.service == /' <<< "$HITS")
+refuse "a test building the real KeychainStore (use a stub)" "$HITS"
 
 # In test scripts each line holds at most one security call, called by
 # name, and that command names the script's own "$keychain" outside a

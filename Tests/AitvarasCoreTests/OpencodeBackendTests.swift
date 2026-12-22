@@ -435,9 +435,11 @@ import AitvarasStore
         let run = OpencodeRun(transport: wire, session: localSession, configuration: localConfiguration, release: { _ in })
         try await run.send(.init(text: "Running"), willDeliver: {})
         await wire.setFailure(true)
+        #expect(await !run.isClosed)
         await #expect(throws: AgentFailure.offline) { try await run.shutdown() }
         #expect(await wire.closes == 1)
         #expect(await !run.isActive)
+        #expect(await run.isClosed)
     }
 
     @Test func unavailableAndMissingModelsFailClosed() async throws {

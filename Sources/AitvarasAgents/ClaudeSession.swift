@@ -31,6 +31,8 @@ actor ClaudeRun: AgentRun {
     private var assistantFailure: AgentFailure?
     private var usageFailure: AgentFailure?
     private var closed = false
+    /// A crash ends the turn in `disconnected`, which sets `closed` first.
+    var isClosed: Bool { closed }
     private var terminalFailure: AgentFailure?
     private let verifiesResumeIdentity: Bool
     private var modeState: AgentModeState

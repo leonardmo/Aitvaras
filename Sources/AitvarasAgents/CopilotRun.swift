@@ -13,6 +13,14 @@ actor CopilotRun: AgentRun {
     private var acknowledged = false
     private var interrupting = false
     private var closed = false
+    /// The wire fails its waiting requests before it reports the disconnect,
+    /// so a turn can end on a dead wire while `closed` is still false.
+    var isClosed: Bool {
+        get async {
+            if closed { return true }
+            return await wire.failureReport != nil
+        }
+    }
 
     init(executable: URL, environment: [String: String], workspace: URL, instructions: String) {
         self.workspace = workspace
