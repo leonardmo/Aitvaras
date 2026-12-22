@@ -344,6 +344,9 @@ pub struct Logins {
     runner: Arc<dyn LoginRunner>,
     scratch: PathBuf,
     window: Duration,
+    /// Held while the CLIs are asked, so an older answer never replaces a
+    /// newer one.
+    checking: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for Logins {
@@ -393,6 +396,7 @@ impl Logins {
             runner,
             scratch,
             window,
+            checking: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -490,6 +494,7 @@ impl Logins {
 
     /// Checks every CLI again, at most every half minute unless `force`.
     pub async fn refresh(self: &Arc<Self>, force: bool) {
+        let _checking = self.checking.lock().await;
         {
             let mut inner = self.lock();
             if !force

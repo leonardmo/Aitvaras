@@ -413,7 +413,8 @@ format (UUIDv7) and ownership and version fields from the start.
   logging it; the tokens stay in the CLI's own store. Starting a remote
   login is `confirmable` and only paired devices can do it. MCP servers and
   accounts use the same flow (features/agents.md). `aitvarasd login <cli>`
-  on the server works too.
+  on the server works too, for any of its accounts and through the same
+  policy: whoever has the service's own user is the user at that device.
 
 ### D14: Policy, approvals and the activity log ✅
 - Every side effect, on every device and from every agent, passes the core's

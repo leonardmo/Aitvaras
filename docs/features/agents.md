@@ -142,8 +142,17 @@ The server (or any peer) signs its CLIs in without anyone typing on it
 - **Start.** The device page of the peer (Devices in the Mac app) has a
   Sign In button per CLI. Starting a login is `confirmable`: the peer
   makes an approval card, and its CLI runs only after a paired device
-  approves it. On the server itself, `aitvarasd login claude|codex|gh`
-  runs the CLI's own login in the terminal with the service's environment.
+  approves it. On the server itself,
+  `aitvarasd login claude|codex` does the same in the terminal, for a server
+  set up without an app: the service runs the sign-in, so accounts, policy
+  and the activity log are the same as from the app, and asking there is the
+  approval. It adds the agent if it isn't set up; `--add <name>` adds another
+  account, `--account <name>` picks one, and an account that isn't there
+  starts nothing. The terminal shows the link, and takes the pasted code for
+  Claude Code (its other link calls back to a browser on the same machine).
+  Closing the terminal cancels the sign-in. `aitvarasd accounts` lists the
+  accounts with their sign-in. `aitvarasd login gh` runs the GitHub CLI's own
+  login, which has no accounts here.
 - **Sign-in state** comes from the CLI's own status command, read like the
   agent setup check: an API-key login shows as "API key", not as signed in.
 - **The card** shows the link's host in large type, so a wrong site stands
