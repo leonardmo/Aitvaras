@@ -225,8 +225,11 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// launch loads as configuration or instructions and the CLI never writes
 /// by itself. Its settings (hooks, MCP servers, notify commands, and the
 /// plugins it enables), commands, subagents and skills, its memory file,
-/// and Codex's prompts and command rules. Also (#363) Claude Code's rules,
-/// workflows, output styles, `loop.md` (what a bare `/loop` runs) and
+/// and Codex's prompts and command rules. Also (#363) Claude Code's
+/// `remote-settings.json` (its copy of an organization's managed settings,
+/// whose hooks run even when the settings can't be fetched; inside the
+/// sandbox it fetches them without updating the copy), rules, workflows,
+/// output styles, `loop.md` (what a bare `/loop` runs) and
 /// `hooks`, where it tells users to keep the scripts their settings name;
 /// and Codex's `AGENTS.override.md` (read instead of `AGENTS.md`), hooks,
 /// subagents, `.env` (loaded into its environment) and `environments.toml`
@@ -250,13 +253,13 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// `.claude.json` (its MCP servers are off through `--strict-mcp-config`,
 /// but the variables in its `env` still apply to later launches: #396)
 /// and `.config.json`, which replaces it where it exists, so a placeholder
-/// would hide the real one; its cached managed settings
-/// (`remote-settings.json`); and Codex's signed cloud-config cache.
+/// would hide the real one; and Codex's signed cloud-config cache.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
             ("settings.json", Missing::File("{}")),
             ("settings.local.json", Missing::File("{}")),
+            ("remote-settings.json", Missing::File("{}")),
             ("commands", Missing::Folder),
             ("agents", Missing::Folder),
             ("skills", Missing::Folder),
@@ -912,6 +915,7 @@ mod tests {
             [
                 ".aitvaras/claude/settings.json",
                 ".aitvaras/claude/settings.local.json",
+                ".aitvaras/claude/remote-settings.json",
                 ".aitvaras/claude/commands",
                 ".aitvaras/claude/agents",
                 ".aitvaras/claude/skills",

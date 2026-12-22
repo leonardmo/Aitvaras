@@ -344,6 +344,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "output-styles/x.md",
                     "hooks/x.sh",
                     "loop.md",
+                    "remote-settings.json",
                 ],
                 AgentKind::Codex => &[
                     "AGENTS.override.md",

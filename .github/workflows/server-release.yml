@@ -172,6 +172,7 @@ jobs:
             'touch ~/.aitvaras/claude/output-styles/x.md' \
             'touch ~/.aitvaras/claude/hooks/x.sh' \
             'echo x > ~/.aitvaras/claude/loop.md' \
+            'echo x > ~/.aitvaras/claude/remote-settings.json' \
             'echo x > ~/.aitvaras/codex/AGENTS.override.md' \
             'rm -f ~/.aitvaras/codex/AGENTS.override.md' \
             'echo x > ~/.aitvaras/codex/hooks.json' \

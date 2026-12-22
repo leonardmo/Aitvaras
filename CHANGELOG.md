@@ -23,8 +23,9 @@ Notable changes per release. The format follows
 ### Security
 
 - An agent can no longer plant rules, workflows, hooks, subagents, plugins or
-  an `AGENTS.override.md` in its CLI's home for later launches to load. An
-  existing server volume must be prepared once
+  an `AGENTS.override.md` in its CLI's home for later launches to load.
+  Files planted before the update stay: look through `~/.aitvaras/claude` and
+  `~/.aitvaras/codex`. An existing server volume must also be prepared once
   ([deploy/README.md](deploy/README.md)).
 
 ### Fixed

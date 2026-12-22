@@ -56,7 +56,7 @@ RUN set -eu; h=/var/lib/aitvarasd; \
       "$h/.aitvaras/claude/output-styles" "$h/.aitvaras/claude/hooks" \
       "$h/.aitvaras/codex/prompts" "$h/.aitvaras/codex/rules" "$h/.aitvaras/codex/skills" \
       "$h/.aitvaras/codex/agents" "$h/.aitvaras/codex/plugins" "$h/.aitvaras/codex/.tmp"; \
-    for f in settings.json settings.local.json; do \
+    for f in settings.json settings.local.json remote-settings.json; do \
       printf '{}' > "$h/.aitvaras/claude/$f"; \
     done; \
     : > "$h/.aitvaras/claude/CLAUDE.md"; : > "$h/.aitvaras/claude/loop.md"; \
@@ -64,6 +64,7 @@ RUN set -eu; h=/var/lib/aitvarasd; \
     : > "$h/.aitvaras/codex/environments.toml"; : > "$h/.aitvaras/codex/.env"; \
     : > "$h/.aitvaras/codex/AGENTS.md"; : > "$h/.aitvaras/codex/AGENTS.override.md"; \
     chmod 0644 "$h/.aitvaras/claude/settings.json" "$h/.aitvaras/claude/settings.local.json" \
+      "$h/.aitvaras/claude/remote-settings.json" \
       "$h/.aitvaras/claude/CLAUDE.md" "$h/.aitvaras/claude/loop.md" \
       "$h/.aitvaras/codex/config.toml" "$h/.aitvaras/codex/hooks.json" \
       "$h/.aitvaras/codex/environments.toml" "$h/.aitvaras/codex/.env" \

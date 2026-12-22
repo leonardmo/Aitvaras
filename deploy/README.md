@@ -84,7 +84,8 @@ or from a paired app), not with `claude` or
 `codex` directly.
 
 What the CLIs load in the volume (in `.aitvaras/claude`:
-`settings.json`, `settings.local.json`, `CLAUDE.md`, `commands/`,
+`settings.json`, `settings.local.json`, `remote-settings.json`,
+`CLAUDE.md`, `commands/`,
 `loop.md`, `agents/`, `skills/`, `plugins/`, `rules/`, `workflows/`,
 `output-styles/`, `hooks/`; in `.aitvaras/codex`: `config.toml`,
 `hooks.json`, `environments.toml`, `.env`, `AGENTS.md`,
@@ -98,7 +99,7 @@ agents won't run until you prepare the rest as root. First list what is
 there, because an agent could have written it while it wasn't locked:
 
 ```sh
-docker exec -u root aitvarasd sh -c 'cd /var/lib/aitvarasd/.aitvaras && find claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks claude/loop.md codex/skills codex/agents codex/plugins codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md ! -type d 2>/dev/null'
+docker exec -u root aitvarasd sh -c 'cd /var/lib/aitvarasd/.aitvaras && find claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks claude/loop.md claude/remote-settings.json codex/skills codex/agents codex/plugins codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md ! -type d 2>/dev/null'
 ```
 
 Delete what you don't know, then prepare them. This keeps the rest,
@@ -106,7 +107,7 @@ creates what is missing, empties `codex/.tmp` (Codex's downloads) and stops
 at a path that is a link, which must be deleted first:
 
 ```sh
-docker exec -u root aitvarasd sh -c 'set -e; cd /var/lib/aitvarasd/.aitvaras; dirs="claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks codex/skills codex/agents codex/plugins codex/.tmp"; files="claude/loop.md codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md"; for p in $dirs $files; do if [ -L "$p" ]; then echo "$p is a link; delete it first"; exit 1; fi; done; rm -rf codex/.tmp; for d in $dirs; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done; [ -e codex/hooks.json ] || echo "{}" > codex/hooks.json; for f in $files; do touch "$f"; chown root:root "$f"; chmod 0644 "$f"; done'
+docker exec -u root aitvarasd sh -c 'set -e; cd /var/lib/aitvarasd/.aitvaras; dirs="claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks codex/skills codex/agents codex/plugins codex/.tmp"; files="claude/loop.md claude/remote-settings.json codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md"; for p in $dirs $files; do if [ -L "$p" ]; then echo "$p is a link; delete it first"; exit 1; fi; done; rm -rf codex/.tmp; for d in $dirs; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done; for f in claude/remote-settings.json codex/hooks.json; do [ -e "$f" ] || echo "{}" > "$f"; done; for f in $files; do touch "$f"; chown root:root "$f"; chmod 0644 "$f"; done'
 ```
 
 Everything inside them must be root's too (a CLI may have created
