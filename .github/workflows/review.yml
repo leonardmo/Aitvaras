@@ -6,7 +6,7 @@ name: Review
 
 on:
   pull_request:
-    types: [opened, reopened, edited, synchronize, ready_for_review]
+    types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
 
 concurrency:
   group: review-${{ github.event.pull_request.number }}
@@ -33,4 +33,5 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_BASE: origin/${{ github.base_ref }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_SECURITY: ${{ contains(github.event.pull_request.labels.*.name, 'security') }}
         run: scripts/check-reviewed.sh
