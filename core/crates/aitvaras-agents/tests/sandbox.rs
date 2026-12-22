@@ -1242,6 +1242,99 @@ async fn a_denied_file_can_change_while_an_agent_runs() {
     );
 }
 
+/// A denied file that the user's own programs keep replacing while
+/// launches start (a CLI saving its state) doesn't stop them.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_file_replaced_during_setup_doesnt_stop_a_launch() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    let (file, new) = (home.path.join(".npmrc"), home.path.join("new"));
+    let done = AtomicBool::new(false);
+    let failed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                std::fs::write(&new, "secret").expect("new");
+                std::fs::rename(&new, &file).expect("replace");
+            }
+        });
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let failed: Vec<String> = (0..100)
+            .map(|_| run(&args(&["read", &path(&file)])))
+            .filter(|out| !out.starts_with("BLOCKED"))
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        failed
+    });
+    assert!(failed.is_empty(), "{}: {}", failed.len(), failed[0]);
+}
+
+/// Other file systems mounted at or below a denied folder are closed like
+/// it, whatever options they have.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mount_below_a_denied_folder_is_closed_too() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let (below, denied) = (home.path.join(".ssh/volume"), home.path.join(".gnupg"));
+    for dir in [&below, &denied] {
+        std::fs::create_dir_all(dir).expect("folder");
+    }
+    // Mounting takes a namespace of its own, around the sandbox.
+    let unshare = |script: &str, rest: &[String]| {
+        let mut command = std::process::Command::new("unshare");
+        command.args(["--user", "--map-root-user", "--mount", "/bin/sh", "-c"]);
+        command.arg(script).arg("sh").args(rest);
+        command
+    };
+    if !unshare("true", &[]).status().is_ok_and(|s| s.success()) {
+        eprintln!("skipped: no user namespaces here");
+        return;
+    }
+    use_test_helper();
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    for dir in [&below, &denied] {
+        let key = path(&dir.join("key"));
+        let prepared = Prepared::new(&ProcessSpec {
+            program: PathBuf::from(PROBE),
+            args: sh(&format!("chmod 666 '{key}'")),
+            cwd: layout.project.clone(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            sandbox: Some(sandbox.clone()),
+        })
+        .expect("prepare");
+        let setup = format!(
+            "mount -t tmpfs none '{}' && mount -t tmpfs -o strictatime,nodiratime none '{}' \
+             && touch '{key}' && chmod 600 '{key}' && \"$@\"; stat -c %a '{key}'",
+            path(&below),
+            path(&denied)
+        );
+        let mut command = vec![path(&prepared.command.program)];
+        command.extend(prepared.command.args.iter().cloned());
+        let out = unshare(&setup, &command)
+            .current_dir(&prepared.command.cwd)
+            .envs(prepared.command.env.iter().cloned())
+            .output()
+            .expect("run");
+        let out = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.starts_with("BLOCKED"), "{key}: {out}");
+        assert!(out.contains("\n600\n"), "{key}: {out}");
+    }
+}
+
 /// The keychain folder is Claude Code's to write only where it belongs.
 #[cfg(target_os = "macos")]
 #[test]

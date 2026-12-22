@@ -642,7 +642,9 @@ command comes with something they can judge.
   mounts denied paths read-only: an agent can't open a key to the machine's
   other users. It can still change the permissions of the user's other files,
   those it may read anyway, of a denied file that another program puts in
-  place while it runs, and in container mode of every denied one.
+  place while it runs, of the folders around its own folders inside a
+  denied one (Aitvaras's state folder, whose files the shipped services
+  create for this user only), and in container mode of every denied one.
   Linux allows only TCP among IP sockets (no MPTCP or SCTP, which would get
   past Landlock). No sandbox reaches a Unix socket, on any platform (one
   on the D-Bus session bus would be a way out): the MCP gateway is reached
