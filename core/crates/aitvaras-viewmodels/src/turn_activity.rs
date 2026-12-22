@@ -90,6 +90,10 @@ pub struct ActivityEntry {
     pub name: String,
     /// The command, file or query; or the sentence.
     pub text: String,
+    /// The files a Read or an edit names, one each: a name may hold ", ",
+    /// so nothing splits `text` again.
+    #[serde(default)]
+    pub files: Vec<String>,
     /// A call's state.
     pub state: Option<ToolRowState>,
     /// A few lines of what a recent or failed call returned, or of a small
@@ -141,7 +145,7 @@ struct Call {
     text: String,
     state: ToolRowState,
     detail: String,
-    /// The files an edit changes.
+    /// The files a Read or an edit names.
     files: Vec<String>,
     /// Stays a row of its own: a warning (D30) or a memory operation.
     visible: bool,
@@ -446,6 +450,7 @@ impl Turn<'_> {
                         kind: ActivityKind::Narration,
                         name: String::new(),
                         text: text.clone(),
+                        files: Vec::new(),
                         state: None,
                         detail: String::new(),
                     });
@@ -466,6 +471,7 @@ impl Turn<'_> {
                         kind: call.kind,
                         name: call.name.clone(),
                         text: call.text.clone(),
+                        files: call.files.clone(),
                         state: Some(call.state),
                         detail: if bad || detailed.contains(seq) {
                             call.detail.clone()
@@ -617,7 +623,11 @@ fn brief(row: Row) -> Brief {
             let paths = changed_paths(&input);
             let (text, files) = match kind {
                 ActivityKind::Edit if !paths.is_empty() => (paths.join(", "), paths),
-                ActivityKind::Edit => (text.clone(), vec![text]),
+                ActivityKind::Edit | ActivityKind::Read => {
+                    // The path as the call has it: the line's spaces are
+                    // collapsed. A call that names none has no file.
+                    (text, named_path(&input).into_iter().collect())
+                }
                 _ => (text, Vec::new()),
             };
             Brief::Call(Call {
@@ -647,6 +657,15 @@ fn kind(tool: &str) -> ActivityKind {
         "webfetch" | "websearch" | "web_search" => ActivityKind::Web,
         _ => ActivityKind::Other,
     }
+}
+
+/// The file a Read or a Claude edit names.
+fn named_path(input: &Value) -> Option<String> {
+    ["file_path", "path", "notebook_path"]
+        .iter()
+        .find_map(|key| input[*key].as_str())
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
 }
 
 /// The files in a Codex edit.
@@ -865,6 +884,55 @@ mod tests {
         let panel = place(&rows, false)[&1].activity.clone().unwrap();
         assert_eq!(panel.files, 2);
         assert_eq!(panel.entries[0].text, "a.rs, b.rs");
+        assert_eq!(panel.entries[0].files, ["a.rs", "b.rs"]);
+    }
+
+    /// A name with ", " in it stays one file (#354), whoever edits it.
+    #[test]
+    fn a_file_name_with_a_comma_is_one_file() {
+        let name = "docs/notes, old.md";
+        let file = |tool: &str, path: &str| {
+            json!({"row": "tool", "call": path, "name": tool, "input": {"file_path": path},
+                "state": "succeeded", "output": ""})
+        };
+        let codex = json!({"row": "tool", "call": "c", "name": "edit", "state": "succeeded",
+            "output": "", "input": {"changes": [{"path": name, "diff": "+x"}, {"path": "b.rs", "diff": "+x"}]}});
+        let rows = [
+            user(),
+            file("Edit", name),
+            file("Read", name),
+            codex,
+            tool("Bash", "succeeded", "ls a, b"),
+            json!({"row": "tool", "call": "n", "name": "Read", "input": {}, "state": "succeeded", "output": ""}),
+            file("Read", "a  b, c.md"),
+            json!({"row": "tool", "call": "nb", "name": "NotebookEdit", "state": "succeeded",
+                "output": "", "input": {"notebook_path": "a, b.ipynb"}}),
+            file("Read", ""),
+        ];
+        let panel = place(&rows, false)[&1].activity.clone().unwrap();
+        let files: Vec<&[String]> = panel.entries.iter().map(|e| e.files.as_slice()).collect();
+        assert_eq!(files[0], [name]);
+        assert_eq!(files[1], [name]);
+        assert_eq!(files[2], [name, "b.rs"]);
+        assert!(files[3].is_empty(), "a command names no file");
+        assert!(files[4].is_empty(), "a Read without a path");
+        assert_eq!(files[5], ["a  b, c.md"], "the path itself, not the line");
+        assert_eq!(panel.entries[5].text, "a b, c.md");
+        assert_eq!(files[6], ["a, b.ipynb"], "a notebook is a file too");
+        assert!(files[7].is_empty(), "an empty path is none");
+        assert_eq!(panel.files, 3, "the Reads don't count as edits");
+    }
+
+    /// A peer from before entries had files sends none.
+    #[test]
+    fn an_entry_without_files_has_none() {
+        let entry: ActivityEntry = serde_json::from_value(json!({
+            "seq": 1, "at": null, "kind": "edit", "name": "Edit", "text": "a.rs",
+            "state": "succeeded", "detail": ""
+        }))
+        .unwrap();
+        assert!(entry.files.is_empty());
+        assert_eq!(entry.text, "a.rs");
     }
 
     #[test]

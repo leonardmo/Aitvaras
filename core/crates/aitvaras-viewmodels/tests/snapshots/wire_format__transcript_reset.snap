@@ -24,6 +24,9 @@ expression: fresh.patches()
               "kind": "read",
               "name": "Read",
               "text": "/tmp/project/build.log",
+              "files": [
+                "/tmp/project/build.log"
+              ],
               "state": "succeeded",
               "detail": "error: missing semicolon"
             },
@@ -33,6 +36,7 @@ expression: fresh.patches()
               "kind": "terminal",
               "name": "Bash",
               "text": "make test",
+              "files": [],
               "state": "denied",
               "detail": ""
             }
