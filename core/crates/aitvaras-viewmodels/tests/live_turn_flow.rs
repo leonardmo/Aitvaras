@@ -128,7 +128,10 @@ async fn turn_flow(agent: ChatAgent) {
         status(&mac, &chat) == Some(ChatStatus::Idle)
     })
     .await;
+    // Time for a queue that wrongly goes on.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(queued(&mac, &chat), 1, "Continue leaves the queue paused");
+    assert_eq!(status(&mac, &chat), Some(ChatStatus::Idle));
     mac.core
         .turn_action(&chat, TurnAction::Resume)
         .await
