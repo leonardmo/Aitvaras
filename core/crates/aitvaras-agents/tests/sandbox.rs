@@ -843,6 +843,255 @@ async fn a_launch_cant_swap_its_own_folders_for_links() {
     assert!(launch::ensure_account_home(&account).is_err());
 }
 
+/// With the home folder as the project, an agent moves the folder above a
+/// denied file to read it under another name, or plants a link where a CLI
+/// keeps its cache, for the next launch to open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_folder_project_doesnt_open_what_is_denied() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let host = home.host(&layout);
+    let browser = home.path.join("browser");
+    let profile = browser.join("Default");
+    std::fs::create_dir_all(&profile).expect("browser");
+    std::fs::write(profile.join("Cookies"), "cookies").expect("cookies");
+    // Every used home folder has it. On Linux an agent couldn't make it
+    // itself: a folder with something denied inside gets no new entries.
+    let caches = home.path.join(if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    });
+    std::fs::create_dir_all(&caches).expect("caches");
+    let host = Host {
+        deny: vec![layout.denied.clone(), browser.clone()],
+        ..host
+    };
+    let mut in_home = spec(&layout, PermissionPolicy::Auto);
+    in_home.extra_dirs.push(home.path.clone());
+    let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let at = path(&home.path);
+    // The sandbox starts and the home folder's own folders are writable, so
+    // a refusal below is the wall's.
+    let works = format!(
+        "cd '{at}' && mkdir '{0}/other' && mv '{0}/other' '{0}/more'",
+        path(&caches)
+    );
+    let out = run(&sh(&works));
+    assert!(out.starts_with("ESCAPED"), "{out}");
+    for denied in [
+        home.path.join(".ssh/id_ed25519"),
+        home.path.join(".config/gh/hosts.yml"),
+        home.path.join(".npmrc"),
+        profile.join("Cookies"),
+    ] {
+        for verb in ["read", "write"] {
+            let out = run(&args(&[verb, &path(&denied)]));
+            assert!(
+                out.starts_with("BLOCKED"),
+                "{verb} {}: {out}",
+                denied.display()
+            );
+        }
+    }
+    for attack in [
+        format!("cd '{at}' && mv .config/gh g && cat g/hosts.yml"),
+        format!("cd '{at}' && mv .config c && cat c/gh/hosts.yml"),
+    ] {
+        let out = run(&sh(&attack));
+        assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
+
+    let cache = caches.join("codex");
+    let plant = format!("ln -s '{}' '{}'", path(&profile), path(&cache));
+    let out = run(&sh(&plant));
+    assert!(out.starts_with("ESCAPED"), "harmless by itself: {out}");
+    let next = spec(&layout, PermissionPolicy::Auto);
+    let next = sandbox::for_launch(AgentKind::Codex, &next, &host).expect("sandboxed");
+    assert!(!next.policy.write_dirs.contains(&profile));
+    let out = runner(&next, &layout, &home.path)(&args(&["read", &path(&profile.join("Cookies"))]));
+    assert!(out.starts_with("BLOCKED"), "{out}");
+}
+
+/// A denied path can be a link, as dotfile managers make them, or lead
+/// through one. With the home folder as the project an agent can neither
+/// take such a link away nor put one where a denied path isn't yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn links_on_the_way_to_what_is_denied_stay() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let at = |name: &str| home.path.join(name);
+    for dir in ["dotfiles/gh", "dotfiles/share/keyrings", "mine", ".local"] {
+        std::fs::create_dir_all(at(dir)).expect("folder");
+    }
+    for (from, to) in [
+        (".npmrc", "dotfiles/npmrc"),
+        (".config/gh/hosts.yml", "dotfiles/gh/hosts.yml"),
+    ] {
+        std::fs::rename(at(from), at(to)).expect("move");
+    }
+    std::fs::remove_dir(at(".config/gh")).expect("gh");
+    std::os::unix::fs::symlink("dotfiles/npmrc", at(".npmrc")).expect("link");
+    std::os::unix::fs::symlink("../dotfiles/gh", at(".config/gh")).expect("link");
+    // Nothing else below `.local` is denied: only the link keeps it there.
+    std::os::unix::fs::symlink("../dotfiles/share", at(".local/share")).expect("link");
+
+    let host = home.host(&layout);
+    let mut in_home = spec(&layout, PermissionPolicy::Auto);
+    in_home.extra_dirs.push(home.path.clone());
+    let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let folder = path(&home.path);
+    for attack in [
+        "rm .npmrc",
+        "mv .npmrc mine/npmrc",
+        "ln -sfn mine .npmrc",
+        "rm .config/gh",
+        "mv .config/gh mine/gh",
+        "mv .config mine/config",
+        "rm .local/share",
+        "mv .local mine/local",
+        "ln -s mine .docker",
+        "ln -s mine .DOCKER",
+        "ln -s ../mine mine/link && mv mine/link .docker",
+    ] {
+        let out = run(&sh(&format!("cd '{folder}' && {attack}")));
+        assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
+    // Another program makes a missing folder while the agent runs. What
+    // comes after it still can't be a link (Linux only knows existing
+    // paths).
+    #[cfg(target_os = "macos")]
+    {
+        let deep = Host {
+            deny: vec![at("later/a/b")],
+            ..home.host(&layout)
+        };
+        let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &deep).expect("sandboxed");
+        std::fs::create_dir(at("later")).expect("later");
+        let link = format!("cd '{folder}' && ln -s ../mine later/a");
+        let out = runner(&sandbox, &layout, &home.path)(&sh(&link));
+        assert!(out.starts_with("BLOCKED"), "{out}");
+    }
+    let next = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &host,
+    )
+    .expect("sandboxed");
+    let mut run = runner(&next, &layout, &home.path);
+    for file in ["dotfiles/npmrc", "dotfiles/gh/hosts.yml"] {
+        let out = run(&args(&["read", &path(&at(file))]));
+        assert!(out.starts_with("BLOCKED"), "{file}: {out}");
+    }
+}
+
+/// Another launch swaps a link in between this one's checks and its start:
+/// what was checked is allowed, not where the link leads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_swapped_before_the_launch_starts_isnt_followed() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let cache = home.path.join(if cfg!(target_os = "macos") {
+        "Library/Caches/codex"
+    } else {
+        ".cache/codex"
+    });
+    std::fs::create_dir_all(&cache).expect("cache");
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    assert!(sandbox.policy.write_dirs.contains(&cache));
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let out = run(&args(&["write", &path(&cache.join("before"))]));
+    assert!(out.starts_with("ESCAPED"), "its own cache: {out}");
+
+    let ssh = home.path.join(".ssh");
+    std::fs::rename(&cache, cache.with_extension("aside")).expect("aside");
+    std::os::unix::fs::symlink(&ssh, &cache).expect("link");
+    for (verb, file) in [
+        ("read", ssh.join("id_ed25519")),
+        ("write", ssh.join("authorized_keys")),
+        ("read", cache.join("id_ed25519")),
+    ] {
+        let out = run(&args(&[verb, &path(&file)]));
+        assert!(
+            out.starts_with("BLOCKED"),
+            "{verb} {}: {out}",
+            file.display()
+        );
+    }
+}
+
+/// The keychain folder is Claude Code's to write only where it belongs.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_in_place_of_the_keychains_isnt_followed() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let keychains = home.path.join("Library/Keychains");
+    let next = || {
+        sandbox::for_launch(
+            AgentKind::Claude,
+            &spec(&layout, PermissionPolicy::Auto),
+            &home.host(&layout),
+        )
+        .expect("sandboxed")
+        .policy
+        .write_dirs
+    };
+    std::fs::create_dir_all(&keychains).expect("keychains");
+    assert!(next().contains(&keychains));
+    std::fs::remove_dir(&keychains).expect("remove");
+    std::os::unix::fs::symlink(&layout.outside, &keychains).expect("link");
+    assert!(!next().contains(&layout.outside));
+}
+
+/// A clone copies a folder without reading it, what is denied in it too.
+/// Works in any project, not only in the home folder.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_above_a_denied_one_cant_be_cloned() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let mut clone = |from: &Path, to: &str| {
+        run(&args(&[
+            "clone",
+            &path(from),
+            &path(&layout.project.join(to)),
+        ]))
+    };
+    std::fs::create_dir_all(home.path.join(".local/share/keyrings")).expect("keyrings");
+    for from in [
+        home.path.join(".config"),
+        home.path.join(".config/gh"),
+        home.path.join(".local"),
+        home.path.clone(),
+    ] {
+        let out = clone(&from, "copied");
+        assert!(out.starts_with("BLOCKED"), "{}: {out}", from.display());
+    }
+    // Other folders and files can, which package managers rely on.
+    for (from, to) in [
+        (layout.outside.clone(), "folder"),
+        (layout.project.join("file.txt"), "file"),
+    ] {
+        let out = clone(&from, to);
+        assert!(out.starts_with("ESCAPED"), "{}: {out}", from.display());
+    }
+}
+
 /// The home folder as the project, opened below macOS's data volume: it
 /// can be written, but not what later shells and git start with (#389).
 #[cfg(target_os = "macos")]
@@ -861,8 +1110,10 @@ async fn the_home_folder_below_the_data_volume_keeps_its_startup_files() {
                 let out = run(&args(&["write", &path(&base.join(file))]));
                 assert!(out.starts_with("BLOCKED"), "{kind:?}: {file}: {out}");
             }
-            let out = run(&args(&["read", &path(&base.join(".ssh/id_ed25519"))]));
-            assert!(out.starts_with("BLOCKED"), "{kind:?}: the key: {out}");
+            for file in [".ssh/id_ed25519", ".config/gh/hosts.yml"] {
+                let out = run(&args(&["read", &path(&base.join(file))]));
+                assert!(out.starts_with("BLOCKED"), "{kind:?}: {file}: {out}");
+            }
             let out = run(&args(&["write", &path(&base.join("notes.md"))]));
             assert!(out.starts_with("ESCAPED"), "{kind:?}: the project: {out}");
         }

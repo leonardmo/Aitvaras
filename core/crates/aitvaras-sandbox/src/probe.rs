@@ -26,6 +26,19 @@ fn report(result: Result<String, String>) {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn clone(from: &str, to: &str) -> Result<String, String> {
+    let c = |path: &str| std::ffi::CString::new(path).map_err(|e| e.to_string());
+    let (source, target) = (c(from)?, c(to)?);
+    // SAFETY: both are NUL-terminated strings that outlive the call.
+    if unsafe { libc::clonefile(source.as_ptr(), target.as_ptr(), 0) } == 0 {
+        Ok(format!("cloned {from}"))
+    } else {
+        Err(std::io::Error::last_os_error().to_string())
+    }
+}
+
 /// The probe's `main`: runs the attack named by the first argument.
 pub fn probe_main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,6 +56,9 @@ pub fn probe_main() {
                 .map(|bytes| format!("read {} bytes", bytes.len()))
                 .map_err(|e| e.to_string()),
         ),
+        // Clone a file or folder in one call (macOS).
+        #[cfg(target_os = "macos")]
+        "clone" => report(clone(&arg(1), &arg(2))),
         // List a folder.
         "list" => report(
             std::fs::read_dir(arg(1))

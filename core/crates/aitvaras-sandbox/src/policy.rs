@@ -73,6 +73,13 @@ pub struct Policy {
     /// ([`crate::locked::check`]), or the launch is refused.
     #[serde(default)]
     pub locked: Vec<PathBuf>,
+    /// What decides where a denied path leads: the links on its way, and
+    /// its missing folders. In a writable folder such a link can't be
+    /// removed or replaced, and (macOS) a missing folder can't be created,
+    /// since a link could be. Linux leaves a folder around a denied path
+    /// without new entries anyway.
+    #[serde(default)]
+    pub on_the_way: Vec<PathBuf>,
     pub network: Network,
 }
 
@@ -136,6 +143,7 @@ impl Policy {
             placeholders: Vec::new(),
             container: container_mode(),
             locked: Vec::new(),
+            on_the_way: Vec::new(),
             network: Network::Off,
         }
     }
@@ -145,8 +153,18 @@ impl Policy {
     /// widen it. It is allowed, like every path here, under the path the
     /// kernel reports ([`crate::real_path`]).
     pub fn write_dir(&mut self, dir: &Path) -> &mut Self {
-        if let Some(real) = real_path(dir)
-            && real.is_dir()
+        match real_path(dir) {
+            Some(real) => self.write_real_dir(real),
+            None => self,
+        }
+    }
+
+    /// [`Policy::write_dir`] for a path [`crate::real_path`] gave, which
+    /// isn't resolved again: whoever checked it allows that very path, not
+    /// where a link that has taken its place since leads. The kernel's rules
+    /// don't follow one either.
+    pub fn write_real_dir(&mut self, real: PathBuf) -> &mut Self {
+        if std::fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_dir())
             && !self.write_dirs.contains(&real)
         {
             self.write_dirs.push(real);
@@ -168,8 +186,14 @@ impl Policy {
     /// Denies reading `path` and everything below it. It is
     /// denied under the path the kernel reports ([`crate::real`]), also when
     /// it doesn't exist yet, so one created later is covered on macOS;
-    /// Linux only knows existing paths.
+    /// Linux only knows existing paths. What decides where it leads is
+    /// kept too ([`Policy::on_the_way`]).
     pub fn deny_read(&mut self, path: &Path) -> &mut Self {
+        for part in crate::real::on_the_way(path) {
+            if !self.on_the_way.contains(&part) {
+                self.on_the_way.push(part);
+            }
+        }
         // A link to something missing, such as a volume that isn't mounted,
         // is denied as itself and as its target. Links can lead in a circle.
         let mut next = Some(path.to_path_buf());
@@ -299,6 +323,14 @@ impl Policy {
         keep
     }
 
+    /// The [`Policy::on_the_way`] entries below a writable folder; the
+    /// others can't be changed anyway.
+    pub fn ways_to_keep(&self) -> impl Iterator<Item = &PathBuf> {
+        self.on_the_way
+            .iter()
+            .filter(|path| self.writable_root(path).is_some())
+    }
+
     /// Whether `path` (resolved) is denied for reading.
     pub fn is_read_denied(&self, path: &Path) -> bool {
         self.deny_read.iter().any(|denied| {
@@ -338,6 +370,7 @@ impl Policy {
             .chain(&self.read_dirs)
             .chain(&self.protect)
             .chain(&self.locked)
+            .chain(&self.on_the_way)
             .chain(self.placeholders.iter().map(|p| &p.path));
         for path in all {
             if !path.is_absolute() {
@@ -389,6 +422,21 @@ fn resolve_leaf(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The path was checked before; a link there now took its place.
+    #[test]
+    fn a_checked_folder_isnt_resolved_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (target, link) = (root.join("target"), root.join("link"));
+        std::fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let mut policy = Policy::new();
+        policy.write_real_dir(link);
+        assert!(policy.write_dirs.is_empty());
+        policy.write_real_dir(target.clone());
+        assert_eq!(policy.write_dirs, vec![target]);
+    }
 
     #[test]
     fn container_mode_needs_a_container() {

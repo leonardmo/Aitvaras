@@ -150,8 +150,29 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
     // hard link) at or below them, and the folders on the way to them from
     // the writable folder can't be moved or deleted. Seatbelt lets the
     // later, more specific deny win over the writable folder's allow.
-    // The writable folders themselves can't be moved or deleted either.
+    // The writable folders themselves can't be moved or deleted either, nor
+    // the folders above a denied path: moved, it would no longer be denied.
     let mut pinned: Vec<PathBuf> = policy.folders_to_keep();
+    for path in &policy.deny_read {
+        for dir in policy.ancestors_to_pin(path) {
+            if !pinned.contains(&dir) {
+                pinned.push(dir);
+            }
+        }
+    }
+    // A link on the way to a denied path keeps leading there, and none can
+    // be put where the way ends.
+    for (i, path) in policy.ways_to_keep().enumerate() {
+        text.push_str(&format!(
+            "(deny file-write* (literal (param \"{}\")))\n",
+            param("WAY", i, path)
+        ));
+        for dir in policy.ancestors_to_pin(path) {
+            if !pinned.contains(&dir) {
+                pinned.push(dir);
+            }
+        }
+    }
     for (i, path) in policy.protect.iter().enumerate() {
         text.push_str(&format!(
             "(deny file-write* (subpath (param \"{}\")))\n",
@@ -167,6 +188,23 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
         text.push_str(&format!(
             "(deny file-write-unlink (literal (param \"{}\")))\n",
             param("PIN", i, dir)
+        ));
+    }
+
+    // Cloning a folder copies what is denied below it without reading it,
+    // so no folder above a denied path can be cloned. Single files can.
+    let mut above: Vec<&Path> = Vec::new();
+    for path in &policy.deny_read {
+        for dir in path.ancestors().skip(1) {
+            if !above.contains(&dir) {
+                above.push(dir);
+            }
+        }
+    }
+    for (i, dir) in above.into_iter().enumerate() {
+        text.push_str(&format!(
+            "(deny file-clone (literal (param \"{}\")))\n",
+            param("ABOVE", i, dir)
         ));
     }
 
