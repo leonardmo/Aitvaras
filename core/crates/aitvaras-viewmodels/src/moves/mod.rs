@@ -1059,7 +1059,14 @@ impl Mover {
             glyph: frozen.glyph.clone(),
             archived: frozen.archived,
             title_pending: frozen.title_pending,
-            mode: frozen.mode.into(),
+            // A mode waiting for a turn's end counts. Full access doesn't
+            // travel: the chat arrives in the mode it would go back to
+            // here (Ask stays Ask).
+            mode: match frozen.mode_next.unwrap_or(frozen.mode) {
+                Mode::FullAccess => frozen.mode_after_full_access(),
+                mode => mode,
+            }
+            .into(),
             user_started: frozen.user_started,
             created_ms: frozen.created_ms,
             from_name: self.my_name(),

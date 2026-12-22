@@ -434,8 +434,8 @@ enum TranscriptLayouts {
     }
 
     /// A tool call (T3): one line in an indented well, with its one status
-    /// (S2) and its warnings as a badge. Show opens the reason, the
-    /// reviewer's note and the output.
+    /// (S2) and its warnings as a badge. What the reviewer would have
+    /// stopped stands under it; Show opens the reason and the output.
     private static func tool(
         _ name: String, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
         _ outputCut: Bool, _ warnings: [String], flagged: String? = nil, expanded: Bool,
@@ -457,7 +457,7 @@ enum TranscriptLayouts {
         }
         let shown = expanded ? output : lastLines(output, cut: outputCut)
         let reason = reason.flatMap { $0.isEmpty ? nil : $0 }
-        let opens = !shown.isEmpty || reason != nil || flagged != nil
+        let opens = !shown.isEmpty || reason != nil
         var layout = RowLayout(
             style: .tool,
             indent: RowLayout.toolIndent,
@@ -468,8 +468,9 @@ enum TranscriptLayouts {
                 button: opens
                     ? RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle) : nil))],
             rowPadding: RowLayout.linePadding)
-        guard expanded else { return layout }
+        // Always under the row, not behind Show: the call already ran (D33).
         if let flagged { layout.parts.append(flaggedPart(flagged)) }
+        guard expanded else { return layout }
         if let reason { layout.parts.append(.text(RowStyle.caption(reason, color: text.secondary))) }
         if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
         return layout

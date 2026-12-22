@@ -337,6 +337,8 @@ private struct ChangesBar: View {
                     .onSubmit { if !model.hasConflicts { Task { await model.commit() } } }
                 Button("Discard…") { model.step = .confirmingDiscard }
                     .buttonStyle(.aitvaras(.destructive))
+                    // A merge in progress isn't ended by restoring files.
+                    .disabled(model.hasConflicts)
                 Button("Commit") { Task { await model.commit() } }
                     .buttonStyle(.aitvaras(.primary))
                     .disabled(model.hasConflicts || model.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -23,7 +23,8 @@
 #   update key without a release tag or with a tag only made locally, a
 #   build whose version or update key isn't the derived one, another
 #   update key, and a version older than the installed one (unless
-#   ALLOW_OLDER=1); make release-mac refuses the update key without a tag
+#   ALLOW_OLDER=1), also for a copy under the app's earlier name, and
+#   another app that is called Aitvaras.app; make release-mac refuses the update key without a tag
 #   and can't be given a version. The tests' prebuilt shortcut never
 #   installs into /Applications.
 #
@@ -332,6 +333,63 @@ ok "a version older than the installed one is refused"
 run_install "$kc_a" ALLOW_OLDER=1
 [ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "ALLOW_OLDER=1"; }
 ok "ALLOW_OLDER=1 installs it anyway"
+
+say "the copy from before the rename (Aitvaras Next.app)"
+old_named="$apps/Aitvaras Next.app"
+# An older checkout over a newer copy under the old name: refused like any other.
+install_old 1.3.0.9
+mv "$installed" "$old_named"
+make_app "$work/new" 1.3.0 1.3.0.4 "$key"
+run_install "$kc_a"
+[ "$status" != 0 ] && grep -q "older than the installed 1.3.0.9" <<< "$out" \
+    && [ -d "$old_named" ] && [ ! -e "$installed" ] && [ "$(state "$kc_a")" = locked ] \
+    || { echo "$out" >&2; fail "an older version replaced the copy under the old name"; }
+ok "the old-name copy's version counts"
+run_install "$kc_a" MAC_SIGNING_CERT_SHA1="$cert_b"
+[ "$status" != 0 ] && grep -q "but the installed app is signed with" <<< "$out" && [ -d "$old_named" ] \
+    || { echo "$out" >&2; fail "another certificate replaced the copy under the old name"; }
+ok "the old-name copy's certificate counts"
+# A good upgrade: found without naming the certificate, its update key kept,
+# the running copy quit although its program is called Aitvaras (an update
+# in place keeps the old folder name), the old folder gone.
+install_old 1.2.3
+mv "$installed" "$old_named"
+rm -f "$work/quit"
+"$old_named/Contents/MacOS/Aitvaras" &
+old_pid=$!
+pids+=("$old_pid")
+sleep 0.5
+run_install "$kc_a"
+[ "$status" = 0 ] || { echo "$out" >&2; fail "upgrading from the old name failed"; }
+[ "$(installed_build)" = 1.3.0.4 ] || fail "installed $(installed_build), not 1.3.0.4"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$installed/Contents/Info.plist")" = "$key" ] \
+    || fail "the update key was lost in the rename"
+[ ! -e "$old_named" ] || fail "the copy under the old name is still there"
+kill -0 "$old_pid" 2>/dev/null && fail "the running old-name copy wasn't quit"
+ok "an old-name copy is upgraded with its key, certificate and version checked, and quit first"
+
+# Copies under both names: only one could be checked, so neither is replaced.
+install_old 1.2.3
+ditto "$installed" "$old_named"
+run_install "$kc_a"
+[ "$status" != 0 ] && grep -q "Remove the one you don't use" <<< "$out" \
+    && [ -d "$old_named" ] && [ "$(installed_build)" = 1.2.3 ] \
+    || { echo "$out" >&2; fail "copies under both names were replaced"; }
+ok "copies under both names are left alone"
+
+say "another app with the same name"
+# The frozen Swift app installs as Aitvaras.app too. It is never replaced.
+rm -rf "$apps"; mkdir -p "$apps"
+make_app "$work/other" 9.9.9 9.9.9 ""
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.aitvaras.Aitvaras' "$work/other/Aitvaras.app/Contents/Info.plist"
+codesign -s - -f "$work/other/Aitvaras.app" 2>/dev/null
+ditto "$work/other/Aitvaras.app" "$installed"
+run_install "$kc_a" MAC_SIGNING_CERT_SHA1="$cert_a"
+[ "$status" != 0 ] && grep -q "is another app" <<< "$out" && [ "$(installed_build)" = 9.9.9 ] \
+    && [ "$(state "$kc_a")" = locked ] \
+    || { echo "$out" >&2; fail "another app called Aitvaras.app was replaced"; }
+ok "another app called Aitvaras.app is never replaced"
+install_old 1.2.3
 
 out=$(AITVARAS_SIGNING_KEYCHAIN="$kc_a" AITVARAS_INSTALL_DIR=/Applications \
     AITVARAS_INSTALL_PREBUILT="$work/new/Aitvaras.app" run_for 30 "$install" 2>&1 </dev/null) \

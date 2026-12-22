@@ -17,7 +17,8 @@ final class CommandWarningsTests: XCTestCase {
     }
 
     /// D33: a call that ran in Full access and that the reviewer would have
-    /// stopped says so when it's opened, with the reason, and is measured.
+    /// stopped says so under its row without being opened, with the reason,
+    /// and is measured.
     func testAFlaggedCallSaysWhatTheReviewerWouldHaveDone() {
         func tool(_ flagged: String?) -> TranscriptItem {
             .tool(
@@ -28,9 +29,13 @@ final class CommandWarningsTests: XCTestCase {
         let closed = TranscriptLayouts.layout(tool("You didn't ask to deploy."), actions: TranscriptActions())
         let open = TranscriptLayouts.layout(tool("You didn't ask to deploy."), actions: TranscriptActions(), expanded: true)
         XCTAssertNil(button(plain), "nothing to show")
-        XCTAssertEqual(button(closed), "Show")
-        XCTAssertTrue(texts(open).contains { $0.hasSuffix("The reviewer would have stopped this: You didn't ask to deploy.") })
-        XCTAssertGreaterThan(open.height(width: 600), closed.height(width: 600))
+        XCTAssertNil(button(closed), "the note isn't behind Show")
+        for layout in [closed, open] {
+            XCTAssertTrue(texts(layout).contains {
+                $0.hasSuffix("The reviewer would have stopped this: You didn't ask to deploy.")
+            })
+        }
+        XCTAssertGreaterThan(closed.height(width: 600), plain.height(width: 600))
     }
 
     /// T3: a command's warnings are a badge on its one line; a card lists
