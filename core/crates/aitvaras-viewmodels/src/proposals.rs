@@ -100,6 +100,12 @@ fn proposal_schema() -> Value {
     let fields = json!({"type": "array", "items": {"type": "object", "required": ["name"],
         "additionalProperties": false, "properties": {"name": {"type": "string"},
             "public_value": {"type": "string", "description": "Optional public value. Omit for credentials."}}}});
+    let link_project = json!({"type": "object", "required": ["kind", "project", "reads"], "additionalProperties": false,
+                 "description": "Ask to let chats of one project read another project's files. Use the current project's ID and one from aitvaras_find_projects. Go on without it if the user doesn't answer.",
+                 "properties": {"kind": {"const": "link_project"}, "project": {"type": "string"}, "reads": {"type": "string"}}});
+    let start_chat = json!({"type": "object", "required": ["kind", "project", "message"], "additionalProperties": false,
+                 "description": "Propose to continue in a new chat of another project. The user reads the whole message first, so make it complete on its own.",
+                 "properties": {"kind": {"const": "start_chat"}, "project": {"type": "string"}, "message": {"type": "string", "maxLength": 8192}}});
     json!({
         "type": "object",
         "required": ["changes"],
@@ -113,6 +119,8 @@ fn proposal_schema() -> Value {
                  "properties": {"kind": {"const": "create_project"}, "name": {"type": "string"}}},
                 {"type": "object", "required": ["kind", "project", "name"], "additionalProperties": false,
                  "properties": {"kind": {"const": "rename_project"}, "project": {"type": "string"}, "name": {"type": "string"}}},
+                link_project,
+                start_chat,
                 {"type": "object", "required": ["kind", "server"], "additionalProperties": false,
                  "properties": {"kind": {"const": "remove_mcp_server"}, "server": {"type": "string"}}},
                 {"type": "object", "required": ["kind", "server", "project", "enabled"], "additionalProperties": false,
@@ -221,6 +229,8 @@ impl Tool for ConfigurationCall {
                             ValueType::Bool => json!("boolean"),
                             ValueType::Choice(choices) => json!(choices),
                             ValueType::Text { .. } => json!("text"),
+                            ValueType::Addresses => json!("addresses"),
+                            ValueType::Port => json!("port"),
                             ValueType::ColorPair => json!("color pair"),
                             ValueType::Action => json!("action"),
                         },

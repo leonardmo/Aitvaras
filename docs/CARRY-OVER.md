@@ -128,11 +128,10 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [ ] **Background jobs as one-shot isolated runs** (#98): no tools, a temp
   folder deleted afterwards, the job's chosen backend and account profile.
   Replaces the separate binary lookup, sign-in check and flags.
-- [ ] **Account profiles that scale** (#9): any number of named profiles per
+- [x] **Account profiles that scale** (#9): any number of named profiles per
   agent, each with its own CLI home. Recent ones inline, the rest under
   "More". Switching profiles is a handover. Usage and sign-in per profile.
-  Open on purpose: now #344. The handover it reuses is built (#282: a
-  backend is an agent plus its profile, one default profile each so far).
+  Built with #344: each account is a row of its own in the model picker.
 - [ ] **First-time CLI setup** (#82): install instructions linked, Check
   again without restart, detected version, sign-in, distinct messages for
   missing / signed out / incompatible. Local chat stays usable meanwhile.
@@ -185,8 +184,8 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 ## Projects ([features/projects.md](features/projects.md))
 
-- [ ] **Manage folders after creation** (#6): add and remove folders and
-  per-agent read switches from the one project page. Running chats keep their
+- [ ] **Manage folders after creation** (#6): add and remove folders (built, one
+  per device) and per-agent read switches (open) from the one project page. Running chats keep their
   folder, and the UI says changes apply next turn.
 
 ## Voice and meetings ([features/voice-and-meetings.md](features/voice-and-meetings.md))

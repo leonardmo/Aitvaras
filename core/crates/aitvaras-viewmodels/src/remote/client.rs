@@ -120,6 +120,7 @@ impl RemoteClient {
                 app_version: None,
                 newer: false,
                 syncs_through: None,
+                may_use: None,
             })
             .collect();
         Arc::new(RemoteClient {
@@ -276,6 +277,7 @@ impl RemoteClient {
                     app_version: None,
                     newer: false,
                     syncs_through: None,
+                    may_use: None,
                 });
             }
         });
@@ -374,6 +376,21 @@ impl RemoteClient {
             .iter()
             .find(|r| r.id == hex)
             .map(|r| r.link)
+    }
+
+    /// Checks every device again now, which also sends kept messages.
+    pub(crate) fn check_soon(&self) {
+        self.kick.notify_one();
+    }
+
+    /// Whether the device lets this one use it, as it last said (D35).
+    pub(crate) fn allowed(&self, device: &DeviceId) -> Option<bool> {
+        let hex = device.to_hex();
+        self.devices
+            .borrow()
+            .iter()
+            .find(|r| r.id == hex)
+            .and_then(|r| r.may_use)
     }
 
     pub(crate) fn store(&self) -> &Store {
@@ -475,6 +492,11 @@ impl RemoteClient {
                 self.name_of(&device)
             ),
         })
+    }
+
+    /// Tells `device` to look here again: something about it changed.
+    pub(crate) async fn hint(&self, device: DeviceId) {
+        let _ = super::host::send(&self.mesh, device, &AppMessage::OpsChanged).await;
     }
 
     /// Runs an action on `device`.
@@ -614,6 +636,15 @@ impl RemoteClient {
         }
         if let Ok(report) = &report {
             self.remember_report(device, report);
+            let (hex, may_use) = (device.to_hex(), report.may_use);
+            self.devices
+                .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
+                    Some(row) if row.may_use != may_use => {
+                        row.may_use = may_use;
+                        true
+                    }
+                    _ => false,
+                });
         }
         if let Ok(report) = report
             && !report.name.trim().is_empty()

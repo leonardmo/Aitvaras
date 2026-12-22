@@ -79,6 +79,8 @@ pub(crate) fn news(ctx: &mut WriteCtx<'_>, me: &str) -> Result<Vec<Notification>
             title,
             body,
             kind,
+            chat: None,
+            silent: false,
         });
     };
     if let GroupState::Removed { by } = &state

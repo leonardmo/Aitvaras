@@ -7,11 +7,36 @@ import UserNotifications
 ///
 /// Off when the process has no bundle (package tests) or when
 /// `AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1` (isolated test profiles).
-public final class MacNotifier: NotificationSink, @unchecked Sendable {
+///
+/// The user's two switches are applied in the core. This adds what only the
+/// window knows: nothing for the chat the user is looking at (DS29).
+public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCenterDelegate, @unchecked Sendable {
     private let center: UNUserNotificationCenter?
+    private let lock = NSLock()
+    private var watched: String?
 
     public init(enabled: Bool) {
         center = enabled && Bundle.main.bundleIdentifier != nil ? .current() : nil
+        super.init()
+        center?.delegate = self
+    }
+
+    /// This Mac's own chat on screen in the front window, if any.
+    func looking(at chat: String?) {
+        lock.withLock { watched = chat }
+    }
+
+    /// Whether `notification` is news to the user right now.
+    func isNews(_ notification: NotificationRequest) -> Bool {
+        guard let chat = notification.chat else { return true }
+        return lock.withLock { watched } != chat
+    }
+
+    /// Also while the app is in front: the chat it's about isn't on screen.
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
     }
 
     public static func fromEnvironment() -> MacNotifier {
@@ -25,12 +50,12 @@ public final class MacNotifier: NotificationSink, @unchecked Sendable {
     }
 
     public func post(notification: NotificationRequest) {
-        guard let center else { return }
+        guard let center, isNews(notification) else { return }
         let content = UNMutableNotificationContent()
         content.title = notification.title
         content.body = notification.body
         if notification.needsYou {
-            content.sound = .default
+            content.sound = notification.silent ? nil : .default
             content.interruptionLevel = .timeSensitive
         }
         // The ID is stable per subject, so a repost replaces the old one.

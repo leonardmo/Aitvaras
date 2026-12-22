@@ -36,16 +36,6 @@ struct DeviceSection: View {
             }
             if device.isOnline, let details = device.details {
                 UpdateLine(update: details.update)
-                ForEach(details.clis, id: \.cli) { cli in
-                    CliLine(
-                        cli: cli,
-                        tool: details.tools.first { $0.name == cli.title },
-                        busy: details.logins.contains { $0.cli == cli.cli && !$0.stage.ended }
-                    ) { session.signIn(cli.cli, on: device) }
-                }
-                ForEach(details.logins, id: \.id) { login in
-                    LoginCard(session: session, device: device, login: login)
-                }
             }
             // Other waiting cards from this device (a folder or a tool).
             let cards = device.approvals.rows.filter { card in
@@ -138,57 +128,19 @@ extension DeviceRow {
     }
 }
 
-/// An agent CLI on the device and whether it's signed in.
-private struct CliLine: View {
-    let cli: CliRow
-    let tool: ToolRow?
-    /// A sign-in is already in progress.
-    let busy: Bool
-    let signIn: () -> Void
-
-    var body: some View {
-        HStack(spacing: AitvarasTokens.Space.sm) {
-            Text(cli.title)
-            Spacer()
-            switch cli.state {
-            case .signedIn:
-                Label("Signed in", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(AitvarasTokens.Color.State.finished)
-            case .missing:
-                if let install = tool?.install {
-                    Text(install)
-                        .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
-                        .textSelection(.enabled)
-                        .help("Not installed. Run this on the device.")
-                } else {
-                    Text("Not installed")
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                }
-            case .apiKey:
-                Label("API key", systemImage: "key")
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                    .help("Signed in with an API key. Sign In switches to your subscription.")
-                Button("Sign In", action: signIn)
-                    .disabled(busy)
-            case .signedOut, .unknown:
-                Button("Sign In", action: signIn)
-                    .disabled(busy)
-                    .help("\(cli.title)'s own sign-in, after you approve it")
-            }
-        }
-        .font(.system(size: AitvarasTokens.Text.body))
-    }
-}
-
 /// A sign-in in progress on the device: its approval card first, then the
 /// link (with its host in large type, so a wrong site stands out) and the
 /// code. Nothing opens without a tap (D13).
-private struct LoginCard: View {
+struct LoginCard: View {
     let session: AppSession
-    let device: PairedDevice
+    let place: Place
     let login: LoginRow
     @State private var code = ""
     @State private var showCode = false
+
+    /// `nil` on this Mac.
+    private var device: PairedDevice? { place.deviceId.flatMap(session.device) }
+    private var name: String { session.name(of: place) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
@@ -197,25 +149,25 @@ private struct LoginCard: View {
                     .font(.system(size: AitvarasTokens.Text.body, weight: .semibold))
                 Spacer()
                 if !login.stage.ended {
-                    Button("Cancel") { session.cancelSignIn(login, on: device) }
+                    Button("Cancel") { session.cancelSignIn(login, on: place) }
                         .buttonStyle(.plain)
                         .foregroundStyle(AitvarasTokens.Color.Text.link)
                 }
             }
             switch login.stage {
             case .approval:
-                if let card = device.card(forLogin: login.id) {
+                if let device, let card = device.card(forLogin: login.id) {
                     ApprovalCardBox(
-                        card: PlacedCard(place: .device(device.id), card: card, deviceName: device.name),
+                        card: PlacedCard(place: place, card: card, deviceName: device.name),
                         session: session)
                 } else {
-                    Text("Waiting for approval on \(device.name).")
+                    Text("Waiting for approval on \(name).")
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
             case .starting:
                 HStack(spacing: AitvarasTokens.Space.sm) {
                     ProgressView().controlSize(.small)
-                    Text("Starting \(login.title) on \(device.name)…")
+                    Text("Starting \(login.title) on \(name)…")
                 }
             case .waiting:
                 waiting
@@ -234,7 +186,7 @@ private struct LoginCard: View {
     }
 
     private var layout: SignInCardLayout {
-        SignInCardLayout(login: login, relayProblem: device.relays.problems[login.id])
+        SignInCardLayout(login: login, relayProblem: device?.relays.problems[login.id])
     }
 
     @ViewBuilder
@@ -254,10 +206,10 @@ private struct LoginCard: View {
                     .textSelection(.enabled)
             }
             if layout.offersBrowser {
-                Button("Open in Browser") { Task { await session.openSignIn(login, on: device) } }
+                Button("Open in Browser") { Task { await session.openSignIn(login, on: place) } }
                     .buttonStyle(.aitvaras(.primary))
                     .help(login.relaysCallback
-                        ? "This Mac takes the browser's answer and passes it to \(device.name)"
+                        ? "This Mac takes the browser's answer and passes it to \(name)"
                         : "Opens the sign-in page in your browser")
             }
         }
@@ -311,7 +263,7 @@ private struct LoginCard: View {
         let sent = code
         // The code never stays on screen or in state.
         code = ""
-        Task { _ = await session.pasteCode(sent, for: login, on: device) }
+        Task { _ = await session.pasteCode(sent, for: login, on: place) }
     }
 
     static func ended(_ stage: LoginStage) -> String {

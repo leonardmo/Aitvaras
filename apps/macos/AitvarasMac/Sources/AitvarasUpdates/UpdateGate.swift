@@ -14,6 +14,10 @@ public enum UpdateState: Equatable, Sendable {
     case available(String)
     /// The approved version is downloading, being checked or installed.
     case installing(String)
+    /// "Update on its own": this version is downloading and being checked.
+    case downloading(String)
+    /// It passed every check and installs when the user quits the app.
+    case ready(String)
     case failed(String)
 }
 

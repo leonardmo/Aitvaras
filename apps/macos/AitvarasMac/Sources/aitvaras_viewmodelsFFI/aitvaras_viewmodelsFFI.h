@@ -243,6 +243,13 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureRes
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_AGENTS_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_AGENTS_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceAgentsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_ACTIVITY_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_ACTIVITY_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceActivityListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -360,6 +367,15 @@ typedef void (*UniffiCallbackInterfaceTranscriptListenerMethod0)(uint64_t, RustB
 typedef void (*UniffiCallbackInterfaceUsageListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_AGENTS_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_AGENTS_LISTENER
+typedef struct UniffiVTableCallbackInterfaceAgentsListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceAgentsListenerMethod0 _Nonnull onAgents;
+} UniffiVTableCallbackInterfaceAgentsListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ACTIVITY_LISTENER
@@ -506,6 +522,26 @@ typedef struct UniffiVTableCallbackInterfaceUsageListener {
     UniffiCallbackInterfaceUsageListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceUsageListener;
 
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_AGENTSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_AGENTSLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_agentslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_AGENTSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_AGENTSLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_agentslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_AGENTSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_AGENTSLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_agentslistener(const UniffiVTableCallbackInterfaceAgentsListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_AGENTSLISTENER_ON_AGENTS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_AGENTSLISTENER_ON_AGENTS
+void uniffi_aitvaras_viewmodels_fn_method_agentslistener_on_agents(uint64_t ptr, RustBuffer agents, RustCallStatus *_Nonnull out_status
+);
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_ACTIVITYLISTENER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_ACTIVITYLISTENER
@@ -1090,6 +1126,12 @@ void ffi_aitvaras_viewmodels_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUST_FUTURE_COMPLETE_VOID
 void ffi_aitvaras_viewmodels_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_AGENTSLISTENER_ON_AGENTS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_AGENTSLISTENER_ON_AGENTS
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents(void
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_ACTIVITYLISTENER_ON_PATCHES

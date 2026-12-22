@@ -445,6 +445,9 @@ pub enum Action {
         mode: Option<ChatMode>,
         model: Option<String>,
         effort: Option<String>,
+        /// The account, when it isn't the agent's first one (#344).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     SetChatMode {
         chat: String,
@@ -469,6 +472,8 @@ pub enum Action {
         agent: ChatAgent,
         model: String,
         effort: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     RenameChat {
         chat: String,
@@ -552,6 +557,25 @@ pub enum Action {
     },
     StartLogin {
         cli: SignInCli,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
+    /// Changes the device's agents and their accounts (#344).
+    AddAgent {
+        agent: ChatAgent,
+        name: String,
+    },
+    RenameAgent {
+        account: String,
+        name: String,
+    },
+    RemoveAgent {
+        account: String,
+    },
+    /// Lets `device` use the device that gets this, or no longer (D35).
+    SetAccess {
+        device: String,
+        allowed: bool,
     },
     LoginCallback {
         login: String,

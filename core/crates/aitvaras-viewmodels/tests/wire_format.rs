@@ -199,6 +199,7 @@ async fn chat_patches_as_json() {
         },
         TranscriptPatch::Live {
             live: TranscriptLive {
+                quiet_since_ms: None,
                 state: ChatState::Running,
                 context: Some(aitvaras_viewmodels::ContextGauge {
                     used_tokens: Some(71_000),
@@ -262,6 +263,7 @@ async fn chat_patches_as_json() {
         },
         TranscriptPatch::Live {
             live: TranscriptLive {
+                quiet_since_ms: None,
                 state: ChatState::Stopped,
                 context: None,
                 queue: Vec::new(),
@@ -298,9 +300,10 @@ fn remote_messages_as_json() {
         Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
-        AgentUsage, ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow,
-        DeviceUpdate, DevicesPatch, FolderEntry, FolderListing, LoginRow, LoginStage, SignInCli,
-        SignInState, ToolRow, UsageWindow,
+        AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, ChatMode, CliRow, CoreError,
+        DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch, FolderEntry,
+        FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState, ToolRow,
+        UsageWindow,
     };
 
     let messages = vec![
@@ -365,7 +368,37 @@ fn remote_messages_as_json() {
         },
         AppMessage::Action {
             action: Action::StartLogin {
+                account: None,
                 cli: SignInCli::ClaudeCode,
+            },
+        },
+        AppMessage::Action {
+            action: Action::StartLogin {
+                account: Some("claude@ab12".into()),
+                cli: SignInCli::ClaudeCode,
+            },
+        },
+        AppMessage::Action {
+            action: Action::AddAgent {
+                agent: ChatAgent::Codex,
+                name: "Work".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::RenameAgent {
+                account: "codex@ab12".into(),
+                name: "Office".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::SetAccess {
+                device: "cd".repeat(32),
+                allowed: true,
+            },
+        },
+        AppMessage::Action {
+            action: Action::RemoveAgent {
+                account: "codex@ab12".into(),
             },
         },
         AppMessage::Action {
@@ -415,6 +448,7 @@ fn remote_messages_as_json() {
         },
         AppMessage::Action {
             action: Action::StartChatWithModel {
+                account: None,
                 project: "p".into(),
                 agent: ChatAgent::ClaudeCode,
                 text: "Hello".into(),
@@ -432,6 +466,7 @@ fn remote_messages_as_json() {
         },
         AppMessage::Action {
             action: Action::SetChatAgent {
+                account: None,
                 chat: "c".into(),
                 agent: ChatAgent::Codex,
                 model: "gpt-big".into(),
@@ -530,10 +565,39 @@ fn remote_messages_as_json() {
             newer: false,
             has_screen: Some(false),
             syncs_through: None,
+            may_use: Some(true),
         }],
     }];
     let device = vec![DevicePatch::Reset {
         details: DeviceDetails {
+            may_use: true,
+            access: vec![AccessRow {
+                device: "cd".repeat(32),
+                name: "Laptop".into(),
+                allowed: false,
+                can_allow: true,
+            }],
+            network: Some(NetworkView {
+                port: 41_234,
+                addresses: vec![AddressRow {
+                    address: "192.0.2.7".into(),
+                    interface: "eth0".into(),
+                    label: AddressLabel::Public,
+                    chosen: true,
+                }],
+                all_networks: false,
+                fixed_address: None,
+                problem: None,
+            }),
+            accounts: vec![AgentAccount {
+                id: "codex@ab12".into(),
+                agent: ChatAgent::Codex,
+                title: "Codex (Work)".into(),
+                name: "Work".into(),
+                state: SignInState::SignedIn,
+                version: Some("1.2.3".into()),
+                models: vec![],
+            }],
             name: "Server".into(),
             app_version: "1.0.0".into(),
             update: DeviceUpdate::UpToDate,
@@ -549,6 +613,7 @@ fn remote_messages_as_json() {
                 state: SignInState::SignedOut,
             }],
             logins: vec![LoginRow {
+                account: None,
                 id: "l".into(),
                 cli: SignInCli::Codex,
                 title: "Codex".into(),
@@ -564,6 +629,7 @@ fn remote_messages_as_json() {
                 expires_ms: 1_700_000_000_000,
             }],
             usage: vec![AgentUsage {
+                account: None,
                 agent: ChatAgent::Codex,
                 five_hour: None,
                 weekly: Some(UsageWindow {

@@ -66,7 +66,7 @@ struct MoveSheet: View {
         .task { await load() }
         .sheet(item: $picking) { device in
             if let project {
-                FolderPicker(session: session, project: project, device: device) {
+                FolderPicker(session: session, request: session.folderRequest(for: project, on: device)) {
                     picking = nil
                     Task { await load() }
                 }

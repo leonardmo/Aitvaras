@@ -90,10 +90,13 @@ pub fn model_state(record: &ChatRecord, models: &[ModelInfo]) -> ModelState {
 impl ChatService {
     /// The models `kind` offers on this device, as last read; empty before
     /// the first read or when the CLI lists none.
-    pub async fn agent_models(&self, kind: AgentKind) -> Result<Vec<ModelInfo>, ChatError> {
-        let name = agent_name(kind);
+    pub async fn agent_models(
+        &self,
+        backend: impl Into<Backend> + Send,
+    ) -> Result<Vec<ModelInfo>, ChatError> {
+        let name = backend.into().name();
         let stored = self
-            .read(move |store| store.read(|conn| aitvaras_store::agent_models::get(conn, name)))
+            .read(move |store| store.read(|conn| aitvaras_store::agent_models::get(conn, &name)))
             .await?;
         Ok(stored
             .and_then(|stored| serde_json::from_str(&stored.models).ok())
@@ -104,43 +107,49 @@ impl ChatService {
     /// read, or always with `force`. A failed read keeps the last list.
     pub async fn refresh_models(
         &self,
-        kind: AgentKind,
+        backend: impl Into<Backend> + Send,
         force: bool,
     ) -> Result<Vec<ModelInfo>, ChatError> {
-        self.read_models(kind, force, true).await
+        self.read_models(&backend.into(), force, true).await
     }
 
     /// Before dispatching a worker, require an answer from the target
     /// CLI. A cached list can describe a model that was withdrawn.
-    pub async fn verify_worker_models(&self, kind: AgentKind) -> Result<(), ChatError> {
-        self.read_models(kind, true, false).await.map(|_| ())
+    pub async fn verify_worker_models(
+        &self,
+        backend: impl Into<Backend> + Send,
+    ) -> Result<(), ChatError> {
+        self.read_models(&backend.into(), true, false)
+            .await
+            .map(|_| ())
     }
 
     async fn read_models(
         &self,
-        kind: AgentKind,
+        backend: &Backend,
         force: bool,
         allow_cached: bool,
     ) -> Result<Vec<ModelInfo>, ChatError> {
         let _one_at_a_time = self.models_refresh.lock().await;
-        let name = agent_name(kind);
+        let name = backend.name();
+        let wanted = name.clone();
         let stored = self
-            .read(move |store| store.read(|conn| aitvaras_store::agent_models::get(conn, name)))
+            .read(move |store| store.read(|conn| aitvaras_store::agent_models::get(conn, &wanted)))
             .await?;
-        let version = self.launcher.cli_version(kind).await;
+        let version = self.launcher.cli_version(backend.kind).await;
         if !force
             && let (Some(stored), Some(version)) = (&stored, &version)
             && &stored.version == version
         {
             return Ok(serde_json::from_str(&stored.models).unwrap_or_default());
         }
-        match self.launcher.models(kind).await {
+        match self.launcher.models(backend).await {
             Ok(models) => {
                 let json = serde_json::to_string(&models).map_err(StoreError::from)?;
                 let version = version.unwrap_or_default();
                 self.store
                     .write(move |ctx| {
-                        aitvaras_store::agent_models::save(ctx, name, &version, &json)
+                        aitvaras_store::agent_models::save(ctx, &name, &version, &json)
                     })
                     .await?;
                 Ok(models)
@@ -168,8 +177,9 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        let kind = parse_agent(&record.agent)?;
-        let models = self.agent_models(kind).await?;
+        let backend = parse_backend(&record.agent)?;
+        let kind = backend.kind;
+        let models = self.agent_models(backend).await?;
         let (model, effort) = pin_choice(kind, &models, model, effort)?;
         self.store
             .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, true))
@@ -182,8 +192,9 @@ impl ChatService {
     /// the project doesn't remember it.
     pub async fn replace_retired_model(&self, chat: ChatId) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
-        let kind = parse_agent(&record.agent)?;
-        let models = self.agent_models(kind).await?;
+        let backend = parse_backend(&record.agent)?;
+        let kind = backend.kind;
+        let models = self.agent_models(backend).await?;
         if model_state(&record, &models) == ModelState::Ok {
             return Ok(());
         }
@@ -206,7 +217,7 @@ impl ChatService {
     /// Where the chat's model stands against its CLI's list.
     pub async fn model_state(&self, chat: ChatId) -> Result<ModelState, ChatError> {
         let record = self.record(chat).await?;
-        let models = self.agent_models(parse_agent(&record.agent)?).await?;
+        let models = self.agent_models(parse_backend(&record.agent)?).await?;
         Ok(model_state(&record, &models))
     }
 
@@ -215,26 +226,26 @@ impl ChatService {
     pub(super) async fn new_chat_model(
         &self,
         project: ProjectId,
-        kind: AgentKind,
+        backend: &Backend,
         options: &StartOptions,
     ) -> Result<(String, String), ChatError> {
-        let models = self.agent_models(kind).await?;
+        let models = self.agent_models(backend.clone()).await?;
         let effort = options.effort.as_deref().unwrap_or("");
         if let Some(model) = &options.model {
-            return pin_choice(kind, &models, model, effort);
+            return pin_choice(backend.kind, &models, model, effort);
         }
         let defaults = self
             .read(move |store| {
                 store.read(|conn| aitvaras_store::settings::new_chat_defaults(conn, project))
             })
             .await?;
-        let (model, remembered) = if defaults.agent == agent_name(kind) {
+        let (model, remembered) = if defaults.agent == backend.name() {
             (defaults.model, defaults.effort)
         } else {
             (String::new(), String::new())
         };
         let effort = options.effort.clone().unwrap_or(remembered);
-        Ok(pin_default(kind, &models, &model, &effort))
+        Ok(pin_default(backend.kind, &models, &model, &effort))
     }
 
     /// Refuses a Send while the chat's model is retired.

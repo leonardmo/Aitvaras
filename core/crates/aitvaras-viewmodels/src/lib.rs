@@ -18,7 +18,9 @@
 //! The patch types are applied in order; after each batch the app's copy
 //! equals the screen's state (property-tested in `tests/`).
 
-pub mod activity;
+pub mod access;
+mod accounts;
+mod activity;
 mod app_database;
 pub mod app_update;
 pub mod approvals;
@@ -29,6 +31,7 @@ pub mod demo;
 mod diff;
 mod error;
 pub mod folders;
+pub mod links;
 pub mod logins;
 pub mod markdown;
 pub mod mcp_servers;
@@ -36,6 +39,8 @@ pub mod memory;
 pub mod metrics;
 pub mod mirrors;
 pub mod moves;
+mod network;
+mod notify;
 pub mod permissions;
 pub mod projects;
 pub mod proposals;
@@ -56,8 +61,10 @@ pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
 pub use crate::core::workers::{WorkerCard, WorkerChoice, WorkerEdit, WorkerState, WorkerTool};
 pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
-    QuestionAnswer, RemoteDevice,
+    QuestionAnswer, RemoteDevice, UpdateWishes,
 };
+pub use access::{ACCESS_TOOL, AccessRow};
+pub use accounts::{ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView};
 pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
     WindowRequest,
@@ -77,6 +84,7 @@ pub use chats::{
 pub use demo::DemoAction;
 pub use error::CoreError;
 pub use folders::{FolderEntry, FolderListing};
+pub use links::ProjectLink;
 pub use logins::{CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
@@ -92,8 +100,10 @@ pub use memory::{
 pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
+pub use network::{AddressLabel, AddressRow, NetworkView};
 pub use projects::{
-    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, ProjectsPatch,
+    NewChatsRunOn, NewProject, NewProjectFolder, ProjectMirrors, ProjectRow, ProjectStorage,
+    ProjectsListener, ProjectsPatch,
 };
 pub use remote::Network;
 pub use remote::devices::{

@@ -83,6 +83,10 @@ pub struct ProjectSettings {
     pub storage: StorageMode,
     pub runs_on: RunsOn,
     pub mirrors: MirrorSetting,
+    /// What the user tells every agent in this project, sent with each
+    /// launch. Written only by the user; empty for none.
+    #[serde(default)]
+    pub instructions: String,
 }
 
 /// "Always allow in this project": an exact grant for one tool definition in

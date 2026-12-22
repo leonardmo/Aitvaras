@@ -37,6 +37,66 @@ pub fn agent_title(kind: AgentKind) -> &'static str {
     }
 }
 
+/// "Claude Code (Work)": how chats, lists and handovers call a backend.
+pub fn backend_title(
+    conn: &rusqlite::Connection,
+    backend: &Backend,
+) -> Result<String, aitvaras_store::StoreError> {
+    let title = agent_title(backend.kind);
+    let name = aitvaras_store::accounts::get(conn, &backend.name())?
+        .map(|account| account.name)
+        .unwrap_or_default();
+    Ok(if name.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} ({name})")
+    })
+}
+
+/// What a chat runs on: an agent CLI and which of its accounts on this
+/// device (#344). Its name is what chats store.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Backend {
+    pub kind: AgentKind,
+    /// The account's own part of the name; `None` for the CLI's first
+    /// account, in Aitvaras's default home.
+    account: Option<String>,
+}
+
+impl Backend {
+    /// `None` for a name this version doesn't know.
+    pub fn parse(name: &str) -> Option<Self> {
+        let (kind, account) = aitvaras_store::accounts::split(name)?;
+        let kind = [AgentKind::Claude, AgentKind::Codex]
+            .into_iter()
+            .find(|known| agent_name(*known) == kind)?;
+        Some(Backend {
+            kind,
+            account: account.map(str::to_owned),
+        })
+    }
+
+    pub fn account(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
+    pub fn name(&self) -> String {
+        match &self.account {
+            Some(account) => format!("{}@{account}", agent_name(self.kind)),
+            None => agent_name(self.kind).to_owned(),
+        }
+    }
+}
+
+impl From<AgentKind> for Backend {
+    fn from(kind: AgentKind) -> Self {
+        Backend {
+            kind,
+            account: None,
+        }
+    }
+}
+
 /// The definition of an agent's tool. CLIs don't expose their tools'
 /// definitions, so the definition (and with it an "Always allow in this
 /// project" grant) is the agent plus the tool's name.

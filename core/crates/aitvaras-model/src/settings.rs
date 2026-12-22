@@ -53,6 +53,10 @@ pub enum ValueType {
     },
     /// Two colors as `RRGGBB`.
     ColorPair,
+    /// This device's own addresses, as IP strings; empty for all of them.
+    Addresses,
+    /// A UDP port from 1024 up, or 0 for the one picked at the first start.
+    Port,
     /// Not a value but something to do there (clear old activity). It has
     /// a place so search finds it; nothing is stored.
     Action,
@@ -64,6 +68,9 @@ pub enum DefaultValue {
     Bool(bool),
     Text(&'static str),
     ColorPair(&'static str, &'static str),
+    /// An empty list.
+    Empty,
+    Number(u16),
     /// A project setting with nothing of its own uses the all-devices
     /// setting it replaces; an action has no value.
     None,
@@ -204,6 +211,11 @@ pub mod id {
     pub const PROJECT_MODE: &str = "project.chats.mode";
     pub const ACTIVITY_CLEAR: &str = "device.activity.clear";
     pub const UPDATES_CHECK: &str = "device.updates.check";
+    pub const UPDATES_AUTOMATIC: &str = "device.updates.automatic";
+    pub const NOTIFICATIONS: &str = "device.notifications";
+    pub const NOTIFICATIONS_SOUND: &str = "device.notifications.sound";
+    pub const NETWORK_ADDRESSES: &str = "device.network.addresses";
+    pub const NETWORK_PORT: &str = "device.network.port";
     pub const UPDATES_KEEP_VERSION: &str = "device.updates.keepVersion";
     pub const APPEARANCE_MODE: &str = "appearance.mode";
     pub const APPEARANCE_BACKDROP: &str = "appearance.backdrop";
@@ -255,6 +267,14 @@ const PROJECT_NEW_CHATS: Place = Place {
 const UPDATES: Place = Place {
     page: Page::Device,
     group: "Updates",
+};
+const NOTIFY: Place = Place {
+    page: Page::Device,
+    group: "Notifications",
+};
+const NETWORK: Place = Place {
+    page: Page::Device,
+    group: "Network",
 };
 const ACTIVITY: Place = Place {
     page: Page::Device,
@@ -359,12 +379,25 @@ pub const REGISTRY: &[SettingDef] = &[
     SettingDef {
         id: id::UPDATES_CHECK,
         name: "Check for updates automatically",
-        hint: "Once a day. Nothing installs without you.",
+        hint: "Once a day. Installs nothing by itself.",
         search: &["update", "version", "new version", "release"],
         value: ValueType::Bool,
         default: DefaultValue::Bool(true),
         place: UPDATES,
         kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+    SettingDef {
+        id: id::UPDATES_AUTOMATIC,
+        name: "Update on its own",
+        hint: "Installs verified updates: a Mac when you quit the app, a server when no chat is working.",
+        search: &["automatic", "auto update", "install", "background"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(false),
+        place: UPDATES,
+        kind: SettingKind::ThisDevice,
+        // A standing yes to installs, which only the user gives (D32).
+        class: SettingClass::UserOnly,
         ..BASE
     },
     SettingDef {
@@ -377,6 +410,56 @@ pub const REGISTRY: &[SettingDef] = &[
         place: UPDATES,
         kind: SettingKind::ThisDevice,
         // An agent must not be able to hold a device back from fixes.
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
+    SettingDef {
+        id: id::NOTIFICATIONS,
+        name: "Notifications",
+        hint: "When a chat needs you, and other news. Never for the chat you're looking at.",
+        search: &["alerts", "banner", "approvals"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(true),
+        place: NOTIFY,
+        kind: SettingKind::ThisDevice,
+        // An agent must not be able to hide its approval cards.
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
+    SettingDef {
+        id: id::NOTIFICATIONS_SOUND,
+        name: "Play a sound",
+        hint: "When something waits for your answer.",
+        search: &["notifications", "mute", "silent"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(true),
+        place: NOTIFY,
+        kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+    // Where this device answers (D9). Only the user decides how far it can
+    // be reached.
+    SettingDef {
+        id: id::NETWORK_ADDRESSES,
+        name: "Reachable on",
+        hint: "Only your own devices get in, on any network.",
+        search: &["network", "address", "ip", "vpn", "listen"],
+        value: ValueType::Addresses,
+        default: DefaultValue::Empty,
+        place: NETWORK,
+        kind: SettingKind::ThisDevice,
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
+    SettingDef {
+        id: id::NETWORK_PORT,
+        name: "Port",
+        hint: "The old one answers too until Aitvaras restarts, so your other devices can learn the new one.",
+        search: &["network", "firewall", "udp", "listen"],
+        value: ValueType::Port,
+        default: DefaultValue::Number(0),
+        place: NETWORK,
+        kind: SettingKind::ThisDevice,
         class: SettingClass::UserOnly,
         ..BASE
     },
@@ -475,8 +558,25 @@ impl SettingDef {
                         })
                     })
             }
+            (ValueType::Addresses, Value::Array(all)) => {
+                all.len() <= 32
+                    && all.iter().all(|a| {
+                        a.as_str()
+                            .and_then(|a| a.parse::<std::net::IpAddr>().ok())
+                            .is_some_and(|ip| !ip.is_unspecified() && !ip.is_multicast())
+                    })
+            }
+            (ValueType::Port, Value::Number(port)) => port
+                .as_u64()
+                .is_some_and(|port| port == 0 || (1024..=65535).contains(&port)),
             _ => false,
         }
+    }
+
+    /// Whether another device's page of this one leaves it out: it's about
+    /// the screen in front of the user (DS29).
+    pub fn only_here(&self) -> bool {
+        self.place.group == NOTIFY.group
     }
 
     /// The built-in default, or `None` for an action and for a project
@@ -486,6 +586,8 @@ impl SettingDef {
             DefaultValue::Bool(on) => Some(Value::Bool(on)),
             DefaultValue::Text(text) => Some(Value::from(text)),
             DefaultValue::ColorPair(a, b) => Some(Value::from(vec![a, b])),
+            DefaultValue::Empty => Some(Value::Array(Vec::new())),
+            DefaultValue::Number(n) => Some(Value::from(n)),
             DefaultValue::None => None,
         }
     }

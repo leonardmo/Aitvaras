@@ -245,8 +245,8 @@ pub struct Waiting {
     pub at_ms: u64,
 }
 
-/// Every accepted key, the removed ones too.
-fn rows(conn: &Connection) -> Result<Vec<Accepted>, StoreError> {
+/// Every key ever accepted here, the removed ones too.
+pub(crate) fn rows(conn: &Connection) -> Result<Vec<Accepted>, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT mesh_id, role, name, upgraded FROM accepted_devices ORDER BY mesh_id",
     )?;
@@ -644,6 +644,7 @@ impl WriteCtx<'_> {
         let role = accepted(self.conn(), old)?.and_then(|d| d.role);
         self.conn().execute("DELETE FROM accepted_devices", [])?;
         self.conn().execute("DELETE FROM device_proofs", [])?;
+        self.conn().execute("DELETE FROM device_access", [])?;
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;
         self.set_meta(TO_TELL, None)?;

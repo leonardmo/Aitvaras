@@ -30,6 +30,7 @@ expression: device
         {
           "id": "l",
           "cli": "codex",
+          "account": null,
           "title": "Codex",
           "stage": "waiting",
           "link": "https://auth.example.org/device",
@@ -46,6 +47,7 @@ expression: device
       "usage": [
         {
           "agent": "codex",
+          "account": null,
           "fiveHour": null,
           "weekly": {
             "usedPercent": 58,
@@ -53,7 +55,41 @@ expression: device
             "lengthMs": 604800000
           }
         }
-      ]
+      ],
+      "accounts": [
+        {
+          "id": "codex@ab12",
+          "agent": "codex",
+          "title": "Codex (Work)",
+          "name": "Work",
+          "state": "signedIn",
+          "version": "1.2.3",
+          "models": []
+        }
+      ],
+      "mayUse": true,
+      "access": [
+        {
+          "device": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "name": "Laptop",
+          "allowed": false,
+          "canAllow": true
+        }
+      ],
+      "network": {
+        "port": 41234,
+        "addresses": [
+          {
+            "address": "192.0.2.7",
+            "interface": "eth0",
+            "label": "public",
+            "chosen": true
+          }
+        ],
+        "allNetworks": false,
+        "fixedAddress": null,
+        "problem": null
+      }
     }
   }
 ]

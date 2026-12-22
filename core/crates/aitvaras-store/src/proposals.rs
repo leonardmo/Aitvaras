@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::chats::ChatStatus;
-use crate::{Change, StoreError, WriteCtx, chats, mcp, ops, settings};
+use crate::{Change, StoreError, WriteCtx, chats, links, mcp, ops, settings};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -30,6 +30,17 @@ pub enum ChangeRequest {
     RenameProject {
         project: ProjectId,
         name: String,
+    },
+    /// Chats of `project` may read the files of `reads`.
+    LinkProject {
+        project: ProjectId,
+        reads: ProjectId,
+    },
+    /// A chat in `project` with this first message, which the user reads
+    /// in full on the card. The core starts it after the approval.
+    StartChat {
+        project: ProjectId,
+        message: String,
     },
     RemoveMcpServer {
         server: Uuid,
@@ -279,6 +290,46 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 warning: None,
                 snapshot: json!([existing, collision]),
                 applicable: !collision && *project != ProjectId::GENERAL && existing.is_some(),
+            }
+        }
+        ChangeRequest::LinkProject { project, reads } => {
+            let from = ops::get_project(conn, *project)?;
+            let to = ops::get_project(conn, *reads)?;
+            let linked = links::may_read(conn, *project, *reads)?;
+            let name = |p: &Option<aitvaras_model::Project>| {
+                p.as_ref()
+                    .map_or("Project unavailable".to_owned(), |p| p.name.clone())
+            };
+            Diff {
+                label: format!("Chats in {} can read", name(&from)),
+                before: if linked { name(&to) } else { absent },
+                after: format!("Files of {}", name(&to)),
+                warning: Some(
+                    "Only reading, in this direction. It stays until you remove it on the \
+                     project's page."
+                        .into(),
+                ),
+                applicable: !linked
+                    && project != reads
+                    && *reads != ProjectId::GENERAL
+                    && from.is_some()
+                    && to.is_some()
+                    && chats::folder(conn, *reads)?.is_some(),
+                snapshot: json!([from, to, linked]),
+            }
+        }
+        ChangeRequest::StartChat { project, message } => {
+            let target = ops::get_project(conn, *project)?;
+            Diff {
+                label: format!(
+                    "New chat · {}",
+                    target.as_ref().map_or("Project unavailable", |p| &p.name)
+                ),
+                before: absent,
+                after: message.clone(),
+                warning: None,
+                snapshot: json!(target),
+                applicable: target.is_some() && chats::folder(conn, *project)?.is_some(),
             }
         }
         ChangeRequest::RemoveMcpServer { server } => {
@@ -558,6 +609,42 @@ pub fn stage(
                 }
                 format!("rename:{project}")
             }
+            ChangeRequest::LinkProject {
+                project: from,
+                reads,
+            } => {
+                if *from != project {
+                    return Err(StoreError::Refused(
+                        "An agent can only ask for its own project.",
+                    ));
+                }
+                format!("link:{reads}")
+            }
+            ChangeRequest::StartChat {
+                project: target,
+                message,
+            } => {
+                *message = message.trim().to_owned();
+                // Characters that hide or reorder text would make the card
+                // show something else than the chat gets.
+                if message.is_empty()
+                    || message.len() > 8192
+                    || message.contains("\u{fe0f}\u{fe0f}")
+                    || message
+                        .chars()
+                        .any(|c| (c.is_control() && c != '\n' && c != '\t') || hides(c))
+                {
+                    return Err(StoreError::Refused(
+                        "Use a plain first message of at most 8192 bytes.",
+                    ));
+                }
+                if *target == project {
+                    return Err(StoreError::Refused(
+                        "Use a worker for a new chat in this project.",
+                    ));
+                }
+                format!("chat:{target}")
+            }
             ChangeRequest::RemoveMcpServer { server }
             | ChangeRequest::SetMcpProjectEnabled { server, .. } => {
                 format!("mcp-existing:{server}")
@@ -830,6 +917,11 @@ fn apply(
         ChangeRequest::RenameProject { project, name } => {
             ctx.rename_project(*project, name)?;
         }
+        ChangeRequest::LinkProject { project, reads } => {
+            ctx.set_project_link(*project, *reads, true)?;
+        }
+        // Not a stored change: the core starts it once this is committed.
+        ChangeRequest::StartChat { .. } => {}
         ChangeRequest::RemoveMcpServer { server } => {
             ctx.delete_mcp_server(*server)?;
         }
@@ -1048,4 +1140,53 @@ pub fn activate(
     ctx.activate_mcp_definition(&stored, matches!(scope, Scope::AllProjects))?;
     review.check = ServerCheck::Enabled;
     save(ctx, &proposal)
+}
+
+/// Characters that show nothing or change the order of text, so that what
+/// the user reads isn't what is there: Unicode's default-ignorable ones,
+/// the direction marks and the line separators. All but U+FE0F, which many
+/// emoji carry; two of those in a row are refused where this is used.
+fn hides(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+#[cfg(test)]
+mod hidden_text {
+    use super::hides;
+
+    #[test]
+    fn text_a_card_wouldnt_show_is_found_and_ordinary_text_isnt() {
+        for c in [
+            '\u{ad}',
+            '\u{34f}',
+            '\u{61c}',
+            '\u{180e}',
+            '\u{200b}',
+            '\u{200d}',
+            '\u{202e}',
+            '\u{2060}',
+            '\u{3164}',
+            '\u{fe00}',
+            '\u{fe0e}',
+            '\u{feff}',
+            '\u{ffa0}',
+            '\u{e0041}',
+            '\u{e0100}',
+            '\u{e01ef}',
+        ] {
+            assert!(hides(c), "U+{:04X}", u32::from(c));
+        }
+        assert!(
+            !"Prüfe die Tabelle – 你好, שלום, ⚠\u{fe0f} 👍"
+                .chars()
+                .any(hides)
+        );
+    }
 }

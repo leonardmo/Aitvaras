@@ -368,3 +368,141 @@ async fn a_new_project_does_not_reset_the_log() {
         .count();
     assert_eq!(resets, 1);
 }
+
+/// J1: a project made on its page has its folder and instructions at once,
+/// and a failed creation leaves neither a project nor a folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_is_created_with_its_folder_or_not_at_all() {
+    use aitvaras_viewmodels::{NewProject, NewProjectFolder};
+    let h = open().await;
+    let mirror = ProjectsMirror::new();
+    let _p = h.core.subscribe_projects(mirror.clone());
+    let new = |name: &str, instructions: &str, folder| NewProject {
+        name: name.into(),
+        instructions: instructions.into(),
+        folder,
+    };
+
+    let picked = tempfile::tempdir().unwrap();
+    let path = picked.path().to_string_lossy().into_owned();
+    let row = h
+        .core
+        .create_project_with(new(
+            " Thesis ",
+            "  Write in German.\r\nCite.  ",
+            NewProjectFolder::Existing { path: path.clone() },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(row.name, "Thesis");
+    assert_eq!(row.folder.as_deref(), Some(path.as_str()));
+    mirror.deliveries.until(|| mirror.names().len() == 2).await;
+    let shown = mirror
+        .rows
+        .lock()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .find(|r| r.id == row.id)
+        .unwrap();
+    assert_eq!(shown.folder.as_deref(), Some(path.as_str()));
+    assert_eq!(shown.instructions, "Write in German.\nCite.");
+
+    let gone = picked.path().join("gone").to_string_lossy().into_owned();
+    for bad in [
+        new("", "", NewProjectFolder::Elsewhere),
+        new("A", "", NewProjectFolder::Existing { path: gone }),
+        new("A", "", NewProjectFolder::Existing { path: "rel".into() }),
+        new("A", "nul \0 byte", NewProjectFolder::Elsewhere),
+        new("A", &"x".repeat(16_001), NewProjectFolder::Elsewhere),
+    ] {
+        assert!(matches!(
+            h.core.create_project_with(bad).await,
+            Err(CoreError::Invalid { .. })
+        ));
+    }
+    assert_eq!(mirror.names(), ["General", "Thesis"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_is_renamed_and_general_is_not() {
+    let h = open().await;
+    let mirror = ProjectsMirror::new();
+    let _p = h.core.subscribe_projects(mirror.clone());
+    let row = h.core.create_project("Old").await.unwrap();
+    h.core.rename_project(&row.id, " New ").await.unwrap();
+    h.core
+        .set_project_instructions(&row.id, "Be brief.")
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .rows
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.name == "New" && r.instructions == "Be brief.")
+        })
+        .await;
+    assert!(h.core.rename_project(&row.id, "  ").await.is_err());
+    let general = mirror
+        .rows
+        .lock()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .find(|r| r.is_general)
+        .unwrap();
+    assert!(h.core.rename_project(&general.id, "Mine").await.is_err());
+    let nobody = uuid::Uuid::from_u128(7).to_string();
+    assert!(h.core.rename_project(&nobody, "Ghost").await.is_err());
+    assert!(h.core.set_project_instructions(&nobody, "x").await.is_err());
+    assert_eq!(mirror.names(), ["General", "New"]);
+}
+
+/// J1: the preset folder is made in this user's home, and two projects of
+/// one name never share it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_project_gets_a_default_folder_of_its_own() {
+    use aitvaras_viewmodels::{NewProject, NewProjectFolder};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let mut config = aitvaras_viewmodels::CoreConfig::new(dir.path().join("core.sqlite"));
+    config.home = Some(home.clone());
+    config.agents = aitvaras_viewmodels::AgentSource::Disabled;
+    let core = aitvaras_viewmodels::Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+        .await
+        .unwrap();
+    let new = |name: &str| NewProject {
+        name: name.into(),
+        instructions: String::new(),
+        folder: NewProjectFolder::Default,
+    };
+    let projects = home.join("Aitvaras").join("Projects");
+
+    // Asking for the name of the folder doesn't make it.
+    let shown = core.default_project_folder("Thesis").await.unwrap();
+    assert_eq!(shown, projects.join("Thesis").to_string_lossy());
+    assert!(!projects.exists());
+
+    let first = core.create_project_with(new("Thesis")).await.unwrap();
+    assert_eq!(first.folder.as_deref(), Some(shown.as_str()));
+    assert!(projects.join("Thesis").is_dir());
+    let second = core.create_project_with(new("Thesis")).await.unwrap();
+    assert_eq!(
+        second.folder.as_deref(),
+        Some(projects.join("Thesis 2").to_string_lossy().as_ref())
+    );
+
+    // A file is in the way: an error, and no project.
+    std::fs::write(projects.join("Blocked"), "x").unwrap();
+    assert!(core.create_project_with(new("Blocked")).await.is_err());
+    assert!(projects.join("Blocked").is_file());
+    let names = ProjectsMirror::new();
+    let _p = core.subscribe_projects(names.clone());
+    names.deliveries.until(|| !names.names().is_empty()).await;
+    assert_eq!(names.names(), ["General", "Thesis", "Thesis"]);
+}

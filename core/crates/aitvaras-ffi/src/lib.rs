@@ -16,13 +16,14 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentSource, AppDatabase, AppInstaller, ApprovalsListener,
-    AttachmentView, ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch,
-    ChatsListener, CliRow, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
-    DeviceSecrets, DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
-    LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
-    MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
-    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer,
+    AccessRow, ActivityListener, ActivitySearch, AgentPick, AgentSource, AgentsListener,
+    AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
+    ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core, CoreConfig,
+    CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener,
+    FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput,
+    McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
+    MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
+    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer,
     ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
     RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
     UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
@@ -103,6 +104,9 @@ pub struct NotificationRequest {
     pub body: String,
     /// Whether it needs the user (an approval card) or is only news.
     pub needs_you: bool,
+    /// The chat it's about. Don't post it while the user looks at it.
+    pub chat: Option<String>,
+    pub silent: bool,
 }
 
 /// The app's notification capability (D5): the core decides what to post,
@@ -127,6 +131,8 @@ impl Notifier for SinkNotifier {
             title: notification.title,
             body: notification.body,
             needs_you: notification.kind == NotificationKind::NeedsYou,
+            chat: notification.chat.map(|chat| chat.to_string()),
+            silent: notification.silent,
         });
     }
 }
@@ -445,6 +451,7 @@ impl AitvarasCore {
     /// projects only), with staged attachments. `mode` `None` takes the
     /// project's.
     #[allow(clippy::too_many_arguments)]
+    #[uniffi::method(default(account = None))]
     pub async fn start_chat_with(
         &self,
         project_id: String,
@@ -455,12 +462,13 @@ impl AitvarasCore {
         attachments: Vec<String>,
         model: Option<String>,
         effort: Option<String>,
+        account: Option<String>,
     ) -> Result<String, CoreError> {
         let core = self.core.clone();
         self.run(async move {
             core.start_chat_with(
                 &project_id,
-                agent,
+                AgentPick::new(agent, account),
                 &text,
                 mode,
                 worktree,
@@ -623,15 +631,108 @@ impl AitvarasCore {
 
     /// Switches the chat to another agent from its next turn, with a
     /// catch-up handover (#282).
+    #[uniffi::method(default(account = None))]
     pub async fn set_chat_agent(
         &self,
         chat_id: String,
         agent: ChatAgent,
         model: String,
         effort: String,
+        account: Option<String>,
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.set_chat_agent(&chat_id, agent, &model, &effort).await })
+        self.run(async move {
+            core.set_chat_agent(&chat_id, AgentPick::new(agent, account), &model, &effort)
+                .await
+        })
+        .await
+    }
+
+    /// The other devices and whether they may use this one (D35).
+    pub async fn device_access(&self) -> Result<Vec<AccessRow>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.device_access().await }).await
+    }
+
+    /// Where this device answers its others ("Reachable on", "Port"), once
+    /// it connects to them.
+    pub async fn network(&self) -> Result<Option<NetworkView>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.network().await }).await
+    }
+
+    /// Installs `offered` without a card, where the user turned "Update on
+    /// its own" on. Whether installing started.
+    pub async fn update_app_on_its_own(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        installer: Arc<dyn AppInstaller>,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.update_app_on_its_own(app, running, offered, installer)
+                .await
+        })
+        .await
+    }
+
+    /// Lets `device` use this one, or no longer. Ask for the system's user
+    /// check first.
+    pub async fn set_device_access(&self, device: String, allowed: bool) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_device_access(&device, allowed, None).await })
+            .await
+    }
+
+    /// This device's agents, their accounts and its own sign-ins.
+    pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_agents(listener), &self.runtime)
+    }
+
+    /// Adds an account of `agent` on this device.
+    pub async fn add_agent(&self, agent: ChatAgent, name: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_agent(agent, &name, None).await })
+            .await
+    }
+
+    pub async fn rename_agent(&self, account: String, name: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.rename_agent(&account, &name, None).await })
+            .await
+    }
+
+    /// Takes an account out of use and signs it out.
+    pub async fn remove_agent(&self, account: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_agent(&account, None).await })
+            .await
+    }
+
+    /// Signs an account of this device in; returns the sign-in's id. Its
+    /// link shows in [`Self::subscribe_agents`].
+    pub async fn start_login(
+        &self,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.start_login(cli, account).await })
+            .await
+    }
+
+    pub async fn paste_login_code(&self, login: String, code: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.paste_login_code(&login, &code).await })
+            .await
+    }
+
+    pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.cancel_login(&login).await })
             .await
     }
 
@@ -852,6 +953,55 @@ impl AitvarasCore {
         let core = self.core.clone();
         self.run(async move { core.create_project(&name).await })
             .await
+    }
+
+    /// Creates a project with its folder and instructions, all or nothing.
+    pub async fn create_project_with(&self, project: NewProject) -> Result<ProjectRow, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.create_project_with(project).await })
+            .await
+    }
+
+    /// The folder a new project of this name gets by default.
+    pub async fn default_project_folder(&self, name: String) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.default_project_folder(&name).await })
+            .await
+    }
+
+    pub async fn rename_project(&self, project_id: String, name: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.rename_project(&project_id, &name).await })
+            .await
+    }
+
+    /// Lets chats of a project read the files of `reads`, or no longer.
+    pub async fn set_project_link(
+        &self,
+        project_id: String,
+        reads: String,
+        linked: bool,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_project_link(&project_id, &reads, linked, None)
+                .await
+        })
+        .await
+    }
+
+    /// Sets what every agent in the project is told (replicated).
+    pub async fn set_project_instructions(
+        &self,
+        project_id: String,
+        instructions: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_project_instructions(&project_id, &instructions)
+                .await
+        })
+        .await
     }
 
     pub async fn delete_project(
@@ -1397,6 +1547,8 @@ impl RemoteCore {
 
     /// Starts a chat there with a model and effort from
     /// [`Self::agent_models`]; `None` takes that device's own choice.
+    #[allow(clippy::too_many_arguments)]
+    #[uniffi::method(default(account = None))]
     pub async fn start_chat_with(
         &self,
         project_id: String,
@@ -1405,11 +1557,19 @@ impl RemoteCore {
         mode: Option<ChatMode>,
         model: Option<String>,
         effort: Option<String>,
+        account: Option<String>,
     ) -> Result<String, CoreError> {
         let client = self.remote.clone();
         self.run(async move {
             client
-                .start_chat_with(&project_id, agent, &text, mode, model, effort)
+                .start_chat_with(
+                    &project_id,
+                    AgentPick::new(agent, account),
+                    &text,
+                    mode,
+                    model,
+                    effort,
+                )
                 .await
         })
         .await
@@ -1434,17 +1594,19 @@ impl RemoteCore {
     }
 
     /// Switches a chat there to another agent from its next turn (#282).
+    #[uniffi::method(default(account = None))]
     pub async fn set_chat_agent(
         &self,
         chat_id: String,
         agent: ChatAgent,
         model: String,
         effort: String,
+        account: Option<String>,
     ) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move {
             client
-                .set_chat_agent(&chat_id, agent, &model, &effort)
+                .set_chat_agent(&chat_id, AgentPick::new(agent, account), &model, &effort)
                 .await
         })
         .await
@@ -1682,10 +1844,43 @@ impl RemoteCore {
             .await
     }
 
-    /// Asks that device to sign `cli` in; its approval card waits there.
-    pub async fn start_login(&self, cli: SignInCli) -> Result<LoginRequest, CoreError> {
+    /// Lets `device` use that device, or no longer (D35). Ask for the
+    /// system's user check first.
+    pub async fn set_access(&self, device: String, allowed: bool) -> Result<(), CoreError> {
         let r = self.remote.clone();
-        self.run(async move { r.start_login(cli).await }).await
+        self.run(async move { r.set_access(&device, allowed).await })
+            .await
+    }
+
+    /// Adds an account of `agent` on that device.
+    pub async fn add_agent(&self, agent: ChatAgent, name: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.add_agent(agent, &name).await })
+            .await
+    }
+
+    pub async fn rename_agent(&self, account: String, name: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.rename_agent(&account, &name).await })
+            .await
+    }
+
+    pub async fn remove_agent(&self, account: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.remove_agent(&account).await })
+            .await
+    }
+
+    /// Asks that device to sign `cli` in; its approval card waits there.
+    #[uniffi::method(default(account = None))]
+    pub async fn start_login(
+        &self,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<LoginRequest, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.start_login(cli, account).await })
+            .await
     }
 
     /// Listens on this device's `localhost:<port>` for the login's browser

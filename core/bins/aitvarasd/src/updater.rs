@@ -17,6 +17,15 @@ use crate::update::{self, Feed, Release, UpdateError, UpdateKey};
 /// (`Restart=on-failure` in the unit).
 pub const RESTART_EXIT_CODE: u8 = 75;
 
+/// When the new version starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restart {
+    /// The user pressed Update.
+    Now,
+    /// It updated on its own: no turn is interrupted.
+    WhenIdle,
+}
+
 #[derive(Debug)]
 pub struct Updater {
     pub kind: InstallKind,
@@ -30,7 +39,7 @@ pub struct Updater {
     /// the restart, a further approval installs nothing.
     busy: tokio::sync::Mutex<Option<String>>,
     /// The tool sends here once the new binary is in place.
-    restart: mpsc::Sender<()>,
+    restart: mpsc::Sender<Restart>,
 }
 
 impl Updater {
@@ -39,7 +48,7 @@ impl Updater {
         key: Option<UpdateKey>,
         feed: Feed,
         exe: PathBuf,
-        restart: mpsc::Sender<()>,
+        restart: mpsc::Sender<Restart>,
     ) -> Arc<Self> {
         let status = if key.is_none() && kind == InstallKind::Archive {
             UpdateStatus::Unsupported {
@@ -70,6 +79,11 @@ impl Updater {
         }
     }
 
+    /// Whether it replaces its own binary, rather than a package manager.
+    pub fn installs_itself(&self) -> bool {
+        self.kind == InstallKind::Archive
+    }
+
     /// Looks for a newer release (a read: no card, no install).
     pub async fn check(&self) -> Result<Option<Release>, UpdateError> {
         let key = self.key.as_ref().ok_or(UpdateError::NoKey)?;
@@ -90,7 +104,7 @@ impl Updater {
         Ok(release)
     }
 
-    async fn run_update(&self) -> Result<String, UpdateError> {
+    async fn run_update(&self, restart: Restart) -> Result<String, UpdateError> {
         let Ok(mut installed) = self.busy.try_lock() else {
             return Err(UpdateError::Io("an update is already running".into()));
         };
@@ -112,7 +126,7 @@ impl Updater {
         update::install(&client, &self.feed, &release, &self.exe).await?;
         *installed = Some(release.version.clone());
         tracing::info!(version = %release.version, "update installed; restarting");
-        let _ = self.restart.try_send(());
+        let _ = self.restart.try_send(restart);
         Ok(release.version)
     }
 }
@@ -156,8 +170,12 @@ impl Tool for UpdateTool {
         )
     }
 
-    async fn run(&self, _input: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        match self.updater.run_update().await {
+    async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let restart = match input.get("whenIdle") {
+            Some(serde_json::Value::Bool(true)) => Restart::WhenIdle,
+            _ => Restart::Now,
+        };
+        match self.updater.run_update(restart).await {
             Ok(version) => Ok(ToolOutput {
                 summary: format!("Updated aitvarasd to {version}"),
                 detail: None,

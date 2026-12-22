@@ -242,15 +242,22 @@ pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
 }
 
 /// Makes the policy's existing protected paths read-only and pins the
-/// folders on their way, in a private user, mount and PID namespace.
-/// Nothing to do (and no namespace) when none of them exists. True when it
+/// folders on their way and nested writable folders, in a private user,
+/// mount and PID namespace. Nothing to do (and no namespace) when there
+/// are none. True when it
 /// entered the namespaces.
 #[allow(unsafe_code)]
 fn protect(policy: &Policy) -> Result<bool, SandboxError> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
-    let mut pins: Vec<PathBuf> = Vec::new();
+    // Landlock keeps a writable folder in place unless the one around it is
+    // writable too.
+    let mut pins: Vec<PathBuf> = policy
+        .folders_to_keep()
+        .into_iter()
+        .filter(|dir| policy.writable_root(dir).is_some_and(|root| root != dir))
+        .collect();
     let mut leaves: Vec<PathBuf> = Vec::new();
     let mut links: Vec<PathBuf> = Vec::new();
     for path in &policy.protect {
@@ -270,7 +277,7 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             leaves.push(path.clone());
         }
     }
-    if leaves.is_empty() && links.is_empty() {
+    if pins.is_empty() && leaves.is_empty() && links.is_empty() {
         return Ok(false);
     }
     let restricted = |what: &str, error: std::io::Error| {
@@ -405,6 +412,29 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
     Ok(true)
 }
 
+/// The scopes to ask for on a kernel with Landlock ABI `abi`: only what
+/// it has, so the ruleset can report itself fully enforced.
+fn scopes_for(abi: i64) -> Option<landlock::BitFlags<Scope>> {
+    (abi >= 6).then(|| Scope::from_all(ABI::V6))
+}
+
+/// The Landlock ABI version the running kernel offers, 0 without Landlock.
+#[allow(unsafe_code)]
+fn kernel_abi() -> i64 {
+    const LANDLOCK_CREATE_RULESET_VERSION: libc::c_uint = 1;
+    // SAFETY: with a null attribute pointer, size 0 and the VERSION flag,
+    // the call only returns a number; it creates nothing.
+    let version = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<libc::c_void>(),
+            0usize,
+            LANDLOCK_CREATE_RULESET_VERSION,
+        )
+    };
+    version.max(0)
+}
+
 fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     let fail =
         |error: &dyn std::fmt::Display| SandboxError::Unavailable(format!("Landlock: {error}"));
@@ -412,18 +442,19 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     let all = AccessFs::from_all(MIN_ABI);
     let file = AccessFs::from_file(MIN_ABI);
 
-    let ruleset = Ruleset::default()
+    let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(all)
         .map_err(|e| fail(&e))?
         .handle_access(AccessNet::from_all(MIN_ABI))
-        .map_err(|e| fail(&e))?
-        // Signals and abstract sockets outside the sandbox: ABI 6, where
-        // the kernel has it.
-        .set_compatibility(CompatLevel::BestEffort)
-        .scope(Scope::from_all(ABI::V6))
-        .map_err(|e| fail(&e))?
-        .set_compatibility(CompatLevel::HardRequirement);
+        .map_err(|e| fail(&e))?;
+    // Signals and abstract sockets outside the sandbox: ABI 6, only where
+    // the kernel has it. Asked for as "best effort" on an older kernel,
+    // Landlock reports the whole ruleset as partly enforced, which the
+    // check below must refuse, so every launch failed on Linux 6.7–6.11.
+    if let Some(scope) = scopes_for(kernel_abi()) {
+        ruleset = ruleset.scope(scope).map_err(|e| fail(&e))?;
+    }
     let mut created = ruleset.create().map_err(|e| fail(&e))?;
 
     // Every rule as (path, access). Rules only ever add access, and each
@@ -614,6 +645,27 @@ fn seccomp() -> Result<(), SandboxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Linux 6.7 to 6.11 (ABI 4 and 5) have no scopes: asking for them
+    /// left the ruleset "partly enforced", and every launch failed there.
+    #[test]
+    fn scopes_are_asked_for_only_where_the_kernel_has_them() {
+        for abi in [0, 4, 5] {
+            assert_eq!(scopes_for(abi), None, "ABI {abi}");
+        }
+        assert_eq!(scopes_for(6), Some(Scope::from_all(ABI::V6)));
+        assert_eq!(scopes_for(7), Some(Scope::from_all(ABI::V6)));
+    }
+
+    /// The running kernel answers with the ABI it has; CI's has Landlock.
+    #[test]
+    fn the_kernel_reports_its_landlock_abi() {
+        assert!(
+            kernel_abi() >= i64::from(4),
+            "Landlock ABI {}",
+            kernel_abi()
+        );
+    }
 
     #[test]
     fn read_rules_leave_out_exactly_the_denied_tree() {

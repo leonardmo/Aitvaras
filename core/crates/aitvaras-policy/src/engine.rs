@@ -217,6 +217,37 @@ impl Engine {
             .await
     }
 
+    /// Installs this device's update without a card, on the user's
+    /// standing yes: "Update on its own" (D32). Whether they gave it is
+    /// read here, right before the call, so no caller can claim it. Logged
+    /// like any other call.
+    pub async fn invoke_standing_update(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+    ) -> Result<CallResult, PolicyError> {
+        use aitvaras_model::settings::id::{UPDATES_AUTOMATIC, UPDATES_KEEP_VERSION};
+        let wants = self
+            .read(|store| {
+                store.read(|conn| {
+                    let on = |setting: &str| {
+                        aitvaras_store::settings::value(conn, setting, None)
+                            .map(|value| value.as_bool().unwrap_or(false))
+                    };
+                    Ok(on(UPDATES_AUTOMATIC)? && !on(UPDATES_KEEP_VERSION)?)
+                })
+            })
+            .await?;
+        if !wants || tool.definition().name != "device.update" || tool.definition().always_asks {
+            return Ok(CallResult::Denied {
+                reason: Some("This device doesn't update on its own.".into()),
+            });
+        }
+        self.invoke_with_grant(id, tool, call, true, None, None)
+            .await
+    }
+
     /// Sends the persisted card ID to the local UI when it presents its own
     /// confirmation dialog for this call.
     pub async fn invoke_tool_with_approval(
@@ -407,6 +438,8 @@ impl Engine {
                     title: "Approval needed".to_owned(),
                     body: format!("{}: {}", card.tool_title, card.summary),
                     kind: NotificationKind::NeedsYou,
+                    chat: card.provenance.chat,
+                    silent: false,
                 };
                 let stored = card.clone();
                 if let Err(error) = self

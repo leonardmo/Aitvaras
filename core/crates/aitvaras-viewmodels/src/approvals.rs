@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aitvaras_model::{ApprovalCard, CommandWarning, ProjectId};
+use aitvaras_model::{ApprovalCard, CommandWarning, ProjectId, Provenance};
 use aitvaras_store::{Change, Store, StoreError, approvals, ops};
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,12 @@ pub struct ApprovalCardView {
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub blocked: Option<String>,
     pub created_ms: u64,
+    /// The chat that has to show this card itself: one of its agent's calls
+    /// to Aitvaras's own tools (S1). `None` for the agent's other tools,
+    /// whose card is already a row in the transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub chat: Option<String>,
 }
 
 /// Warnings as the user reads them.
@@ -47,6 +53,16 @@ pub(crate) fn labels(warnings: &[CommandWarning]) -> Vec<String> {
         .iter()
         .map(|warning| warning.label().to_owned())
         .collect()
+}
+
+/// Whether the card is for a tool of the agent's own (`claude.Bash`), which
+/// the transcript shows as a row with its buttons.
+fn in_transcript(tool: &str, provenance: &Provenance) -> bool {
+    provenance
+        .agent
+        .as_deref()
+        .and_then(|agent| tool.strip_prefix(agent))
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 impl ApprovalCardView {
@@ -63,6 +79,11 @@ impl ApprovalCardView {
             can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
             blocked: card.blocked.clone(),
             created_ms: card.created_ms,
+            chat: card
+                .provenance
+                .chat
+                .filter(|_| !in_transcript(&card.tool, &card.provenance))
+                .map(|chat| chat.to_string()),
         }
     }
 }
@@ -147,5 +168,22 @@ impl Screen for ApprovalsScreen {
 
     fn deliver(&self, patches: Vec<ApprovalsPatch>) {
         self.listener.on_patches(patches);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_agents_own_tools_have_their_card_in_the_transcript() {
+        let by = |agent: Option<&str>| Provenance {
+            agent: agent.map(str::to_owned),
+            ..Provenance::default()
+        };
+        assert!(in_transcript("claude.Bash", &by(Some("claude"))));
+        assert!(!in_transcript("run_outside_sandbox", &by(Some("claude"))));
+        assert!(!in_transcript("aitvaras_ask", &by(Some("codex"))));
+        assert!(!in_transcript("claude.Bash", &by(None)));
     }
 }

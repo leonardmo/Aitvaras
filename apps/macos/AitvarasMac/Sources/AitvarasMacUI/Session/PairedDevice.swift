@@ -80,6 +80,11 @@ public final class PairedDevice {
 
     public var name: String { row.name }
     public var isOnline: Bool { row.link == .online }
+    /// This Mac may run chats there now (D35).
+    var takesChats: Bool { isOnline && !isBlocked }
+    /// It says that this Mac may not use it. Its page can say so a moment
+    /// before its row does.
+    var isBlocked: Bool { (row.mayUse ?? details?.mayUse) == false }
     /// Its icon: a server has no screen.
     var symbol: String { row.hasScreen == true ? "laptopcomputer" : "server.rack" }
 
@@ -126,7 +131,7 @@ enum ChatTarget: @unchecked Sendable {
 
     func startChat(
         project: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool = false,
-        attachments: [String] = [], model: String? = nil, effort: String? = nil
+        attachments: [String] = [], model: String? = nil, effort: String? = nil, account: String? = nil
     ) async throws -> String {
         switch self {
         // The model comes from the lists of the device that runs the chat,
@@ -134,20 +139,58 @@ enum ChatTarget: @unchecked Sendable {
         case .mac(let c):
             return try await c.startChatWith(
                 projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
-                model: model, effort: effort)
+                model: model, effort: effort, account: account)
         case .device(let r):
             guard attachments.isEmpty else {
                 throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")
             }
             return try await r.startChatWith(
-                projectId: project, agent: agent, text: text, mode: mode, model: model, effort: effort)
+                projectId: project, agent: agent, text: text, mode: mode, model: model, effort: effort,
+                account: account)
         }
     }
 
-    func setAgent(chat: String, agent: ChatAgent, model: String, effort: String) async throws {
+    func setAgent(chat: String, agent: ChatAgent, model: String, effort: String, account: String?) async throws {
         switch self {
-        case .mac(let c): try await c.setChatAgent(chatId: chat, agent: agent, model: model, effort: effort)
-        case .device(let r): try await r.setChatAgent(chatId: chat, agent: agent, model: model, effort: effort)
+        case .mac(let c):
+            try await c.setChatAgent(chatId: chat, agent: agent, model: model, effort: effort, account: account)
+        case .device(let r):
+            try await r.setChatAgent(chatId: chat, agent: agent, model: model, effort: effort, account: account)
+        }
+    }
+
+    func addAgent(_ agent: ChatAgent, name: String) async throws {
+        switch self {
+        case .mac(let c): try await c.addAgent(agent: agent, name: name)
+        case .device(let r): try await r.addAgent(agent: agent, name: name)
+        }
+    }
+
+    func renameAgent(_ account: String, name: String) async throws {
+        switch self {
+        case .mac(let c): try await c.renameAgent(account: account, name: name)
+        case .device(let r): try await r.renameAgent(account: account, name: name)
+        }
+    }
+
+    func removeAgent(_ account: String) async throws {
+        switch self {
+        case .mac(let c): try await c.removeAgent(account: account)
+        case .device(let r): try await r.removeAgent(account: account)
+        }
+    }
+
+    func cancelLogin(_ login: String) async throws {
+        switch self {
+        case .mac(let c): try await c.cancelLogin(login: login)
+        case .device(let r): try await r.cancelLogin(login: login)
+        }
+    }
+
+    func setAccess(device: String, allowed: Bool) async throws {
+        switch self {
+        case .mac(let c): try await c.setDeviceAccess(device: device, allowed: allowed)
+        case .device(let r): try await r.setAccess(device: device, allowed: allowed)
         }
     }
 

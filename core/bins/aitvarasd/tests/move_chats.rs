@@ -246,6 +246,12 @@ async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
 async fn paired(env: &Env, mac: &Mac) -> (String, RemoteDevice, String) {
     let device = mac.core.pair(&env.pairing_link()).await.expect("pair");
     let remote = mac.core.on(&device).expect("remote");
+    let me = mac.core.device_id().expect("id");
+    remote.set_access(&me, true).await.expect("allow");
+    mac.core
+        .set_device_access(&device, true, None)
+        .await
+        .expect("allow");
     let project = mac.core.create_project("Site").await.expect("project").id;
     let id: ProjectId = project.parse().expect("project id");
     eventually("the project reaches the server", || {

@@ -175,11 +175,14 @@ impl RemoteClient {
         };
         let message = kept.iter().find(|k| k.id == id)?;
         if !matches!(action, TurnAction::DeleteQueued { .. }) {
+            let name = self.name(&device);
+            let until = if self.allowed(&device) == Some(false) {
+                format!("you allow this device to use {name}")
+            } else {
+                format!("{name} is online")
+            };
             return Some(Err(CoreError::Invalid {
-                message: format!(
-                    "This message waits here until {} is online. You can delete it.",
-                    self.name(&device)
-                ),
+                message: format!("This message waits here until {until}. You can delete it."),
             }));
         }
         Some(self.remove_kept(message).await)
@@ -260,6 +263,7 @@ impl MergeState {
             reviewing: Vec::new(),
             handover: None,
             sessions: Vec::new(),
+            quiet_since_ms: None,
         });
         live.queue.extend(self.kept.iter().cloned());
         live
@@ -374,6 +378,7 @@ mod tests {
             reviewing: Vec::new(),
             handover: None,
             sessions: Vec::new(),
+            quiet_since_ms: None,
         }
     }
 

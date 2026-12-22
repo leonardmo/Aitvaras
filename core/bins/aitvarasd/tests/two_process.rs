@@ -247,6 +247,16 @@ impl Peer {
             .await
             .expect("join");
         assert!(reply.accepts && reply.grouped, "{reply:?}");
+        // Paired isn't enough to use it (D35). As the only device with a
+        // screen, this one may switch it on for itself.
+        assert!(server.start_update().await.is_err());
+        let allow = serde_json::json!({"type": "action", "action": {
+            "type": "setAccess",
+            "device": self.mesh.local_id().to_hex(),
+            "allowed": true,
+        }});
+        let reply = server.app(allow).await.expect("allow");
+        assert_eq!(reply["type"], "done", "{reply}");
     }
 
     /// Asks the server to be let in: until the user says yes on `approver`,
@@ -383,6 +393,11 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
 
     // Attack: an unpaired (revoked) device is cut off.
     let b_id = b.mesh.local_id().to_hex();
+    // The user at the server can let a device use it (D35), only a paired one.
+    let (ok, out) = env.cli(&["allow", &b_id]);
+    assert!(ok, "{out}");
+    let (ok, out) = env.cli(&["allow", &"ab".repeat(32)]);
+    assert!(!ok, "{out}");
     let (ok, out) = env.cli(&["unpair", &b_id]);
     assert!(ok, "{out}");
     let err = b_to_server.start_update().await.expect_err("revoked");

@@ -31,9 +31,10 @@ public final class SettingsModel {
     @ObservationIgnored private let core: AitvarasCore
     /// Says what went wrong (the session's error banner).
     @ObservationIgnored var report: @MainActor (Error) -> Void = { _ in }
-    /// The update settings (check automatically, keep this version), sent
+    /// The update settings (check automatically, keep this version, update
+    /// on its own), sent
     /// to the updater whenever the core's values arrive.
-    @ObservationIgnored var applyUpdates: @MainActor (Bool, Bool) -> Void = { _, _ in }
+    @ObservationIgnored var applyUpdates: @MainActor (Bool, Bool, Bool) -> Void = { _, _, _ in }
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let appearance: Appearance
@@ -187,7 +188,8 @@ public final class SettingsModel {
         // Until the core's values arrive: no checks, nothing kept.
         let check = row(SettingIds.updatesCheck).flatMap { SettingJSON.bool($0.valueJson) } ?? false
         let keep = row(SettingIds.updatesKeepVersion).flatMap { SettingJSON.bool($0.valueJson) } ?? false
-        applyUpdates(check, keep)
+        let automatic = row(SettingIds.updatesAutomatic).flatMap { SettingJSON.bool($0.valueJson) } ?? false
+        applyUpdates(check, keep, automatic)
     }
 
     private static let carriedKey = "settings.carriedOverToCore"
@@ -235,8 +237,13 @@ enum SettingIds {
     static let backdropColors = "appearance.backdropColors"
     static let alwaysAnimate = "appearance.alwaysAnimate"
     static let chatTextSize = "appearance.chatTextSize"
+    static let projectAgent = "project.chats.agent"
+    static let projectModel = "project.chats.model"
+    static let projectEffort = "project.chats.effort"
+    static let projectMode = "project.chats.mode"
     static let activityClear = "device.activity.clear"
     static let updatesCheck = "device.updates.check"
+    static let updatesAutomatic = "device.updates.automatic"
     static let updatesKeepVersion = "device.updates.keepVersion"
 }
 

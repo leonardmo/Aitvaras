@@ -406,8 +406,8 @@ issues from that app that are still wanted.
     machine itself don't count as sending data out. A script's contents, or
     a command a program only builds while running, can't be seen.
   - They only inform. In Auto they go to the reviewer (D33); alone they ask
-    only for D30's fixed list, or when there is no reviewer model. Neither
-    is built yet, nor the one-sentence explanation (#126).
+    only for D30's fixed list, or when there is no reviewer model. The
+    one-sentence explanation isn't built yet (#126).
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They
   expand to show details. Every memory operation has one, and changes offer
@@ -481,7 +481,11 @@ issues from that app that are still wanted.
   their paths stay text. Diffs stay in the Changes view.
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
   Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details
-  copies only the category).
+  copies only the category). An agent process that ends without a word is
+  Connection lost, too.
+  - **A silent agent:** after 3 minutes without any output, and with no card
+    waiting, the turn shows "No output for 3:04", counting up, beside Stop. It
+    isn't stopped by itself: a long build says nothing either.
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
   - **Retry** resends what the stopped turn started with: the user's

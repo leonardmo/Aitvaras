@@ -28,10 +28,12 @@ package="$root/apps/macos/AitvarasMac"
 work=$(mktemp -d "${TMPDIR:-/tmp}/aitvaras-update-test.XXXXXX")
 keychain="$work/test.keychain-db"
 server_pid=
+app_pid=
 # The user's keychain search list, which the test must leave as it was.
 search_list=$(security list-keychains -d user)
 cleanup() {
     [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
+    [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
     sparkle_reset
     if [ -n "${KEEP:-}" ]; then echo "kept: $work"; return; fi
     security delete-keychain "$keychain" 2>/dev/null || true
@@ -92,6 +94,14 @@ mkdir -p "$work/src"
 cat > "$work/src/main.swift" <<'EOF'
 // The test app's program. It does nothing: the update is all that is
 // tested, and it has no Keychain code, so it can't bring up a prompt.
+// `stay` keeps it running, without a Dock icon, for the at-quit cases;
+// it ends by itself should the test leave it behind.
+import AppKit
+if CommandLine.arguments.last == "stay" {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 180) { exit(0) }
+    NSApplication.shared.run()
+}
 print("Update Test")
 EOF
 swiftc -O -o "$work/src/probe" "$work/src/main.swift" 2>/dev/null
@@ -199,6 +209,8 @@ for _ in $(seq 50); do curl -fs "$base/good.xml" >/dev/null && break; sleep 0.1;
 installed_version() { cat "$1/Contents/Resources/version.txt"; }
 # run_case <name> <feed> <expected exit> <expected version after> [harness mode...]
 # BASE=<dir> starts from another app than 1.0.0 (its version.txt: "local").
+# RUNNING=1 keeps the app open during the case; nothing may replace it
+# before it quits.
 run_case() {
     local name=$1 feed=$2 want_exit=$3 want_version=$4
     shift 4
@@ -211,7 +223,19 @@ run_case() {
     ditto "${BASE:-$work/v1}/Update Test.app" "$app"
     local before status=0
     before=$(installed_version "$app")
-    run_for 120 "$harness" "$app" "$base/$feed.xml" "${mode[@]}" > "$dir/log" 2>&1 || status=$?
+    if [ -n "${RUNNING:-}" ]; then
+        "$app/Contents/MacOS/probe" stay >/dev/null 2>&1 &
+        app_pid=$!
+        sleep 1
+    fi
+    run_for 60 "$harness" "$app" "$base/$feed.xml" "${mode[@]}" > "$dir/log" 2>&1 || status=$?
+    if [ -n "$app_pid" ]; then
+        sleep 2
+        [ "$(installed_version "$app")" = "$before" ] || fail "$name: replaced the app while it was open"
+        kill "$app_pid"
+        wait "$app_pid" 2>/dev/null || true
+        app_pid=
+    fi
     # A good install finishes in Sparkle's own process after the harness.
     if [ "$want_version" != "$before" ]; then
         for _ in $(seq 100); do [ "$(installed_version "$app")" = "$want_version" ] && break; sleep 0.2; done
@@ -270,6 +294,13 @@ BASE="$work/local" run_case local-build-takes-the-next-release good 0 1.1.0
 
 say "Update pressed while a scheduled check runs"
 run_case during-background-check good 0 1.1.0 background
+
+say "Update on its own: installs at quit, and not once it is turned off"
+RUNNING=1 run_case at-quit good 0 1.1.0 quit
+RUNNING=1 run_case at-quit-turned-off good 1 1.0.0 quit-off
+RUNNING=1 run_case at-quit-turned-off-while-downloading good 1 1.0.0 quit-off-early
+RUNNING=1 run_case at-quit-survives-a-check good 0 1.1.0 quit-check
+RUNNING=1 run_case at-quit-tampered tampered-archive 2 1.0.0 quit
 
 say "A build with no update key refuses to update"
 make_app "$work/nokey/Update Test.app" 1.0.0 "$cert_a" ""

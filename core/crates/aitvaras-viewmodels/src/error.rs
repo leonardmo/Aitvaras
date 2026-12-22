@@ -25,6 +25,10 @@ pub enum CoreError {
     /// Another device didn't answer (offline, not paired, or too old).
     #[error("{message}")]
     Unreachable { message: String },
+    /// That device doesn't let this one use it (D35). The app offers to
+    /// allow it.
+    #[error("{message}")]
+    NotAllowed { message: String },
     /// Git's state disagrees with what Aitvaras recorded for a chat's
     /// worktree (a branch switched or rebased by hand). The app offers to
     /// accept git's state (`accept_git_state`) and try again.

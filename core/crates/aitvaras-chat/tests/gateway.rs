@@ -108,8 +108,8 @@ impl Launcher for ToolLauncher {
         })
     }
 
-    fn reviewer(&self, kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {
-        self.reviews.reviewer(kind)
+    fn reviewer(&self, backend: &aitvaras_chat::Backend) -> Option<aitvaras_review::agent::Launch> {
+        self.reviews.reviewer(backend)
     }
 }
 

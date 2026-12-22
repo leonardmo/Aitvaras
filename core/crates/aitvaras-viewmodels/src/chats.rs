@@ -121,6 +121,10 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub agent: Option<ChatAgent>,
+    /// The account, when it isn't the agent's first one (#344).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub account: Option<String>,
     pub state: ChatState,
     /// Bold title: something happened since the user last looked.
     pub unseen: bool,
@@ -227,8 +231,15 @@ pub struct ChatLink {
 }
 
 impl ChatSummary {
-    /// Fills in the links to and from other chats.
+    /// Fills in the account's name and the links to and from other chats.
     pub(crate) fn with_links(mut self, conn: &rusqlite::Connection) -> Result<Self, StoreError> {
+        let backend = match (&self.account, self.agent) {
+            (Some(account), _) => aitvaras_chat::Backend::parse(account),
+            (None, agent) => agent.map(|agent| agent.kind().into()),
+        };
+        if let Some(backend) = backend {
+            self.agent_title = aitvaras_chat::backend_title(conn, &backend)?;
+        }
         let Ok(id) = self.id.parse::<aitvaras_model::ChatId>() else {
             return Ok(self);
         };
@@ -264,6 +275,9 @@ impl From<&ChatRecord> for ChatSummary {
                 |kind| agent_title(kind).to_owned(),
             ),
             agent: parse_agent(&record.agent).ok().map(ChatAgent::of),
+            account: aitvaras_chat::Backend::parse(&record.agent)
+                .filter(|backend| backend.account().is_some())
+                .map(|backend| backend.name()),
             state: ChatState::new(record.status, record.unseen),
             unseen: record.unseen,
             updated_ms: record.updated_ms,

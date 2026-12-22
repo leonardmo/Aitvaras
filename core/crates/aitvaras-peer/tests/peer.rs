@@ -108,11 +108,15 @@ async fn pair(joiner: &Node, listener: &Node) {
     accept(listener, joiner).await;
 }
 
-/// `node` accepts `other`, as if the user approved it.
+/// `node` accepts `other` and lets it use it, as if the user said so.
 async fn accept(node: &Node, other: &Node) {
     let id = other.mesh.local_id().to_hex();
+    let me = node.mesh.local_id().to_hex();
     node.store
-        .write(move |ctx| ctx.accept_device(&id, None, "", false))
+        .write(move |ctx| {
+            ctx.accept_device(&id, None, "", false)?;
+            ctx.set_access(&me, None, &id, true)
+        })
         .await
         .expect("accept");
 }

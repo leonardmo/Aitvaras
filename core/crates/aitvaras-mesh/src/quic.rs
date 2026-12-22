@@ -79,6 +79,8 @@ pub struct QuicConfig {
     /// It listens only while the app says so ([`QuicMesh::set_listening`]):
     /// a Mac, which needs it only now and then (D9).
     pub on_demand: bool,
+    /// The port was given for this run: [`QuicMesh::set_port`] refuses.
+    pub fixed_port: bool,
     /// Handshakes in flight at once; more are refused.
     pub max_handshakes: usize,
 }
@@ -89,6 +91,7 @@ impl QuicConfig {
             bind,
             listen: true,
             on_demand: false,
+            fixed_port: false,
             max_handshakes: 32,
         }
     }
@@ -150,6 +153,13 @@ struct Inner {
     endpoint: Endpoint,
     /// Replaced when this device gets a new key ([`QuicMesh::replace_identity`]).
     identity: RwLock<Arc<DeviceIdentity>>,
+    fixed_port: bool,
+    /// Ports added since the start ([`QuicMesh::set_port`]), newest last.
+    /// The first one keeps answering, for devices that don't know the new
+    /// one yet, and makes every outgoing connection.
+    added: Mutex<Vec<Endpoint>>,
+    /// The only addresses that answer; empty for all ("Reachable on", D9).
+    reach: RwLock<Vec<IpAddr>>,
     /// Whether it listens now. Held while the endpoint's server side is
     /// replaced, so a new key and a change of this can't cross.
     listen: Mutex<bool>,
@@ -292,6 +302,9 @@ impl QuicMesh {
         let (tx, rx) = mpsc::channel(INBOX);
         let inner = Arc::new(Inner {
             endpoint: endpoint.clone(),
+            fixed_port: config.fixed_port,
+            added: Mutex::default(),
+            reach: RwLock::default(),
             identity: RwLock::new(Arc::new(identity)),
             listen: Mutex::new(config.listen),
             on_demand: config.on_demand,
@@ -355,7 +368,9 @@ impl QuicMesh {
                 )
             })
             .transpose()?;
-        inner.endpoint.set_server_config(server);
+        for endpoint in inner.endpoints() {
+            endpoint.set_server_config(server.clone());
+        }
         *now = listen;
         Ok(())
     }
@@ -364,15 +379,94 @@ impl QuicMesh {
     /// usable interface address when bound to all networks.
     pub fn reachable_addrs(&self) -> Result<Vec<SocketAddr>, MeshError> {
         let local = self.local_addr()?;
+        let port = self.port()?;
         if !local.ip().is_unspecified() {
-            return Ok(vec![local]);
+            return Ok(vec![SocketAddr::new(local.ip(), port)]);
         }
         let v6 = local.is_ipv6();
         Ok(local_addresses()
             .into_iter()
             .filter(|a| v6 || a.ip.is_ipv4())
-            .map(|a| SocketAddr::new(a.ip, local.port()))
+            .filter(|a| self.inner.answers_on(Some(a.ip)))
+            .map(|a| SocketAddr::new(a.ip, port))
             .collect())
+    }
+
+    /// The port other devices are told: the newest one.
+    pub fn port(&self) -> Result<u16, MeshError> {
+        let added = self.inner.added();
+        let endpoint = added.last().unwrap_or(&self.inner.endpoint);
+        Ok(endpoint.local_addr().map_err(setup_err)?.port())
+    }
+
+    /// Whether the port was given for this run.
+    pub fn has_fixed_port(&self) -> bool {
+        self.inner.fixed_port
+    }
+
+    /// The one address it was bound to, if it wasn't every network. Then
+    /// [`QuicMesh::set_reach`] changes nothing.
+    pub fn bound_to(&self) -> Option<IpAddr> {
+        let ip = self.local_addr().ok()?.ip();
+        (!ip.is_unspecified()).then_some(ip)
+    }
+
+    /// Answers only devices that connect to one of these addresses of this
+    /// device; empty for all of them ("Reachable on", D9). A handshake on
+    /// any other gets no answer, and an address that is gone (a VPN that is
+    /// down) opens no other. Open connections stay, and connecting out
+    /// isn't affected.
+    pub fn set_reach(&self, only: Vec<IpAddr>) {
+        let mut reach = self.inner.reach.write().unwrap_or_else(|e| e.into_inner());
+        *reach = only.into_iter().map(|ip| ip.to_canonical()).collect();
+    }
+
+    /// Answers on `port` too and tells it to others from now on. Earlier
+    /// ports keep answering until this mesh ends, so a device that doesn't
+    /// know the new one yet still gets through. Fails when it's taken.
+    pub fn set_port(&self, port: u16) -> Result<(), MeshError> {
+        let inner = &self.inner;
+        if inner.fixed_port {
+            return Err(MeshError::Setup("the port is fixed for this mesh".into()));
+        }
+        // Held throughout: listening must not change in between.
+        let listening = inner.listening();
+        let mut added = inner.added();
+        let has = |e: &Endpoint| e.local_addr().is_ok_and(|a| a.port() == port);
+        if added.last().map_or_else(|| has(&inner.endpoint), has) {
+            return Ok(());
+        }
+        if has(&inner.endpoint) {
+            // Back to the first one: the others answered only in between.
+            for endpoint in added.drain(..) {
+                endpoint.close(VarInt::from_u32(CLOSE_SHUTDOWN), b"");
+            }
+            return Ok(());
+        }
+        if let Some(at) = added.iter().position(has) {
+            let endpoint = added.remove(at);
+            added.push(endpoint);
+            return Ok(());
+        }
+        if !*listening && !inner.on_demand {
+            return Err(MeshError::Setup("this mesh doesn't listen".into()));
+        }
+        let server = listening
+            .then(|| {
+                server_config(
+                    &inner.identity(),
+                    &inner.trust,
+                    &inner.pairing,
+                    &inner.transport,
+                )
+            })
+            .transpose()?;
+        let ip = inner.endpoint.local_addr().map_err(setup_err)?.ip();
+        let endpoint = Endpoint::client(SocketAddr::new(ip, port)).map_err(setup_err)?;
+        endpoint.set_server_config(server);
+        tokio::spawn(accept_loop(endpoint.clone(), Arc::downgrade(inner)));
+        added.push(endpoint);
+        Ok(())
     }
 
     /// Opens the pairing window (ten minutes, one use) and returns the link
@@ -453,7 +547,9 @@ impl QuicMesh {
             Err(poisoned) => *poisoned.into_inner() = Arc::new(identity),
         }
         if let Some(server) = server {
-            inner.endpoint.set_server_config(Some(server));
+            for endpoint in inner.endpoints() {
+                endpoint.set_server_config(Some(server.clone()));
+            }
         }
         drop(listening);
         let open: Vec<Connection> = inner
@@ -485,13 +581,19 @@ impl QuicMesh {
 
     /// Closes every connection and the socket.
     pub async fn close(&self) {
-        self.inner
-            .endpoint
-            .close(VarInt::from_u32(CLOSE_SHUTDOWN), b"");
+        let endpoints = self.inner.endpoints();
+        for endpoint in &endpoints {
+            endpoint.close(VarInt::from_u32(CLOSE_SHUTDOWN), b"");
+        }
         if let Ok(mut conns) = self.inner.conns.lock() {
             conns.clear();
         }
-        let _ = timeout(Duration::from_secs(1), self.inner.endpoint.wait_idle()).await;
+        let _ = timeout(Duration::from_secs(1), async {
+            for endpoint in &endpoints {
+                endpoint.wait_idle().await;
+            }
+        })
+        .await;
     }
 
     /// Pairs with the device that showed `link`.
@@ -678,6 +780,11 @@ async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
             incoming.refuse();
             break;
         };
+        // Not an address the user chose: no answer, as if nothing listened.
+        if !inner.answers_on(incoming.local_ip()) {
+            incoming.ignore();
+            continue;
+        }
         // Stateless retry first: a spoofed source address never gets a
         // handshake (and no handshake state is kept for it).
         if !incoming.remote_address_validated() && incoming.may_retry() {
@@ -708,6 +815,27 @@ async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
 }
 
 impl Inner {
+    fn added(&self) -> std::sync::MutexGuard<'_, Vec<Endpoint>> {
+        self.added.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn endpoints(&self) -> Vec<Endpoint> {
+        let mut all = vec![self.endpoint.clone()];
+        all.extend(self.added().iter().cloned());
+        all
+    }
+
+    /// Whether a device that connects to `ip` here gets an answer. An
+    /// unknown address is one the user didn't choose.
+    fn answers_on(&self, ip: Option<IpAddr>) -> bool {
+        let bound = self.endpoint.local_addr().map(|a| a.ip());
+        if bound.is_ok_and(|ip| !ip.is_unspecified()) {
+            return true;
+        }
+        let reach = self.reach.read().unwrap_or_else(|e| e.into_inner());
+        reach.is_empty() || ip.is_some_and(|ip| reach.contains(&ip.to_canonical()))
+    }
+
     fn listening(&self) -> std::sync::MutexGuard<'_, bool> {
         self.listen.lock().unwrap_or_else(|e| e.into_inner())
     }

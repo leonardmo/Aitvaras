@@ -22,9 +22,20 @@ Decisions: D2, D11, D22.
 - **General** is the built-in default project. It can't be deleted.
 - **Project definitions replicate to every device** (D8). Folders resolve per
   device (below).
-- **One home for project settings:** a single project page with General,
-  Folders, Agent setup, MCP servers and Scopes. The composer and the sidebar
-  link there. There are no separate editors.
+- **One home for project settings:** a single project page: name and
+  instructions, folders, files and devices, what new chats start with, MCP
+  servers, linked projects and what is always allowed (agent setup and scopes
+  come later). The composer and the sidebar link there. There are no separate
+  editors.
+- **New Project…** opens the same page, empty. It needs a name and a folder on
+  at least one device; this Mac's is preset to `~/Aitvaras/Projects/<name>` and
+  created if missing. Nothing exists until **Create Project**, and leaving the
+  page keeps what was typed. If a setting fails after that, the project stays
+  and the page shows what to set again.
+- **No folder yet:** a project without a folder on any device, for example one
+  whose folder was removed, shows "Choose the folder agents work in" where the
+  message field is. A device without one asks for it when it's picked for a
+  chat.
 - **Folders can be added and removed at any time.** Running chats keep their
   working folder, and changes apply to the next turn or new chats. The page
   says so.
@@ -43,7 +54,7 @@ Decisions: D2, D11, D22.
 | Linked folder | folders the user keeps in sync with their own tool; large files | a path per device, set once | the folder must exist on the target; differences ask before moving |
 | Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
 
-- **The storage mode** is set in the project's menu ("Files") and
+- **The storage mode** is set on the project page ("Files") and
   replicated; new projects use a linked folder, and General always does.
   A project that becomes one device's runs its chats only there: chats
   that began on another device stop taking messages there (and can't
@@ -78,7 +89,7 @@ Decisions: D2, D11, D22.
   Differences don't block: the card shows a summary ("14 files differ, 3
   missing on Server") with the list one click away, and Move anyway or
   Cancel. The catch-up note lists those files as not synced.
-- **Picking a folder on another device.** The project's menu has a folder
+- **Picking a folder on another device.** The project page has a folder
   picker per online device. It browses that device's folders over the mesh,
   only what its service user can read, and offers the default
   `~/Aitvaras/Projects/<name>`, created there if missing; when another
@@ -95,11 +106,13 @@ Decisions: D2, D11, D22.
 
 ## Linked projects
 
-Planned for M1.1. A chat can use another project's files without copying
-them, so there is one version to maintain.
+A chat can use another project's files without copying them, so there is
+one version to maintain (#225).
 
-- **Table of contents.** Each device indexes the projects whose folders it
-  has: files and headings, kept on the device.
+- **Table of contents.** The other project's files and the headings of its
+  notes, read from its folder on this device each time, so it is never out
+  of date and nothing of it is stored or synced. Hidden files, links and
+  what `.gitignore` excludes are left out, and can't be read either.
 - **Finding a match.** An agent can ask whether another project fits its
   task. The search runs on the device and tells the agent only the matching
   projects' names.
@@ -109,12 +122,16 @@ them, so there is one version to maintain.
 - **The link.** Once allowed, chats in the first project can read the second
   one's files and table of contents, but not change them, and not its
   memories or chats. It works in that direction only and stays until the user
-  removes it on the project page. Links can be added there too.
+  removes it on the project page. Links can be added there too. An agent can
+  ask only for its own project, and not again in a chat after a no. The
+  link is about Aitvaras's own tools: which folders an agent's shell can
+  open is up to the sandbox ([agents.md](agents.md)).
 - **Where:** the linked project's folder has to be on the device the chat
   runs on. Reading it from another device comes later.
 - **A new chat there.** An agent can propose to continue work in the other
-  project. The card shows the full first message before it's sent.
-- **Local-only projects** are a project setting that comes with local models:
+  project. The card shows the full first message before it's sent. The chat
+  starts with that project's defaults for new chats and gets no link back.
+- **Local-only projects** (planned) are a project setting that comes with local models:
   their chats run on local models only. Other projects' chats can't find
   them or ask for them, and aren't told they exist. Only another local-only
   project can.

@@ -178,3 +178,87 @@ async fn a_closed_link_leaves_nothing_listening() {
     shows.core.shutdown().await;
     pastes.core.shutdown().await;
 }
+
+/// "Reachable on" and "Port" (D9): set like any setting, applied at once,
+/// kept over a restart, told to the others, and shown with why a port
+/// can't be used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_users_port_and_addresses_apply() {
+    use aitvaras_model::settings::id;
+    let first = mac("First").await;
+    let second = mac("Second").await;
+    let offer = first.core.open_pairing().await.unwrap();
+    second.core.pair(&offer.link).await.unwrap();
+    joined(&first.core).await;
+    joined(&second.core).await;
+    eventually("the first listens", || !second.addrs(&first).is_empty()).await;
+    let before = first.core.network().await.unwrap().unwrap();
+    assert!(before.all_networks && before.fixed_address.is_none());
+
+    let set = async |mac: &Mac, setting: &str, value: String| {
+        mac.core
+            .set_setting(setting, None, Some(&value), None)
+            .await
+    };
+    let held = std::net::UdpSocket::bind(("::", 0)).unwrap();
+    let free = held.local_addr().unwrap().port();
+    drop(held);
+    for bad in ["80", "70000", "-1", "\"x\""] {
+        let refused = set(&first, id::NETWORK_PORT, bad.into()).await;
+        assert!(refused.is_err(), "{bad}");
+    }
+    set(&first, id::NETWORK_PORT, free.to_string())
+        .await
+        .unwrap();
+    eventually("the second hears of the port", || {
+        let told = second.addrs(&first);
+        !told.is_empty() && told.iter().all(|a| a.port() == free)
+    })
+    .await;
+    let first = first.restart().await;
+    let now = first.core.network().await.unwrap().unwrap();
+    // Its old socket may still hold the port right after the restart; then
+    // it says so instead of failing.
+    assert!(now.port == free || now.problem.is_some(), "{now:?}");
+
+    // Only an address it doesn't have: nobody is told any, none answers.
+    let gone = "[\"192.0.2.1\"]".to_owned();
+    set(&first, id::NETWORK_ADDRESSES, gone).await.unwrap();
+    eventually("no address left", || first.addrs(&first).is_empty()).await;
+    let view = first.core.network().await.unwrap().unwrap();
+    assert!(!view.all_networks);
+    let missing = view.addresses.iter().find(|a| a.chosen).unwrap();
+    assert_eq!(missing.label, aitvaras_viewmodels::AddressLabel::Missing);
+    assert!(first.core.open_pairing().await.is_err(), "no link to show");
+    for bad in ["[\"0.0.0.0\"]", "[\"example.org\"]", "[1]", "\"192.0.2.1\""] {
+        let refused = set(&first, id::NETWORK_ADDRESSES, bad.into()).await;
+        assert!(refused.is_err(), "{bad}");
+    }
+    for mac in [&first, &second] {
+        mac.core.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_taken_port_is_said_and_the_earlier_one_stays() {
+    use aitvaras_model::settings::id;
+    let mac = mac("Mac").await;
+    let before = mac.core.network().await.unwrap().unwrap().port;
+    let taken = std::net::UdpSocket::bind(("::", 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
+    mac.core
+        .set_setting(id::NETWORK_PORT, None, Some(&port.to_string()), None)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let view = mac.core.network().await.unwrap().unwrap();
+        assert_eq!(view.port, before);
+        if view.problem.is_some_and(|p| p.contains(&port.to_string())) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never said");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    mac.core.shutdown().await;
+}

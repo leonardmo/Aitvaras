@@ -35,6 +35,7 @@ use aitvaras_tools::{Gateway, MemorySecrets};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::accounts::{AgentPick, AgentsListener, AgentsView};
 use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRequest};
 use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
@@ -46,7 +47,9 @@ use crate::error::CoreError;
 use crate::folders::{
     self, CREATE_FOLDER_TOOL, CreateFolderTool, FolderListing, SET_FOLDER_TOOL, SetFolderTool,
 };
-use crate::logins::{InstalledLogins, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli};
+use crate::logins::{
+    InstalledLogins, LOGIN_TOOL, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli,
+};
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
 use crate::memory::{
     MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemoryScopeInput, MemoryScreen,
@@ -55,7 +58,8 @@ use crate::memory::{
 use crate::metrics::{Metrics, MetricsSnapshot};
 use crate::projects::ProjectsPatch;
 use crate::projects::{
-    NewChatsRunOn, ProjectRow, ProjectStorage, ProjectsListener, ProjectsScreen,
+    NewChatsRunOn, NewProject, NewProjectFolder, ProjectRow, ProjectStorage, ProjectsListener,
+    ProjectsScreen,
 };
 use crate::remote::client::RemoteClient;
 use crate::remote::devices::{
@@ -80,6 +84,44 @@ use std::sync::OnceLock;
 
 /// Longest project name, in characters.
 pub const MAX_PROJECT_NAME: usize = 200;
+/// The longest project instructions, in characters: they go along with
+/// every launch.
+pub const MAX_PROJECT_INSTRUCTIONS: usize = 16_000;
+
+fn project_name(name: &str) -> Result<String, CoreError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CoreError::Invalid {
+            message: "A project needs a name.".into(),
+        });
+    }
+    if name.chars().count() > MAX_PROJECT_NAME {
+        return Err(CoreError::Invalid {
+            message: format!("Project names can be at most {MAX_PROJECT_NAME} characters."),
+        });
+    }
+    Ok(name.to_owned())
+}
+
+/// Trimmed; no control characters but line breaks and tabs, which couldn't
+/// be passed to a CLI.
+fn project_instructions(text: &str) -> Result<String, CoreError> {
+    let text = text.trim().replace("\r\n", "\n");
+    if text.chars().count() > MAX_PROJECT_INSTRUCTIONS {
+        return Err(CoreError::Invalid {
+            message: format!("Instructions can be at most {MAX_PROJECT_INSTRUCTIONS} characters."),
+        });
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(CoreError::Invalid {
+            message: "Instructions can't contain control characters.".into(),
+        });
+    }
+    Ok(text)
+}
 
 /// Most search hits returned at once.
 pub const MAX_SEARCH_HITS: u32 = 500;
@@ -219,6 +261,8 @@ pub struct Core {
     home: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
+    /// Why the port the user set isn't used.
+    network_problem: std::sync::Mutex<Option<String>>,
     /// Where this device's key is kept, for a new one when it was removed.
     device_keys: OnceLock<Arc<dyn aitvaras_mesh::SecretStore>>,
     /// One pairing (and change of keys) at a time.
@@ -235,10 +279,45 @@ pub struct Core {
     pub(crate) attachment_receives: tokio::sync::Semaphore,
 }
 
+/// What the user set for a device's updates (D32).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpdateWishes {
+    pub check: bool,
+    pub automatic: bool,
+}
+
 /// How soon a device that waits for the user's OK asks again, at first
 /// and at the slowest. The other one also says it at once when it can.
+/// How often the CLIs' model lists are checked again (#282).
+const MODEL_REFRESH: Duration = Duration::from_secs(5 * 60);
+/// How long asking for a sign-in waits for its approval card.
+const LOGIN_CARD_WAIT: Duration = Duration::from_secs(5);
 const ASK_FIRST: Duration = Duration::from_secs(5);
 const ASK_SLOWEST: Duration = Duration::from_secs(60);
+
+/// The first start with accounts (#344): agents used before stay when
+/// their CLI is installed.
+async fn settle_agents(store: &Store, logins: &Logins) -> Result<(), CoreError> {
+    let reader = store.clone();
+    let waiting =
+        tokio::task::spawn_blocking(move || reader.read(aitvaras_store::accounts::unchecked))
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "cancelled".into(),
+            })??;
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    let installed: Vec<&'static str> = [ChatAgent::ClaudeCode, ChatAgent::Codex]
+        .into_iter()
+        .filter(|agent| logins.installed(crate::accounts::login_cli(*agent)))
+        .map(|agent| aitvaras_chat::agent_name(agent.kind()))
+        .collect();
+    store
+        .write(move |ctx| aitvaras_store::accounts::settle(ctx, &installed))
+        .await?;
+    Ok(())
+}
 
 pub(crate) struct MeshLink {
     /// What this device calls itself and the agent CLIs it has, once its
@@ -325,6 +404,11 @@ impl Core {
             .db_path
             .parent()
             .map_or_else(|| PathBuf::from("moves"), |dir| dir.join("moves"));
+        let caches_dir = config.db_path.with_file_name("caches");
+        let old_caches = caches_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            aitvaras_chat::caches::drop_unused(&old_caches, std::time::SystemTime::now());
+        });
         // Inside the state folder no agent may read, except each chat's
         // agent its own `<attachments>/<chat>`.
         let attachments_dir = config.db_path.parent().map_or_else(
@@ -352,14 +436,31 @@ impl Core {
         tools.register(SetFolderTool::new(store.clone()));
         tools.register(crate::settings::SetSettingTool::new(store.clone()));
         tools.register(crate::permissions::RemoveGrantTool::new(store.clone()));
-        let runner = config
-            .logins
-            .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
-        let logins = Logins::new(runner, scratch, config.login_window);
+        let agents_off = matches!(&config.agents, AgentSource::Disabled);
+        let runner = config.logins.unwrap_or_else(|| {
+            let installed = InstalledLogins::from_environment();
+            Arc::new(if agents_off {
+                installed.keeping_first_accounts()
+            } else {
+                installed
+            })
+        });
+        let logins = Logins::new(store.clone(), runner, scratch, config.login_window);
         tools.register(LoginTool::new(logins.clone()));
+        tools.register(crate::access::AccessTool::new(store.clone()));
+        tools.register(crate::accounts::AccountsTool::new(
+            store.clone(),
+            logins.clone(),
+        ));
+        settle_agents(&store, &logins).await?;
+        tools.register(crate::links::LinkTool::new(store.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
         tools.register(crate::mirrors::ChatTool::continuing());
+        let notifier = Arc::new(crate::notify::ChosenNotifier {
+            store: store.clone(),
+            app: notifier,
+        });
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let mut gateway = None;
@@ -378,6 +479,7 @@ impl Core {
                 let mut launcher = CliLauncher::from_environment()
                     .with_denied(state_dir.iter().cloned().collect())
                     .with_attachments(attachments_dir.clone())
+                    .with_caches(caches_dir.clone())
                     .with_memory(store.clone());
                 #[cfg(test)]
                 if let Some(home) = config.recording_profile.clone() {
@@ -418,6 +520,7 @@ impl Core {
             home: Some(home.clone()),
             deny: state_dir.iter().cloned().collect(),
             read: vec![workspace.clone()],
+            ..Default::default()
         };
         let chats = ChatService::new(
             store.clone(),
@@ -434,22 +537,55 @@ impl Core {
         // shows as gone. A repository that can't be read now is checked
         // again before each turn and git action, so this never blocks.
         let _ = chats.reconcile_worktrees().await;
-        // The Model chip's lists (#282): read again in the background when
-        // a CLI changed since the last start.
+        // The Model chip's lists (#282): read at start and again every few
+        // minutes, so a CLI installed, updated or signed in while the
+        // device runs shows up (a server runs for weeks). A read only
+        // starts the CLI when its version changed or it has no list yet.
         {
-            let chats = Arc::clone(&chats);
+            let chats = Arc::downgrade(&chats);
+            let store = store.clone();
+            let mut changes = store.subscribe();
+            #[cfg(test)]
+            let recording = config.recording_profile.is_some();
             tokio::spawn(async move {
-                for kind in [
-                    aitvaras_agents::AgentKind::Claude,
-                    aitvaras_agents::AgentKind::Codex,
-                ] {
-                    #[cfg(test)]
-                    if config.recording_profile.is_some()
-                        && kind != aitvaras_agents::AgentKind::Codex
-                    {
-                        continue;
+                loop {
+                    let Some(service) = chats.upgrade() else {
+                        return;
+                    };
+                    let mut backends: Vec<aitvaras_chat::Backend> = Vec::new();
+                    let reader = store.clone();
+                    if installed_agents {
+                        let known = tokio::task::spawn_blocking(move || {
+                            reader.read(aitvaras_store::accounts::active)
+                        })
+                        .await;
+                        if let Ok(Ok(known)) = known {
+                            backends.extend(
+                                known
+                                    .iter()
+                                    .filter_map(|known| aitvaras_chat::Backend::parse(&known.id)),
+                            );
+                        }
+                    } else {
+                        // A launcher the app brings itself needs no setup.
+                        backends.extend([
+                            aitvaras_agents::AgentKind::Claude.into(),
+                            aitvaras_agents::AgentKind::Codex.into(),
+                        ]);
                     }
-                    let _ = chats.refresh_models(kind, false).await;
+                    #[cfg(test)]
+                    if recording {
+                        backends = vec![aitvaras_agents::AgentKind::Codex.into()];
+                    }
+                    for backend in backends {
+                        let _ = service.refresh_models(backend, false).await;
+                    }
+                    drop(service);
+                    // Sooner when an account was added or signed in.
+                    tokio::select! {
+                        () = tokio::time::sleep(MODEL_REFRESH) => {}
+                        () = crate::remote::host::agents_changed(&mut changes) => {}
+                    }
                 }
             });
         }
@@ -472,6 +608,7 @@ impl Core {
             mail_ready: Default::default(),
             offers: Default::default(),
             link: OnceLock::new(),
+            network_problem: std::sync::Mutex::default(),
             device_keys: OnceLock::new(),
             pairing: tokio::sync::Mutex::new(()),
             trusting: tokio::sync::Mutex::new(()),
@@ -495,6 +632,9 @@ impl Core {
             gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
+                gateway.add_tool(Arc::new(tool));
+            }
+            for tool in crate::links::LinkedTool::all(&core.store) {
                 gateway.add_tool(Arc::new(tool));
             }
             for tool in MemoryTool::all(&core.store) {
@@ -671,6 +811,9 @@ impl Core {
         let _ = trust_paired(&self.store, setup.network.as_ref(), &client);
         // The server binds before attaching. Only now can it answer a
         // waiting device without turning it down during a restart.
+        // Where it answers comes before the first answer (D9): settings that
+        // can't be read start nothing.
+        self.apply_network(setup.network.as_ref())?;
         if setup.role == DeviceRole::Server && setup.network.listens_on_demand() {
             setup
                 .network
@@ -812,7 +955,10 @@ impl Core {
                         }
                         () = client.ask_again.notified() => break,
                         change = changes.recv() => match change {
-                            Ok(aitvaras_store::Change::Devices) | Err(RecvError::Lagged(_)) => {
+                            Ok(
+                                aitvaras_store::Change::Devices | aitvaras_store::Change::Settings,
+                            )
+                            | Err(RecvError::Lagged(_)) => {
                                 pause = ASK_FIRST;
                                 break;
                             }
@@ -849,6 +995,7 @@ impl Core {
             let _trusting = self.trusting.lock().await;
             trust_paired(&self.store, mesh.network.as_ref(), &mesh.client)
         };
+        let reach = self.apply_network(mesh.network.as_ref());
         let listens = self.listen_if_needed().await;
         let told = self.tell_addrs().await;
         let said = self.announce_devices().await;
@@ -856,10 +1003,89 @@ impl Core {
             .map(drop)
             .and(removed)
             .and(trusted)
+            .and(reach)
             .and(listens)
             .and(told)
             .and(said)?;
         Ok(waiting)
+    }
+
+    /// Applies "Reachable on" and "Port". Reads the store.
+    fn apply_network(&self, network: &dyn crate::Network) -> Result<(), CoreError> {
+        let wanted = crate::network::wanted(&self.store)?;
+        let problem = crate::network::apply(network, &wanted);
+        if let Ok(mut slot) = self.network_problem.lock() {
+            *slot = problem;
+        }
+        Ok(())
+    }
+
+    /// The port the user set for this device, if any: what its mesh starts
+    /// with.
+    pub fn chosen_port(&self) -> Result<Option<u16>, CoreError> {
+        let port = crate::network::wanted(&self.store)?.port;
+        Ok((port != 0).then_some(port))
+    }
+
+    /// How this device can be reached; `None` before it connects to others.
+    pub async fn network(&self) -> Result<Option<crate::NetworkView>, CoreError> {
+        let Some(mesh) = self.link.get() else {
+            return Ok(None);
+        };
+        let (store, network) = (self.store.clone(), mesh.network.clone());
+        let problem = self
+            .network_problem
+            .lock()
+            .ok()
+            .and_then(|problem| problem.clone());
+        rekey::blocking(move || {
+            let wanted = crate::network::wanted(&store)?;
+            Ok(crate::network::view(network.as_ref(), &wanted, problem))
+        })
+        .await
+    }
+
+    /// What the user set for this device's updates: whether it looks for
+    /// them, and whether it installs them on its own.
+    pub fn update_wishes(&self) -> Result<UpdateWishes, CoreError> {
+        use aitvaras_model::settings::id;
+        Ok(self.store.read(|conn| {
+            let on = |setting: &str| {
+                aitvaras_store::settings::value(conn, setting, None)
+                    .map(|value| value.as_bool().unwrap_or(false))
+            };
+            let kept = on(id::UPDATES_KEEP_VERSION)?;
+            let automatic = !kept && on(id::UPDATES_AUTOMATIC)?;
+            Ok(UpdateWishes {
+                check: automatic || (!kept && on(id::UPDATES_CHECK)?),
+                automatic,
+            })
+        })?)
+    }
+
+    /// Whether no chat works here now, so a restart interrupts nothing. A
+    /// turn that waits for the user counts as working.
+    pub fn idle(&self) -> Result<bool, CoreError> {
+        Ok(self.store.read(|conn| {
+            Ok(!aitvaras_store::chats::list(conn)?
+                .iter()
+                .any(|chat| chat.status.is_active()))
+        })?)
+    }
+
+    /// Runs this device's own update `tool` on the user's standing yes
+    /// ("Update on its own"), which the policy checks. Whether it ran.
+    pub async fn update_on_its_own(
+        &self,
+        tool: Arc<dyn aitvaras_model::Tool>,
+    ) -> Result<bool, CoreError> {
+        let id = InvocationId::new(self.store.ids().as_ref());
+        let call = crate::app_update::standing_call(serde_json::json!({"whenIdle": true}));
+        match self.engine.invoke_standing_update(id, tool, call).await? {
+            aitvaras_policy::CallResult::Succeeded(_) => Ok(true),
+            aitvaras_policy::CallResult::Failed(message) => Err(CoreError::Invalid { message }),
+            _ => Ok(false),
+        }
     }
 
     /// A Mac listens only while other devices need to reach it (D9): while
@@ -1038,8 +1264,8 @@ impl Core {
         let trust = aitvaras_peer::Peers::load(&peers_file).trust();
         let port_file = peers_file.with_file_name("port");
         let bind = {
-            let port_file = port_file.clone();
-            rekey::blocking(move || Ok(kept_port(&port_file))).await?
+            let (port_file, chosen) = (port_file.clone(), self.chosen_port()?);
+            rekey::blocking(move || Ok(kept_port(&port_file, chosen))).await?
         };
         let (mesh, inbox) = QuicMesh::start(identity, trust, QuicConfig::on_demand(bind))
             .await
@@ -1492,6 +1718,294 @@ impl Core {
             .await
     }
 
+    /// Asks for a login: a `confirmable` call, so a card waits here; the
+    /// CLI starts once a paired device approves it.
+    pub(crate) async fn ask_login(
+        &self,
+        owner: String,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<LoginRequest, CoreError> {
+        let store = self.store.clone();
+        let reader = store.clone();
+        let wanted = account.clone();
+        let account = match wanted {
+            None => None,
+            Some(id) => Some(
+                tokio::task::spawn_blocking(move || {
+                    reader.read(|conn| crate::accounts::for_sign_in(conn, cli, &id))
+                })
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "cancelled".into(),
+                })??
+                .ok_or_else(|| CoreError::not_found("account"))?,
+            ),
+        };
+        let invocation = InvocationId::new(store.ids().as_ref());
+        let login = invocation.to_string();
+        self.logins
+            .request(cli, account.clone(), owner.clone(), login.clone())?;
+        let call = ToolCall {
+            tool: LOGIN_TOOL.to_owned(),
+            input: serde_json::json!({
+                "cli": cli,
+                "login": login,
+                "account": account.map(|account| account.id),
+            }),
+            project: None,
+            provenance: Provenance {
+                input: Some(format!(
+                    "request from device {}",
+                    owner.chars().take(12).collect::<String>()
+                )),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            // The executing peer picks the mode: a sign-in always asks.
+            mode: Mode::Ask,
+        };
+        let mut changes = store.subscribe();
+        let engine = self.engine.clone();
+        let logins = self.logins.clone();
+        let id = login.clone();
+        let task = tokio::spawn(async move {
+            let result = engine.invoke(invocation, call).await;
+            match &result {
+                Ok(aitvaras_policy::CallResult::Succeeded(_)) => {}
+                Ok(other) => logins.declined(&id, other.message_for_agent()),
+                Err(e) => logins.declined(&id, e.to_string()),
+            }
+            result
+        });
+        let deadline = tokio::time::Instant::now() + LOGIN_CARD_WAIT;
+        loop {
+            let reader = store.clone();
+            let card = tokio::task::spawn_blocking(move || {
+                reader.read(|conn| aitvaras_store::approvals::by_invocation(conn, invocation))
+            })
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "cancelled".into(),
+            })??;
+            if let Some(card) = card {
+                return Ok(LoginRequest {
+                    login,
+                    card: card.id.to_string(),
+                });
+            }
+            if task.is_finished() {
+                return Err(CoreError::Invalid {
+                    message: "The sign-in couldn't be asked for.".into(),
+                });
+            }
+            match tokio::time::timeout_at(deadline, changes.recv()).await {
+                Ok(Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                _ => {
+                    return Err(CoreError::Invalid {
+                        message: "The sign-in couldn't be asked for.".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Signs an account of this device in, for the user at this device:
+    /// asking is their click on the executing device, so it answers its own
+    /// card. The link still opens only on another click.
+    pub async fn start_login(
+        self: &Arc<Self>,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<String, CoreError> {
+        let request = self
+            .ask_login(self.store.device_hex(), cli, account)
+            .await?;
+        self.approve(&request.card, false).await?;
+        Ok(request.login)
+    }
+
+    /// Types the code the provider's page showed into this device's login.
+    pub async fn paste_login_code(&self, login: &str, code: &str) -> Result<(), CoreError> {
+        self.logins
+            .paste(login, &self.store.device_hex(), code)
+            .await
+    }
+
+    pub async fn cancel_login(&self, login: &str) -> Result<(), CoreError> {
+        self.logins.cancel(login, &self.store.device_hex()).await
+    }
+
+    /// This device's agents, their accounts and its own sign-ins.
+    pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Subscription {
+        let (store, logins) = (self.store.clone(), self.logins.clone());
+        let owner = self.store.device_hex();
+        Subscription::from_task(self.runtime.spawn(async move {
+            let mut changed = logins.watch();
+            let mut stored = store.subscribe();
+            let refresh = logins.clone();
+            // Ends with this task: it waits in the same select.
+            let checking = async move {
+                loop {
+                    refresh.refresh(false).await;
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+            };
+            tokio::pin!(checking);
+            let mut last: Option<AgentsView> = None;
+            loop {
+                let (reader, states) = (store.clone(), logins.clone());
+                let accounts = tokio::task::spawn_blocking(move || {
+                    reader.read(|conn| crate::accounts::load(conn, &states))
+                })
+                .await
+                .ok()
+                .and_then(Result::ok);
+                if let Some(accounts) = accounts {
+                    let view = AgentsView {
+                        accounts,
+                        clis: logins.clis(),
+                        logins: logins.rows_for(&owner),
+                    };
+                    if last.as_ref() != Some(&view) {
+                        listener.on_agents(view.clone());
+                        last = Some(view);
+                    }
+                }
+                tokio::select! {
+                    r = changed.changed() => if r.is_err() { return },
+                    () = crate::remote::host::agents_changed(&mut stored) => {}
+                    () = &mut checking => {}
+                }
+            }
+        }))
+    }
+
+    /// Lets one of the user's devices use this one, or no longer (D35).
+    /// The app asks for the system's user check first. `requested_by`: the
+    /// device where the user did it, if another.
+    pub async fn set_device_access(
+        &self,
+        device: &str,
+        allowed: bool,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
+        let mesh = self.mesh_link()?;
+        let hex = id.to_hex();
+        let store = self.store.clone();
+        let name =
+            tokio::task::spawn_blocking(move || store.read(|conn| accepted::accepted(conn, &hex)))
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "cancelled".into(),
+                })??
+                .map(|device| device.name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| crate::remote::devices::UNNAMED.to_owned());
+        let input = serde_json::to_value(crate::access::Input {
+            device: id.to_hex(),
+            name,
+            allowed,
+            me: mesh.network.local_id().to_hex(),
+            by: requested_by.map(DeviceId::to_hex),
+        })
+        .map_err(|error| CoreError::Invalid {
+            message: error.to_string(),
+        })?;
+        self.user_call(crate::access::ACCESS_TOOL, input, None, requested_by)
+            .await?;
+        if !allowed && let Some(host) = &mesh.host {
+            // What it watches here ends now, not at its next request.
+            host.forget(&id);
+        }
+        // It asks for its status again and learns it.
+        let client = mesh.client.clone();
+        self.runtime.spawn(async move { client.hint(id).await });
+        Ok(())
+    }
+
+    /// The other devices and whether they may use this one.
+    pub async fn device_access(&self) -> Result<Vec<crate::AccessRow>, CoreError> {
+        let me = self.mesh_link()?.network.local_id().to_hex();
+        let store = self.store.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            store.read(|conn| crate::access::rows(conn, &me, None))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "cancelled".into(),
+        })??)
+    }
+
+    /// Adds an account of `agent` on this device; the first one is the
+    /// agent itself. `requested_by`: the device that asked, if another.
+    pub async fn add_agent(
+        &self,
+        agent: ChatAgent,
+        name: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let change = crate::accounts::Change::Add {
+            agent,
+            name: name.to_owned(),
+        };
+        self.change_accounts(change, requested_by).await
+    }
+
+    pub async fn rename_agent(
+        &self,
+        account: &str,
+        name: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let change = crate::accounts::Change::Rename {
+            title: self.account_title(account).await?,
+            account: account.to_owned(),
+            name: name.to_owned(),
+        };
+        self.change_accounts(change, requested_by).await
+    }
+
+    /// Takes an account out of use and signs it out. Its chats stay
+    /// readable. Refused while a turn runs on it.
+    pub async fn remove_agent(
+        &self,
+        account: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let change = crate::accounts::Change::Remove {
+            title: self.account_title(account).await?,
+            account: account.to_owned(),
+        };
+        self.change_accounts(change, requested_by).await
+    }
+
+    async fn account_title(&self, account: &str) -> Result<String, CoreError> {
+        let backend = aitvaras_chat::Backend::parse(account)
+            .ok_or_else(|| CoreError::not_found("account"))?;
+        let store = self.store.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_chat::backend_title(conn, &backend))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "cancelled".into(),
+        })??)
+    }
+
+    async fn change_accounts(
+        &self,
+        change: crate::accounts::Change,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let input = serde_json::to_value(change).map_err(|error| CoreError::Invalid {
+            message: error.to_string(),
+        })?;
+        self.user_call(crate::accounts::ACCOUNTS_TOOL, input, None, requested_by)
+            .await
+    }
+
     /// Runs a tool the user asked for, here or from another device
     /// (`requested_by`), through this device's policy: logged, and asking
     /// only if its risk needs it in Auto.
@@ -1576,6 +2090,9 @@ impl Core {
             crate::proposals::UserDecision::new(id, revision, approve, credentials, device)?;
         crate::proposals::decide(&self.store, &self.engine, self.mcp_secrets.clone(), choice)
             .await?;
+        if approve {
+            self.start_approved_chats(id).await?;
+        }
         if approve && let Some(gateway) = self.gateway.clone() {
             let core = self.clone();
             let id = id.to_owned();
@@ -1596,6 +2113,43 @@ impl Core {
                     }
                 }
             });
+        }
+        Ok(())
+    }
+
+    /// Starts the chats of a proposal the user just approved, each with the
+    /// message its card showed and its project's defaults for new chats.
+    /// Only the decision that approved it gets here, so none starts twice.
+    async fn start_approved_chats(&self, id: &str) -> Result<(), CoreError> {
+        use aitvaras_store::proposals::ChangeRequest;
+        for request in self.load_proposal(id).await?.requests {
+            let ChangeRequest::StartChat { project, message } = request else {
+                continue;
+            };
+            let project = project.to_string();
+            let defaults = self.new_chat_defaults(&project).await?;
+            let account = defaults.account.unwrap_or(defaults.agent);
+            let backend = aitvaras_chat::Backend::parse(&account)
+                .ok_or_else(|| CoreError::not_found("agent"))?;
+            self.chats
+                .start_chat_with(
+                    project_id(&project)?,
+                    backend,
+                    &message,
+                    aitvaras_chat::StartOptions {
+                        // Never the project's last Full access: the user
+                        // chooses that chat by chat (D14).
+                        mode: Some(match defaults.mode {
+                            ChatMode::Ask => aitvaras_model::Mode::Ask,
+                            _ => aitvaras_model::Mode::Auto,
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(|error| CoreError::Invalid {
+                    message: format!("Approved, but the new chat didn't start: {error}"),
+                })?;
         }
         Ok(())
     }
@@ -1973,7 +2527,9 @@ impl Core {
         requested_by: &DeviceId,
     ) -> Result<(), CoreError> {
         let own = aitvaras_model::settings::find(setting).is_some_and(|def| {
-            def.kind == aitvaras_model::settings::SettingKind::ThisDevice && def.has_value()
+            def.kind == aitvaras_model::settings::SettingKind::ThisDevice
+                && def.has_value()
+                && !def.only_here()
         });
         if !own {
             return Err(CoreError::Invalid {
@@ -2040,18 +2596,38 @@ impl Core {
         })??;
         // The setting may name an alias; the chip knows only concrete ids.
         let mut model = defaults.model;
-        if let Ok(kind) = aitvaras_chat::parse_agent(&defaults.agent)
+        if let Ok(backend) = aitvaras_chat::parse_backend(&defaults.agent)
             && let Some(info) = self
                 .chats
-                .agent_models(kind)
+                .agent_models(backend)
                 .await?
                 .into_iter()
                 .find(|info| info.is(&model))
         {
             model = info.id;
         }
+        // Only agents set up here, once any is: else the first of them.
+        let store = self.store.clone();
+        let set_up =
+            tokio::task::spawn_blocking(move || store.read(aitvaras_store::accounts::active))
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "cancelled".into(),
+                })??;
+        let mut backend = defaults.agent;
+        if let Some(first) = set_up.first()
+            && !set_up.iter().any(|account| account.id == backend)
+        {
+            backend = first.id.clone();
+            model = String::new();
+        }
+        let agent = aitvaras_chat::Backend::parse(&backend).map_or_else(
+            || backend.clone(),
+            |b| aitvaras_chat::agent_name(b.kind).into(),
+        );
         Ok(crate::settings::NewChatDefaultsView {
-            agent: defaults.agent,
+            account: (backend != agent).then_some(backend),
+            agent,
             model,
             effort: defaults.effort,
             mode: defaults.mode.into(),
@@ -2313,7 +2889,7 @@ impl Core {
     pub async fn start_chat_with(
         &self,
         project: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         text: &str,
         mode: Option<ChatMode>,
         worktree: bool,
@@ -2325,7 +2901,7 @@ impl Core {
             .chats
             .start_chat_with(
                 project_id(project)?,
-                agent.kind(),
+                agent.into().backend()?,
                 text,
                 aitvaras_chat::StartOptions {
                     mode: mode.map(Into::into),
@@ -2597,13 +3173,13 @@ impl Core {
     pub async fn set_chat_agent(
         &self,
         chat: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         model: &str,
         effort: &str,
     ) -> Result<(), CoreError> {
         Ok(self
             .chats
-            .set_agent(chat_id(chat)?, agent.kind(), model, effort)
+            .set_agent(chat_id(chat)?, agent.into().backend()?, model, effort)
             .await?)
     }
 
@@ -2715,22 +3291,127 @@ impl Core {
     }
 
     pub async fn create_project(&self, name: &str) -> Result<ProjectRow, CoreError> {
-        let name = name.trim().to_owned();
-        if name.is_empty() {
-            return Err(CoreError::Invalid {
-                message: "A project needs a name.".into(),
-            });
-        }
-        if name.chars().count() > MAX_PROJECT_NAME {
-            return Err(CoreError::Invalid {
-                message: format!("Project names can be at most {MAX_PROJECT_NAME} characters."),
-            });
-        }
+        let name = project_name(name)?;
         let project = self
             .store
             .write(move |ctx| ctx.create_project(&name))
             .await?;
         Ok(ProjectRow::from(&project))
+    }
+
+    /// Creates a project with its folder and instructions in one write.
+    /// Everything is checked first; when it fails, there is no project.
+    pub async fn create_project_with(&self, new: NewProject) -> Result<ProjectRow, CoreError> {
+        let name = project_name(&new.name)?;
+        let instructions = project_instructions(&new.instructions)?;
+        let (folder, made) = match new.folder {
+            NewProjectFolder::Elsewhere => (None, false),
+            NewProjectFolder::Existing { path } => {
+                let is_dir = tokio::fs::metadata(&path)
+                    .await
+                    .is_ok_and(|meta| meta.is_dir());
+                if !std::path::Path::new(&path).is_absolute() || !is_dir {
+                    return Err(CoreError::Invalid {
+                        message: "Choose an existing folder.".into(),
+                    });
+                }
+                (Some(path), false)
+            }
+            NewProjectFolder::Default => {
+                let path = self.default_project_folder(&name).await?;
+                let existed = tokio::fs::metadata(&path).await.is_ok();
+                tokio::fs::create_dir_all(&path)
+                    .await
+                    .map_err(|error| CoreError::Invalid {
+                        message: format!("Can't create {path}: {error}"),
+                    })?;
+                (Some(path), !existed)
+            }
+        };
+        let stored = folder.clone();
+        let created = self
+            .store
+            .write(move |ctx| {
+                let project = ctx.create_project(&name)?;
+                if !instructions.is_empty() {
+                    ctx.set_project_instructions(project.id, &instructions)?;
+                }
+                if let Some(folder) = &stored {
+                    aitvaras_store::chats::set_folder(ctx, project.id, Some(folder))?;
+                }
+                Ok(project)
+            })
+            .await;
+        match created {
+            Ok(project) => Ok(ProjectRow {
+                folder,
+                ..ProjectRow::from(&project)
+            }),
+            Err(error) => {
+                if let (true, Some(folder)) = (made, folder) {
+                    // Only an empty folder goes.
+                    let _ = tokio::fs::remove_dir(folder).await;
+                }
+                Err(error.into())
+            }
+        }
+    }
+
+    /// The folder [`NewProjectFolder::Default`] would use for `name`.
+    pub async fn default_project_folder(&self, name: &str) -> Result<String, CoreError> {
+        let name = project_name(name)?;
+        let store = self.store.clone();
+        let used = tokio::task::spawn_blocking(move || store.read(aitvaras_store::chats::folders))
+            .await
+            .map_err(|error| CoreError::Invalid {
+                message: error.to_string(),
+            })??;
+        // A project that doesn't exist yet: every used folder is another's.
+        let fresh = aitvaras_model::ProjectId(uuid::Uuid::from_u128(u128::MAX));
+        folders::free_default_folder(&self.home, &name, fresh, &used)
+            .map(|path| path.to_string_lossy().into_owned())
+            .ok_or_else(|| CoreError::Invalid {
+                message: "No free folder name is left.".into(),
+            })
+    }
+
+    /// Lets chats of `project` read the files of `reads`, or no longer: the
+    /// project page's "Linked projects". Every device follows.
+    pub async fn set_project_link(
+        &self,
+        project: &str,
+        reads: &str,
+        linked: bool,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let (project, reads) = (project_id(project)?, project_id(reads)?);
+        let input = serde_json::json!({"project": project, "reads": reads, "linked": linked});
+        self.user_call(crate::links::LINK_TOOL, input, Some(project), requested_by)
+            .await
+    }
+
+    /// Renames a project on every device. Its folders keep their names.
+    pub async fn rename_project(&self, project: &str, name: &str) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let name = project_name(name)?;
+        self.store
+            .write(move |ctx| ctx.rename_project(project, &name))
+            .await?;
+        Ok(())
+    }
+
+    /// Sets what every agent in the project is told, from the next turn.
+    pub async fn set_project_instructions(
+        &self,
+        project: &str,
+        instructions: &str,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let instructions = project_instructions(instructions)?;
+        self.store
+            .write(move |ctx| ctx.set_project_instructions(project, &instructions))
+            .await?;
+        Ok(())
     }
 
     /// Sets where the project's files live (D22). Replicated, so every
@@ -2836,6 +3517,26 @@ impl Core {
             keychain_asks,
             installer,
             move |card, summary| on_approval(card.to_string(), summary),
+        )
+        .await
+    }
+
+    /// Has the app install `offered` without a card, where the user turned
+    /// "Update on its own" on (D32).
+    pub async fn update_app_on_its_own(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        installer: Arc<dyn crate::AppInstaller>,
+    ) -> Result<bool, CoreError> {
+        crate::app_update::update_app_on_its_own(
+            &self.engine,
+            self.store.ids().as_ref(),
+            app,
+            running,
+            offered,
+            installer,
         )
         .await
     }
@@ -3388,13 +4089,14 @@ impl RemoteDevice {
     pub async fn start_chat_with(
         &self,
         project: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         text: &str,
         mode: Option<ChatMode>,
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<String, CoreError> {
-        let action = if model.is_none() && effort.is_none() {
+        let AgentPick { agent, account } = agent.into();
+        let action = if model.is_none() && effort.is_none() && account.is_none() {
             // What an older device understands.
             match mode {
                 Some(mode) => Action::StartChatInMode {
@@ -3417,6 +4119,7 @@ impl RemoteDevice {
                 mode,
                 model,
                 effort,
+                account,
             }
         };
         match self.act(action).await? {
@@ -3456,11 +4159,13 @@ impl RemoteDevice {
     pub async fn set_chat_agent(
         &self,
         chat: &str,
-        agent: ChatAgent,
+        agent: impl Into<AgentPick>,
         model: &str,
         effort: &str,
     ) -> Result<(), CoreError> {
+        let AgentPick { agent, account } = agent.into();
         self.done(Action::SetChatAgent {
+            account,
             chat: chat.to_owned(),
             agent,
             model: model.to_owned(),
@@ -3779,11 +4484,51 @@ impl RemoteDevice {
     }
 
     /// Asks the device to sign `cli` in; an approval card waits there.
-    pub async fn start_login(&self, cli: SignInCli) -> Result<LoginRequest, CoreError> {
-        match self.act(Action::StartLogin { cli }).await? {
+    pub async fn start_login(
+        &self,
+        cli: SignInCli,
+        account: Option<String>,
+    ) -> Result<LoginRequest, CoreError> {
+        match self.act(Action::StartLogin { cli, account }).await? {
             Reply::LoginRequested { login, card } => Ok(LoginRequest { login, card }),
             _ => Err(unexpected()),
         }
+    }
+
+    /// Lets `device` use that one, or no longer ([`Core::set_device_access`]).
+    pub async fn set_access(&self, device: &str, allowed: bool) -> Result<(), CoreError> {
+        self.done(Action::SetAccess {
+            device: device.to_owned(),
+            allowed,
+        })
+        .await?;
+        // What waited for the yes goes out now, not at the next check.
+        self.client.check_soon();
+        Ok(())
+    }
+
+    /// Adds an account of `agent` there ([`Core::add_agent`]).
+    pub async fn add_agent(&self, agent: ChatAgent, name: &str) -> Result<(), CoreError> {
+        self.done(Action::AddAgent {
+            agent,
+            name: name.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn rename_agent(&self, account: &str, name: &str) -> Result<(), CoreError> {
+        self.done(Action::RenameAgent {
+            account: account.to_owned(),
+            name: name.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn remove_agent(&self, account: &str) -> Result<(), CoreError> {
+        self.done(Action::RemoveAgent {
+            account: account.to_owned(),
+        })
+        .await
     }
 
     /// Listens on this device's `localhost:<port>` for the login's browser
@@ -3830,13 +4575,17 @@ fn trusted_ids(network: &dyn crate::remote::Network, client: &RemoteClient) -> V
     ids
 }
 
-/// The port from `file` if it's free, else a random one, on every network.
-fn kept_port(file: &std::path::Path) -> std::net::SocketAddr {
+/// The port the user chose, else the one from `file`, whichever is free,
+/// else a random one, on every network.
+fn kept_port(file: &std::path::Path, chosen: Option<u16>) -> std::net::SocketAddr {
     let any = |port: u16| std::net::SocketAddr::from(([0u16; 8], port));
-    std::fs::read_to_string(file)
+    let kept = std::fs::read_to_string(file)
         .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .filter(|port| std::net::UdpSocket::bind(any(*port)).is_ok())
+        .and_then(|text| text.trim().parse().ok());
+    chosen
+        .into_iter()
+        .chain(kept)
+        .find(|port| std::net::UdpSocket::bind(any(*port)).is_ok())
         .map_or_else(|| any(0), any)
 }
 
@@ -3918,14 +4667,14 @@ mod tests {
     fn the_port_stays_unless_it_is_taken() {
         let dir = tempfile::tempdir().expect("dir");
         let file = dir.path().join("port");
-        assert_eq!(kept_port(&file).port(), 0, "any, the first time");
+        assert_eq!(kept_port(&file, None).port(), 0, "any, the first time");
         let taken = std::net::UdpSocket::bind("[::]:0").expect("bind");
         let port = taken.local_addr().expect("addr").port();
         std::fs::write(&file, format!("{port}\n")).expect("write");
-        assert_eq!(kept_port(&file).port(), 0, "taken");
+        assert_eq!(kept_port(&file, None).port(), 0, "taken");
         drop(taken);
-        assert_eq!(kept_port(&file).port(), port);
+        assert_eq!(kept_port(&file, None).port(), port);
         std::fs::write(&file, "70000").expect("write");
-        assert_eq!(kept_port(&file).port(), 0, "garbage");
+        assert_eq!(kept_port(&file, None).port(), 0, "garbage");
     }
 }

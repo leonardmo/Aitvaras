@@ -37,18 +37,20 @@ struct UpdateSection: View {
         case .upToDate: "Up to date."
         case .available(let version): "Version \(version) is available."
         case .installing(let version): "Installing \(version). The app quits and opens again."
+        case .downloading(let version): "Downloading \(version)…"
+        case .ready(let version): "Version \(version) installs when you quit."
         case .failed(let message): "The update didn't install: \(message)"
         }
     }
 
     @ViewBuilder private var control: some View {
         switch updates.state {
-        case .available(let version):
+        case .available(let version), .ready(let version):
             Button("Update to \(version)…") { updates.requestUpdate() }
                 .disabled(updates.asking)
         case .idle, .upToDate, .failed:
             Button("Check for Updates") { updates.check() }
-        case .checking, .installing:
+        case .checking, .installing, .downloading:
             ProgressView().controlSize(.small)
         case .unsupported, .pinned:
             EmptyView()

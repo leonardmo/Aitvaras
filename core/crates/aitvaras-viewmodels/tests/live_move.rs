@@ -27,6 +27,10 @@ async fn moves_and_continues(agent: ChatAgent) {
     let mac = peer(&net, "Mac").await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
+    for (used, user) in [(&server.core, &mac.core), (&mac.core, &server.core)] {
+        let id = user.device_id().unwrap();
+        used.set_device_access(&id, true, None).await.unwrap();
+    }
     let project = mac.core.create_project("Live").await.unwrap().id;
     let p: aitvaras_model::ProjectId = project.parse().unwrap();
     until("the project syncs", Duration::from_secs(10), || {

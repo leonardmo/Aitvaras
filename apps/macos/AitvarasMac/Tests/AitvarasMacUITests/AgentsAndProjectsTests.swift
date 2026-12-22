@@ -1,0 +1,255 @@
+import AitvarasCore
+import AppKit
+import SwiftUI
+import XCTest
+@testable import AitvarasMacUI
+
+/// The agents of a device, who may use it, its network settings and the
+/// project page, against the real core.
+@MainActor
+final class AgentsAndProjectsTests: XCTestCase {
+    private var directory: URL!
+    private var session: AppSession!
+    private var clis: StandInCLIs!
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-projects-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        clis = try StandInCLIs(in: directory)
+        session = try await AppSession.open(
+            database: directory.appendingPathComponent("core.sqlite"),
+            notifier: MacNotifier(enabled: false), agentsEnabled: false)
+        try await until("the first screens") {
+            session.settings.rows.hasLoaded && session.generalProjectId != nil && session.agents != nil
+        }
+    }
+
+    override func tearDown() async throws {
+        await session.close()
+        session = nil
+        clis.remove()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func until(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("timed out waiting for \(what)")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    private func folder(_ name: String) throws -> String {
+        let url = directory.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.path
+    }
+
+    private func account(_ id: String, _ agent: ChatAgent, models: [ChatModel] = []) -> AgentAccount {
+        AgentAccount(
+            id: id, agent: agent, title: id, name: "", state: .signedIn, version: nil, models: models)
+    }
+
+    private func model(_ id: String) -> ChatModel {
+        ChatModel(
+            id: id, name: id, description: "", efforts: [], defaultEffort: nil, isDefault: true, more: false)
+    }
+
+    // MARK: Agents (#344, P2)
+
+    func testAFreshInstallHasNoAgentAndAsksForOne() async throws {
+        XCTAssertEqual(session.accounts(on: .mac), [])
+        XCTAssertTrue(session.needsAgent(for: nil))
+        session.showAddAgent(on: .mac)
+        XCTAssertEqual(session.settings.location, .thisMac)
+        XCTAssertEqual(session.addingAgent?.place, .mac)
+
+        try await session.core.addAgent(agent: .codex, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        XCTAssertFalse(session.needsAgent(for: nil))
+        XCTAssertEqual(session.agents(on: .mac), [.codex], "only what is set up is offered")
+
+        let first = try XCTUnwrap(session.accounts(on: .mac)?.first)
+        XCTAssertEqual(first.id, ChatAgent.codex.backend)
+        session.removeAgent(first, on: .mac)
+        try await until("no agent again") { session.needsAgent(for: nil) }
+    }
+
+    func testASecondAccountNeedsANameAndCanBeRenamed() async throws {
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the first") { session.accounts(on: .mac)?.count == 1 }
+        do {
+            try await session.core.addAgent(agent: .claudeCode, name: " ")
+            XCTFail("two accounts without a name can't be told apart")
+        } catch {}
+        try await session.core.addAgent(agent: .claudeCode, name: "Work")
+        try await until("the second") { session.accounts(on: .mac)?.count == 2 }
+        let work = try XCTUnwrap(session.accounts(on: .mac)?.first { $0.name == "Work" })
+        XCTAssertEqual(work.title, "Claude Code (Work)")
+        session.renameAgent(work, to: "Office", on: .mac)
+        try await until("its new name") {
+            session.accounts(on: .mac)?.contains { $0.id == work.id && $0.name == "Office" } == true
+        }
+
+        // Agents are off here, as in any isolated profile: removing the
+        // first account leaves the machine's own login alone.
+        try await session.core.removeAgent(account: ChatAgent.claudeCode.backend)
+        XCTAssertFalse(clis.log.contains("logout"), clis.log)
+        try await session.core.removeAgent(account: work.id)
+        XCTAssertTrue(clis.log.contains("claude auth logout"), "its own accounts do sign out")
+    }
+
+    func testThePickerListsEachAccountWithItsOwnModels() {
+        let options = AgentOption.all(
+            [.claudeCode, .codex],
+            accounts: [account("claude", .claudeCode), account("claude@work", .claudeCode, models: [model("big")])],
+            models: [.claudeCode: [model("small")]])
+        XCTAssertEqual(options.map(\.id), ["claude", "claude@work", "codex"])
+        XCTAssertEqual(options.map(\.account), [nil, "claude@work", nil])
+        XCTAssertEqual(options[0].models.map(\.id), ["small"], "its own list isn't read yet")
+        XCTAssertEqual(options[1].models.map(\.id), ["big"])
+
+        // Another account's pick doesn't carry over.
+        let work = ModelChoice(agent: .claudeCode, model: "big", effort: "", account: "claude@work")
+        let first = ModelChoice.forNewChat(
+            agent: .claudeCode, picked: work, projectDefault: nil, here: true, in: [model("small")])
+        XCTAssertEqual(first, ModelChoice(agent: .claudeCode, model: "small", effort: ""))
+        let kept = ModelChoice.forNewChat(
+            agent: .claudeCode, account: "claude@work", picked: work, projectDefault: nil, here: true,
+            in: [model("big")])
+        XCTAssertEqual(kept, work)
+    }
+
+    // MARK: Network (D9)
+
+    func testReachableOnAndPortTakeOnlyWhatTheyCan() {
+        XCTAssertEqual(NetworkGroup.json(["192.0.2.1"], "192.0.2.2", on: true), #"["192.0.2.1","192.0.2.2"]"#)
+        XCTAssertNil(NetworkGroup.json(["192.0.2.1"], "192.0.2.1", on: false), "none left: all networks")
+        XCTAssertEqual(NetworkGroup.port(" 51820 "), 51820)
+        for bad in ["", "0", "80", "70000", "-1", "port"] { XCTAssertNil(NetworkGroup.port(bad), bad) }
+    }
+
+    // MARK: The project page (J1, R1)
+
+    func testANewProjectNeedsANameAndAFolder() {
+        let draft = ProjectDraft()
+        XCTAssertEqual(draft.missing, "Give it a name first.")
+        draft.name = "  "
+        XCTAssertNotNil(draft.missing)
+        draft.name = "Garden"
+        XCTAssertNil(draft.missing)
+        draft.macFolder = .none
+        XCTAssertEqual(draft.missing, "It needs a folder on at least one device.")
+        draft.deviceFolders["server"] = .some(nil)
+        XCTAssertNil(draft.missing, "one on another device is enough")
+    }
+
+    func testCreateProjectSetsEverythingAndOpensAChat() async throws {
+        session.startNewProject()
+        XCTAssertEqual(session.selection, .newProject)
+        let draft = try XCTUnwrap(session.projectDraft)
+        let path = try folder("garden")
+        draft.name = " Garden "
+        draft.instructions = "Use metric units."
+        draft.macFolder = .existing(path)
+        draft.agent = ModelChoice(agent: .codex, model: "", effort: "")
+        draft.mode = .ask
+
+        // Looking elsewhere keeps what was typed.
+        session.select(.activity)
+        session.startNewProject()
+        XCTAssertTrue(session.projectDraft === draft)
+
+        await session.create(draft)
+        XCTAssertNil(session.lastError)
+        XCTAssertNil(session.projectDraft)
+        let project = try XCTUnwrap(session.projects.rows.first { $0.name == "Garden" })
+        XCTAssertEqual(session.selection, .newChat(project: project.id))
+        XCTAssertEqual(project.folder, path)
+        XCTAssertEqual(project.instructions, "Use metric units.")
+
+        // The same values on its settings page.
+        let own = ProjectSettings(project: project.id, core: session.core)
+        try await until("its settings") { own.agent != nil && own.mode != nil }
+        XCTAssertEqual(own.agent?.agent, .codex)
+        XCTAssertEqual(own.mode, .ask)
+        own.close()
+    }
+
+    func testAFolderThatIsGoneCreatesNothingAndKeepsTheForm() async throws {
+        session.startNewProject()
+        let draft = try XCTUnwrap(session.projectDraft)
+        draft.name = "Garden"
+        draft.macFolder = .existing(directory.appendingPathComponent("missing").path)
+        await session.create(draft)
+        XCTAssertNotNil(session.lastError)
+        XCTAssertTrue(session.projectDraft === draft)
+        XCTAssertEqual(session.selection, .newProject)
+        XCTAssertFalse(draft.creating)
+        XCTAssertFalse(session.projects.rows.contains { $0.name == "Garden" })
+        session.cancelNewProject()
+        XCTAssertNil(session.projectDraft)
+        XCTAssertEqual(session.selection, .newChat(project: nil))
+    }
+
+    func testAProjectWithoutAFolderAsksForOne() async throws {
+        let id = try await session.core.createProject(name: "Garden").id
+        try await until("the project") { session.projects.rows.count == 2 }
+        XCTAssertTrue(session.needsFolder(id))
+        XCTAssertFalse(session.needsFolder(try XCTUnwrap(session.generalProjectId)), "General has its own")
+        session.setFolder(try folder("garden"), for: id, on: .mac)
+        try await until("the folder") { !session.needsFolder(id) }
+        XCTAssertEqual(session.placesWithoutFolder(for: id), [])
+    }
+
+    func testLinkedProjectsShowAndGo() async throws {
+        let garden = try await session.core.createProject(name: "Garden").id
+        let kitchen = try await session.core.createProject(name: "Kitchen").id
+        session.link(garden, reads: kitchen, linked: true)
+        func links(_ id: String) -> [String] {
+            session.projects.rows.first { $0.id == id }?.links.map(\.name) ?? []
+        }
+        try await until("the link") { links(garden) == ["Kitchen"] }
+        XCTAssertEqual(links(kitchen), [], "in one direction only")
+        session.link(garden, reads: kitchen, linked: false)
+        try await until("no link") { links(garden).isEmpty }
+    }
+
+    func testSettingsLeadBackToTheProjectPage() async throws {
+        let id = try await session.core.createProject(name: "Garden").id
+        try await until("the project") { session.projects.rows.count == 2 }
+        session.select(.project(id))
+        session.select(.settings)
+        session.leaveSettings()
+        XCTAssertEqual(session.selection, .project(id))
+    }
+
+    /// Every new page draws, in the states the tests above reach.
+    func testThePagesDraw() async throws {
+        let id = try await session.core.createProject(name: "Garden").id
+        try await until("the project") { session.projects.rows.count == 2 }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: RootView(session: session))
+        window.contentView = host
+        session.settings.location = .thisMac
+        for selection in [SidebarSelection.newChat(project: id), .project(id), .settings] {
+            session.select(selection)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(session.selection, selection)
+        }
+        session.startNewProject()
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(session.lastError)
+        window.contentView = nil
+    }
+}

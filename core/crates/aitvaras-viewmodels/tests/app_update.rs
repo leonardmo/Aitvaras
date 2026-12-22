@@ -188,3 +188,40 @@ async fn the_card_says_when_macos_will_ask_for_the_keychain() {
     h.core.deny(&card, None).await.unwrap();
     assert!(!update.await.unwrap().unwrap());
 }
+
+/// "Update on its own" is the user's standing yes: without it, and on a
+/// device kept at its version, nothing installs without a card.
+#[tokio::test]
+async fn only_the_users_switch_installs_without_a_card() {
+    use aitvaras_model::settings::id;
+    let h = open().await;
+    let installer = Installer::new(None);
+    let update = async |offered: &str| {
+        h.core
+            .update_app_on_its_own(
+                "Aitvaras".into(),
+                "1.0.0".into(),
+                offered.into(),
+                installer.clone(),
+            )
+            .await
+    };
+    let set = async |setting: &str, on: &str| {
+        let done = h.core.set_setting(setting, None, Some(on), None).await;
+        done.unwrap();
+    };
+    assert!(!update("1.1.0").await.unwrap(), "off by default");
+    set(id::UPDATES_AUTOMATIC, "true").await;
+    set(id::UPDATES_KEEP_VERSION, "true").await;
+    assert!(!update("1.1.0").await.unwrap(), "kept at its version");
+    set(id::UPDATES_KEEP_VERSION, "false").await;
+    assert!(update("1.0.0").await.is_err(), "no downgrade or reinstall");
+    assert!(installer.asked().is_empty());
+
+    assert!(update("1.1.0").await.unwrap());
+    assert_eq!(installer.asked(), ["1.1.0"]);
+    let entries = log(&h);
+    let entry = entries.last().unwrap();
+    assert_eq!(entry.tool, "device.update");
+    assert_eq!(entry.provenance.input.as_deref(), Some("update on its own"));
+}

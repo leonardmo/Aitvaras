@@ -12,7 +12,7 @@ use aitvarasd::install::InstallKind;
 use aitvarasd::update::{
     self, ARCHIVE_BINARY, ARCHIVE_HELPER, UpdateError, UpdateKey, clean_leftovers, verify_offer,
 };
-use aitvarasd::updater::{UpdateTool, Updater};
+use aitvarasd::updater::{Restart, UpdateTool, Updater};
 use common::*;
 
 fn offer(key: &TestKey, version: &str) -> (Vec<u8>, Vec<u8>) {
@@ -427,7 +427,7 @@ async fn the_update_tool_installs_and_asks_for_a_restart() {
         .await
         .expect("update");
     assert!(out.summary.contains(NEWER));
-    assert!(rx.try_recv().is_ok(), "restart requested");
+    assert_eq!(rx.try_recv().ok(), Some(Restart::Now), "restart requested");
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
 }
 
@@ -509,4 +509,57 @@ async fn two_approved_updates_install_once_and_never_clobber_each_other() {
         .filter(|h| h.starts_with("download/"))
         .count();
     assert_eq!(downloads, 1);
+}
+
+/// "Update on its own" (D32): off, a check only looks; on, it installs and
+/// asks for a restart once no chat works. A device kept at its version
+/// doesn't even look.
+#[tokio::test]
+async fn the_background_check_does_what_the_user_set() {
+    use aitvaras_model::settings::id;
+    use aitvaras_viewmodels::{AgentSource, Core, CoreConfig};
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    feed.publish(&key, NEWER, good_archive(NEWER));
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let before = std::fs::read(&exe).expect("read");
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.agents = AgentSource::Disabled;
+    let core = Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+        .await
+        .expect("core");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let updater = Updater::new(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe.clone(),
+        tx,
+    );
+    let look = async || {
+        let tool = UpdateTool::new(updater.clone());
+        aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+    };
+    let set = async |setting: &str, on: &str| {
+        let done = core.set_setting(setting, None, Some(on), None).await;
+        done.expect("set");
+    };
+    set(id::UPDATES_KEEP_VERSION, "true").await;
+    set(id::UPDATES_AUTOMATIC, "true").await;
+    look().await;
+    assert!(feed.hits().is_empty(), "kept at its version");
+
+    set(id::UPDATES_KEEP_VERSION, "false").await;
+    set(id::UPDATES_AUTOMATIC, "false").await;
+    look().await;
+    assert!(!feed.hits().is_empty(), "it looked");
+    assert!(rx.try_recv().is_err());
+    assert_eq!(std::fs::read(&exe).expect("read"), before);
+
+    set(id::UPDATES_AUTOMATIC, "true").await;
+    look().await;
+    assert_eq!(rx.try_recv().ok(), Some(Restart::WhenIdle));
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
+    core.shutdown().await;
 }

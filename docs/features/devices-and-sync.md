@@ -147,9 +147,29 @@ Decisions: D1, D5, D7, D8, D9, D11.
   - **Reachable on** (device settings): all networks, or only chosen
     addresses. The list shows each address with a label (local network,
     likely VPN, public), so the user can pick the VPN address without
-    looking anything up. On the server it's `aitvarasd --listen <address>`
-    (one address).
-  - **Port:** random on first start, kept, and changeable in settings.
+    looking anything up. A handshake on any other address gets no answer,
+    and a chosen address that is gone (a VPN that is down) opens no other.
+    `aitvarasd --listen <address>` binds one address for that run and wins
+    over the setting, which is also the way back in.
+  - **Port:** random on first start, kept, and changeable in settings. The
+    earlier port keeps answering until Aitvaras restarts, so devices that
+    are online learn the new one first. One that is offline all that time
+    finds a server only at a port it knows. A port something else uses
+    changes nothing, and the page says so. `aitvarasd --port` wins.
+  - Both are the user's alone: agents can't propose them.
+
+- **May use this device (D35).** Each device's page lists the other devices
+  with a switch, Always or Never, and Never is the default after pairing.
+  Without it a device syncs and shows the read-only chat copies, but can't
+  run, change or answer anything there. The composer's device menu shows a
+  device that doesn't allow this one greyed out, "Not allowed", with
+  **Allow…**, which opens the switch. When only another device can say yes,
+  the switch says so. On a server, `aitvarasd allow <device id>` does the
+  same; it is the way in when the only other device with a screen is gone.
+  A worker the user started on a device still reports back to its chat here,
+  also when that device may not use this one. That holds on the device the
+  worker was started from: if the chat moves to another one, that one has to
+  allow the worker's device for more reports to arrive.
 
 ## Capabilities and the mesh
 
@@ -199,12 +219,17 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   names both versions, and only **Update** on that card installs. The app
   then quits and opens again.
 - **Check for updates automatically** (on by default, This Mac → Updates)
-  checks once a day and only shows what it found. Nothing installs without
-  the card. Installing on its own, per device, is left out of M1 (#359):
-  it needs an answer to how a per-device setting counts as standing
-  approval under D14.
+  checks once a day and only shows what it found.
 - **Keep this version** pins the Mac: it neither checks nor installs, and
   an update already approved is dropped, also one already downloaded.
+- **Update on its own** (off by default, per device, the user's alone to
+  switch): a Mac downloads and checks a new version in the background and
+  installs it when the user quits; the page says "Version X installs when
+  you quit". Turning it off, or **Keep this version**, throws a waiting
+  version away. A server looks every six hours, waits until no chat works,
+  installs and restarts. A `.deb` or container install only shows its
+  command. There is no card, because the switch is the OK; the policy reads
+  the switch itself right before each install and the activity log names it.
 - The update goes through the core's policy as `device.update`
   (`confirmable`, always asks) and is in the activity log.
 - **What it accepts.** The feed (`aitvaras-mac-appcast.xml` on the latest

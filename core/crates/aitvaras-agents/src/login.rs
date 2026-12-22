@@ -95,6 +95,16 @@ impl LoginCli {
         }
     }
 
+    /// The command that signs it out, removing its stored login; `None`
+    /// for a CLI Aitvaras doesn't sign out.
+    pub fn logout_args(self) -> Option<&'static [&'static str]> {
+        match self {
+            LoginCli::ClaudeCode => Some(&["auth", "logout"]),
+            LoginCli::Codex => Some(&["logout"]),
+            LoginCli::GitHub => None,
+        }
+    }
+
     /// Whether the user finishes by entering a code shown on this device
     /// (a device-code login) rather than by a callback.
     pub fn uses_device_code(self) -> bool {
@@ -213,6 +223,25 @@ pub fn login_env(parent: &[(String, String)]) -> Vec<(String, String)> {
     env.extend(launch::claude_config_env(parent));
     env.push(("NO_COLOR".to_owned(), "1".to_owned()));
     env
+}
+
+/// [`login_env`] for an account with a CLI home of its own (#344): the
+/// CLI signs in, reports and signs out there and nowhere else. Makes the
+/// folder if it's missing.
+pub fn account_env(
+    parent: &[(String, String)],
+    kind: AgentKind,
+    home: &Path,
+) -> std::io::Result<Vec<(String, String)>> {
+    launch::ensure_account_home(home)?;
+    let key = match kind {
+        AgentKind::Claude => "CLAUDE_CONFIG_DIR",
+        AgentKind::Codex => "CODEX_HOME",
+    };
+    let mut env = login_env(parent);
+    env.retain(|(name, _)| name != key);
+    env.push((key.to_owned(), home.to_string_lossy().into_owned()));
+    Ok(env)
 }
 
 /// Where the program is, through the same search as agent launches; `gh`

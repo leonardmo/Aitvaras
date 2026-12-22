@@ -84,7 +84,19 @@ struct FakeRunner {
 
 #[async_trait]
 impl LoginRunner for FakeRunner {
-    fn command(&self, cli: LoginCli, scratch: PathBuf) -> Option<LoginCommand> {
+    fn installed(&self, _cli: LoginCli) -> bool {
+        true
+    }
+    async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> bool {
+        true
+    }
+    fn command(
+        &self,
+        cli: LoginCli,
+        account: Option<&str>,
+        scratch: PathBuf,
+    ) -> Option<LoginCommand> {
+        assert!(account.is_none(), "these tests use the first account");
         Some(LoginCommand {
             cli,
             program: self.script.clone(),
@@ -98,7 +110,7 @@ impl LoginRunner for FakeRunner {
             scratch,
         })
     }
-    async fn check(&self, _cli: LoginCli) -> SignInState {
+    async fn check(&self, _cli: LoginCli, _account: Option<&str>) -> SignInState {
         if self.done.exists() {
             SignInState::SignedIn
         } else {
@@ -251,11 +263,41 @@ async fn pair(
     let link = server.mesh.open_pairing().encode();
     let id = mac.core.pair(&link).await.unwrap();
     assert_eq!(id, device(1).to_hex());
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     (server, mac, net)
 }
 
 fn general() -> String {
     aitvaras_model::ProjectId::GENERAL.to_string()
+}
+
+/// Switching "May use this device" off ends what that device watches there
+/// at once, not at its next request (D35).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_access_off_ends_what_a_device_watches() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let first = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Seen")
+        .await
+        .unwrap();
+    chats.deliveries.until(|| chats.get(&first).is_some()).await;
+
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    let after = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Not for the Mac")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(chats.get(&after).is_none(), "it still watched");
 }
 
 struct DeviceFeed {
@@ -922,7 +964,10 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     let _cards = remote.subscribe_approvals(cards.clone());
 
     // Asking makes a card on the server; nothing runs yet.
-    let request = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    let request = remote
+        .start_login(SignInCli::ClaudeCode, None)
+        .await
+        .unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
     assert_eq!(cards.cards()[0].id, request.card);
     let stage = |d: &Option<DeviceDetails>| {
@@ -967,6 +1012,7 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
         .await
         .unwrap();
     approving::let_in(&mac.core, &other.core).await;
+    approving::may_use_each_other(&[&server.core, &other.core]).await;
     let from_other = other
         .core
         .on(&device(1).to_hex())
@@ -1103,7 +1149,7 @@ async fn a_denied_or_expired_sign_in_never_reaches_the_cli() {
     let _cards = remote.subscribe_approvals(cards.clone());
 
     // Denied: the CLI never starts.
-    let denied = remote.start_login(SignInCli::Codex).await.unwrap();
+    let denied = remote.start_login(SignInCli::Codex, None).await.unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
     remote.deny(&denied.card, None).await.unwrap();
     assert!(
@@ -1112,7 +1158,10 @@ async fn a_denied_or_expired_sign_in_never_reaches_the_cli() {
     );
 
     // Approved after the window closed: it doesn't start.
-    let late = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    let late = remote
+        .start_login(SignInCli::ClaudeCode, None)
+        .await
+        .unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     remote.approve(&late.card, false).await.unwrap();
@@ -1131,7 +1180,10 @@ async fn a_callback_is_relayed_once_even_while_the_cli_still_waits() {
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let cards = ApprovalsMirror::new();
     let _cards = remote.subscribe_approvals(cards.clone());
-    let request = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    let request = remote
+        .start_login(SignInCli::ClaudeCode, None)
+        .await
+        .unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
     remote.approve(&request.card, false).await.unwrap();
 
@@ -1171,6 +1223,7 @@ async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
         .await
         .unwrap();
     approving::let_in(&mac.core, &other.core).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &other.core]).await;
 
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let details = Arc::new(Mutex::new(None::<DeviceDetails>));
@@ -1181,7 +1234,10 @@ async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
     }));
     let cards = ApprovalsMirror::new();
     let _cards = remote.subscribe_approvals(cards.clone());
-    let request = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    let request = remote
+        .start_login(SignInCli::ClaudeCode, None)
+        .await
+        .unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
     remote.approve(&request.card, false).await.unwrap();
     // The CLI is waiting for its callback (the link can come before it).
@@ -1289,6 +1345,7 @@ async fn usage_limits_reach_this_device_and_paired_ones() {
             })
         };
         let expected = vec![AgentUsage {
+            account: None,
             agent: ChatAgent::Codex,
             five_hour: window(five_hour.unwrap() as u8),
             weekly: window(40),
@@ -1381,7 +1438,7 @@ async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let cards = ApprovalsMirror::new();
     let _cards = remote.subscribe_approvals(cards.clone());
-    let request = remote.start_login(SignInCli::Codex).await.unwrap();
+    let request = remote.start_login(SignInCli::Codex, None).await.unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
 
     remote.cancel_login(&request.login).await.unwrap();
@@ -1541,8 +1598,43 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
         .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 2))
         .await;
 
-    // Back online: they go out in order, as separate turns.
+    // Meanwhile the user switched "May use this device" off there: back
+    // online, the messages keep waiting and say for what (D35).
+    let me = mac.core.device_id().unwrap();
+    server
+        .core
+        .set_device_access(&me, false, None)
+        .await
+        .unwrap();
     net.set_online(device(1), true);
+    let blocked = || {
+        rows.lock()
+            .unwrap()
+            .iter()
+            .any(|r: &DeviceRow| r.name == "server" && r.may_use == Some(false))
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !blocked() {
+        assert!(tokio::time::Instant::now() < deadline, "the refusal shows");
+        let _ = remote.list_folder(None, false).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Err(CoreError::Invalid { message }) = remote
+        .turn_action(
+            &chat,
+            TurnAction::HoldQueued {
+                id: queue[0].id.clone(),
+            },
+        )
+        .await
+    else {
+        panic!("a kept message can't be edited");
+    };
+    assert!(message.contains("until you allow this device"), "{message}");
+    assert_eq!(agent.sent(), ["Hello"], "nothing went out without the yes");
+
+    // Allowed again: they go out in order, as separate turns.
+    remote.set_access(&me, true).await.unwrap();
     // Any contact sees it back (in the app: the subscription's keep-alive
     // or the minute's check), once the mesh's back-off after the failed
     // contact (10 s, OFFLINE_BACKOFF) is over.
@@ -1675,6 +1767,8 @@ async fn the_servers_settings_refuse_what_isnt_its_own_and_fail_offline() {
         (id::CHATS_MODE, Some("\"fullAccess\"")),
         (id::PROJECT_MODE, Some("\"fullAccess\"")),
         (id::ACTIVITY_CLEAR, Some("1")),
+        // About the screen in front of its user.
+        (id::NOTIFICATIONS, Some("false")),
         ("no.such", Some("1")),
         (id::APPEARANCE_MODE, Some("\"turbo\"")),
         (id::APPEARANCE_MODE, Some("{not json")),
@@ -1891,6 +1985,7 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
     let mac = peer(&net, 2, false, None, window).await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
 
     eventually("the server's models reach the Mac", || {
@@ -1995,6 +2090,7 @@ async fn an_older_device_still_starts_chats_without_a_model() {
     let mac = peer(&net, 2, false, None, window).await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let start = |mode, model: Option<&str>| {
         let (remote, model) = (remote.clone(), model.map(str::to_owned));
@@ -2997,4 +3093,166 @@ mod conversations {
                 .is_none()
         );
     }
+}
+
+/// CLIs whose sign-ins are kept per account, with every call noted.
+#[derive(Debug, Default)]
+struct AccountRunner {
+    signed_in: Mutex<Vec<Option<String>>>,
+    signed_out: Mutex<Vec<Option<String>>>,
+}
+
+#[async_trait]
+impl LoginRunner for AccountRunner {
+    fn installed(&self, cli: LoginCli) -> bool {
+        cli == LoginCli::ClaudeCode
+    }
+    async fn sign_out(&self, _cli: LoginCli, account: Option<&str>) -> bool {
+        self.signed_out
+            .lock()
+            .unwrap()
+            .push(account.map(str::to_owned));
+        true
+    }
+    fn command(
+        &self,
+        cli: LoginCli,
+        account: Option<&str>,
+        scratch: PathBuf,
+    ) -> Option<LoginCommand> {
+        self.signed_in
+            .lock()
+            .unwrap()
+            .push(account.map(str::to_owned));
+        Some(LoginCommand {
+            cli,
+            program: "/usr/bin/true".into(),
+            args: vec![],
+            env: vec![],
+            scratch,
+        })
+    }
+    async fn check(&self, _cli: LoginCli, account: Option<&str>) -> SignInState {
+        let account = account.map(str::to_owned);
+        if self.signed_in.lock().unwrap().contains(&account) {
+            SignInState::SignedIn
+        } else {
+            SignInState::SignedOut
+        }
+    }
+}
+
+/// Another device changes the server's accounts: the server's policy and
+/// log see it, and only the account it named is touched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_devices_agents_are_managed_from_another_one() {
+    let runner = Arc::new(AccountRunner::default());
+    let (server, mac, _net) = pair(Some(runner.clone()), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let accounts = || {
+        let details = details.lock().unwrap();
+        details
+            .as_ref()
+            .map(|d| d.accounts.clone())
+            .unwrap_or_default()
+    };
+
+    remote.add_agent(ChatAgent::ClaudeCode, "").await.unwrap();
+    remote
+        .add_agent(ChatAgent::ClaudeCode, "Work")
+        .await
+        .unwrap();
+    // Not installed there.
+    assert!(remote.add_agent(ChatAgent::Codex, "").await.is_err());
+    wait_on(&mut rx, || accounts().len() == 2).await;
+    let work = accounts().into_iter().find(|a| a.name == "Work").unwrap();
+
+    // Signing in still waits for its card on the server.
+    let request = remote
+        .start_login(SignInCli::ClaudeCode, Some(work.id.clone()))
+        .await
+        .unwrap();
+    assert!(runner.signed_in.lock().unwrap().is_empty());
+    remote.approve(&request.card, false).await.unwrap();
+    wait_on(&mut rx, || {
+        accounts()
+            .iter()
+            .any(|a| a.id == work.id && a.state == SignInState::SignedIn)
+    })
+    .await;
+    let own = work.id.strip_prefix("claude@").unwrap().to_owned();
+    assert_eq!(*runner.signed_in.lock().unwrap(), [Some(own.clone())]);
+    assert!(
+        remote
+            .start_login(SignInCli::Codex, Some(work.id.clone()))
+            .await
+            .is_err(),
+        "another CLI's account"
+    );
+
+    // A chat on it, then its removal: refused while the turn runs.
+    let chat = remote
+        .start_chat_with(
+            &general(),
+            aitvaras_viewmodels::AgentPick::new(ChatAgent::ClaudeCode, Some(work.id.clone())),
+            "Hello",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let ran = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::chats::get(conn, chat.parse().unwrap()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(ran.agent, work.id);
+    assert!(remote.remove_agent(&work.id).await.is_err());
+    remote.stop_chat(&chat).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while remote.remove_agent(&work.id).await.is_err() {
+        assert!(tokio::time::Instant::now() < deadline, "still refused");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    wait_on(&mut rx, || accounts().len() == 1).await;
+    assert_eq!(*runner.signed_out.lock().unwrap(), [Some(own)]);
+    // Its chat stays, but can't go on with the removed account, although
+    // its agent was still up: the turn fails and no agent starts.
+    let launched = server.launcher.launched();
+    remote.send_message(&chat, "More").await.unwrap();
+    let id = chat.parse().unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let record = server
+            .core
+            .store()
+            .read(|conn| aitvaras_store::chats::get(conn, id))
+            .unwrap()
+            .unwrap();
+        if record.status == aitvaras_store::chats::ChatStatus::Failed {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{record:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.launcher.launched(), launched);
+
+    let log = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, 200))
+        .unwrap();
+    let changes: Vec<_> = log
+        .iter()
+        .filter(|e| e.tool == aitvaras_viewmodels::ACCOUNTS_TOOL)
+        .collect();
+    assert!(changes.len() >= 3, "every change is in the server's log");
 }

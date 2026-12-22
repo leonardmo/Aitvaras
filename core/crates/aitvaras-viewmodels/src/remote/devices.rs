@@ -6,6 +6,8 @@
 use aitvaras_peer::{StatusReport, UpdateStatus};
 use serde::{Deserialize, Serialize};
 
+use crate::access::AccessRow;
+use crate::accounts::AgentAccount;
 use crate::logins::{CliRow, LoginRow};
 use crate::usage::AgentUsage;
 
@@ -42,6 +44,10 @@ pub struct DeviceRow {
     /// This device can't reach it, but both sync with the server of this
     /// name.
     pub syncs_through: Option<String>,
+    /// It lets this device use it (D35); `None` until it said.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub may_use: Option<bool>,
 }
 
 /// What a device is called that never said its name.
@@ -131,6 +137,10 @@ impl From<&UpdateStatus> for DeviceUpdate {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// One device's own page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -148,6 +158,24 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub usage: Vec<AgentUsage>,
+    /// The agents set up there and their accounts.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub accounts: Vec<AgentAccount>,
+    /// Whether the device looking may use this one. Without it the page
+    /// says only what this device is and who may use it (D35). A peer from
+    /// before that rule doesn't say it, and lets every paired device.
+    #[serde(default = "yes")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub may_use: bool,
+    /// The other devices and whether they may use this one.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub access: Vec<AccessRow>,
+    /// How it can be reached. An older peer says nothing.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub network: Option<crate::NetworkView>,
 }
 
 impl DeviceDetails {
@@ -156,6 +184,7 @@ impl DeviceDetails {
         clis: Vec<CliRow>,
         logins: Vec<LoginRow>,
         usage: Vec<AgentUsage>,
+        accounts: Vec<AgentAccount>,
     ) -> Self {
         DeviceDetails {
             name: report.name.clone(),
@@ -174,6 +203,10 @@ impl DeviceDetails {
             clis,
             logins,
             usage,
+            accounts,
+            may_use: false,
+            access: Vec::new(),
+            network: None,
         }
     }
 }
@@ -207,7 +240,19 @@ mod tests {
             app_version: None,
             newer: false,
             syncs_through: None,
+            may_use: None,
         }
+    }
+
+    /// A 0.1.0 device doesn't say whether this one may use it; it may.
+    #[test]
+    fn a_device_from_before_access_lets_this_one_use_it() {
+        let details: DeviceDetails = serde_json::from_value(serde_json::json!({
+            "name": "Server", "appVersion": "0.1.0", "update": {"state": "upToDate"},
+            "tools": [], "clis": [], "logins": [],
+        }))
+        .unwrap();
+        assert!(details.may_use);
     }
 
     #[test]

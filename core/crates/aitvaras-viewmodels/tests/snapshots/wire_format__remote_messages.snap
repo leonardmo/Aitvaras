@@ -109,6 +109,45 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "startLogin",
+      "cli": "claudeCode",
+      "account": "claude@ab12"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "addAgent",
+      "agent": "codex",
+      "name": "Work"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "renameAgent",
+      "account": "codex@ab12",
+      "name": "Office"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "setAccess",
+      "device": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "allowed": true
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "removeAgent",
+      "account": "codex@ab12"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "loginCallback",
       "login": "l",
       "target": "/callback?code=x&state=y"

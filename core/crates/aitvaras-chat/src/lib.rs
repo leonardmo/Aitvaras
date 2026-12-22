@@ -21,6 +21,7 @@
 
 pub mod attachments;
 mod bridge;
+pub mod caches;
 mod edit_audit;
 mod gateway;
 pub mod git;
@@ -32,7 +33,7 @@ mod title;
 
 /// The Auto reviewer (D33), for launchers' [`Launcher::reviewer`].
 pub use aitvaras_review as reviewer;
-pub use bridge::{agent_name, agent_title, summarize};
+pub use bridge::{Backend, agent_name, agent_title, backend_title, summarize};
 pub use gateway::{ChatGateway, ChatLaunch, Helper};
 pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launched, Launcher};
 pub use service::{
@@ -40,7 +41,7 @@ pub use service::{
     DISCARD_TOOL, Disagreement, FLAGGED, HandoverAnswer, HandoverCard, HandoverState, Live,
     MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, Returned, Reviewing,
     RunningChat, Sent, Sibling, StartOptions, ToolReview, TurnContext, WorktreeRemoval,
-    backend_sessions, handover_state, model_state, ordered_files, parse_agent, pin_choice,
-    pin_default, short_id,
+    backend_sessions, handover_state, model_state, ordered_files, parse_agent, parse_backend,
+    pin_choice, pin_default, short_id,
 };
 pub use title::placeholder_title;

@@ -52,13 +52,15 @@ struct ComposerSection: View {
                 }))
             }
             Self.panel(ModelColumns(
-                choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"), models: Self.models,
-                agents: ChatAgent.all, switching: [.codex: AgentSwitch(hasSession: true, messages: 12)],
-                usage: [.claudeCode: busy, .codex: calm],
+                choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+                options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
+                switching: [.codex: AgentSwitch(hasSession: true, messages: 12)],
+                usage: ["claude": busy, "codex": calm],
                 sizes: [.claudeCode: ["sonnet": 1_000_000, "haiku": 200_000]]) { _, _ in })
             Self.panel(ModelColumns(
-                choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"), models: Self.models,
-                agents: ChatAgent.all, usage: [.claudeCode: calm], problems: [.codex: "Signed out"]) { _, _ in })
+                choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+                options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
+                usage: ["claude": calm], problems: ["codex": "Signed out"]) { _, _ in })
         }
         sample("Switching the agent: the catch-up line, the card over budget, Summarize greyed and running") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {

@@ -91,6 +91,9 @@
   --layout-rail-width: 44px;
   --layout-sidebar-icon-width: 34px;
   --layout-settings-width: 680px;
+  --layout-sheet-width: 380px;
+  --layout-number-field-width: 84px;
+  --layout-instructions-height: 96px;
   --composer-editor-min: 38px;
   --composer-send-size: 40px;
   --composer-usage-mini-width: 64px;

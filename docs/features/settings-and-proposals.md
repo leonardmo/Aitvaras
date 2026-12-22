@@ -148,3 +148,6 @@ in #123.
   device in use, held for later or immediately, bundled at a break. Urgent
   items always go through. It is quiet by design: every proactive
   notification can say why it came now.
+- **On this device** (its own page only, never another device's): notifications
+  on or off, and their sound. Nothing is posted for the chat the user is
+  looking at. Agents can't propose turning them off.

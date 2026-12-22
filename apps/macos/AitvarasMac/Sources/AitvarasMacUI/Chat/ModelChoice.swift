@@ -10,13 +10,20 @@ struct ModelChoice: Equatable {
     /// Empty: the CLI's own default (its CLI listed no models).
     var model: String
     var effort: String
+    /// The account when it isn't the agent's first one (#344).
+    var account: String?
+
+    /// The account's id, as the core stores it.
+    var backend: String { account ?? agent.backend }
 
     /// A new chat's choice: the remembered one where the list still has
     /// it, else the CLI's default model with its default effort.
-    static func pinned(agent: ChatAgent, model: String, effort: String, in models: [ChatModel]) -> ModelChoice {
-        guard !models.isEmpty else { return ModelChoice(agent: agent, model: "", effort: "") }
+    static func pinned(
+        agent: ChatAgent, model: String, effort: String, account: String? = nil, in models: [ChatModel]
+    ) -> ModelChoice {
+        guard !models.isEmpty else { return ModelChoice(agent: agent, model: "", effort: "", account: account) }
         let info = models.first { $0.id == model } ?? models.first { $0.isDefault } ?? models[0]
-        return ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info))
+        return ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info), account: account)
     }
 
     /// What a new chat starts with. `here`: it runs on this Mac, whose
@@ -24,12 +31,17 @@ struct ModelChoice: Equatable {
     /// when the user picks no model (its project's, or the last one picked
     /// there), so the chip names none then (#282).
     static func forNewChat(
-        agent: ChatAgent, picked: ModelChoice?, projectDefault: ModelChoice?, here: Bool, in models: [ChatModel]
+        agent: ChatAgent, account: String? = nil, picked: ModelChoice?, projectDefault: ModelChoice?, here: Bool,
+        in models: [ChatModel]
     ) -> ModelChoice {
-        let picked = picked?.agent == agent ? picked : nil
-        guard here || picked?.model.isEmpty == false else { return ModelChoice(agent: agent, model: "", effort: "") }
-        let chosen = picked ?? (projectDefault?.agent == agent ? projectDefault : nil)
-        return .pinned(agent: agent, model: chosen?.model ?? "", effort: chosen?.effort ?? "", in: models)
+        let backend = account ?? agent.backend
+        let picked = picked?.backend == backend ? picked : nil
+        guard here || picked?.model.isEmpty == false else {
+            return ModelChoice(agent: agent, model: "", effort: "", account: account)
+        }
+        let chosen = picked ?? (projectDefault?.backend == backend ? projectDefault : nil)
+        return .pinned(
+            agent: agent, model: chosen?.model ?? "", effort: chosen?.effort ?? "", account: account, in: models)
     }
 
     /// The effort to keep on `model`: the chosen one where it accepts it,
@@ -47,7 +59,7 @@ struct ModelChoice: Equatable {
 
     /// This choice with another model, keeping the effort where it can.
     func with(model info: ChatModel) -> ModelChoice {
-        ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info))
+        ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info), account: account)
     }
 
     /// The model is no longer in its CLI's list.
@@ -151,21 +163,52 @@ extension ChatAgent {
     static let all: [ChatAgent] = [.claudeCode, .codex]
 }
 
-/// The Model chip and its picker (M1): three columns, agent (with its usage),
-/// then its models, then the chosen model's effort levels. `agents` lists the agents
+/// An agent in the picker's first column: each account has its own row once
+/// the device has several of one agent.
+struct AgentOption: Identifiable, Equatable {
+    let agent: ChatAgent
+    /// `nil` for the agent's first account.
+    var account: String?
+    let title: String
+    let models: [ChatModel]
+
+    var id: String { account ?? agent.backend }
+
+    /// The accounts of `agents` where they are known, else one row each.
+    static func all(
+        _ agents: [ChatAgent], accounts: [AgentAccount], models: [ChatAgent: [ChatModel]]
+    ) -> [AgentOption] {
+        agents.flatMap { agent -> [AgentOption] in
+            let own = accounts.filter { $0.agent == agent }
+            guard !own.isEmpty else {
+                return [AgentOption(agent: agent, title: agent.title, models: models[agent] ?? [])]
+            }
+            return own.map { account in
+                AgentOption(
+                    agent: agent, account: account.id == agent.backend ? nil : account.id, title: account.title,
+                    models: account.models.isEmpty ? models[agent] ?? [] : account.models)
+            }
+        }
+    }
+}
+
+/// The Model chip and its picker (M1): three columns, agent (with its usage), then its
+/// models, then the chosen model's effort levels. `agents` lists the agents
 /// it may switch to: in a running chat, another one catches up on what it
 /// missed (#282).
 struct ModelChip: View {
     let choice: ModelChoice
     let models: [ChatAgent: [ChatModel]]
     let agents: [ChatAgent]
+    /// The accounts set up on the device that runs the chat.
+    var accounts: [AgentAccount] = []
     /// In a running chat: what switching to each other agent does, for
     /// the dot after its name and the line under it.
     var switching: [ChatAgent: AgentSwitch] = [:]
-    /// Each agent's limits on the chat's device.
-    var usage: [ChatAgent: [UsageReading]] = [:]
-    /// Agents that can't run on the chat's device, and why.
-    var problems: [ChatAgent: String] = [:]
+    /// Each account's limits on the chat's device, by the account's id.
+    var usage: [String: [UsageReading]] = [:]
+    /// Accounts that can't run on the chat's device, and why.
+    var problems: [String: String] = [:]
     /// Each model's context size, where a turn reported it.
     var sizes: [ChatAgent: [String: UInt64]] = [:]
     /// A change waits for the next turn.
@@ -174,24 +217,29 @@ struct ModelChip: View {
     var reachable = true
     /// A new chat on another device: no model picked leaves it to that one.
     var leavesToDevice = false
+    /// The chat's account was removed there.
+    var gone = false
     /// The picker opened: time to check the agents again.
     var opened: () -> Void = {}
     let choose: (ModelChoice) -> Void
 
-    private var current: [ChatModel] { models[choice.agent] ?? [] }
+    private var options: [AgentOption] { AgentOption.all(agents, accounts: accounts, models: models) }
+    private var current: [ChatModel] {
+        options.first { $0.id == choice.backend }?.models ?? models[choice.agent] ?? []
+    }
     private var unnamed: String { leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault }
     private var retired: Bool { choice.isRetired(in: current) }
 
     var body: some View {
         let effort = choice.shownEffort(in: current)
         ChipPicker(chip: Chip(
-            text: retired ? "\(choice.model) is retired" : choice.name(in: current, unnamed: unnamed),
-            symbol: retired ? "exclamationmark.triangle" : pending ? "clock" : choice.agent.symbol,
-            tone: retired ? .risk : .neutral, opensMenu: true,
-            detail: retired || effort.isEmpty ? nil : effort.capitalized)
+            text: gone ? "Pick an agent" : retired ? "\(choice.model) is retired" : choice.name(in: current, unnamed: unnamed),
+            symbol: gone || retired ? "exclamationmark.triangle" : pending ? "clock" : choice.agent.symbol,
+            tone: gone || retired ? .risk : .neutral, opensMenu: true,
+            detail: gone || retired || effort.isEmpty ? nil : effort.capitalized)
         ) { close in
             ModelColumns(
-                choice: choice, models: models, agents: agents, switching: switching,
+                choice: choice, options: options, switching: switching,
                 usage: usage, problems: problems, sizes: sizes, leavesToDevice: leavesToDevice
             ) { picked, done in
                 choose(picked)
@@ -204,7 +252,10 @@ struct ModelChip: View {
     }
 
     private var help: String {
-        let title = choice.title(in: current, unnamed: unnamed)
+        // The account by name, where there is one.
+        let account = accounts.first { $0.id == choice.account }?.title
+        let title = [account, choice.title(in: current, unnamed: unnamed)].compactMap { $0 }.joined(separator: ", ")
+        if gone { return "This chat's account was removed. Pick another agent to go on." }
         if retired {
             return reachable ? "Retired: pick another model" : "Retired: the next message uses the default"
         }
@@ -218,24 +269,28 @@ struct ModelChip: View {
 /// fixed, so it never jumps while choosing; a longer list scrolls.
 struct ModelColumns: View {
     let choice: ModelChoice
-    let models: [ChatAgent: [ChatModel]]
-    let agents: [ChatAgent]
+    let options: [AgentOption]
     var switching: [ChatAgent: AgentSwitch] = [:]
-    /// Each agent's limits, where it reported any.
-    var usage: [ChatAgent: [UsageReading]] = [:]
-    var problems: [ChatAgent: String] = [:]
+    /// Each account's limits, where it reported any.
+    var usage: [String: [UsageReading]] = [:]
+    var problems: [String: String] = [:]
     var sizes: [ChatAgent: [String: UInt64]] = [:]
     var leavesToDevice = false
     /// The new choice, and whether the picker is done.
     let choose: (ModelChoice, Bool) -> Void
 
-    @State private var browsing: ChatAgent?
+    /// The agent whose models are shown, before one is picked.
+    @State private var browsing: String?
 
-    private var agent: ChatAgent { browsing ?? choice.agent }
-    private var list: [ChatModel] { models[agent] ?? [] }
+    private var shown: AgentOption {
+        options.first { $0.id == browsing ?? choice.backend }
+            ?? AgentOption(agent: choice.agent, account: choice.account, title: choice.agent.title, models: [])
+    }
+    private var list: [ChatModel] { shown.models }
+    private var isChosen: Bool { shown.id == choice.backend }
     /// The chosen model, when it's of the agent shown.
     private var picked: ChatModel? {
-        agent == choice.agent ? list.first { $0.id == choice.model } : nil
+        isChosen ? list.first { $0.id == choice.model } : nil
     }
 
     static let agentWidth: CGFloat = 256
@@ -250,17 +305,17 @@ struct ModelColumns: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             column("Agent", width: Self.agentWidth) {
-                ForEach(agents, id: \.self, content: agentRow)
+                ForEach(options, content: agentRow)
             }
             line
             // Named after the agent on its left, whose models these are.
-            column("\(agent.title) models", width: Self.modelWidth) {
+            column("\(shown.title) models", width: Self.modelWidth) {
                 if leavesToDevice || list.isEmpty {
                     PickerRow(
                         title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,
-                        selected: agent == choice.agent && choice.model.isEmpty
+                        selected: isChosen && choice.model.isEmpty
                     ) {
-                        choose(ModelChoice(agent: agent, model: "", effort: ""), true)
+                        choose(ModelChoice(agent: shown.agent, model: "", effort: "", account: shown.account), true)
                     } icon: { EmptyView() }
                 }
                 ForEach(list.filter { !$0.more }, id: \.id, content: modelRow)
@@ -273,18 +328,21 @@ struct ModelColumns: View {
             line
             column("Effort", width: Self.effortWidth) {
                 if let picked, !picked.efforts.isEmpty {
-                    let shown = choice.shownEffort(in: list)
+                    let current = choice.shownEffort(in: list)
                     ForEach(Array(picked.efforts.enumerated()), id: \.element) { index, effort in
-                        PickerRow(title: effort.capitalized, selected: effort == shown) {
-                            choose(ModelChoice(agent: choice.agent, model: choice.model, effort: effort), true)
+                        PickerRow(title: effort.capitalized, selected: effort == current) {
+                            choose(
+                                ModelChoice(
+                                    agent: choice.agent, model: choice.model, effort: effort, account: choice.account),
+                                true)
                         } icon: {
-                            EffortBars(level: index + 1, of: picked.efforts.count, selected: effort == shown)
+                            EffortBars(level: index + 1, of: picked.efforts.count, selected: effort == current)
                         } extra: {
                             if effort == picked.defaultEffort { note("Default") }
                         }
                     }
                 } else {
-                    note(picked == nil && agent == choice.agent && !choice.model.isEmpty ? "" : "No levels")
+                    note(picked == nil && isChosen && !choice.model.isEmpty ? "" : "No levels")
                         .padding(.horizontal, AitvarasTokens.Space.sm)
                         .frame(minHeight: AitvarasTokens.Control.heightMd)
                 }
@@ -305,11 +363,12 @@ struct ModelColumns: View {
             .padding(.horizontal, PickerMetrics.inset)
     }
 
-    private func agentRow(_ item: ChatAgent) -> some View {
-        let session = switching[item]
-        let readings = usage[item] ?? []
+    private func agentRow(_ item: AgentOption) -> some View {
+        // Kept sessions are known per agent, not per account.
+        let session = item.account == nil ? switching[item.agent] : nil
+        let readings = usage[item.id] ?? []
         let spoken = readings.map { "\($0.name) \($0.text)" }.joined(separator: ", ")
-        let problem = problems[item]
+        let problem = problems[item.id]
         let detail = [problem, session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
         // What stops it comes before what it has used.
         let trailing: AnyView? = if let problem {
@@ -322,11 +381,11 @@ struct ModelColumns: View {
         }
         return PickerRow(
             title: item.title, detail: detail.isEmpty ? nil : detail.joined(separator: ". "),
-            selected: item == agent, opens: true, trailing: trailing
+            selected: item == shown, opens: true, trailing: trailing
         ) {
-            browsing = item
+            browsing = item.id
         } icon: {
-            PickerMark(symbol: item.symbol, selected: item == agent)
+            PickerMark(symbol: item.agent.symbol, selected: item == shown)
         } extra: {
             // What switching to it does: "12 new", "Up to date", "Fresh".
             if let session { note(session.short) }
@@ -334,15 +393,16 @@ struct ModelColumns: View {
     }
 
     private func modelRow(_ model: ChatModel) -> some View {
-        let size = sizes[agent]?[model.id].map(ContextSizes.text)
+        let size = sizes[shown.agent]?[model.id].map(ContextSizes.text)
         return PickerRow(
             title: model.name,
             detail: [model.description, size.map { "\($0) tokens of context" }].compactMap { $0 }
                 .filter { !$0.isEmpty }.joined(separator: ". "),
-            selected: agent == choice.agent && choice.model == model.id,
+            selected: isChosen && choice.model == model.id,
             trailing: size.map { AnyView(note($0).monospacedDigit()) }
         ) {
-            let base = choice.agent == agent ? choice : ModelChoice(agent: agent, model: "", effort: "")
+            let base = isChosen
+                ? choice : ModelChoice(agent: shown.agent, model: "", effort: "", account: shown.account)
             choose(base.with(model: model), model.efforts.isEmpty)
             browsing = nil
         } icon: {

@@ -33,6 +33,36 @@ pub struct ProjectRow {
     /// Which devices keep mirrors of its chats (D11). Absent on older peers.
     #[serde(default)]
     pub mirrors: Option<ProjectMirrors>,
+    /// What the user tells every agent in the project; empty for nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub instructions: String,
+    /// The projects whose files its chats may read, besides its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub links: Vec<crate::ProjectLink>,
+}
+
+/// A project as the project page creates it: everything at once, so a
+/// project never exists without a folder because a later step failed (J1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct NewProject {
+    pub name: String,
+    pub instructions: String,
+    pub folder: NewProjectFolder,
+}
+
+/// Where a new project's agents work on this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum NewProjectFolder {
+    /// `~/Aitvaras/Projects/<name>`, created if missing.
+    Default,
+    /// An existing folder the user picked.
+    Existing { path: String },
+    /// None here: the project only has a folder on another device.
+    Elsewhere,
 }
 
 /// Which devices keep read-only mirrors of a project's chats (D11).
@@ -150,6 +180,8 @@ impl From<&Project> for ProjectRow {
             storage: Some(ProjectStorage::LinkedFolder),
             runs_on: Some(NewChatsRunOn::ThisDevice),
             mirrors: Some(ProjectMirrors::AllDevices),
+            instructions: String::new(),
+            links: Vec::new(),
         }
     }
 }
@@ -210,6 +242,8 @@ impl Screen for ProjectsScreen {
                         storage: Some(settings.storage.into()),
                         runs_on: Some(settings.runs_on.into()),
                         mirrors: Some(settings.mirrors.into()),
+                        instructions: settings.instructions,
+                        links: crate::links::of(conn, project.id)?,
                         ..ProjectRow::from(project)
                     })
                 })

@@ -608,6 +608,10 @@ command comes with something they can judge.
   approved plan; until then the CLI's plan mode keeps it from changing
   anything (Claude Code enforces it, with its plan classifier off, D14;
   Codex only follows instructions, and its calls still reach the policy).
+- **Writable folders stay in place.** An agent can't move or delete a folder
+  it may write, only what's inside: a link in its place would open wherever
+  it leads to the next launch. Not in container mode for a writable folder
+  inside another one.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it.
@@ -1039,7 +1043,8 @@ background process, or a job that runs on a schedule or a trigger.
 - **Per platform:**
   - **Server:** the release archive installs `aitvarasd` into the service
     user's own folder, so it replaces its binary and restarts through
-    systemd. The `.deb` (package manager in charge) and the Docker image
+    systemd. On its own it checks every six hours, installs only while no
+    chat works and restarts at once. The `.deb` (package manager in charge) and the Docker image
     (pull) show "update available" with the command instead.
   - **Mac:** Sparkle. Every release is signed with one stable identity, so
     the permissions macOS gave the app survive updates: a self-signed
@@ -1065,9 +1070,9 @@ background process, or a job that runs on a schedule or a trigger.
     Developer ID when it's in the Keychain, the self-signed certificate
     only when asked for, and are ad-hoc otherwise. The feed is a
     Sparkle appcast signed with the same Ed25519 key, and the app refuses to
-    update unless the feed, the archive and the bundle id all check out. In
-    M1 updates install from the button only; installing on its own comes
-    later (#359).
+    update unless the feed, the archive and the bundle id all check out. Where
+    the user turned "Update on its own" on, Sparkle downloads and checks a
+    new version in the background and installs it when they quit the app.
   - **Android:** outside a store, the app downloads the APK and hands it
     to the system installer; store builds update through the store.
   - **iOS:** App Store or TestFlight only.
@@ -1121,3 +1126,30 @@ background process, or a job that runs on a schedule or a trigger.
 - M1 includes project collaboration and the search index it uses. The search
   interface and the cross-project dispatcher remain separate work.
 → [features/chat.md](features/chat.md), [features/agents.md](features/agents.md)
+
+### D35: Using another device takes its own yes ✅
+- Being let in (D9) gives a device sync and read-only chat copies. To **use**
+  another one (run chats there, move chats to it, answer its approvals, browse
+  its folders, sign its agents in, update it, change its settings) the user
+  switches on **May use this device** for it, on the used device's page. The
+  default is Never. A device nobody may use is a client: it controls others
+  and can't be used itself.
+- **Who can switch it on:** the user at the device itself (`aitvarasd allow
+  <device id>` on a server), or on another device with a screen, after Touch
+  ID or the password there. A device can do it for itself only if there was
+  never another one with a screen, and once one was removed, only devices
+  that may use this one can allow others. That is stricter than letting one
+  in (D9): any device can remove the others and then let in a second key, so
+  otherwise a hacked one could help itself. A server never can. Any device
+  with a screen can switch it off.
+- **The used device decides.** It keeps the list in its own database, never in
+  the synced log, and checks it for every request. What a device without the
+  yes still gets is a short list in one place in the code, plus the reports
+  of a worker the user started there to the chat that started it; everything
+  else, also what is added later, is refused. Changes pass the policy and are
+  logged (D14).
+- Switching it off ends what that device watches there at once. Turns it
+  started go on; Stop is on the used device.
+- Devices paired before this rule may still use each other. One that comes
+  back with a new key has to be allowed again.
+→ [features/devices-and-sync.md](features/devices-and-sync.md)

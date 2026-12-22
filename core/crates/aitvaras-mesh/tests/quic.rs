@@ -968,3 +968,114 @@ async fn a_mac_answers_only_while_it_listens() {
     let (server, _rx) = listener().await;
     assert!(server.set_listening(false).is_err(), "a server always does");
 }
+
+/// "Reachable on" (D9): a device that connects to an address the user
+/// didn't choose gets no answer, also with a paired key and an open pairing
+/// link, and an address that is gone opens no other.
+#[tokio::test]
+async fn only_the_chosen_addresses_answer() {
+    let id = DeviceIdentity::generate().expect("identity");
+    let everywhere = SocketAddr::from(([0u16; 8], 0));
+    let config = QuicConfig::listener(everywhere);
+    let (server, rx) = QuicMesh::start(id, TrustStore::new(), config)
+        .await
+        .expect("start");
+    let _seen = echo(rx);
+    let at = SocketAddr::from(([127, 0, 0, 1], server.port().expect("port")));
+
+    let gone: std::net::IpAddr = "192.0.2.1".parse().expect("ip");
+    server.set_reach(vec![gone]);
+    assert_eq!(server.reachable_addrs().expect("addrs"), vec![]);
+    let (first, _rx) = phone().await;
+    let refused = first.pair(&server.open_pairing(vec![at])).await;
+    assert!(matches!(refused, Err(MeshError::Offline(_))), "{refused:?}");
+    assert_eq!(server.stats().handshakes_failed, 0, "nothing was answered");
+
+    server.set_reach(vec![gone, at.ip()]);
+    first
+        .pair(&server.open_pairing(vec![at]))
+        .await
+        .expect("pair");
+    let (paired, _rx) = phone().await;
+    paired
+        .pair(&server.open_pairing(vec![at]))
+        .await
+        .expect("pair");
+    // An open connection stays; a new one of a paired device doesn't.
+    server.set_reach(vec![gone]);
+    let open = paired
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(open.expect("still connected"), b"echo:hi");
+    first.trust().pin(server.local_id());
+    server.revoke(&first.local_id());
+    server.trust().pin(first.local_id());
+    first.set_peer_addrs(server.local_id(), vec![at]);
+    let refused = first
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    // All of them again.
+    server.set_reach(Vec::new());
+    let (late, _rx) = phone().await;
+    late.pair(&server.open_pairing(vec![at]))
+        .await
+        .expect("pair");
+}
+
+/// A new port answers at once and is the one others are told; the first
+/// one keeps answering for those that don't know it yet. Both follow
+/// listening and a new key, and a taken port changes nothing.
+#[tokio::test]
+async fn a_new_port_answers_beside_the_first() {
+    let id = DeviceIdentity::generate().expect("identity");
+    let (mac, rx) = QuicMesh::start(id, TrustStore::new(), QuicConfig::on_demand(loopback()))
+        .await
+        .expect("start");
+    let _seen = echo(rx);
+    let first = mac.local_addr().expect("addr");
+    let taken = std::net::UdpSocket::bind(loopback()).expect("bind");
+    let free = {
+        let probe = std::net::UdpSocket::bind(loopback()).expect("bind");
+        probe.local_addr().expect("addr")
+    };
+    assert!(
+        mac.set_port(taken.local_addr().expect("addr").port())
+            .is_err()
+    );
+    assert_eq!(mac.port().expect("port"), first.port());
+
+    mac.set_port(free.port()).expect("move");
+    mac.set_port(free.port()).expect("again changes nothing");
+    assert_eq!(mac.reachable_addrs().expect("addrs"), vec![free]);
+    // It doesn't listen yet, on either.
+    for at in [first, free] {
+        let (other, _rx) = phone().await;
+        let early = other.pair(&mac.open_pairing(vec![at])).await;
+        assert!(matches!(early, Err(MeshError::Offline(_))), "{early:?}");
+    }
+    mac.set_listening(true).expect("listen");
+    mac.replace_identity(DeviceIdentity::generate().expect("identity"))
+        .expect("new key");
+    for at in [first, free] {
+        let (other, _rx) = phone().await;
+        other.pair(&mac.open_pairing(vec![at])).await.expect("pair");
+    }
+    // Back to the first: the other one ends.
+    mac.set_port(first.port()).expect("back");
+    assert_eq!(mac.port().expect("port"), first.port());
+    let (other, _rx) = phone().await;
+    let gone = other.pair(&mac.open_pairing(vec![free])).await;
+    assert!(gone.is_err(), "{gone:?}");
+
+    let fixed = QuicConfig {
+        fixed_port: true,
+        ..QuicConfig::listener(loopback())
+    };
+    let id = DeviceIdentity::generate().expect("identity");
+    let (server, _rx) = QuicMesh::start(id, TrustStore::new(), fixed)
+        .await
+        .expect("start");
+    assert!(server.set_port(free.port()).is_err());
+}

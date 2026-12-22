@@ -123,6 +123,40 @@ pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool>
 /// app-server can't ignore them (D13, #251). It has its own sign-in.
 pub const CODEX_HOME_DIR: &str = ".aitvaras/codex";
 
+/// Where the homes of the accounts beyond each CLI's first are (#344),
+/// below the home folder: one folder each, only for this user. No launch
+/// reads another account's.
+pub const ACCOUNTS_DIR: &str = ".aitvaras/accounts";
+
+/// The CLI home of the account `own` (letters and digits) of `kind`.
+/// `None` for a name that isn't plain.
+pub fn account_home(home: &Path, kind: AgentKind, own: &str) -> Option<PathBuf> {
+    let plain = !own.is_empty()
+        && own.len() <= 32
+        && own
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let kind = match kind {
+        AgentKind::Claude => "claude",
+        AgentKind::Codex => "codex",
+    };
+    plain.then(|| home.join(ACCOUNTS_DIR).join(format!("{kind}-{own}")))
+}
+
+/// Creates an account's home (only for this user) if it's missing. Refuses
+/// a link in its place: a launch may write where it leads.
+pub fn ensure_account_home(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    if std::fs::symlink_metadata(dir)?.is_symlink() {
+        return Err(std::io::Error::other("a link is in its place"));
+    }
+    Ok(())
+}
+
 /// [`CODEX_HOME_DIR`] below `home`.
 pub fn codex_home(home: &Path) -> PathBuf {
     home.join(CODEX_HOME_DIR)

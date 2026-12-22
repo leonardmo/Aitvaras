@@ -539,18 +539,27 @@ fn a_file_agents_may_not_read_never_becomes_an_attachment() {
     let state = home.join("state");
     let general = state.join("projects/general");
     let project = home.join("code/project");
-    for folder in [&general, &project, &home.join(".ssh"), &home.join(".codex")] {
+    let account = home.join(".aitvaras/accounts/claude-a1");
+    for folder in [
+        &general,
+        &project,
+        &home.join(".ssh"),
+        &home.join(".codex"),
+        &account,
+    ] {
         std::fs::create_dir_all(folder).unwrap();
     }
     std::fs::write(state.join("core.sqlite"), b"memory").unwrap();
     std::fs::write(home.join(".ssh/id_ed25519"), b"key").unwrap();
     std::fs::write(home.join(".codex/auth.json"), b"login").unwrap();
+    std::fs::write(account.join(".credentials.json"), b"login").unwrap();
     let store = Attachments::guarded(
         state.join("attachments"),
         Host {
             home: Some(home.clone()),
             deny: vec![state.clone()],
             read: vec![state.join("projects")],
+            caches: None,
         },
     );
     let refused = |path: &Path| match store.stage_file(path) {
@@ -586,6 +595,7 @@ fn a_file_agents_may_not_read_never_becomes_an_attachment() {
     refused(&state.join("core.sqlite"));
     refused(&home.join(".ssh/id_ed25519"));
     refused(&home.join(".codex/auth.json"));
+    refused(&account.join(".credentials.json"));
     // Nothing refused stays behind.
     assert_eq!(count(&state.join("attachments/staged")), 0);
 

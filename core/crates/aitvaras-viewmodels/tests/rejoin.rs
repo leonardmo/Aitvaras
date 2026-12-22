@@ -343,6 +343,7 @@ async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
     phone.core.pair(&server.link()).await.unwrap();
     approving::let_in(&mac.core, &phone.core).await;
     knows(&phone, &project).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &phone.core]).await;
     (server, mac, phone, net, project)
 }
 
@@ -742,6 +743,7 @@ async fn a_thief_with_the_old_key_gets_nothing() {
     // The thief can make its own copy accept anything.
     approving::accept(&copy.core, copy.mesh.trust(), other.mesh.local_id()).await;
     approving::joined(&other.core).await;
+    approving::may_use_each_other(&[&copy.core, &other.core]).await;
     knows(&other, &project).await;
     for p in [&copy, &other] {
         p.has_chat_folder(&project).await;
@@ -1082,6 +1084,8 @@ async fn check_later_owner(change: Change) {
         replace().await;
     }
     mac.core.pair(&phone.link()).await.unwrap();
+    // A device that came back with a new key has to be allowed again.
+    approving::may_use_each_other(&[&server.core, &mac.core, &phone.core]).await;
     mac.core
         .move_chat(&b.to_string(), &phone.id(), MoveOptions::default())
         .await

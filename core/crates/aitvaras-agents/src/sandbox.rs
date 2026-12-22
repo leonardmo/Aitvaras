@@ -300,6 +300,45 @@ pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
 /// and `gh` (as the Swift app's Auto did).
 pub const MODE_HOSTS: &[&str] = &["github.com", "api.github.com"];
 
+/// The package registries the same modes reach (D31), so installs and
+/// builds work inside the sandbox: npm, PyPI, crates.io, Go's module proxy,
+/// RubyGems, Maven Central and Homebrew's bottles. Publishing needs a
+/// token, and those can't be read ([`DENIED`]).
+pub const REGISTRY_HOSTS: &[&str] = &[
+    "registry.npmjs.org",
+    "registry.yarnpkg.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "crates.io",
+    "index.crates.io",
+    "static.crates.io",
+    "proxy.golang.org",
+    "sum.golang.org",
+    "rubygems.org",
+    "index.rubygems.org",
+    "repo.maven.apache.org",
+    "repo1.maven.org",
+    "formulae.brew.sh",
+    "ghcr.io",
+    "pkg-containers.githubusercontent.com",
+];
+
+/// Where each package manager keeps what it downloads, inside the
+/// project's own cache folder ([`Host::caches`]).
+const CACHE_ENV: &[(&str, &str)] = &[
+    ("CARGO_HOME", "cargo"),
+    ("npm_config_cache", "npm"),
+    ("npm_config_store_dir", "pnpm"),
+    ("YARN_CACHE_FOLDER", "yarn"),
+    ("PIP_CACHE_DIR", "pip"),
+    ("UV_CACHE_DIR", "uv"),
+    ("GOMODCACHE", "go-mod"),
+    ("GOCACHE", "go-build"),
+    ("BUNDLE_USER_CACHE", "bundle"),
+    ("GRADLE_USER_HOME", "gradle"),
+    ("HOMEBREW_CACHE", "homebrew"),
+];
+
 /// What one launch's sandbox is built from besides the launch itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Host {
@@ -311,6 +350,9 @@ pub struct Host {
     /// Folders inside a denied one that this launch may read, never
     /// write: its chat's attachments (`Policy::read_dirs`).
     pub read: Vec<PathBuf>,
+    /// The project's own package caches, which must exist already. Agents
+    /// never write the caches the user's own builds run from.
+    pub caches: Option<PathBuf>,
 }
 
 /// A launch's sandbox: the policy (its network is set when the proxy
@@ -320,13 +362,16 @@ pub struct Host {
 pub struct SandboxSpec {
     pub policy: Policy,
     pub hosts: HostList,
+    /// Variables that point the launch at its own package caches.
+    pub env: Vec<(String, String)>,
     pub gateway: Option<PathBuf>,
 }
 
 /// How much a launch may change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
-    /// Writes in the project, GitHub on the network.
+    /// Writes in the project, GitHub and the package registries on the
+    /// network.
     Workspace,
     /// The provider only, nothing in the project.
     Locked,
@@ -384,8 +429,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             }
             protect_dangling_links(&mut policy, dir);
             // Repositories and CLI folders in subfolders aren't protected
-            // (D31, "Not covered"). The Auto reviewer (D33) is to watch
-            // writes there; until it is built, nothing does.
+            // (D31, "Not covered"). In Auto the reviewer (D33) watches
+            // writes there.
             for (path, missing) in git_protected(dir) {
                 policy.protect(&path, missing);
             }
@@ -405,12 +450,15 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         for denied in DENIED.iter().chain(USER_CLI) {
             policy.deny_read(&home.join(denied));
         }
+        // Every other account's login and sessions, of either CLI. The
+        // launch's own home is carved out of the accounts' folder.
         for other in [AgentKind::Claude, AgentKind::Codex] {
-            if other == kind {
-                continue;
+            let dir = default_home(other, home);
+            if !is_cli_home(kind, spec, Some(home), &dir) {
+                policy.deny_read(&dir);
             }
-            policy.deny_read(&default_home(other, home));
         }
+        policy.deny_read(&home.join(crate::launch::ACCOUNTS_DIR));
     }
     for path in &host.deny {
         policy.deny_read(path);
@@ -428,14 +476,26 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         .and_then(|g| g.socket())
         .filter(|_| !spec.one_shot);
     let mut hosts = HostList::new(provider_hosts(kind));
+    let mut env = Vec::new();
     if preset != Preset::Locked {
-        for extra in MODE_HOSTS {
+        for extra in MODE_HOSTS.iter().chain(REGISTRY_HOSTS) {
             hosts.add(extra);
+        }
+        if let Some(caches) = host.caches.as_ref().and_then(|c| c.canonicalize().ok()) {
+            policy.write_dir(&caches);
+            env = CACHE_ENV
+                .iter()
+                .map(|(key, dir)| {
+                    let dir = caches.join(dir).to_string_lossy().into_owned();
+                    ((*key).to_owned(), dir)
+                })
+                .collect();
         }
     }
     Some(SandboxSpec {
         policy,
         hosts,
+        env,
         gateway,
     })
 }
@@ -481,6 +541,7 @@ pub fn open_for_attaching(
         for kind in [AgentKind::Claude, AgentKind::Codex] {
             denied.deny_read(&default_home(kind, home));
         }
+        denied.deny_read(&home.join(crate::launch::ACCOUNTS_DIR));
     }
     for path in &host.deny {
         denied.deny_read(path);
@@ -632,7 +693,43 @@ mod tests {
         Host {
             home: Some(f.home.clone()),
             deny: vec![f.home.join("state")],
-            read: Vec::new(),
+            ..Host::default()
+        }
+    }
+
+    /// A project's launches write their own caches inside the denied state
+    /// folder, never another project's and never the user's.
+    #[test]
+    fn package_caches_are_the_projects_own() {
+        let f = fixture();
+        let caches = f.home.join("state/caches/one");
+        let other = f.home.join("state/caches/two");
+        for dir in [&caches, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let host = Host {
+            caches: Some(caches.clone()),
+            ..host(&f)
+        };
+        for policy in [PermissionPolicy::Ask, PermissionPolicy::Auto] {
+            let sandbox = for_launch(AgentKind::Claude, &spec(&f, policy), &host).unwrap();
+            assert!(sandbox.policy.write_dirs.contains(&caches));
+            assert!(!sandbox.policy.is_read_denied(&caches.join("cargo")));
+            assert!(sandbox.policy.is_read_denied(&other.join("cargo")));
+            assert!(!sandbox.policy.write_dirs.contains(&f.home.join(".cargo")));
+            let cargo = caches.join("cargo").to_string_lossy().into_owned();
+            assert!(sandbox.env.contains(&("CARGO_HOME".into(), cargo)));
+            assert!(sandbox.hosts.allows("index.crates.io"));
+            assert!(!sandbox.hosts.allows("evil.crates.io"));
+        }
+        // Lockdown and background jobs: no caches, no registries.
+        let mut one_shot = spec(&f, PermissionPolicy::Auto);
+        one_shot.one_shot = true;
+        for spec in [spec(&f, PermissionPolicy::Lockdown), one_shot] {
+            let sandbox = for_launch(AgentKind::Claude, &spec, &host).unwrap();
+            assert!(!sandbox.policy.write_dirs.contains(&caches));
+            assert!(sandbox.env.is_empty());
+            assert!(!sandbox.hosts.allows("registry.npmjs.org"));
         }
     }
 
@@ -711,6 +808,44 @@ mod tests {
             let refused = program_reachable(&sandbox, &installed).unwrap_err();
             assert!(refused.contains(".claude/local"), "{refused}");
             assert!(program_reachable(&sandbox, &elsewhere).is_ok());
+        }
+    }
+
+    /// #344: an account's agent reaches its own home and no other
+    /// account's, the first account of the same CLI included.
+    #[test]
+    fn accounts_never_read_each_other() {
+        let f = fixture();
+        let accounts = f.home.join(crate::launch::ACCOUNTS_DIR);
+        for dir in ["claude-a1", "claude-b2", "codex-c3"] {
+            std::fs::create_dir_all(accounts.join(dir)).unwrap();
+        }
+        for policy in [
+            PermissionPolicy::Auto,
+            PermissionPolicy::Plan,
+            PermissionPolicy::Lockdown,
+        ] {
+            let mut launch = spec(&f, policy);
+            launch.profile.home = Some(accounts.join("claude-a1"));
+            let p = for_launch(AgentKind::Claude, &launch, &host(&f))
+                .unwrap()
+                .policy;
+            assert!(!p.is_read_denied(&accounts.join("claude-a1/.credentials.json")));
+            assert!(p.write_dirs.contains(&accounts.join("claude-a1")));
+            for other in [
+                accounts.join("claude-b2/.credentials.json"),
+                accounts.join("codex-c3/auth.json"),
+                f.home.join(".aitvaras/claude/.credentials.json"),
+                f.home.join(".aitvaras/codex/auth.json"),
+            ] {
+                assert!(p.is_read_denied(&other), "{}", other.display());
+            }
+            // The first account doesn't read the others either.
+            let p = for_launch(AgentKind::Claude, &spec(&f, policy), &host(&f))
+                .unwrap()
+                .policy;
+            assert!(p.is_read_denied(&accounts.join("claude-a1/.credentials.json")));
+            assert!(!p.is_read_denied(&f.home.join(".aitvaras/claude/settings.json")));
         }
     }
 

@@ -54,6 +54,23 @@ struct ChatPane: View {
                     ConfigurationProposals(proposals: proposals, target: chat.target)
                         .id(ObjectIdentifier(chat))
                 }
+                // Cards the policy asks for on this chat's gateway calls
+                // (run_outside_sandbox and other Aitvaras tools). Shown
+                // here, not only on the Activity page: unseen, they waited
+                // until a new message stopped the turn (S1).
+                let cards = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
+                if !cards.isEmpty {
+                    ScrollView {
+                        VStack(spacing: AitvarasTokens.Space.md) {
+                            ForEach(cards) { ApprovalCardBox(card: $0, session: session) }
+                        }
+                        .frame(maxWidth: Appearance.shared.chatSize * AitvarasTokens.ChatRatio.columnWidth)
+                        .padding(AitvarasTokens.Space.lg)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .frame(maxHeight: 360)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if displaysChanges, let changes {
                 ChangesPane(model: changes, session: session)
@@ -143,6 +160,20 @@ struct ChatPane: View {
         }
     }
 
+    /// The project of the new chat shown, General included.
+    private var newChatProject: String? {
+        if case .newChat(let project) = session.selection { project ?? session.generalProjectId } else { nil }
+    }
+
+    /// The device that needs an agent before this chat can go on (P2).
+    private var missingAgent: Place? {
+        if let chat = session.openChat {
+            return session.accounts(on: chat.place)?.isEmpty == true ? chat.place : nil
+        }
+        guard case .newChat(let project) = session.selection, session.needsAgent(for: project) else { return nil }
+        return session.defaultPlace(for: project)
+    }
+
     /// The composer, or what stands in for it.
     @ViewBuilder private var bottomBar: some View {
         if projectUnavailable {
@@ -157,6 +188,14 @@ struct ChatPane: View {
                 session.setArchived(false, for: chat.id, on: chat.place)
             } removeWorktree: {
                 session.removeWorktree(of: chat.id)
+            }
+        } else if let place = missingAgent {
+            StartBar(text: "Add an agent to start chatting.", symbol: "sparkles", button: "Add Agent…") {
+                session.showAddAgent(on: place)
+            }
+        } else if let project = newChatProject, session.needsFolder(project) {
+            StartBar(text: "Choose the folder agents work in.", symbol: "folder", button: "Choose a Folder…") {
+                session.chooseFolder(for: project, on: session.defaultPlace(for: project))
             }
         } else {
             Composer(session: session, paneHeight: paneHeight, barHeight: barHeight)
@@ -179,7 +218,7 @@ struct ChatPane: View {
         let id: String? = switch session.selection {
         case .newChat(let project): project ?? session.generalProjectId
         case .chat, .mirror: summary?.projectId
-        case .activity, .memory, .devices, .settings: nil
+        case .activity, .memory, .devices, .settings, .project, .newProject: nil
         }
         return session.projects.rows.first { $0.id == id }?.name ?? (projectUnavailable ? "Unavailable project" : "General")
     }
@@ -233,6 +272,14 @@ struct ChatPane: View {
             } else {
                 PaneTitle(title: "New chat", detail: projectName)
                 Spacer()
+                if let project = newChatProject {
+                    Button { session.select(.project(project)) } label: {
+                        Image(systemName: "slider.horizontal.3").font(.aitvaras(.body))
+                    }
+                    .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+                    .help("Settings of \(projectName)")
+                    .accessibilityLabel("Settings of \(projectName)")
+                }
             }
         }
     }
@@ -241,6 +288,8 @@ struct ChatPane: View {
         Group {
             if projectUnavailable {
                 EmptyState(title: "No messages", look: .gray)
+            } else if missingAgent != nil {
+                EmptyState(title: "Add an agent to start chatting.")
             } else {
                 EmptyState(title: "What should happen in \(projectName)?")
             }
@@ -336,6 +385,27 @@ private struct MirrorBar: View {
     }
 }
 
+/// In place of the composer while something is missing first: what, and
+/// the one button that leads there.
+struct StartBar: View {
+    let text: String
+    let symbol: String
+    let button: String
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Image(systemName: symbol)
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            Text(text).font(.aitvaras(.body))
+            Spacer()
+            Button(button, action: action)
+                .buttonStyle(.aitvaras(.primary))
+        }
+        .composerBar()
+    }
+}
+
 /// In place of the composer for an archived chat.
 private struct ArchivedBar: View {
     /// Why its worktree stayed, when archiving couldn't remove it.
@@ -426,6 +496,8 @@ struct Composer: View {
     let paneHeight: CGFloat
     let barHeight: CGFloat
     @State private var agent: ChatAgent = .claudeCode
+    /// Its account, when it isn't the first one (#344).
+    @State private var account: String?
     /// The user picked the agent; the project's default no longer applies.
     @State private var agentPicked = false
     /// The device the user picked for a new chat; `nil` follows the
@@ -594,6 +666,9 @@ struct Composer: View {
             if let chat = session.openChat, let stop = live?.stop, !isWorking {
                 StopRow(session: session, chat: chat, stop: stop) { moving = $0 }
             }
+            if let quiet = live?.quietSinceMs, isWorking {
+                QuietTurnLine(since: quiet) { session.stopOpenChat() }
+            }
             if let reviews = live?.reviewing, !reviews.isEmpty {
                 ReviewStrip(reviews: reviews)
             }
@@ -758,15 +833,15 @@ struct Composer: View {
     // MARK: Usage and context
 
     /// The agent whose limits count here, and where it runs.
-    private var usageSource: (agent: ChatAgent, place: Place)? {
-        guard let chat = session.openChat else { return (agent, runOn) }
-        return openSummary?.agent.map { ($0, chat.place) }
+    private var usageSource: (agent: ChatAgent, account: String?, place: Place)? {
+        guard let chat = session.openChat else { return (newChoice.agent, newChoice.account, runOn) }
+        return openSummary.flatMap { summary in summary.agent.map { ($0, summary.account, chat.place) } }
     }
 
     @ViewBuilder
     private func meters(_ fold: ComposerFold, now: Date) -> some View {
         let gauge = session.openChat?.transcript.state.live.context
-        let usage = usageSource.flatMap { session.usage(of: $0.agent, on: $0.place) }
+        let usage = usageSource.flatMap { session.usage(of: $0.agent, account: $0.account, on: $0.place) }
         let readings = usage.map { UsageReading.readings($0, now: now) } ?? []
         HStack(spacing: AitvarasTokens.Space.s) {
             if fold == .full {
@@ -845,6 +920,7 @@ struct Composer: View {
                         close()
                     }
                 })
+                otherDevices(close)
                 if offersWorktree {
                     Toggle(isOn: Binding(get: { worktree == true }, set: { worktree = $0 })) {
                         HStack(spacing: AitvarasTokens.Space.s) {
@@ -862,12 +938,13 @@ struct Composer: View {
         // The lists of the device that runs the chat; another device's
         // come from its last status report.
         ModelChip(
-            choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all,
-            usage: usageReadings(ChatAgent.all, on: runOn), problems: agentProblems(on: runOn),
-            sizes: contextSizes(ChatAgent.all, on: runOn), leavesToDevice: runOn != .mac,
+            choice: newChoice, models: session.agentModels(on: runOn), agents: session.agents(on: runOn),
+            accounts: session.accounts(on: runOn) ?? [], usage: usageReadings(on: runOn),
+            problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
             opened: { checkAgents(on: runOn) }
         ) { choice in
             agent = choice.agent
+            account = choice.account
             agentPicked = true
             draftChoice = choice
         }
@@ -878,8 +955,8 @@ struct Composer: View {
         // Again when a model list arrives: an alias is looked up in it.
         .task(id: AgentDefaultKey(project: newChatProject, place: runOn, models: session.agentModels)) {
             guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
-            defaultChoice = ModelChoice(agent: chosen.agent, model: chosen.model, effort: chosen.effort)
-            if !agentPicked { agent = chosen.agent }
+            defaultChoice = chosen
+            if !agentPicked { agent = chosen.agent; account = chosen.account }
         }
         if offersWorktree {
             WorktreeChip(on: worktree == true) { worktree = !(worktree ?? false) }
@@ -889,9 +966,14 @@ struct Composer: View {
     /// The new chat's agent, model and effort: the user's pick, else this
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        .forNewChat(
-            agent: agent, picked: draftChoice, projectDefault: defaultChoice, here: runOn == .mac,
-            in: session.agentModels(on: runOn)[agent] ?? [])
+        // Only what the device that runs it has.
+        let options = AgentOption.all(
+            session.agents(on: runOn), accounts: session.accounts(on: runOn) ?? [],
+            models: session.agentModels(on: runOn))
+        let option = options.first { $0.id == account ?? agent.backend } ?? options.first
+        return .forNewChat(
+            agent: option?.agent ?? agent, account: option?.account, picked: draftChoice,
+            projectDefault: defaultChoice, here: runOn == .mac, in: option?.models ?? [])
     }
 
     /// The open chat's model, where its CLI's list on the device that runs
@@ -899,25 +981,39 @@ struct Composer: View {
     /// runs there (#282).
     private func openChoice(_ chat: OpenChat) -> (choice: ModelChoice, models: [ChatModel])? {
         guard let summary = openSummary, let agent = summary.agent else { return nil }
-        let models = session.agentModels(on: chat.place)[agent] ?? []
-        let choice = ModelChoice(agent: agent, model: summary.model, effort: summary.effort)
+        let own = session.accounts(on: chat.place)?.first { $0.id == summary.account ?? agent.backend }
+        let models = own.map(\.models).flatMap { $0.isEmpty ? nil : $0 }
+            ?? session.agentModels(on: chat.place)[agent] ?? []
+        let choice = ModelChoice(
+            agent: agent, model: summary.model, effort: summary.effort, account: summary.account)
+        if accountGone(chat) { return (choice, models) }
         let offersChoice = models.count > 1 || models.contains { $0.efforts.count > 1 }
-            || openAgents(chat).count > 1
+            || openAgents(chat).count > 1 || (session.accounts(on: chat.place)?.count ?? 0) > 1
         return offersChoice || choice.isRetired(in: models) ? (choice, models) : nil
     }
 
     /// The agents the open chat can run on: those whose CLI answered on
     /// its device, and the one it has.
     private func openAgents(_ chat: OpenChat) -> [ChatAgent] {
+        if session.accounts(on: chat.place)?.isEmpty == false { return session.agents(on: chat.place) }
         let lists = session.agentModels(on: chat.place)
         return ChatAgent.all.filter { lists[$0] != nil || $0 == openSummary?.agent }
+    }
+
+    /// The chat's account was removed on its device: another has to be
+    /// picked before it goes on (#344).
+    private func accountGone(_ chat: OpenChat) -> Bool {
+        guard isReachable(chat.place), let summary = openSummary, let agent = summary.agent,
+              let accounts = session.accounts(on: chat.place), !accounts.isEmpty
+        else { return false }
+        return !accounts.contains { $0.id == summary.account ?? agent.backend }
     }
 
     /// The open chat's model is gone from its CLI's list and another can be
     /// picked: Send waits.
     private var modelRetired: Bool {
         guard let chat = session.openChat, let open = openChoice(chat) else { return false }
-        return open.choice.holdsSend(in: open.models, reachable: isReachable(chat.place))
+        return accountGone(chat) || open.choice.holdsSend(in: open.models, reachable: isReachable(chat.place))
     }
 
     private func isReachable(_ place: Place) -> Bool {
@@ -929,35 +1025,34 @@ struct Composer: View {
         if !isWorking, pendingModel == session.openChat?.id { pendingModel = nil }
     }
 
-    /// What each agent has used of its limits on `place`, for the model picker.
-    private func usageReadings(_ agents: [ChatAgent], on place: Place) -> [ChatAgent: [UsageReading]] {
+    /// What each account has used of its limits on `place`, for the model
+    /// picker, by the account's id.
+    private func usageReadings(on place: Place) -> [String: [UsageReading]] {
         let now = Date()
-        return Dictionary(uniqueKeysWithValues: agents.compactMap { agent in
-            session.usage(of: agent, on: place).map { (agent, UsageReading.readings($0, now: now)) }
-        })
-    }
-
-    /// Agents the chat's device reported as not installed or signed out.
-    private func agentProblems(on place: Place) -> [ChatAgent: String] {
-        var out: [ChatAgent: String] = [:]
-        for row in session.signIn(on: place) {
-            let agent: ChatAgent? = switch row.cli {
-            case .claudeCode: .claudeCode
-            case .codex: .codex
-            case .gitHub: nil
-            }
-            if let agent, let problem = ChatAgent.problem(row.state) { out[agent] = problem }
+        var out: [String: [UsageReading]] = [:]
+        for option in AgentOption.all(ChatAgent.all, accounts: session.accounts(on: place) ?? [], models: [:]) {
+            out[option.id] = session.usage(of: option.agent, account: option.account, on: place)
+                .map { UsageReading.readings($0, now: now) }
         }
         return out
     }
 
-    private func contextSizes(_ agents: [ChatAgent], on place: Place) -> [ChatAgent: [String: UInt64]] {
-        let lists = session.agentModels(on: place)
-        return Dictionary(uniqueKeysWithValues: agents.map { agent in
-            (agent, Dictionary(uniqueKeysWithValues: (lists[agent] ?? []).compactMap { model in
-                session.contextSizes.size(of: model.id, agent: agent).map { (model.id, $0) }
-            }))
-        })
+    /// Accounts that `place` says are signed out or whose CLI is missing.
+    private func agentProblems(on place: Place) -> [String: String] {
+        var out: [String: String] = [:]
+        for account in session.accounts(on: place) ?? [] { out[account.id] = ChatAgent.problem(account.state) }
+        return out
+    }
+
+    private func contextSizes(on place: Place) -> [ChatAgent: [String: UInt64]] {
+        var out: [ChatAgent: [String: UInt64]] = [:]
+        for option in AgentOption.all(
+            ChatAgent.all, accounts: session.accounts(on: place) ?? [], models: session.agentModels(on: place)) {
+            for model in option.models {
+                out[option.agent, default: [:]][model.id] = session.contextSizes.size(of: model.id, agent: option.agent)
+            }
+        }
+        return out
     }
 
     /// The open chat's turn said how large its model's context is.
@@ -973,13 +1068,13 @@ struct Composer: View {
                 let agents = openAgents(chat)
                 ModelChip(
                     choice: open.choice, models: session.agentModels(on: chat.place), agents: agents,
-                    switching: AgentSwitch.of(
+                    accounts: session.accounts(on: chat.place) ?? [], switching: AgentSwitch.of(
                         agents, running: live?.handover?.from ?? open.choice.agent,
                         sessions: live?.sessions ?? [], handover: live?.handover),
-                    usage: usageReadings(agents, on: chat.place), problems: agentProblems(on: chat.place),
-                    sizes: contextSizes(agents, on: chat.place),
+                    usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
+                    sizes: contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
-                    opened: { checkAgents(on: chat.place) }
+                    gone: accountGone(chat), opened: { checkAgents(on: chat.place) }
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
@@ -990,7 +1085,6 @@ struct Composer: View {
         .task(id: chat.place) { refreshModels(on: chat.place) }
     }
 
-    /// Another device's lists as its last status report has them.
     /// The model picker opened. Only then, not when the composer appears:
     /// the sign-in check runs the CLIs.
     private func checkAgents(on place: Place) {
@@ -998,6 +1092,7 @@ struct Composer: View {
         if place == .mac { Task { await session.refreshSignIn() } }
     }
 
+    /// Another device's lists as its last status report has them.
     private func refreshModels(on place: Place) {
         if let id = place.deviceId { session.device(id)?.refreshModels() }
     }
@@ -1008,6 +1103,47 @@ struct Composer: View {
         return session.projects.rows.first { $0.id == id }?.storage == .git
     }
 
+    /// Devices that can't take the new chat yet, and what's missing: the
+    /// user's yes there (D35), or a folder for the project.
+    @ViewBuilder private func otherDevices(_ close: @escaping () -> Void) -> some View {
+        ForEach(session.blockedDevices, content: blockedDevice(close))
+        ForEach(session.placesWithoutFolder(for: newChatProject), id: \.self) { choice in
+            PickerRow(title: session.name(of: choice), detail: "Choose the project's folder there") {
+                close()
+                place = choice
+                if let project = newChatProject { session.chooseFolder(for: project, on: choice) }
+            } icon: {
+                PickerMark(symbol: deviceSymbol(choice))
+            } extra: {
+                Text("Choose a folder…")
+                    .font(.aitvaras(.caption))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+        }
+    }
+
+    /// A device that doesn't let this Mac use it: greyed out, and Allow…
+    /// opens the switch on its page.
+    private func blockedDevice(_ close: @escaping () -> Void) -> (PairedDevice) -> AnyView {
+        { device in
+            AnyView(HStack(spacing: AitvarasTokens.Space.xs) {
+                PickerRow(title: device.name) {} icon: {
+                    PickerMark(symbol: device.symbol)
+                } extra: {
+                    Text("Not allowed")
+                        .font(.aitvaras(.caption))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
+                .disabled(true)
+                Button("Allow…") {
+                    close()
+                    session.showDevice(.device(device.id))
+                }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+            })
+        }
+    }
+
     private func deviceSymbol(_ place: Place) -> String {
         place.deviceId.map { session.device($0)?.symbol ?? "server.rack" } ?? "laptopcomputer"
     }
@@ -1015,12 +1151,14 @@ struct Composer: View {
     /// A device in the picker, with the agents that answered on it.
     private func deviceOption(_ place: Place, selected: Bool, action: @escaping () -> Void) -> PickerOption {
         let lists = session.agentModels(on: place)
-        let agents = ChatAgent.all.filter { lists[$0]?.isEmpty == false }.map(\.title).joined(separator: ", ")
+        let agents = session.accounts(on: place).map { $0.map(\.title) }
+            ?? ChatAgent.all.filter { lists[$0]?.isEmpty == false }.map(\.title)
+        let listed = agents.joined(separator: ", ")
         let reachable = isReachable(place)
         let status = place.deviceId.flatMap { session.device($0)?.row.status } ?? ""
         return PickerOption(
             id: place.deviceId ?? "mac", symbol: deviceSymbol(place), title: session.name(of: place),
-            detail: reachable && !agents.isEmpty ? agents : status, selected: selected, enabled: selected || reachable,
+            detail: reachable && !listed.isEmpty ? listed : status, selected: selected, enabled: selected || reachable,
             action: action)
     }
 
@@ -1055,15 +1193,18 @@ struct Composer: View {
         return ChipPicker(chip: Chip(
             text: session.name(of: chat.place), symbol: deviceSymbol(chat.place), opensMenu: true)
         ) { close in
-            PickerList(title: "Runs on", options: [chat.place].map { deviceOption($0, selected: true, action: close) }
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+                PickerList(title: "Runs on", options: [chat.place].map { deviceOption($0, selected: true, action: close) }
                 + (targets + offline).map { target in
                     deviceOption(target, selected: false) {
                         close()
                         moving = target
                     }
                 })
+                ForEach(session.blockedDevices.filter { .device($0.id) != chat.place }, content: blockedDevice(close))
+            }
         }
-        .disabled(targets.isEmpty || isMoving || sending)
+        .disabled((targets.isEmpty && session.blockedDevices.isEmpty) || isMoving || sending)
         .help(targets.isEmpty ? "Runs on \(session.name(of: chat.place))" : "Move to another device")
     }
 
@@ -1081,9 +1222,9 @@ struct Composer: View {
                 // project default, which an older one also understands.
                 let choice = newChoice
                 sent = await session.startChat(
-                    in: newChatProject, on: runOn, agent: agent, text: message, mode: mode,
+                    in: newChatProject, on: runOn, agent: choice.agent, text: message, mode: mode,
                     worktree: offersWorktree && worktree == true, attachments: attachments,
-                    model: choice.sentModel, effort: choice.sentEffort)
+                    model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
             } else {
                 sent = await session.send(message, attachments: attachments)
             }
@@ -1177,4 +1318,44 @@ private struct AgentDefaultKey: Equatable {
     let project: String?
     let place: Place
     let models: [ChatAgent: [ChatModel]]
+}
+
+/// A running turn the agent has said nothing in for a while (S4): how long,
+/// counting live, and Stop. Nothing for the first three minutes, and
+/// nothing while a card waits (the core sends no time then).
+struct QuietTurnLine: View {
+    /// When the agent last said anything (Unix ms).
+    let since: UInt64
+    let stop: () -> Void
+
+    /// Silence shorter than this is normal (a long build, a slow model).
+    static let threshold: TimeInterval = 180
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let quiet = context.date.timeIntervalSince1970 - Double(since) / 1000
+            if quiet >= Self.threshold {
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "clock")
+                    Text("No output for \(Self.duration(quiet))")
+                        .monospacedDigit()
+                    Spacer()
+                    Button("Stop", action: stop)
+                        .buttonStyle(.aitvaras(.secondary, size: .sm))
+                }
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// "3:05", "1:02:09".
+    static func duration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds)
+        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
+        return h > 0
+            ? String(format: "%d:%02d:%02d", h, m, s)
+            : String(format: "%d:%02d", m, s)
+    }
 }

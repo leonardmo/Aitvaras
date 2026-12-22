@@ -13,19 +13,18 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, Mesh};
-use aitvaras_model::{InvocationId, Mode, Provenance, Trigger};
 use aitvaras_peer::{PeerClient, PeerHost};
-use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::{Change, Store, approvals};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
+use crate::accounts::AgentPick;
 use crate::approvals::{ApprovalsListener, ApprovalsPatch};
 use crate::chats::{ChatsListener, ChatsPatch};
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::logins::{LOGIN_TOOL, Logins, SignInCli};
+use crate::logins::Logins;
 use crate::projects::{ProjectsListener, ProjectsPatch};
 use crate::remote::devices::{DeviceDetails, DevicePatch};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
@@ -40,7 +39,6 @@ const QUEUE: usize = 128;
 /// How long one batch may take to reach the subscriber.
 const SEND_DEADLINE: Duration = Duration::from_secs(10);
 /// How long a login request waits for its card to exist.
-const CARD_WAIT: Duration = Duration::from_secs(5);
 /// How often the Device screen re-checks the CLIs while someone watches.
 const DEVICE_REFRESH: Duration = Duration::from_secs(60);
 
@@ -298,9 +296,11 @@ impl ScreenHost {
             }
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
             ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
+                Arc::downgrade(&core),
                 self.info.clone(),
                 self.logins.clone(),
                 core.store().clone(),
+                self.mesh.local_id().to_hex(),
                 from.to_hex(),
                 forward,
             ))),
@@ -355,9 +355,19 @@ impl ScreenHost {
                 mode,
                 model,
                 effort,
+                account,
             } => Reply::Created {
                 id: core
-                    .start_chat_with(&project, agent, &text, mode, false, &[], model, effort)
+                    .start_chat_with(
+                        &project,
+                        AgentPick::new(agent, account),
+                        &text,
+                        mode,
+                        false,
+                        &[],
+                        model,
+                        effort,
+                    )
                     .await?,
             },
             Action::SetChatModel {
@@ -373,8 +383,10 @@ impl ScreenHost {
                 agent,
                 model,
                 effort,
+                account,
             } => {
-                core.set_chat_agent(&chat, agent, &model, &effort).await?;
+                core.set_chat_agent(&chat, AgentPick::new(agent, account), &model, &effort)
+                    .await?;
                 Reply::Done
             }
             Action::SetChatMode { chat, mode } => {
@@ -522,7 +534,30 @@ impl ScreenHost {
                 core.create_project_folder(&project, &from).await?;
                 Reply::Done
             }
-            Action::StartLogin { cli } => self.start_login(&core, from, cli).await?,
+            Action::StartLogin { cli, account } => {
+                let request = core.ask_login(from.to_hex(), cli, account).await?;
+                Reply::LoginRequested {
+                    login: request.login,
+                    card: request.card,
+                }
+            }
+            Action::AddAgent { agent, name } => {
+                core.add_agent(agent, &name, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::RenameAgent { account, name } => {
+                core.rename_agent(&account, &name, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::SetAccess { device, allowed } => {
+                core.set_device_access(&device, allowed, Some(&from))
+                    .await?;
+                Reply::Done
+            }
+            Action::RemoveAgent { account } => {
+                core.remove_agent(&account, Some(&from)).await?;
+                Reply::Done
+            }
             Action::PreviewMove { chat, to, folder } => Reply::Preview {
                 preview: core.preview_move(&chat, &to, folder).await?,
             },
@@ -546,7 +581,7 @@ impl ScreenHost {
                 self.logins.cancel(&login, &from.to_hex()).await?;
                 // Its card, if it still waits, goes too: cards never time
                 // out (D14), and approving it later would run nothing.
-                if let Ok(invocation) = login.parse::<InvocationId>() {
+                if let Ok(invocation) = login.parse::<aitvaras_model::InvocationId>() {
                     let store = core.store().clone();
                     let card = tokio::task::spawn_blocking(move || {
                         store.read(|conn| approvals::by_invocation(conn, invocation))
@@ -564,75 +599,6 @@ impl ScreenHost {
                 Reply::Done
             }
         })
-    }
-
-    /// Asks for a login: a `confirmable` call, so a card waits here; the
-    /// CLI starts once a paired device approves it.
-    async fn start_login(
-        &self,
-        core: &Arc<Core>,
-        from: DeviceId,
-        cli: SignInCli,
-    ) -> Result<Reply, CoreError> {
-        let store = core.store().clone();
-        let invocation = InvocationId::new(store.ids().as_ref());
-        let login = invocation.to_string();
-        self.logins.request(cli, from.to_hex(), login.clone())?;
-        let call = ToolCall {
-            tool: LOGIN_TOOL.to_owned(),
-            input: serde_json::json!({"cli": cli, "login": login}),
-            project: None,
-            provenance: Provenance {
-                input: Some(format!("request from device {}", short(&from))),
-                trigger: Trigger::User,
-                ..Provenance::default()
-            },
-            // The executing peer picks the mode: a sign-in always asks.
-            mode: Mode::Ask,
-        };
-        let mut changes = store.subscribe();
-        let engine = core.engine().clone();
-        let logins = self.logins.clone();
-        let id = login.clone();
-        let task = tokio::spawn(async move {
-            let result = engine.invoke(invocation, call).await;
-            match &result {
-                Ok(CallResult::Succeeded(_)) => {}
-                Ok(other) => logins.declined(&id, other.message_for_agent()),
-                Err(e) => logins.declined(&id, e.to_string()),
-            }
-            result
-        });
-        let deadline = tokio::time::Instant::now() + CARD_WAIT;
-        loop {
-            let reader = store.clone();
-            let card = tokio::task::spawn_blocking(move || {
-                reader.read(|conn| approvals::by_invocation(conn, invocation))
-            })
-            .await
-            .map_err(|_| CoreError::Storage {
-                message: "cancelled".into(),
-            })??;
-            if let Some(card) = card {
-                return Ok(Reply::LoginRequested {
-                    login,
-                    card: card.id.to_string(),
-                });
-            }
-            if task.is_finished() {
-                return Err(CoreError::Invalid {
-                    message: "The sign-in couldn't be asked for.".into(),
-                });
-            }
-            match tokio::time::timeout_at(deadline, changes.recv()).await {
-                Ok(Ok(_) | Err(broadcast::error::RecvError::Lagged(_))) => {}
-                _ => {
-                    return Err(CoreError::Invalid {
-                        message: "The sign-in couldn't be asked for.".into(),
-                    });
-                }
-            }
-        }
     }
 
     fn devices_with_subscriptions(&self) -> BTreeSet<DeviceId> {
@@ -701,9 +667,11 @@ async fn forward_batches(
 
 /// One device's view of this device's page: its own sign-ins only.
 async fn device_screen(
+    here: Weak<Core>,
     info: Arc<dyn PeerHost>,
     logins: Arc<Logins>,
     store: Store,
+    me: String,
     viewer: String,
     forward: Arc<Forward>,
 ) {
@@ -722,15 +690,43 @@ async fn device_screen(
     }));
     let mut last: Option<DeviceDetails> = None;
     loop {
-        let (report, usage) = {
-            let (info, store) = (info.clone(), store.clone());
+        let (report, usage, accounts, may_use, access) = {
+            let (info, store, logins) = (info.clone(), store.clone(), logins.clone());
+            let (me, viewer) = (me.clone(), viewer.clone());
             tokio::task::spawn_blocking(move || {
-                (info.status(), store.read(usage::load).unwrap_or_default())
+                (
+                    info.status(),
+                    store.read(usage::load).unwrap_or_default(),
+                    store
+                        .read(|conn| crate::accounts::load(conn, &logins))
+                        .unwrap_or_default(),
+                    store
+                        .read(|conn| aitvaras_store::access::may_use(conn, &viewer))
+                        .unwrap_or(false),
+                    store
+                        .read(|conn| crate::access::rows(conn, &me, Some(&viewer)))
+                        .unwrap_or_default(),
+                )
             })
             .await
             .unwrap_or_default()
         };
-        let details = DeviceDetails::new(&report, logins.clis(), logins.rows_for(&viewer), usage);
+        let mut details = if may_use {
+            DeviceDetails::new(
+                &report,
+                logins.clis(),
+                logins.rows_for(&viewer),
+                usage,
+                accounts,
+            )
+        } else {
+            DeviceDetails::new(&report, Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        };
+        details.may_use = may_use;
+        details.access = access;
+        if may_use && let Some(core) = here.upgrade() {
+            details.network = core.network().await.unwrap_or_default();
+        }
         if last.as_ref() != Some(&details) {
             forward.push(vec![DevicePatch::Reset {
                 details: details.clone(),
@@ -745,10 +741,24 @@ async fn device_screen(
     }
 }
 
+/// Resolves when the device's agents or accounts changed.
+pub(crate) async fn agents_changed(changes: &mut broadcast::Receiver<Change>) {
+    loop {
+        match changes.recv().await {
+            Ok(Change::Agents) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
+
 async fn usage_changed(changes: &mut broadcast::Receiver<Change>) {
     loop {
         match changes.recv().await {
-            Ok(Change::Usage) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+            Ok(Change::Usage | Change::Agents | Change::Devices | Change::Settings)
+            | Err(broadcast::error::RecvError::Lagged(_)) => {
+                return;
+            }
             Ok(_) => {}
             Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
         }

@@ -211,6 +211,12 @@ public enum AitvarasTokens {
         /// Icon buttons in the sidebar's bottom row and the rail.
         public static let sidebarIconWidth: CGFloat = 34
         public static let settingsWidth: CGFloat = 680
+        /// A small sheet with one question, such as Add Agent.
+        public static let sheetWidth: CGFloat = 380
+        /// A field for one number, such as the port.
+        public static let numberFieldWidth: CGFloat = 84
+        /// The project page's instructions field.
+        public static let instructionsHeight: CGFloat = 96
     }
     public enum Composer {
         public static let editorMin: CGFloat = 38

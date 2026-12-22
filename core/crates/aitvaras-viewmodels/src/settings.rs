@@ -121,9 +121,16 @@ impl From<SettingClass> for SettingSensitivity {
 )]
 pub enum SettingControl {
     Toggle,
-    Choice { choices: Vec<String> },
-    Text { max_length: u32 },
+    Choice {
+        choices: Vec<String>,
+    },
+    Text {
+        max_length: u32,
+    },
     ColorPair,
+    /// This device's addresses to answer on; [`crate::NetworkView`] lists them.
+    Addresses,
+    Port,
     Action,
 }
 
@@ -137,6 +144,8 @@ impl From<ValueType> for SettingControl {
             ValueType::Text { max } => SettingControl::Text {
                 max_length: u32::try_from(max).unwrap_or(u32::MAX),
             },
+            ValueType::Addresses => SettingControl::Addresses,
+            ValueType::Port => SettingControl::Port,
             ValueType::ColorPair => SettingControl::ColorPair,
             ValueType::Action => SettingControl::Action,
         }
@@ -213,7 +222,7 @@ pub(crate) fn load(
         // Actions have a place too, so a page shows them where they are.
         let mut rows = Vec::new();
         for def in settings::REGISTRY {
-            if device_only && def.kind != SettingKind::ThisDevice {
+            if device_only && (def.kind != SettingKind::ThisDevice || def.only_here()) {
                 continue;
             }
             if !def.has_value() {
@@ -338,6 +347,8 @@ pub fn search(query: &str) -> Vec<SettingsSearchHit> {
 #[serde(rename_all = "camelCase")]
 pub struct NewChatDefaultsView {
     pub agent: String,
+    /// The account, when it isn't the agent's first one (#344).
+    pub account: Option<String>,
     /// Empty: the agent's own default.
     pub model: String,
     /// Empty: the agent's own default.

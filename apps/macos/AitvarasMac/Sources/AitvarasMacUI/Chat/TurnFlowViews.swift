@@ -89,9 +89,10 @@ struct QueueStrip: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let device = message.waitingOn {
-                    // Kept on this Mac while the chat's device is offline:
-                    // only Delete works until it's back.
-                    Text("Queued, delivers when \(device) is online")
+                    // Kept on this Mac while the chat's device is offline or
+                    // doesn't allow this Mac: only Delete works until then.
+                    let blocked = session.blockedDevices.contains { $0.name == device }
+                    Text(blocked ? "Queued until you allow this Mac on \(device)" : "Queued, delivers when \(device) is online")
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                         .lineLimit(1)
                 } else if message.held {

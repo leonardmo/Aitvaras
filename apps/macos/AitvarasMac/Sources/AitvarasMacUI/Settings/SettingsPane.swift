@@ -151,7 +151,10 @@ struct SettingsSidebar: View {
         }
         ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
             Button {
-                if session.settings.open(hit) == nil {
+                if hit.page == .project, let general = session.generalProjectId {
+                    // Each project has its own; General's page shows them all.
+                    session.select(.project(general))
+                } else if session.settings.open(hit) == nil {
                     session.lastError = "\(hit.title) is on \(hit.place). Open it there."
                 }
                 query = ""
@@ -339,7 +342,7 @@ struct RegistryGroups: View {
     var body: some View {
         ForEach(groups, id: \.self) { group in
             SettingsGroup(title: group) {
-                ForEach(rows.filter { $0.group == group && $0.control != .action }, id: \.id) { row in
+                ForEach(rows.filter { $0.group == group && $0.control.hasRow }, id: \.id) { row in
                     SettingControlRow(
                         row: row, highlighted: model.highlighted == row.id,
                         change: change ?? { id, json in model.set(id, json) })
@@ -351,10 +354,21 @@ struct RegistryGroups: View {
 
     private var groups: [String] {
         var seen: [String] = []
-        for row in rows where row.control != .action && !seen.contains(row.group) {
+        for row in rows where row.control.hasRow && !seen.contains(row.group) {
             seen.append(row.group)
         }
         return seen
+    }
+}
+
+extension SettingControl {
+    /// Shown as a row of its own. An action has its own place, and the
+    /// addresses and the port are the Network group (`NetworkGroup`).
+    var hasRow: Bool {
+        switch self {
+        case .action, .addresses, .port: false
+        case .toggle, .choice, .text, .colorPair: true
+        }
     }
 }
 
@@ -381,7 +395,7 @@ struct SettingControlRow: View {
                 Text((SettingJSON.strings(row.valueJson) ?? []).map { "#\($0)" }.joined(separator: " → "))
                     .font(.system(size: AitvarasTokens.Text.footnote).monospaced())
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            case .action:
+            case .addresses, .port, .action:
                 EmptyView()
             }
         }

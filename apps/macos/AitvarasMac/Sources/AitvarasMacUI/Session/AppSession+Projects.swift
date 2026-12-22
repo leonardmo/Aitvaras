@@ -1,0 +1,260 @@
+import AitvarasCore
+import AppKit
+import Foundation
+import Observation
+
+/// A project the user is about to create, on the project page.
+@MainActor
+@Observable
+final class ProjectDraft {
+    enum MacFolder: Equatable {
+        /// `~/Aitvaras/Projects/<name>`, created if missing.
+        case standard
+        case existing(String)
+        case none
+    }
+
+    var name = ""
+    var instructions = ""
+    var macFolder: MacFolder = .standard
+    /// A folder per other device; `nil` for the default one there.
+    var deviceFolders: [String: String?] = [:]
+    /// MCP servers switched here, by id; the others stay as they are for a
+    /// new project.
+    var servers: [String: Bool] = [:]
+    /// `nil` leaves it to what was used last.
+    var agent: ModelChoice?
+    var mode: ChatMode?
+    var creating = false
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// What's still missing, or `nil` when it can be created.
+    var missing: String? {
+        if trimmedName.isEmpty { return "Give it a name first." }
+        if macFolder == .none && deviceFolders.isEmpty { return "It needs a folder on at least one device." }
+        return nil
+    }
+}
+
+/// Projects, their folders and their page (projects.md).
+extension AppSession {
+    /// New Project…: the project page, empty. What was typed before stays.
+    func startNewProject() {
+        if projectDraft == nil { projectDraft = ProjectDraft() }
+        select(.newProject)
+    }
+
+    func cancelNewProject() {
+        projectDraft = nil
+        leavePage()
+    }
+
+    /// Creates the project and opens a new chat in it. Its folders on other
+    /// devices follow as soon as the project has synced there.
+    func create(_ draft: ProjectDraft) async {
+        guard draft.missing == nil, !draft.creating else { return }
+        draft.creating = true
+        defer { draft.creating = false }
+        let folder: NewProjectFolder = switch draft.macFolder {
+        case .standard: .default
+        case .existing(let path): .existing(path: path)
+        case .none: .elsewhere
+        }
+        let id: String
+        do {
+            id = try await core.createProjectWith(
+                project: NewProject(name: draft.trimmedName, instructions: draft.instructions, folder: folder)).id
+        } catch {
+            lastError = Self.describe(error)
+            return
+        }
+        // The project is there from here on: what fails now can be set again
+        // on its page.
+        do {
+            for server in settings.mcpServers.rows {
+                guard let on = draft.servers[server.id], on != server.allProjects else { continue }
+                try await core.setMcpServerOn(serverId: server.id, projectId: id, on: on)
+            }
+            for (setting, value) in Self.startSettings(agent: draft.agent, mode: draft.mode) {
+                try await core.setSetting(settingId: setting, projectId: id, valueJson: value)
+            }
+        } catch {
+            lastError = Self.describe(error)
+        }
+        for (device, path) in draft.deviceFolders { setFolderOnceSynced(path, for: id, on: device) }
+        for _ in 0..<50 where !projects.rows.contains(where: { $0.id == id }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        projectDraft = nil
+        select(.newChat(project: id))
+    }
+
+    /// The project's settings for "New chats start with".
+    static func startSettings(agent: ModelChoice?, mode: ChatMode?) -> [(String, String)] {
+        var out: [(String, String)] = []
+        if let agent {
+            out.append((SettingIds.projectAgent, SettingJSON.quoted(agent.agent.backend)))
+            out.append((SettingIds.projectModel, SettingJSON.quoted(agent.model)))
+            out.append((SettingIds.projectEffort, SettingJSON.quoted(agent.effort)))
+        }
+        if let mode, mode != .fullAccess {
+            out.append((SettingIds.projectMode, SettingJSON.quoted(mode == .ask ? "ask" : "auto")))
+        }
+        return out
+    }
+
+    private func setFolderOnceSynced(_ path: String?, for project: String, on id: String) {
+        Task {
+            for _ in 0..<150 {
+                guard let device = device(id) else { return }
+                if device.projects.rows.contains(where: { $0.id == project }) {
+                    if let path {
+                        setFolder(path, for: project, on: .device(id))
+                    } else {
+                        createDefaultFolder(for: project, on: device)
+                    }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            lastError = "\(name(of: .device(id))) hasn't got the project yet. Choose its folder there on the project's page."
+        }
+    }
+
+    /// No device has a folder for the project that a chat could work in.
+    /// General has its own.
+    func needsFolder(_ project: String) -> Bool {
+        guard let row = projects.rows.first(where: { $0.id == project }), !row.isGeneral else { return false }
+        if case .oneDevice(let id) = row.storage {
+            let place = place(ofDevice: id)
+            guard let other = place.deviceId else { return row.folder == nil }
+            return device(other)?.isOnline == true && device(other)?.folder(for: project) == nil
+        }
+        return row.folder == nil && !devices.contains { $0.folder(for: project) != nil }
+    }
+
+    /// Where a new chat could run once the project had a folder there.
+    func placesWithoutFolder(for project: String?) -> [Place] {
+        guard let row = projects.rows.first(where: { $0.id == project ?? generalProjectId }) else { return [] }
+        if case .oneDevice = row.storage { return [] }
+        let offered = places(for: row.id)
+        let all: [Place] = [.mac] + devices.filter(\.takesChats).map { .device($0.id) }
+        return all.filter { !offered.contains($0) }
+    }
+
+    /// The folder step: the system's panel here, the folder picker for
+    /// another device.
+    func chooseFolder(for project: String, on place: Place) {
+        guard let row = projects.rows.first(where: { $0.id == project }) else { return }
+        switch place {
+        case .mac:
+            FolderPanel.pick("Agents in \(row.name) work in this folder.") { [weak self] in
+                self?.setFolder($0, for: project, on: .mac)
+            }
+        case .device(let id):
+            guard let device = device(id) else { return }
+            pickingFolder = folderRequest(for: row, on: device)
+        }
+    }
+
+    func folderRequest(for project: ProjectRow, on device: PairedDevice) -> FolderRequest {
+        FolderRequest(name: project.name, device: device, start: device.folder(for: project.id)) { [weak self] path in
+            if let path {
+                self?.setFolder(path, for: project.id, on: .device(device.id))
+            } else {
+                self?.createDefaultFolder(for: project.id, on: device)
+            }
+        }
+    }
+
+    /// `~/Aitvaras/Projects/<name>` on this Mac, created if missing.
+    func createDefaultFolder(for project: ProjectRow) {
+        let id = project.id
+        let name = project.name
+        perform { core in
+            let path = try await core.defaultProjectFolder(name: name)
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            try await core.setProjectFolder(projectId: id, folder: path)
+        }
+    }
+
+    func rename(_ project: String, to name: String) {
+        perform { try await $0.renameProject(projectId: project, name: name) }
+    }
+
+    func setInstructions(_ text: String, for project: String) {
+        perform { try await $0.setProjectInstructions(projectId: project, instructions: text) }
+    }
+
+    /// Lets chats of `project` read the files of `reads`, or no longer.
+    func link(_ project: String, reads: String, linked: Bool) {
+        perform { try await $0.setProjectLink(projectId: project, reads: reads, linked: linked) }
+    }
+}
+
+/// The system's panel for a folder on this Mac.
+@MainActor
+enum FolderPanel {
+    static func pick(_ message: String, _ choose: @escaping @MainActor (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = message
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            MainActor.assumeIsolated { choose(url.path) }
+        }
+    }
+}
+
+/// A folder to pick on a paired device; `nil` is the default one there.
+struct FolderRequest: Identifiable {
+    /// The project's name.
+    let name: String
+    let device: PairedDevice
+    var start: String?
+    let choose: @MainActor (String?) -> Void
+    var id: String { "\(device.id)/\(name)" }
+}
+
+/// One project's own settings ("New chats start with"), while its page is
+/// open.
+@MainActor
+@Observable
+final class ProjectSettings {
+    let rows = KeyedList<SettingsPatch>()
+    @ObservationIgnored private var subscription: ScreenSubscription?
+
+    init(project: String, core: AitvarasCore) {
+        subscription = try? core.subscribeSettings(projectId: project, listener: PatchFeed<SettingsPatch> { [weak self] in
+            self?.rows.apply($0)
+        })
+    }
+
+    func close() {
+        let open = subscription
+        subscription = nil
+        Task { await open?.close() }
+    }
+
+    private func value(_ id: String) -> SettingRow? {
+        rows.rows.first { $0.id == id && !$0.isDefault }
+    }
+
+    /// What the user fixed for the project; `nil` follows the last choice.
+    var agent: ModelChoice? {
+        guard let agent = value(SettingIds.projectAgent).flatMap({ SettingJSON.string($0.valueJson) }) else { return nil }
+        return ModelChoice(
+            agent: agent == "codex" ? .codex : .claudeCode,
+            model: value(SettingIds.projectModel).flatMap { SettingJSON.string($0.valueJson) } ?? "",
+            effort: value(SettingIds.projectEffort).flatMap { SettingJSON.string($0.valueJson) } ?? "")
+    }
+
+    var mode: ChatMode? {
+        value(SettingIds.projectMode).flatMap { SettingJSON.string($0.valueJson) }.map { $0 == "ask" ? .ask : .auto }
+    }
+}

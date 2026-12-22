@@ -24,8 +24,14 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
   (D12), and unsupported controls keep their space empty. The current tables
   are in [agent-capabilities.md](agent-capabilities.md), generated from the
   code.
+- **No agent is preset.** Each device's page has an Agents group: **Add
+  Agent…**, the version, sign-in, and per account Rename and Remove. A fresh
+  install has none, and the new chat says "Add an agent to start chatting" with
+  the button. An update from a version without the list keeps every installed
+  CLI. The model picker lists only what is set up on the chat's device.
 - **Account profiles.** Users add named accounts per agent, for example two
-  Claude accounts and one Codex account.
+  Claude accounts and one Codex account. From the second one on, an account
+  needs a name, which the picker, the chat and a handover show.
   - Each profile has its own CLI home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …)
     and signs in with the CLI's own browser flow.
   - One profile per CLI uses the default home, Aitvaras's own
@@ -75,8 +81,13 @@ Every agent process starts through one place (`ProcessSpec` in
 - **Read-only inside the project** (D31): `PROTECTED` and git's control
   files (`sandbox::git_protected`) in each writable project folder, a
   symlinked one at its target. Subfolders aren't searched: their
-  repositories and CLI folders are ordinary work. The Auto reviewer (D33)
-  is to watch writes there; until it is built, nothing does.
+  repositories and CLI folders are ordinary work. In Auto the
+  reviewer (D33) watches writes there.
+- **Package caches** (D31): cargo, npm, pnpm, Yarn, pip, uv, Go, Bundler,
+  Gradle and Homebrew keep theirs in `<state>/caches/<project>`, set through
+  their variables (`sandbox::CACHE_ENV`), and reach their registries
+  (`REGISTRY_HOSTS`). Caches no agent used for 30 days are deleted at the
+  next start. Lockdown and one-shot runs get neither.
 - **Per launch:** a temp folder (`TMPDIR`, `TMP`, `TEMP` and
   `CLAUDE_CODE_TMPDIR` point at it) and a `CONNECT` proxy on loopback
   (`HTTPS_PROXY` and friends point at it). Both end with the process. The

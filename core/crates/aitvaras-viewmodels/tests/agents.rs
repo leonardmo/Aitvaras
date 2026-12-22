@@ -1,0 +1,355 @@
+//! The agents set up on a device and their accounts (#344): adding,
+//! renaming, removing and signing in, each in the account's own CLI home.
+
+#![allow(clippy::unwrap_used)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_model::ProjectId;
+use aitvaras_testkit::RecordingNotifier;
+use aitvaras_viewmodels::logins::{InstalledLogins, LoginStage, SignInCli, SignInState};
+use aitvaras_viewmodels::{
+    AgentSource, AgentsListener, AgentsView, ChatAgent, Core, CoreConfig, CoreError,
+};
+
+/// A CLI that keeps its sign-in as a file in its own home and notes every
+/// call with the home it got.
+const FAKE_CLI: &str = r#"#!/bin/sh
+home="$CLAUDE_CONFIG_DIR"
+[ "$(basename "$0")" = codex ] && home="$CODEX_HOME"
+echo "$(basename "$0") $* @ $home" >> "$HOME/calls"
+case "$*" in
+  "auth status --json")
+    if [ -f "$home/signed-in" ]; then
+      echo '{"loggedIn":true,"authMethod":"claude.ai"}'
+    else
+      echo '{"loggedIn":false}'; exit 1
+    fi ;;
+  "login status")
+    if [ -f "$home/signed-in" ]; then echo "Logged in using ChatGPT"; else echo "Not logged in"; exit 1; fi ;;
+  "auth login")
+    echo "https://claude.invalid/oauth/authorize?paste"
+    touch "$home/signed-in" ;;
+  "auth logout"|"logout")
+    [ -f "$HOME/logout-fails" ] && exit 1
+    rm -f "$home/signed-in" ;;
+esac
+"#;
+
+struct Agents(Mutex<Option<AgentsView>>);
+
+impl AgentsListener for Agents {
+    fn on_agents(&self, agents: AgentsView) {
+        *self.0.lock().unwrap() = Some(agents);
+    }
+}
+
+struct Device {
+    core: Arc<Core>,
+    home: PathBuf,
+    seen: Arc<Agents>,
+    _screen: aitvaras_viewmodels::Subscription,
+    _dir: tempfile::TempDir,
+}
+
+fn install(home: &Path, cli: &str) {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = bin.join(cli);
+    std::fs::write(&path, FAKE_CLI).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+async fn device(clis: &[&str]) -> Device {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("home");
+    std::fs::create_dir(&home).unwrap();
+    for cli in clis {
+        install(&home, cli);
+    }
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.home = Some(home.clone());
+    config.agents = AgentSource::Disabled;
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let env = vec![
+        ("PATH".to_owned(), path),
+        ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+    ];
+    config.logins = Some(Arc::new(InstalledLogins::with_env(env, Some(home.clone()))));
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let seen = Arc::new(Agents(Mutex::new(None)));
+    let screen = core.subscribe_agents(seen.clone());
+    Device {
+        core,
+        home,
+        seen,
+        _screen: screen,
+        _dir: dir,
+    }
+}
+
+impl Device {
+    async fn until<T>(&self, what: &str, check: impl Fn(&AgentsView) -> Option<T>) -> T {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(found) = self.seen.0.lock().unwrap().as_ref().and_then(&check) {
+                return found;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {what}: {:?}",
+                self.seen.0.lock().unwrap()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.home.join("calls")).unwrap_or_default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_has_no_agents_and_adds_only_installed_ones() {
+    let d = device(&["claude"]).await;
+    let clis = d
+        .until("the CLIs", |v| {
+            let known = v.clis.iter().all(|c| c.state != SignInState::Unknown);
+            (known && v.accounts.is_empty()).then(|| v.clis.clone())
+        })
+        .await;
+    let state = |cli| clis.iter().find(|c| c.cli == cli).unwrap().state;
+    assert_eq!(state(SignInCli::ClaudeCode), SignInState::SignedOut);
+
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    let row = d.until("the agent", |v| v.accounts.first().cloned()).await;
+    assert_eq!(
+        (row.id.as_str(), row.title.as_str()),
+        ("claude", "Claude Code")
+    );
+    if state(SignInCli::Codex) == SignInState::Missing {
+        // A machine with Codex in a usual folder still finds it.
+        let refused = d.core.add_agent(ChatAgent::Codex, "", None).await;
+        assert!(matches!(refused, Err(CoreError::Invalid { .. })));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_account_signs_in_and_out_in_its_own_home() {
+    let d = device(&["claude", "codex"]).await;
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "Work", None)
+        .await
+        .unwrap();
+    let work = d
+        .until("both accounts", |v| {
+            v.accounts.iter().find(|a| a.name == "Work").cloned()
+        })
+        .await;
+    assert_eq!(work.title, "Claude Code (Work)");
+    assert!(work.id.starts_with("claude@"));
+    let own = d
+        .home
+        .join(".aitvaras/accounts")
+        .join(work.id.replace('@', "-"));
+
+    let login = d
+        .core
+        .start_login(SignInCli::ClaudeCode, Some(work.id.clone()))
+        .await
+        .unwrap();
+    d.until("the sign-in", |v| {
+        let row = v.logins.iter().find(|l| l.id == login)?;
+        assert_eq!(row.account.as_deref(), Some(work.id.as_str()));
+        assert_eq!(row.title, "Claude Code (Work)");
+        (row.stage == LoginStage::SignedIn).then_some(())
+    })
+    .await;
+    // Only the one that was asked for.
+    d.until("the states", |v| {
+        let state = |id: &str| v.accounts.iter().find(|a| a.id == id).map(|a| a.state);
+        (state(&work.id) == Some(SignInState::SignedIn)
+            && state("claude") == Some(SignInState::SignedOut))
+        .then_some(())
+    })
+    .await;
+    assert!(own.join("signed-in").exists());
+    assert!(!d.home.join(".aitvaras/claude/signed-in").exists());
+    let mode = std::fs::metadata(&own).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "only this user reads an account's home");
+    let logins: Vec<String> = d
+        .calls()
+        .lines()
+        .filter(|l| l.contains("auth login"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(logins, [format!("claude auth login @ {}", own.display())]);
+
+    d.core.rename_agent(&work.id, "Office", None).await.unwrap();
+    d.until("the new name", |v| {
+        v.accounts.iter().find(|a| a.name == "Office").map(|_| ())
+    })
+    .await;
+    d.core.remove_agent(&work.id, None).await.unwrap();
+    d.until("the removal", |v| (v.accounts.len() == 1).then_some(()))
+        .await;
+    assert!(!own.join("signed-in").exists(), "signed out");
+    assert!(
+        d.calls()
+            .contains(&format!("claude auth logout @ {}", own.display()))
+    );
+}
+
+/// A sign-in never falls back to another account: not for a removed one,
+/// one of another CLI, or a made-up name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_for_an_unknown_account_starts_nothing() {
+    let d = device(&["claude", "codex"]).await;
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "Work", None)
+        .await
+        .unwrap();
+    let work = d
+        .until("the account", |v| {
+            v.accounts.iter().find(|a| a.name == "Work").cloned()
+        })
+        .await;
+    d.core.remove_agent(&work.id, None).await.unwrap();
+    for (cli, account) in [
+        (SignInCli::ClaudeCode, work.id.as_str()),
+        (SignInCli::Codex, "claude"),
+        (SignInCli::ClaudeCode, "claude@../../.claude"),
+        (SignInCli::GitHub, "claude"),
+        (SignInCli::ClaudeCode, ""),
+    ] {
+        let refused = d.core.start_login(cli, Some(account.to_owned())).await;
+        assert!(refused.is_err(), "{cli:?} {account}");
+    }
+    assert!(!d.calls().contains("auth login"), "{}", d.calls());
+    for account in [work.id.as_str(), "nobody", "claude@../x"] {
+        assert!(d.core.rename_agent(account, "x", None).await.is_err());
+        assert!(d.core.remove_agent(account, None).await.is_err());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_works_when_the_sign_out_fails_and_says_so() {
+    let d = device(&["claude"]).await;
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    d.until("the agent", |v| v.accounts.first().cloned()).await;
+    std::fs::write(d.home.join("logout-fails"), "").unwrap();
+    d.core.remove_agent("claude", None).await.unwrap();
+    d.until("the removal", |v| v.accounts.is_empty().then_some(()))
+        .await;
+    let log = d
+        .core
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, 100))
+        .unwrap();
+    let entry = log
+        .iter()
+        .rfind(|e| e.tool == "agent.accounts")
+        .expect("logged");
+    let detail = entry.detail.clone().unwrap_or_default();
+    assert!(detail.contains("couldn't be signed out"), "{detail}");
+
+    // Set up again, it is a new account: nothing of the old one.
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    let again = d
+        .until("the new agent", |v| v.accounts.first().cloned())
+        .await;
+    assert!(again.id.starts_with("claude@"));
+    assert_ne!(again.state, SignInState::SignedIn, "a new account");
+}
+
+/// An open sign-in ends with its account: it could sign a removed account
+/// in again.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_an_account_ends_its_open_sign_in() {
+    let d = device(&["claude"]).await;
+    std::fs::write(
+        d.home.join("bin/claude"),
+        FAKE_CLI.replace(
+            r#"    touch "$home/signed-in" ;;"#,
+            r#"    sleep 1; touch "$home/signed-in" ;;"#,
+        ),
+    )
+    .unwrap();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "Work", None)
+        .await
+        .unwrap();
+    let work = d
+        .until("the account", |v| {
+            v.accounts.iter().find(|a| a.name == "Work").cloned()
+        })
+        .await;
+    let login = d
+        .core
+        .start_login(SignInCli::ClaudeCode, Some(work.id.clone()))
+        .await
+        .unwrap();
+    d.until("its link", |v| {
+        v.logins
+            .iter()
+            .find(|l| l.id == login && l.stage == LoginStage::Waiting)
+            .map(|_| ())
+    })
+    .await;
+    d.core.remove_agent(&work.id, None).await.unwrap();
+    d.until("its end", |v| {
+        v.logins
+            .iter()
+            .find(|l| l.id == login && l.stage == LoginStage::Cancelled)
+            .map(|_| ())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let own = d
+        .home
+        .join(".aitvaras/accounts")
+        .join(work.id.replace('@', "-"));
+    assert!(!own.join("signed-in").exists(), "it signed in anyway");
+}
+
+/// New chats start on an agent that is set up here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_chat_starts_on_an_agent_that_is_set_up() {
+    let d = device(&["claude", "codex"]).await;
+    let general = ProjectId::GENERAL.to_string();
+    d.core.add_agent(ChatAgent::Codex, "", None).await.unwrap();
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!((defaults.agent.as_str(), defaults.account), ("codex", None));
+    d.core.remove_agent("codex", None).await.unwrap();
+    d.core
+        .add_agent(ChatAgent::Codex, "Work", None)
+        .await
+        .unwrap();
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!(defaults.agent, "codex");
+    assert!(defaults.account.unwrap().starts_with("codex@"));
+}
