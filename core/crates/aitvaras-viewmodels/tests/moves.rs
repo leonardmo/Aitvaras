@@ -1025,6 +1025,134 @@ async fn a_failed_chats_queue_waits_where_it_arrives() {
     assert_eq!(server.launcher.launched(), 0, "nothing started");
     let queue = server.store().read(|conn| turns::queue(conn, id)).unwrap();
     assert_eq!(queue.len(), 1);
+    // Paused, as a failed chat's queue is: a turn the agent starts there
+    // doesn't release it, only the user's own.
+    assert!(
+        server
+            .store()
+            .read(|conn| turns::queue_paused(conn, id))
+            .unwrap()
+    );
+}
+
+/// #434: a message the user is still editing keeps the whole queue for
+/// the user. The edit doesn't move along, so nothing starts where the
+/// chat arrives and the queue is paused there: the half-edited message
+/// never goes out by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_being_edited_keeps_the_moved_queue_waiting() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    mac.core.send_message(&chat, "First").await.unwrap();
+    mac.core.send_message(&chat, "Second").await.unwrap();
+    eventually(|| {
+        mac.store()
+            .read(|conn| turns::queue(conn, id))
+            .is_ok_and(|queue| queue.len() == 2)
+    })
+    .await;
+    mac.store()
+        .write(move |ctx| {
+            let second = turns::queue(ctx.conn(), id)?[1].id;
+            turns::set_held(ctx, id, second, true)
+        })
+        .await
+        .unwrap();
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(agent.sent().len(), 1, "nothing more ran on the source");
+    assert_eq!(server.launcher.launched(), 0, "nothing started");
+    let (queue, paused) = server
+        .store()
+        .read(|conn| Ok((turns::queue(conn, id)?, turns::queue_paused(conn, id)?)))
+        .unwrap();
+    assert_eq!(
+        queue.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(),
+        ["First", "Second"]
+    );
+    assert!(paused);
+}
+
+/// #434: the queue goes on by itself only when the chat arrived whole.
+/// Here the target's checkout changed while the Move's last answer was
+/// lost, so the chat's branch can't be checked out: a queued message
+/// must not run unattended in that checkout. It waits, paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_queue_doesnt_start_where_the_branch_couldnt_be_checked_out() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let clone = server.dir.path().join("clone");
+    git(
+        server.dir.path(),
+        &["clone", "-q", &repo.to_string_lossy(), "clone"],
+    );
+    server
+        .core
+        .set_project_folder(&project, Some(clone.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    mac.core
+        .send_message(&chat, "Commit everything")
+        .await
+        .unwrap();
+    // The target never hears that the Move committed, until asked again.
+    server.mesh.fail("moveReady", true, 1);
+    server.mesh.fail("moveOutcome", false, usize::MAX);
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    agent.end_turn();
+    eventually(|| !mac.owns(&chat)).await;
+    assert!(!server.owns(&chat));
+    // Meanwhile the user edits the target's checkout.
+    std::fs::write(clone.join("app.txt"), "local edit\n").unwrap();
+    server.mesh.rules.lock().unwrap().clear();
+
+    eventually(|| server.owns(&chat)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let note = server.catch_up(&chat).unwrap_or_default();
+    assert!(note.contains("couldn't be checked out"), "{note}");
+    assert_eq!(server.launcher.launched(), 0, "nothing started");
+    let (queue, paused) = server
+        .store()
+        .read(|conn| Ok((turns::queue(conn, id)?, turns::queue_paused(conn, id)?)))
+        .unwrap();
+    assert_eq!(queue.len(), 1);
+    assert!(paused);
+    assert_eq!(
+        std::fs::read_to_string(clone.join("app.txt")).unwrap(),
+        "local edit\n"
+    );
 }
 
 /// #434: when the Move that waited for the turn doesn't happen, the queue

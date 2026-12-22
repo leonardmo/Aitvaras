@@ -874,14 +874,18 @@ impl Mover {
         let differences = self.accept(&checked, &options, &to_name)?;
 
         // Whether the queue would go on here now: idle, nothing paused, a
-        // message ready. Only a Move that held the queue back finds that.
+        // message ready, none being edited. Only a Move that held the
+        // queue back finds that.
         let queue_next = self
             .read(move |conn| {
                 let idle = chats::get(conn, chat)?
                     .is_some_and(|r| r.status == ChatStatus::Idle && !r.automation_paused);
+                // A message being edited keeps the whole queue for the user:
+                // the edit doesn't move along.
                 Ok(idle
                     && !turns::queue_paused(conn, chat)?
-                    && turns::next_ready(conn, chat)?.is_some())
+                    && turns::next_ready(conn, chat)?.is_some()
+                    && !turns::queue(conn, chat)?.iter().any(|q| q.held))
             })
             .await?;
         let id = Uuid::new_v4();
@@ -1873,6 +1877,7 @@ impl Mover {
             return;
         };
         let offer = &arrival.offer;
+        let mut checked_out = true;
         let mut lines = vec![format!(
             "[Aitvaras] This chat moved from {} to {}. You run here with a fresh session.",
             clean(&offer.from_name),
@@ -1951,10 +1956,13 @@ impl Mover {
                             format!("The branch `{name}` came along.")
                         });
                     }
-                    Err(error) => lines.push(format!(
-                        "The branch couldn't be checked out here ({error}); it waits as \
-                         {waits}."
-                    )),
+                    Err(error) => {
+                        checked_out = false;
+                        lines.push(format!(
+                            "The branch couldn't be checked out here ({error}); it waits as \
+                             {waits}."
+                        ));
+                    }
                 }
                 if *left_out_count > 0 {
                     let more = left_out_count.saturating_sub(left_out.len() as u64);
@@ -2027,7 +2035,13 @@ impl Mover {
             Ok(queue) => queue,
             Err(_) => return, // Keep the ready Move for recovery and retry.
         };
+        // The queue goes on here by itself only when it was next on the
+        // source and the chat arrived whole: not a recovered copy, not
+        // without its branch. Any other queue arrives paused, so nothing
+        // of it goes out before the user's own next turn.
+        let starts = offer.queue_next && recovered_as.is_none() && checked_out;
         let carried = Carried {
+            queue_paused: !starts && !offer.queue.is_empty(),
             queue: offer.queue.clone(),
             queue_attachments,
             wakeups: offer
@@ -2037,12 +2051,7 @@ impl Mover {
                 .collect(),
         };
         if self.own(id, recovered_as, note, Some(carried)).await {
-            // The queue was next on the source: it goes on here. A paused
-            // chat stays paused, and a recovered copy waits for the user.
-            if offer.queue_next
-                && recovered_as.is_none()
-                && let (Some(chat), Ok(core)) = (chat, self.core())
-            {
+            if starts && let (Some(chat), Ok(core)) = (chat, self.core()) {
                 core.chats().start_queue(chat);
             }
             let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
@@ -2087,6 +2096,9 @@ impl Mover {
                         &carried.queue_attachments,
                         &carried.wakeups,
                     )?;
+                    if carried.queue_paused {
+                        turns::set_queue_paused(ctx, chat, true)?;
+                    }
                 }
                 Ok(owned)
             })
@@ -2321,6 +2333,8 @@ impl Tool for MoveTool {
 
 /// The chat's own state that came with a Move.
 struct Carried {
+    /// The queue waits for the user's own next turn.
+    queue_paused: bool,
     queue: Vec<String>,
     queue_attachments: Vec<Vec<aitvaras_agents::AttachmentRef>>,
     wakeups: Vec<(Option<u64>, String)>,
