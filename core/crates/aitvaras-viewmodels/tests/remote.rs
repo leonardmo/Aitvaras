@@ -942,6 +942,34 @@ async fn relay_login(
     }
 }
 
+/// A sign-in another device asked for and nobody answers holds the
+/// server's update back only for its window (#408).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_sign_in_request_counts_as_work_only_for_its_window() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (port, _cli) = cli_port(scratch.path().join("done")).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let window = Duration::from_millis(1500);
+    let (server, mac, _net) = pair(Some(runner), window).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    assert!(server.core.idle().unwrap());
+
+    let started = std::time::Instant::now();
+    remote
+        .start_login(SignInCli::ClaudeCode, None)
+        .await
+        .unwrap();
+    if started.elapsed() < window {
+        assert!(!server.core.idle().unwrap(), "inside its window");
+    }
+    let deadline = started + Duration::from_secs(20);
+    while !server.core.idle().unwrap() {
+        assert!(std::time::Instant::now() < deadline, "still not idle");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(started.elapsed() >= window, "idle before the window ended");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code() {
     let scratch = tempfile::tempdir().unwrap();
@@ -980,6 +1008,10 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
         stage(&details.lock().unwrap()) == Some(LoginStage::Approval)
     })
     .await;
+    // Asked for from another device and not answered yet: the server
+    // already counts as working, so no update restarts it now (#408).
+    assert!(!server.core.idle().unwrap());
+    assert!(mac.core.idle().unwrap(), "nothing is signed in on the Mac");
 
     remote.approve(&request.card, false).await.unwrap();
     wait_on(&mut rx, || {

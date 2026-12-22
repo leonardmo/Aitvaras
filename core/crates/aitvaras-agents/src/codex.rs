@@ -117,6 +117,9 @@ fn gateway_entry(spec: &LaunchSpec) -> Option<Map<String, Value>> {
     // A one-shot run has no tools, the gateway's neither (as for Claude).
     let gateway = spec.gateway.as_ref().filter(|_| !spec.one_shot)?;
     let mut entry = Map::new();
+    // Codex merges this with a server the home itself calls `aitvaras`: one
+    // the user switched off would take the gateway with it (#390).
+    entry.insert("enabled".into(), json!(true));
     entry.insert("command".into(), json!(gateway.helper.to_string_lossy()));
     entry.insert("args".into(), json!(gateway.args));
     entry.insert("env_vars".into(), json!([TOKEN_ENV, PROXY_ENV]));

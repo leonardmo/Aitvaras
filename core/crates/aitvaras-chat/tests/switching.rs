@@ -13,9 +13,9 @@ use aitvaras_agents::transcript::{Handover, Marker, Row};
 use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, Role, SessionStart, TurnOutcome};
 use aitvaras_chat::handover::Choice;
 use aitvaras_chat::{ChatError, HandoverAnswer, Sent};
-use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::backends;
-use aitvaras_store::chats::ChatStatus;
+use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_testkit::agent::turn_ended;
 use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
 
@@ -379,6 +379,190 @@ async fn over_budget_waits_for_the_card_then_shortens() {
     assert_eq!(caught_up(&s, chat)[0].2, Handover::Shortened);
     codex.end_turn();
     assert_eq!(wait_sent(&codex, 2).await[1], "and this");
+}
+
+/// Full access chosen while the card is open (#407) has no turn to wait
+/// for, and the held message was sent in the old mode: the choice is
+/// refused with the reason, so no composer promises it, and the message
+/// runs in the old mode. Other modes switch as in an idle chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_isnt_chosen_while_the_card_is_open() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    let before = s.chat(chat).mode;
+    assert_ne!(before, Mode::FullAccess);
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+
+    let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+    let Err(ChatError::Invalid(reason)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("Answer the card first"), "{reason}");
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (before, None));
+
+    // Ask or Auto moves no sandbox: it applies at once, card or not.
+    let other = if before == Mode::Ask {
+        Mode::Auto
+    } else {
+        Mode::Ask
+    };
+    s.service.set_mode(chat, other).await.unwrap();
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (other, None));
+
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (other, None));
+    assert!(record.sandboxed());
+
+    // During the turn the choice waits for its end, as in any chat.
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
+    codex.end_turn();
+    // Applied just after the chat is idle.
+    s.wait_until("Full access to apply", |s| {
+        let record = s.chat(chat);
+        ((record.mode, record.mode_next) == (Mode::FullAccess, None)).then_some(())
+    })
+    .await;
+}
+
+/// While the old agent writes the summary a turn runs, but the held message
+/// comes right after it: Full access chosen then would start with a message
+/// sent in the old mode, so it is refused as at the card itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_isnt_chosen_while_the_summary_is_written() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    let before = s.chat(chat).mode;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    s.wait_until("the summary turn", |s| {
+        (s.chat(chat).status == ChatStatus::Running).then_some(())
+    })
+    .await;
+
+    let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+    assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (before, None));
+}
+
+/// The held message is deleted from the queue, its card stays open: Full
+/// access is refused until the card is answered, and chosen freely after,
+/// when nothing waits any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_is_free_again_once_a_card_without_its_message_is_answered() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    let held = s.queue(chat)[0].id;
+    s.service.delete_queued(chat, held).await.unwrap();
+
+    let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+    assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
+    assert_eq!(s.chat(chat).mode_next, None);
+
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    idle(&s, chat, ChatStatus::Idle).await;
+    assert!(s.queue(chat).is_empty());
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (Mode::FullAccess, None));
+}
+
+/// A second message queued behind the card was sent in the old mode too:
+/// with the held one deleted, it doesn't start outside the sandbox either.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_isnt_chosen_for_a_message_queued_behind_the_card() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "first").await.unwrap();
+    s.service.send(chat, "second").await.unwrap();
+    let held = s.queue(chat)[0].id;
+    s.service.delete_queued(chat, held).await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    s.wait_until("the card's answer", |s| {
+        (s.chat(chat).status != ChatStatus::NeedsYou).then_some(())
+    })
+    .await;
+    assert_eq!(s.queue(chat).len(), 1, "\"second\" waits for the summary");
+    let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+    assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
+    assert_eq!(s.chat(chat).mode_next, None);
+    assert!(s.chat(chat).sandboxed());
+}
+
+/// Leaving Full access while the card is open waits like during a turn and
+/// applies before the held message runs: that one starts sandboxed.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_full_access_while_the_card_is_open_applies_to_the_held_message() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert!(!s.chat(chat).sandboxed());
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (Mode::Ask, None));
+    assert!(record.sandboxed());
+}
+
+/// A Full access that waits never survives a restart, also in a chat the
+/// restart doesn't stop because its card is still open (#407): no composer
+/// promises it afterwards. A waiting Ask stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_drops_a_waiting_full_access_with_the_card_open() {
+    // As a version before the refusal stored it; and a waiting Ask.
+    for (mode, waiting, after) in [
+        (Mode::Auto, Mode::FullAccess, None),
+        (Mode::FullAccess, Mode::Ask, Some(Mode::Ask)),
+    ] {
+        let (s, fake) = with_models().await;
+        let chat = long_chat(&s, &fake).await;
+        s.service.set_mode(chat, mode).await.unwrap();
+        s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+        s.service.send(chat, "go on").await.unwrap();
+        s.store
+            .write(move |ctx| chats::set_mode_next(ctx, chat, Some(waiting)))
+            .await
+            .unwrap();
+        assert_eq!(s.chat(chat).mode_next, Some(waiting));
+
+        let s = s.restart(Arc::new(FakeLauncher::default())).await;
+        let record = s.chat(chat);
+        assert_eq!(record.status, ChatStatus::NeedsYou, "the card stays");
+        assert_eq!((record.mode, record.mode_next), (mode, after));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

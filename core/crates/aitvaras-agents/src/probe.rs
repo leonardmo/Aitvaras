@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use aitvaras_sandbox::spawn::default_signals;
 use serde::Serialize;
 use tokio::process::Command;
 
@@ -71,6 +72,11 @@ pub async fn probe(
     let Some(program) = program else {
         return SetupState::Missing;
     };
+    if let Err(error) = crate::cli_home::clean_for(kind, env) {
+        return SetupState::Unusable {
+            reason: error.to_string(),
+        };
+    }
     let version = match run(program, &["--version"], env).await {
         Ok((true, out)) => match parse_version(&out) {
             Some(version) => version,
@@ -181,7 +187,9 @@ async fn run(
     args: &[&str],
     env: &[(String, String)],
 ) -> Result<(bool, String), Outcome> {
-    let child = Command::new(program)
+    let mut command = Command::new(program);
+    default_signals(command.as_std_mut());
+    let child = command
         .args(args)
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)))

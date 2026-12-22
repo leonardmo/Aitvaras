@@ -14,9 +14,9 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aitvaras_chat::{
     ChatError, ChatGateway, ChatService, CliLauncher, Helper, LaunchError, Launcher,
@@ -48,7 +48,8 @@ use crate::folders::{
     self, CREATE_FOLDER_TOOL, CreateFolderTool, FolderListing, SET_FOLDER_TOOL, SetFolderTool,
 };
 use crate::logins::{
-    InstalledLogins, LOGIN_TOOL, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli,
+    InstalledLogins, LOGIN_TOOL, LOGIN_WINDOW, LoginRunner, LoginStage, LoginTool, Logins,
+    SignInCli,
 };
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
 use crate::memory::{
@@ -258,6 +259,9 @@ pub struct Core {
     /// Numbers demo calls ("Note 3"), so their entries can be told apart.
     demo_count: AtomicU64,
     logins: Arc<Logins>,
+    /// The devices that asked for a sign-in here: whose sign-ins
+    /// [`Core::idle`] looks at.
+    sign_in_owners: std::sync::Mutex<BTreeSet<String>>,
     home: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
@@ -601,6 +605,7 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            sign_in_owners: std::sync::Mutex::default(),
             installed_agents,
             worker_ready: Default::default(),
             worker_start: Default::default(),
@@ -1063,14 +1068,43 @@ impl Core {
         })?)
     }
 
-    /// Whether no chat works here now, so a restart interrupts nothing. A
-    /// turn that waits for the user counts as working.
+    /// Whether nothing works here now, so a restart interrupts nothing. A
+    /// turn that waits for the user counts as working, and so does an open
+    /// sign-in, which a restart would end without a result.
     pub fn idle(&self) -> Result<bool, CoreError> {
+        if self.sign_in_open() {
+            return Ok(false);
+        }
         Ok(self.store.read(|conn| {
             Ok(!aitvaras_store::chats::list(conn)?
                 .iter()
                 .any(|chat| chat.status.is_active()))
         })?)
+    }
+
+    /// Whether someone is signing an agent in here: asked for, not ended,
+    /// and inside its window, so an abandoned one counts only that long.
+    fn sign_in_open(&self) -> bool {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64);
+        let mut owners = self
+            .sign_in_owners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut open = false;
+        owners.retain(|owner| {
+            let rows = self.logins.rows_for(owner);
+            open |= rows.iter().any(|row| {
+                matches!(
+                    row.stage,
+                    LoginStage::Approval | LoginStage::Starting | LoginStage::Waiting
+                ) && now < row.expires_ms
+            });
+            // Nothing of this device's is listed any more.
+            !rows.is_empty()
+        });
+        open
     }
 
     /// Runs this device's own update `tool` on the user's standing yes
@@ -1744,8 +1778,17 @@ impl Core {
         };
         let invocation = InvocationId::new(store.ids().as_ref());
         let login = invocation.to_string();
-        self.logins
-            .request(cli, account.clone(), owner.clone(), login.clone())?;
+        {
+            // Under the lock `idle` looks with: it never sees the sign-in
+            // without its owner.
+            let mut owners = self
+                .sign_in_owners
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.logins
+                .request(cli, account.clone(), owner.clone(), login.clone())?;
+            owners.insert(owner.clone());
+        }
         let call = ToolCall {
             tool: LOGIN_TOOL.to_owned(),
             input: serde_json::json!({
@@ -4629,7 +4672,7 @@ fn kept_port(file: &std::path::Path, chosen: Option<u16>) -> std::net::SocketAdd
     chosen
         .into_iter()
         .chain(kept)
-        .find(|port| std::net::UdpSocket::bind(any(*port)).is_ok())
+        .find(|port| aitvaras_mesh::is_port_free(any(*port)))
         .map_or_else(|| any(0), any)
 }
 
@@ -4718,6 +4761,10 @@ mod tests {
         assert_eq!(kept_port(&file, None).port(), 0, "taken");
         drop(taken);
         assert_eq!(kept_port(&file, None).port(), port);
+        let taken = std::net::UdpSocket::bind(("0.0.0.0", port)).expect("bind");
+        assert_eq!(kept_port(&file, None).port(), 0, "taken for IPv4 only");
+        assert_eq!(kept_port(&file, Some(port)).port(), 0, "the chosen one too");
+        drop(taken);
         std::fs::write(&file, "70000").expect("write");
         assert_eq!(kept_port(&file, None).port(), 0, "garbage");
     }

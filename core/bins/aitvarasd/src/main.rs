@@ -152,7 +152,8 @@ fn github_login() -> ExitCode {
         eprintln!("{} isn't installed (see `aitvarasd probe`).", cli.title());
         return ExitCode::FAILURE;
     };
-    let status = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    let status = aitvaras_sandbox::spawn::default_signals(&mut command)
         .args(cli.login_args())
         .env_clear()
         .envs(login::login_env(&parent))

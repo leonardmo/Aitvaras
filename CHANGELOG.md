@@ -38,11 +38,18 @@ Notable changes per release. The format follows
 - Package installs work in the sandbox, with caches of the project's own.
 - Server chats failed on kernels with an older Landlock, and no model could be
   picked there.
+- A Mac could end up on a port another program already used for IPv4, and
+  then no device reached it there. It now takes another port.
 - An agent that ended without a word left the chat "working"; it now says
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
 - The composer no longer promises Full access for the next turn after a Stop
   that didn't reach the agent, or a restart, had already dropped it.
+- Full access chosen while a message waited for its handover card was dropped
+  without a word, and after a restart the composer still showed it as coming.
+  It is now refused there with the reason.
+- A server that updates on its own no longer restarts while an agent sign-in
+  is open.
 - Codex asked for a sign-in while its status was still being read.
 - "The reviewer would have stopped this" was hidden inside the activity panel
   when the call had no other warning; the call now stays in the chat.

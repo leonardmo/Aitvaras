@@ -142,10 +142,10 @@ impl Policy {
 
     /// Allows writing in `dir`. A folder that doesn't exist is skipped:
     /// a rule for a path that appears later could be a symlink planted to
-    /// widen it. One given below macOS's data volume (`/System/Volumes/Data`)
-    /// keeps that spelling, which allows nothing.
+    /// widen it. It is allowed, like every path here, under the path the
+    /// kernel reports ([`crate::real_path`]).
     pub fn write_dir(&mut self, dir: &Path) -> &mut Self {
-        if let Ok(real) = dir.canonicalize()
+        if let Some(real) = real_path(dir)
             && real.is_dir()
             && !self.write_dirs.contains(&real)
         {
@@ -207,10 +207,10 @@ impl Policy {
     pub fn protect(&mut self, path: &Path, missing: Missing) -> &mut Self {
         let link = path
             .parent()
-            .and_then(|parent| parent.canonicalize().ok())
+            .and_then(real_path)
             .zip(path.file_name())
             .map(|(parent, name)| parent.join(name))
-            .unwrap_or_else(|| path.to_path_buf());
+            .unwrap_or_else(|| real_or_later(path));
         let real = resolve_leaf(path);
         let mut entries: Vec<PathBuf> = std::iter::once(link).chain(real).collect();
         let target = match std::fs::read_link(path) {
@@ -245,10 +245,10 @@ impl Policy {
         self.protect(path, missing);
         let link = path
             .parent()
-            .and_then(|parent| parent.canonicalize().ok())
+            .and_then(real_path)
             .zip(path.file_name())
             .map(|(parent, name)| parent.join(name))
-            .unwrap_or_else(|| path.to_path_buf());
+            .unwrap_or_else(|| real_or_later(path));
         if !self.locked.contains(&link) {
             self.locked.push(link);
         }
@@ -367,7 +367,7 @@ fn first_missing(path: &Path) -> Option<(PathBuf, bool)> {
     let mut missing = path;
     for dir in path.ancestors().skip(1) {
         if std::fs::symlink_metadata(dir).is_ok() {
-            let real = dir.canonicalize().ok()?;
+            let real = real_path(dir)?;
             return Some((real.join(missing.file_name()?), missing == path));
         }
         missing = dir;
@@ -378,11 +378,11 @@ fn first_missing(path: &Path) -> Option<(PathBuf, bool)> {
 /// The real path of `path` whose last part may not exist yet: its folder
 /// resolved, plus the name.
 fn resolve_leaf(path: &Path) -> Option<PathBuf> {
-    if let Ok(real) = path.canonicalize() {
+    if let Some(real) = real_path(path) {
         return Some(real);
     }
     let name = path.file_name()?;
-    let parent = path.parent()?.canonicalize().ok()?;
+    let parent = real_path(path.parent()?)?;
     Some(parent.join(name))
 }
 

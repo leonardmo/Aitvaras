@@ -16,6 +16,7 @@ aitvaras-commands.workspace = true
 aitvaras-model.workspace = true
 aitvaras-policy.workspace = true
 aitvaras-review.workspace = true
+aitvaras-sandbox.workspace = true
 aitvaras-store.workspace = true
 aitvaras-tools.workspace = true
 rusqlite.workspace = true

@@ -6,6 +6,7 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
@@ -1894,21 +1895,44 @@ async fn commands_carry_warnings_and_are_counted_once_per_turn() {
 /// `..` may well be inside the project. Codex says where each one starts.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_moved_shell_does_not_look_outside() {
+    moves_a_shell(Path::to_path_buf).await;
+}
+
+/// The same in a project opened below macOS's data volume: the agent
+/// starts in the folder's usual path and names that one (#389).
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_in_a_project_below_the_data_volume_does_not_look_outside() {
+    moves_a_shell(|folder| {
+        Path::new("/System/Volumes/Data").join(folder.strip_prefix("/").unwrap())
+    })
+    .await;
+}
+
+/// `stored` is how the project names its folder.
+async fn moves_a_shell(stored: impl Fn(&Path) -> PathBuf) {
     use aitvaras_agents::ToolStatus;
     use aitvaras_model::CommandWarning::{self, OutsideProject};
     use serde_json::json;
 
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
-    let chat = s
-        .service
-        .start_chat(ProjectId::GENERAL, CLAUDE, "go")
+    let root = s.dir.path().canonicalize().unwrap().join("site");
+    std::fs::create_dir(&root).unwrap();
+    let folder = stored(&root).to_string_lossy().into_owned();
+    let project = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Site")?;
+            aitvaras_store::chats::set_folder(ctx, project.id, Some(&folder))?;
+            Ok(project.id)
+        })
         .await
         .unwrap();
+    let chat = s.service.start_chat(project, CLAUDE, "go").await.unwrap();
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
         .await;
     let agent = fake.latest();
-    let root = s.dir.path().join("workspace/general");
     let back = format!("cd {}", root.display());
     // Out of the temporary folder the test runs in, which is free to use.
     let up = "cat ../../../../../../../../../../../../../../../../../../../../etc/x";
@@ -2323,7 +2347,12 @@ async fn find_omits_thinking_around_redacted_calls_and_approvals() {
             commentary: false,
         });
         agent.end_turn();
-        s.finish_turn(chat, None).await;
+        // The end is already on its way and cancels the card: answering it
+        // would race with that.
+        s.wait_until("the turn to end", |s| {
+            (!s.chat(chat).status.is_active()).then_some(())
+        })
+        .await;
         s.store
             .read(|conn| {
                 let rows = chats::range(conn, chat, 1, i64::MAX as u64)?;

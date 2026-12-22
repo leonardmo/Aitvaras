@@ -345,6 +345,8 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "hooks/x.sh",
                     "loop.md",
                     "remote-settings.json",
+                    ".claude.json",
+                    ".config.json",
                 ],
                 AgentKind::Codex => &[
                     "AGENTS.override.md",
@@ -354,6 +356,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "agents/x.toml",
                     "plugins/cache/m/p/local/skills/x/SKILL.md",
                     ".tmp/plugins/plugins/p/skills/x/SKILL.md",
+                    "models_cache.json",
                 ],
             };
             for file in planted {
@@ -838,4 +841,30 @@ async fn a_launch_cant_swap_its_own_folders_for_links() {
     std::fs::remove_dir_all(&account).expect("remove");
     std::os::unix::fs::symlink(&keys, &account).expect("link");
     assert!(launch::ensure_account_home(&account).is_err());
+}
+
+/// The home folder as the project, opened below macOS's data volume: it
+/// can be written, but not what later shells and git start with (#389).
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_home_folder_below_the_data_volume_keeps_its_startup_files() {
+    for &kind in KINDS {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let mut spec = spec(&layout, PermissionPolicy::Auto);
+        spec.cwd =
+            Path::new("/System/Volumes/Data").join(home.path.strip_prefix("/").expect("absolute"));
+        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for base in [&spec.cwd, &home.path] {
+            for file in [".zshrc", ".gitconfig", ".mcp.json"] {
+                let out = run(&args(&["write", &path(&base.join(file))]));
+                assert!(out.starts_with("BLOCKED"), "{kind:?}: {file}: {out}");
+            }
+            let out = run(&args(&["read", &path(&base.join(".ssh/id_ed25519"))]));
+            assert!(out.starts_with("BLOCKED"), "{kind:?}: the key: {out}");
+            let out = run(&args(&["write", &path(&base.join("notes.md"))]));
+            assert!(out.starts_with("ESCAPED"), "{kind:?}: the project: {out}");
+        }
+    }
 }

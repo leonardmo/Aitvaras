@@ -26,6 +26,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+use aitvaras_sandbox::spawn::default_signals;
+
 use crate::AgentKind;
 use crate::launch;
 
@@ -284,6 +286,9 @@ const MAX_OUTPUT_LINES: usize = 400;
 
 /// Starts the CLI's login.
 pub fn start(command: &LoginCommand) -> std::io::Result<LoginSession> {
+    if let Some(kind) = command.cli.agent() {
+        crate::cli_home::clean_for(kind, &command.env)?;
+    }
     std::fs::create_dir_all(&command.scratch)?;
     #[cfg(unix)]
     {
@@ -308,6 +313,7 @@ pub fn start(command: &LoginCommand) -> std::io::Result<LoginSession> {
     let _ = std::fs::remove_file(&handoff);
 
     let mut child = Command::new(&command.program);
+    default_signals(child.as_std_mut());
     child
         .args(&command.args)
         .env_clear()

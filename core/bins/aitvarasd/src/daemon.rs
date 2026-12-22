@@ -349,12 +349,10 @@ async fn tick(interval: &mut Option<tokio::time::Interval>) {
 /// Whether the service can listen on `port`: one that's taken must not keep
 /// it from starting.
 fn is_free(listen: Option<std::net::IpAddr>, port: u16) -> bool {
+    let free = |ip| aitvaras_mesh::is_port_free(SocketAddr::new(ip, port));
     match listen {
-        Some(ip) => std::net::UdpSocket::bind((ip, port)).is_ok(),
-        None => {
-            std::net::UdpSocket::bind(("::", port)).is_ok()
-                || std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok()
-        }
+        Some(ip) => free(ip),
+        None => free([0u16; 8].into()) || free([0u8; 4].into()),
     }
 }
 
@@ -369,7 +367,7 @@ async fn start_mesh(
     let v6 = SocketAddr::from(([0u16; 8], port));
     let bind = if let Some(ip) = listen {
         SocketAddr::new(ip, port)
-    } else if std::net::UdpSocket::bind(v6).is_ok() {
+    } else if aitvaras_mesh::is_port_free(v6) {
         v6
     } else {
         SocketAddr::from(([0u8; 4], port))
@@ -670,6 +668,23 @@ pub fn host_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing would reach the server over IPv4 there (#416).
+    #[tokio::test]
+    async fn a_port_held_for_ipv4_is_not_used() {
+        let held = std::net::UdpSocket::bind(("0.0.0.0", 0)).expect("bind");
+        let port = held.local_addr().expect("addr").port();
+        let start = async || {
+            let identity = DeviceIdentity::generate().expect("key");
+            start_mesh(identity, aitvaras_mesh::TrustStore::new(), None, port, true).await
+        };
+        assert!(!is_free(None, port));
+        assert!(start().await.is_err());
+        drop(held);
+        assert!(is_free(None, port));
+        let (mesh, _inbox) = start().await.expect("free now");
+        mesh.close().await;
+    }
 
     /// An early handshake would tell a waiting device it was turned down
     /// before the core could restore its key from the database.

@@ -94,14 +94,17 @@ impl Repo {
 }
 
 fn classify_hooks(path: PathBuf, roots: &[PathBuf], main_checkout: Option<&Path>) -> HookPolicy {
-    let resolved = path.canonicalize();
+    let resolved = aitvaras_sandbox::real_path(&path);
     let protected_checkout = main_checkout.filter(|checkout| {
         let hooks = checkout.join(".git/hooks");
-        path.starts_with(&hooks) && resolved.as_ref().is_ok_and(|path| path.starts_with(&hooks))
+        path.starts_with(&hooks)
+            && resolved
+                .as_ref()
+                .is_some_and(|path| path.starts_with(&hooks))
     });
     // When `..` is involved, verify and pin the resolved location
     // instead of treating the literal prefix as a directory ancestor.
-    let use_prefix = resolved.is_err() || !path.components().any(|c| c == Component::ParentDir);
+    let use_prefix = resolved.is_none() || !path.components().any(|c| c == Component::ParentDir);
     if roots.iter().any(|root| {
         let real_root = canonical(root);
         // A launch in a containing project may miss this nested
@@ -110,11 +113,11 @@ fn classify_hooks(path: PathBuf, roots: &[PathBuf], main_checkout: Option<&Path>
             return false;
         }
         (use_prefix && (path.starts_with(root) || path.starts_with(&real_root)))
-            || resolved.as_ref().is_ok_and(|p| p.starts_with(&real_root))
+            || resolved.as_ref().is_some_and(|p| p.starts_with(&real_root))
     }) {
         return HookPolicy::Skip(path);
     }
-    let Ok(resolved) = resolved else {
+    let Some(resolved) = resolved else {
         return HookPolicy::Unverified;
     };
     // A symlink can send Git through an agent-writable path even when
@@ -292,6 +295,28 @@ fn fingerprint(path: &Path, meta: &std::fs::Metadata) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A hooks folder in another project counts as that project's under
+    /// either of its paths (#389).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_hooks_folder_below_the_data_volume_is_its_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        let hooks = project.join("hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let on_data =
+            |path: &Path| Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap());
+        for root in [project.clone(), on_data(&project)] {
+            for path in [hooks.clone(), on_data(&hooks)] {
+                let policy = classify_hooks(path.clone(), std::slice::from_ref(&root), None);
+                assert!(
+                    matches!(policy, HookPolicy::Skip(_)),
+                    "{path:?} in {root:?}: {policy:?}"
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn a_full_subfolder_never_hides_a_top_level_hook() {

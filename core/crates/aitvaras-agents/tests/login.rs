@@ -168,3 +168,14 @@ async fn a_relayed_callback_reaches_the_cli_port_with_its_query() {
             .is_err()
     );
 }
+
+/// A signal Aitvaras ignores works in the CLI and what it runs (#378).
+#[tokio::test]
+async fn an_ignored_signal_works_in_the_login() {
+    aitvaras_sandbox::spawn::ignore_signals();
+    let dir = tempfile::tempdir().unwrap();
+    let ignored = aitvaras_sandbox::spawn::IGNORED_SCRIPT;
+    let program = fake(dir.path(), &format!("#!/bin/sh\n[ -z \"$({ignored})\" ]\n"));
+    let mut session = login::start(&command(dir.path(), program, vec![])).unwrap();
+    assert!(exit(&mut session).await, "signals are still ignored");
+}

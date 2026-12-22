@@ -249,11 +249,8 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// runs outside the sandbox. Codex the same: it loads plugins from
 /// `plugins/cache` and copies them there from the checkouts in `.tmp`.
 ///
-/// Not here, because the CLIs write them in ordinary use: Claude Code's
-/// `.claude.json` (its MCP servers are off through `--strict-mcp-config`,
-/// but the variables in its `env` still apply to later launches: #396)
-/// and `.config.json`, which replaces it where it exists, so a placeholder
-/// would hide the real one; and Codex's signed cloud-config cache.
+/// Not here: what the CLIs write outside the sandbox in ordinary use
+/// ([`written_outside`]), and Codex's signed cloud-config cache.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -285,6 +282,27 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("plugins", Missing::Folder),
             (".tmp", Missing::Folder),
         ],
+    }
+}
+
+/// What a later launch applies as well, but a CLI outside the sandbox (a
+/// Full access chat, a sign-in) writes in ordinary use (#396): Claude
+/// Code's state with its `env` table, the older file it reads instead when
+/// that isn't empty, and Codex's model list with every model's base
+/// instructions. Read-only in the sandbox, where both CLIs run without
+/// writing them. Container mode can't have them locked for good, because
+/// the CLIs there sign in as the same user; [`crate::cli_home`] cleans them
+/// before every start.
+fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
+    match kind {
+        AgentKind::Claude => &[
+            (".claude.json", Missing::File("{}")),
+            (".config.json", Missing::File("")),
+        ],
+        AgentKind::Codex => &[(
+            "models_cache.json",
+            Missing::File(crate::cli_home::NO_MODELS),
+        )],
     }
 }
 
@@ -449,8 +467,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             let is_home = host
                 .home
                 .as_deref()
-                .and_then(|home| home.canonicalize().ok())
-                .is_some_and(|home| dir.canonicalize().is_ok_and(|dir| dir == home));
+                .and_then(aitvaras_sandbox::real_path)
+                .is_some_and(|home| aitvaras_sandbox::real_path(dir) == Some(home));
             let home_paths = if is_home { HOME_PROTECTED } else { &[] };
             for (path, missing) in PROTECTED.iter().chain(home_paths) {
                 policy.protect(&dir.join(path), *missing);
@@ -471,6 +489,9 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             // too (`Policy::locked`).
             for (path, missing) in protected_in_cli_home(kind) {
                 policy.protect_locked(&dir.join(path), *missing);
+            }
+            for (path, missing) in written_outside(kind) {
+                policy.protect(&dir.join(path), *missing);
             }
         }
     }
@@ -509,7 +530,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         for extra in MODE_HOSTS.iter().chain(REGISTRY_HOSTS) {
             hosts.add(extra);
         }
-        if let Some(caches) = host.caches.as_ref().and_then(|c| c.canonicalize().ok()) {
+        if let Some(caches) = host.caches.as_deref().and_then(aitvaras_sandbox::real_path) {
             policy.write_dir(&caches);
             env = CACHE_ENV
                 .iter()
@@ -663,9 +684,7 @@ const USER_CLI: &[&str] = &[".claude", ".claude.json", ".codex"];
 /// Refuses a CLI the launch couldn't run: one installed in a folder no
 /// agent may read, such as Claude Code's old installer's `~/.claude/local`.
 pub fn program_reachable(sandbox: &SandboxSpec, program: &Path) -> Result<(), String> {
-    let real = program
-        .canonicalize()
-        .unwrap_or_else(|_| program.to_path_buf());
+    let real = aitvaras_sandbox::real_path(program).unwrap_or_else(|| program.to_path_buf());
     if sandbox.policy.is_read_denied(&real) {
         let folder = real.parent().unwrap_or(&real);
         return Err(format!(
@@ -1218,6 +1237,42 @@ mod tests {
                 sandbox.policy.protect.contains(&f.home.join(path)),
                 "{path}"
             );
+        }
+    }
+
+    /// The home folder and a project keep their rules when they are opened
+    /// below macOS's data volume, whichever of the two is (#389).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_opened_below_the_data_volume_gets_the_same_policy() {
+        let f = fixture();
+        std::fs::create_dir_all(f.project.join(".git")).unwrap();
+        let on_data =
+            |path: &Path| Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap());
+        for project in [&f.home, &f.project] {
+            let policy = |home: PathBuf, cwd: PathBuf| {
+                let mut spec = spec(&f, PermissionPolicy::Auto);
+                spec.cwd = cwd;
+                let host = Host {
+                    home: Some(home),
+                    ..host(&f)
+                };
+                for_launch(AgentKind::Claude, &spec, &host).unwrap().policy
+            };
+            let usual = policy(f.home.clone(), project.clone());
+            assert!(usual.write_dirs.contains(project));
+            assert_eq!(
+                usual.protect.contains(&project.join(".zshrc")),
+                *project == f.home
+            );
+            for (home, cwd) in [
+                (f.home.clone(), on_data(project)),
+                (on_data(&f.home), project.clone()),
+                (on_data(&f.home), on_data(project)),
+            ] {
+                let other = policy(home.clone(), cwd.clone());
+                assert_eq!(other, usual, "home {home:?}, project {cwd:?}");
+            }
         }
     }
 
