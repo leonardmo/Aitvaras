@@ -166,6 +166,20 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(looks, released + 2, "a beat outside, counted from the release")
     }
 
+    /// With the app's own wait between looks. The deadline is only for a bar
+    /// that never closes; a busy machine may need seconds.
+    func testTheOpenBarClosesByItself() async throws {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        appearance.pointerOnBar = { false }
+        appearance.hoverFloating()
+        XCTAssertTrue(appearance.peeking)
+        let deadline = ContinuousClock.now + .seconds(20)
+        while appearance.peeking, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertFalse(appearance.peeking)
+    }
+
     func testTheChatTextSizeStepsWithinItsRangeAndIsKept() {
         let appearance = Appearance(defaults: defaults) { _ in }
         XCTAssertEqual(appearance.chatSize, AitvarasTokens.Chat.size)
