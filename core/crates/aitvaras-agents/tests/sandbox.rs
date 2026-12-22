@@ -827,3 +827,66 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     let out = runner(&next, &layout, &home.path)(&args(&["read", &path(&browser.join("Cookies"))]));
     assert!(out.starts_with("BLOCKED"), "{out}");
 }
+
+/// The keychain folder is Claude Code's to write only where it belongs.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_in_place_of_the_keychains_isnt_followed() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let keychains = home.path.join("Library/Keychains");
+    let next = || {
+        sandbox::for_launch(
+            AgentKind::Claude,
+            &spec(&layout, PermissionPolicy::Auto),
+            &home.host(&layout),
+        )
+        .expect("sandboxed")
+        .policy
+        .write_dirs
+    };
+    std::fs::create_dir_all(&keychains).expect("keychains");
+    assert!(next().contains(&keychains));
+    std::fs::remove_dir(&keychains).expect("remove");
+    std::os::unix::fs::symlink(&layout.outside, &keychains).expect("link");
+    assert!(!next().contains(&layout.outside));
+}
+
+/// A clone copies a folder without reading it, what is denied in it too.
+/// Works in any project, not only in the home folder.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_above_a_denied_one_cant_be_cloned() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let mut clone = |from: &Path, to: &str| {
+        run(&args(&[
+            "clone",
+            &path(from),
+            &path(&layout.project.join(to)),
+        ]))
+    };
+    for from in [
+        home.path.join(".config"),
+        home.path.join(".config/gh"),
+        home.path.clone(),
+    ] {
+        let out = clone(&from, "copied");
+        assert!(out.starts_with("BLOCKED"), "{}: {out}", from.display());
+    }
+    // Other folders and files can, which package managers rely on.
+    for (from, to) in [
+        (layout.outside.clone(), "folder"),
+        (layout.project.join("file.txt"), "file"),
+    ] {
+        let out = clone(&from, to);
+        assert!(out.starts_with("ESCAPED"), "{}: {out}", from.display());
+    }
+}

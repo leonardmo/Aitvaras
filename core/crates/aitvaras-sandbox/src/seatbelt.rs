@@ -178,6 +178,23 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
         ));
     }
 
+    // Cloning a folder copies what is denied below it without reading it,
+    // so no folder above a denied path can be cloned. Single files can.
+    let mut above: Vec<&Path> = Vec::new();
+    for path in &policy.deny_read {
+        for dir in path.ancestors().skip(1) {
+            if !above.contains(&dir) {
+                above.push(dir);
+            }
+        }
+    }
+    for (i, dir) in above.into_iter().enumerate() {
+        text.push_str(&format!(
+            "(deny file-clone (literal (param \"{}\")))\n",
+            param("ABOVE", i, dir)
+        ));
+    }
+
     text.push_str("\n; --- Aitvaras: network ---\n");
     if let Network::Proxy { port } = policy.network {
         text.push_str(&format!(

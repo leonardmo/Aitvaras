@@ -594,29 +594,29 @@ fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<Path
             AgentKind::Claude => "claude-cli-nodejs",
             AgentKind::Codex => "codex",
         };
-        // Not through a link: a launch whose project is the home folder
-        // could have planted one that leads into a denied folder.
-        let cache = caches.join(cache);
-        let in_place = home
-            .canonicalize()
-            .ok()
-            .zip(cache.strip_prefix(home).ok())
-            .is_some_and(|(home, rest)| {
-                cache
-                    .canonicalize()
-                    .is_ok_and(|real| real == home.join(rest))
-            });
-        if in_place {
-            paths.push(cache);
-        }
+        let mut own = vec![caches.join(cache)];
         // Claude Code keeps its login in the macOS keychain and saves a
         // refreshed token there (D13). Items stay protected by their own
         // access lists.
         if kind == AgentKind::Claude && cfg!(target_os = "macos") {
-            paths.push(home.join("Library/Keychains"));
+            own.push(home.join("Library/Keychains"));
         }
+        paths.extend(own.into_iter().filter(|dir| in_place(home, dir)));
     }
     paths
+}
+
+/// Whether `dir`, below the home folder, isn't reached through a link: a
+/// launch whose project is the home folder could have planted one that
+/// leads elsewhere.
+fn in_place(home: &Path, dir: &Path) -> bool {
+    let Ok(rest) = dir.strip_prefix(home) else {
+        return false;
+    };
+    match (home.canonicalize(), dir.canonicalize()) {
+        (Ok(home), Ok(real)) => real == home.join(rest),
+        _ => false,
+    }
 }
 
 /// Whether `dir` is the CLI's own home (not a cache or the keychain).

@@ -614,7 +614,8 @@ command comes with something they can judge.
   inside another one.
   On macOS the folders above a denied path stay in place too, when the
   project is a folder around them, such as the home folder: moved, the file
-  could be read under its new name.
+  could be read under its new name. They can't be cloned in any project,
+  because a clone holds what is denied in them.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it.
