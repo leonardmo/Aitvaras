@@ -2166,7 +2166,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_refresh_agent_models() and 0xFFFF) != 61681) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() and 0xFFFF) != 1480) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() and 0xFFFF) != 38866) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_agent() and 0xFFFF) != 63054) {
@@ -3621,8 +3621,8 @@ public interface AitvarasCoreInterface {
     suspend fun `refreshAgentModels`(`agent`: ChatAgent): List<ChatModel>
     
     /**
-     * The user chose `value` for a new chat in the project (agent, model
-     * or effort).
+     * The user chose `value` for a chat in the project (agent, model, effort
+     * or mode) that runs on another device; new chats here start with it.
      */
     suspend fun `rememberChatChoice`(`projectId`: kotlin.String, `settingId`: kotlin.String, `value`: kotlin.String)
     
@@ -5452,8 +5452,8 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
-     * The user chose `value` for a new chat in the project (agent, model
-     * or effort).
+     * The user chose `value` for a chat in the project (agent, model, effort
+     * or mode) that runs on another device; new chats here start with it.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")

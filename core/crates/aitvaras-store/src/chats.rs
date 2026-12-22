@@ -502,12 +502,23 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
         };
         start_full_access(ctx, id, back)?;
     }
+    remember_mode(ctx, chat.project, mode)?;
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
+/// The user chose `mode` for a chat of the project, here or on another
+/// device: the next new chat here starts in it.
+pub(crate) fn remember_mode(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    mode: Mode,
+) -> Result<(), StoreError> {
     ctx.conn().execute(
         "INSERT INTO project_modes (project, mode) VALUES (?1, ?2) \
          ON CONFLICT (project) DO UPDATE SET mode = excluded.mode",
-        params![chat.project.as_bytes().as_slice(), mode.as_str()],
+        params![project.as_bytes().as_slice(), mode.as_str()],
     )?;
-    ctx.changed(Change::Chats);
     ctx.changed(Change::Projects);
     Ok(())
 }

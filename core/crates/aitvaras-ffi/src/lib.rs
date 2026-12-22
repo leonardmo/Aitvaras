@@ -1163,8 +1163,8 @@ impl AitvarasCore {
             .await
     }
 
-    /// The user chose `value` for a new chat in the project (agent, model
-    /// or effort).
+    /// The user chose `value` for a chat in the project (agent, model, effort
+    /// or mode) that runs on another device; new chats here start with it.
     pub async fn remember_chat_choice(
         &self,
         project_id: String,

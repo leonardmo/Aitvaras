@@ -2634,8 +2634,8 @@ impl Core {
         })
     }
 
-    /// The user chose `value` for a new chat in the project (agent, model
-    /// or effort); new chats there start with it.
+    /// The user chose `value` for a chat in the project (agent, model, effort
+    /// or mode) that runs on another device; new chats here start with it.
     pub async fn remember_chat_choice(
         &self,
         project: &str,
