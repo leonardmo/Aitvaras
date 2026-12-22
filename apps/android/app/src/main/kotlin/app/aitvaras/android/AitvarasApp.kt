@@ -1,0 +1,54 @@
+package app.aitvaras.android
+
+import android.app.Application
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.aitvaras.android.device.KeystoreBox
+import app.aitvaras.android.device.KeystoreKeyStore
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.words
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import uniffi.aitvaras_ffi.NotificationRequest
+import uniffi.aitvaras_ffi.NotificationSink
+
+/** Owns the one core of this process; activities come and go. */
+class AitvarasApp : Application() {
+    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var session by mutableStateOf<Session?>(null)
+        private set
+
+    /** Why the core didn't open, in words for the user. */
+    var problem by mutableStateOf<String?>(null)
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        // No backup copy ever leaves the phone, also from a tool that ignores the manifest.
+        val state = File(noBackupFilesDir, "state")
+        main.launch {
+            try {
+                val opened = Session.open(File(state, "aitvaras.sqlite"), Silent, main)
+                session = opened
+                opened.connect(
+                    keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
+                    peers = File(state, "peers.json"),
+                    name = Build.MODEL,
+                    version = BuildConfig.VERSION_NAME,
+                )
+            } catch (error: Exception) {
+                problem = error.words()
+            }
+        }
+    }
+
+    private object Silent : NotificationSink {
+        override fun post(notification: NotificationRequest) = Unit
+    }
+}
