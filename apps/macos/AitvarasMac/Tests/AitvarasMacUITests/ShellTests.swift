@@ -128,21 +128,55 @@ final class ShellTests: XCTestCase {
     }
 
     /// The bar opens at once and closes when the pointer is elsewhere, also
-    /// when no exit event came; not while a name is typed in it.
+    /// when no exit event came; not while a name is typed in it. Counted in
+    /// looks at the pointer, not in time: a busy machine looks later.
     func testTheOpenBarFollowsThePointer() async throws {
         let appearance = Appearance(defaults: defaults) { _ in }
         var inside = true
         appearance.pointerOnBar = { inside }
+        var looks = 0
+        appearance.untilNextLook = {
+            looks += 1
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        /// Until `count` more looks were asked for, or the bar closed. The
+        /// last one may still wait, so all but one have happened.
+        func wait(looks count: Int) async throws {
+            let target = looks + count
+            let deadline = ContinuousClock.now + .seconds(20)
+            while looks < target, appearance.peeking {
+                guard ContinuousClock.now < deadline else { return XCTFail("the bar stopped looking") }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+
         appearance.hoverFloating()
         XCTAssertTrue(appearance.peeking)
-        try await Task.sleep(for: .milliseconds(500))
+        try await wait(looks: 6)
         XCTAssertTrue(appearance.peeking)
         appearance.holdFloating(true)
         inside = false
-        try await Task.sleep(for: .milliseconds(500))
+        try await wait(looks: 6)
         XCTAssertTrue(appearance.peeking, "a name is being typed")
         appearance.holdFloating(false)
-        try await Task.sleep(for: .milliseconds(500))
+        let released = looks
+        try await wait(looks: 6)
+        XCTAssertFalse(appearance.peeking)
+        // One look was already waiting, so this is the third.
+        XCTAssertEqual(looks, released + 2, "a beat outside, counted from the release")
+    }
+
+    /// With the app's own wait between looks. The deadline is only for a bar
+    /// that never closes; a busy machine may need seconds.
+    func testTheOpenBarClosesByItself() async throws {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        appearance.pointerOnBar = { false }
+        appearance.hoverFloating()
+        XCTAssertTrue(appearance.peeking)
+        let deadline = ContinuousClock.now + .seconds(20)
+        while appearance.peeking, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         XCTAssertFalse(appearance.peeking)
     }
 
