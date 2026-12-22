@@ -327,6 +327,10 @@ cargo-deny`) to run exactly what CI runs.
   there, an older version doesn't become latest, a leftover draft or a moved
   tag is refused, and no manual run can publish. Only a real tag shows that
   GitHub behaves like the stand-in.
+- **Update signatures** (`scripts/test-update-signature.sh`, in CI): with
+  throwaway keys, the release workflows write neither the server's manifest
+  signature nor the Mac feed when the signature doesn't hold against the
+  public key built into the apps.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The
