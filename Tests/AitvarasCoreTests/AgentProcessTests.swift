@@ -203,18 +203,25 @@ struct AgentProcessTests {
         var iterator = process.lines.makeAsyncIterator()
         #expect(try await iterator.next() == "ready")
         let payload = String(repeating: "x", count: 900_000)
-        let writers = (0..<8).map { _ in Task { () -> AgentProcessError? in
-            do { try await process.write(line: payload); return nil }
-            catch { return error as? AgentProcessError }
-        } }
-        // The child never reads; two frames fill the pending-byte budget and
-        // later submissions fail without allocating an unbounded transport queue.
-        try await Task.sleep(for: .milliseconds(100))
-        try await process.shutdown(grace: .zero)
-        var errors: [AgentProcessError] = []
-        for writer in writers { if let error = await writer.value { errors.append(error) } }
-        #expect(errors.contains(.inputLimit))
-        #expect(errors.count == writers.count)
+        // The child never reads: two frames fill the pending-byte budget, and the
+        // other six fail at once instead of growing the queue. Shut down only
+        // after those six, so the two pending writers are what it cancels. With
+        // an unbounded queue nothing returns until the child exits by itself.
+        let errors = try await withThrowingTaskGroup(of: AgentProcessError?.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    do { try await process.write(line: payload); return nil }
+                    catch { return error as? AgentProcessError }
+                }
+            }
+            var errors: [AgentProcessError?] = []
+            for try await error in group {
+                errors.append(error)
+                if errors.count == 6 { try await process.shutdown(grace: .zero) }
+            }
+            return errors
+        }
+        #expect(errors == Array(repeating: .inputLimit, count: 6) + Array(repeating: .closed, count: 2))
     }
 
     @Test func waitAndOneShotCancellationCleanUp() async throws {
