@@ -231,8 +231,8 @@ cargo-deny`) to run exactly what CI runs.
     recording profile, move and answer from the catch-up.
   - `aitvaras-viewmodels/tests/live_turn_flow.rs` (ignored, run the same
     way): the same CLIs queue a message during a turn, pause the queue on
-    Stop, Continue once from a double click, send the queued message after
-    it, and Retry a stopped turn. Both share `tests/live_common/`.
+    Stop, Continue once from a double click with the queue still paused,
+    send the queued message on Resume, and Retry a stopped turn. Both share `tests/live_common/`.
 - **A removed device coming back** (D11) runs in
   `aitvaras-viewmodels/tests/rejoin.rs` (in-memory mesh): a Mac and a server
   with new keys, copies and settings that follow, the key swap breaking off

@@ -495,6 +495,9 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             }
         }
     }
+    for dir in own_caches(kind, host.home.as_deref()) {
+        policy.write_real_dir(dir);
+    }
     if let Some(home) = &host.home {
         for denied in DENIED.iter().chain(USER_CLI) {
             policy.deny_read(&home.join(denied));
@@ -625,36 +628,44 @@ fn real_path(_file: &std::fs::File) -> std::io::Result<PathBuf> {
     ))
 }
 
-/// Where the CLI keeps its login, sessions, settings and caches: it
-/// writes there, whatever the mode.
+/// Where the CLI keeps its login, sessions and settings: it writes there,
+/// whatever the mode.
 fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<PathBuf> {
-    let mut paths = match (&spec.profile.home, home) {
+    match (&spec.profile.home, home) {
         (Some(profile_home), _) => vec![profile_home.clone()],
         (None, Some(home)) => vec![default_home(kind, home)],
         (None, None) => Vec::new(),
-    };
-    if let Some(home) = home {
-        let caches = if cfg!(target_os = "macos") {
-            home.join("Library/Caches")
-        } else {
-            home.join(".cache")
-        };
-        let cache = match kind {
-            AgentKind::Claude => "claude-cli-nodejs",
-            AgentKind::Codex => "codex",
-        };
-        paths.push(caches.join(cache));
-        // Claude Code keeps its login in the macOS keychain and saves a
-        // refreshed token there (D13). Items stay protected by their own
-        // access lists.
-        if kind == AgentKind::Claude && cfg!(target_os = "macos") {
-            paths.push(home.join("Library/Keychains"));
-        }
     }
-    paths
 }
 
-/// Whether `dir` is the CLI's own home (not a cache or the keychain).
+/// The real paths of the CLI's folders elsewhere in the home folder, which
+/// it writes too: its cache and, for Claude Code on macOS, the keychain.
+/// One reached through a link is left out: a launch whose project is the
+/// home folder could have planted it.
+fn own_caches(kind: AgentKind, home: Option<&Path>) -> Vec<PathBuf> {
+    let Some(home) = home.and_then(aitvaras_sandbox::real_path) else {
+        return Vec::new();
+    };
+    let caches = home.join(if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    });
+    let mut own = vec![caches.join(match kind {
+        AgentKind::Claude => "claude-cli-nodejs",
+        AgentKind::Codex => "codex",
+    })];
+    // Claude Code keeps its login in the macOS keychain and saves a
+    // refreshed token there (D13). Items stay protected by their own
+    // access lists.
+    if kind == AgentKind::Claude && cfg!(target_os = "macos") {
+        own.push(home.join("Library/Keychains"));
+    }
+    own.retain(|dir| aitvaras_sandbox::real_path(dir).as_ref() == Some(dir));
+    own
+}
+
+/// Whether `dir` is the CLI's own home.
 fn is_cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>, dir: &Path) -> bool {
     match (&spec.profile.home, home) {
         (Some(profile_home), _) => dir == profile_home,

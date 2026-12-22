@@ -616,6 +616,23 @@ impl ChatService {
         })
     }
 
+    /// Whether the chat only waits for the answer to its over-budget card:
+    /// it counts as working, but no turn runs. The summary's turn is one,
+    /// and so is a turn the old agent started itself at the card, also
+    /// while that one waits for the user: the session knows an open turn.
+    /// Unreadable counts as a turn running, as the status alone says.
+    pub(super) async fn waits_at_card(&self, session: &Session, record: &ChatRecord) -> bool {
+        let (chat, status) = (record.id, record.status);
+        if status != ChatStatus::NeedsYou || session.state.lock().await.edit_turn.is_some() {
+            return false;
+        }
+        self.read(move |store| store.read(|conn| Wait::read(conn, chat)))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|wait| !wait.summarizing(status))
+    }
+
     /// Whether a message of the chat is held for its over-budget card,
     /// from Send until it is sent on or given back, the summary included.
     /// With the held message deleted from the queue, the card counts while

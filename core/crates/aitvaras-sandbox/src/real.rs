@@ -1,7 +1,9 @@
 //! The path the kernel reports for a file, which is what sandbox rules and
 //! opened attachments are compared with.
 
-use std::path::{Path, PathBuf};
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 
 /// The one path the kernel knows `path` by, or `None` when it doesn't
 /// exist. Every path of a [`crate::Policy`] goes through it, so what is
@@ -42,6 +44,60 @@ pub(crate) fn behind_dangling_link(path: &Path) -> Option<PathBuf> {
         // or the link's own text leaves: with it, `read_link` would take
         // the next link for a folder and the chain would end there.
         Some(link.parent()?.join(to).join(rest).components().collect())
+    })
+}
+
+/// The links `path` goes through, and the folders on its way that don't
+/// exist, each below its real folder. `path` itself isn't one when it is
+/// missing.
+pub(crate) fn on_the_way(path: &Path) -> Vec<PathBuf> {
+    // As many links as the systems follow themselves.
+    const MAX_LINKS: usize = 40;
+    let mut found = Vec::new();
+    let mut at = PathBuf::from("/");
+    let mut rest: VecDeque<OsString> = names(path).collect();
+    while let Some(name) = rest.pop_front() {
+        if name == ".." {
+            at.pop();
+            continue;
+        }
+        let next = at.join(&name);
+        match std::fs::symlink_metadata(&next) {
+            Ok(meta) if meta.is_symlink() => {
+                let Ok(to) = std::fs::read_link(&next) else {
+                    break;
+                };
+                found.push(real_path(&at).unwrap_or_else(|| at.clone()).join(name));
+                if found.len() == MAX_LINKS {
+                    break;
+                }
+                if to.is_absolute() {
+                    at = PathBuf::from("/");
+                }
+                for name in names(&to).collect::<Vec<_>>().into_iter().rev() {
+                    rest.push_front(name);
+                }
+            }
+            Ok(_) => at = next,
+            Err(_) => {
+                let mut missing = real_path(&at).unwrap_or(at).join(name);
+                for name in rest {
+                    let next = missing.join(name);
+                    found.push(std::mem::replace(&mut missing, next));
+                }
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// The parts of `path` to walk through, without its root.
+fn names(path: &Path) -> impl Iterator<Item = OsString> {
+    path.components().filter_map(|part| match part {
+        Component::Normal(name) => Some(name.to_owned()),
+        Component::ParentDir => Some("..".into()),
+        _ => None,
     })
 }
 

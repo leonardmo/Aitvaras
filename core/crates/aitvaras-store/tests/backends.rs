@@ -215,6 +215,40 @@ fn a_held_message_makes_the_chat_wait_even_across_a_restart() {
     );
 }
 
+/// #418: a chat whose message is held for the card doesn't move, also when
+/// the chat no longer works: the card would stay behind. Once the card is
+/// gone it moves.
+#[test]
+fn a_held_message_keeps_its_chat_from_moving() {
+    use aitvaras_store::moves;
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| {
+            backends::hold(ctx, chat, "{}")?;
+            chats::set_status(ctx, chat, ChatStatus::Failed, None)
+        })
+        .unwrap();
+    let freeze = || {
+        peer.store.write_blocking(move |ctx| {
+            let id = ctx.ids().new_uuid();
+            moves::freeze(ctx, id, chat, "other")
+        })
+    };
+    assert!(matches!(
+        freeze(),
+        Err(StoreError::Refused("Answer the waiting card first."))
+    ));
+    let record = peer.store.read(|c| chats::get(c, chat)).unwrap().unwrap();
+    assert_eq!(record.status, ChatStatus::Failed, "not frozen");
+
+    peer.store
+        .write_blocking(move |ctx| backends::discard_wait(ctx, chat))
+        .unwrap();
+    assert_eq!(freeze().unwrap().status, ChatStatus::Moving);
+}
+
 #[test]
 fn windows_are_remembered_per_agent_and_model() {
     let dir = tempfile::tempdir().unwrap();
