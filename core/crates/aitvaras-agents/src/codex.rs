@@ -143,13 +143,17 @@ fn gateway_entry(spec: &LaunchSpec) -> Option<Map<String, Value>> {
 /// merges, so it lists only the plugins switched off.
 fn strict_overrides(spec: &LaunchSpec, config: &Value) -> Map<String, Value> {
     let reach = spec.mcp_reach();
+    let gateway = gateway_entry(spec);
     let mut servers = Map::new();
     for name in config["mcp_servers"]
         .as_object()
         .into_iter()
         .flat_map(|servers| servers.keys())
     {
-        if name != GATEWAY_SERVER && !reach.allows(McpOrigin::Cli, name) {
+        // The gateway's name is only the gateway's in a launch that has one;
+        // otherwise it is a server of the home's own (#238).
+        let is_gateway = gateway.is_some() && name == GATEWAY_SERVER;
+        if !is_gateway && !reach.allows(McpOrigin::Cli, name) {
             servers.insert(name.clone(), json!({ "enabled": false }));
         }
     }
@@ -166,7 +170,7 @@ fn strict_overrides(spec: &LaunchSpec, config: &Value) -> Map<String, Value> {
     }
     let mut overrides = Map::new();
     if !servers.is_empty() {
-        if let Some(mut entry) = gateway_entry(spec) {
+        if let Some(mut entry) = gateway {
             if spec.allow_chat_title {
                 entry.insert(
                     "tools".into(),
@@ -303,6 +307,7 @@ impl CodexAdapter {
     /// its origin (#123 reach view). A failed status read reports nothing
     /// rather than failing the start.
     async fn loaded_servers(&self, thread: &str) -> Vec<McpServerInfo> {
+        let has_gateway = gateway_entry(&self.spec).is_some();
         let status = self
             .rpc("mcpServerStatus/list", json!({ "threadId": thread }))
             .await
@@ -314,8 +319,13 @@ impl CodexAdapter {
             .filter(|server| server["runtimeStatus"] != "disabled")
             .filter_map(|server| {
                 let name = server["name"].as_str()?.to_owned();
+                let origin = match origin(&name, server["pluginId"].as_str()) {
+                    // A server of the home's own under the gateway's name.
+                    McpOrigin::Aitvaras if !has_gateway => McpOrigin::Cli,
+                    origin => origin,
+                };
                 Some(McpServerInfo {
-                    origin: origin(&name, server["pluginId"].as_str()),
+                    origin,
                     status: server["runtimeStatus"]
                         .as_str()
                         .unwrap_or("unknown")

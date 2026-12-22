@@ -1025,7 +1025,9 @@ background process, or a job that runs on a schedule or a trigger.
   everything.
 
 ### D32: Updates with one button, no update server 🔍
-- **Feed:** GitHub Releases. There is no Aitvaras update server.
+- **Feed:** GitHub Releases. There is no Aitvaras update server. A release
+  is a draft until the files of every platform are uploaded, and only then
+  becomes the latest one, which all devices read.
 - **Signed:** every update is checked against one Ed25519 update key before
   it installs; a failed check installs nothing. The key is a GitHub Actions
   secret only the release workflow can use; the public key ships in the
@@ -1092,7 +1094,9 @@ background process, or a job that runs on a schedule or a trigger.
   next release and never an older one. With the update key the tag must
   be on origin as it is locally, and without a release tag the key is
   refused: a local build must never look newer than a release with newer
-  code.
+  code. A server build that isn't a release says 0.1.0+7 (or 0.1.0+dev
+  without the tags): its update check compares Semantic Versions, which
+  have no fourth number, and sorts that the same way.
 - **Upgrades from v0.1.0 on:** until v0.1.0 was installed nothing needed an
   upgrade path. From then on every release updates cleanly from every
   release since v0.1.0, since a pinned device can skip several: database

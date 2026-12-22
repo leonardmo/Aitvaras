@@ -37,10 +37,11 @@ use std::path::{Path, PathBuf};
 
 /// The release this build belongs to: the release workflow sets
 /// `AITVARASD_VERSION` for the whole build, so the helper reports the same
-/// version as the server it ships with.
+/// version as the server it ships with. Without it, the same `+dev` version
+/// as the server's (`aitvarasd::VERSION`).
 pub const VERSION: &str = match option_env!("AITVARASD_VERSION") {
     Some(v) => v,
-    None => env!("CARGO_PKG_VERSION"),
+    None => concat!(env!("CARGO_PKG_VERSION"), "+dev"),
 };
 
 pub use policy::{Missing, Network, Placeholder, Policy, container_mode, container_mode_in};
