@@ -5,8 +5,12 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
+import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.words
 import java.io.File
@@ -14,8 +18,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import uniffi.aitvaras_ffi.NotificationRequest
-import uniffi.aitvaras_ffi.NotificationSink
 
 /** Owns the one core of this process; activities come and go. */
 class AitvarasApp : Application() {
@@ -34,8 +36,18 @@ class AitvarasApp : Application() {
         val state = File(noBackupFilesDir, "state")
         main.launch {
             try {
-                val opened = Session.open(File(state, "aitvaras.sqlite"), Silent, main)
+                val opened = Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this@AitvarasApp), main)
                 session = opened
+                ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+                    override fun onStart(owner: LifecycleOwner) {
+                        opened.inFront = true
+                    }
+
+                    override fun onStop(owner: LifecycleOwner) {
+                        opened.inFront = false
+                    }
+                })
+                wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
                 opened.connect(
                     keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
                     peers = File(state, "peers.json"),
@@ -48,7 +60,11 @@ class AitvarasApp : Application() {
         }
     }
 
-    private object Silent : NotificationSink {
-        override fun post(notification: NotificationRequest) = Unit
+    /** From a tapped notification, also before the core is open. */
+    fun open(device: String, chat: String) {
+        val session = session
+        if (session == null) wanted = device to chat else session.openWhenKnown(device, chat)
     }
+
+    private var wanted: Pair<String, String>? = null
 }

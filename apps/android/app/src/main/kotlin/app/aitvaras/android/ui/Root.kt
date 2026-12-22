@@ -1,5 +1,7 @@
 package app.aitvaras.android.ui
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -23,6 +25,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.aitvaras.android.R
 import app.aitvaras.android.device.allowLocalNetworkOrOpenSettings
+import app.aitvaras.android.device.ask
 import app.aitvaras.android.device.localNetworkAllowed
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
@@ -75,6 +79,11 @@ fun Root(session: Session?, problem: String?) {
 /** The chat, the one being written, or one of the four places with the navigation bar (android.md, "Shape"). */
 @Composable
 private fun Member(session: Session) {
+    val activity = LocalActivity.current as? ComponentActivity
+    // Asked for once there is something to notify about: after pairing. Android remembers the answer.
+    LaunchedEffect(activity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity?.ask(Manifest.permission.POST_NOTIFICATIONS)
+    }
     session.chat?.let { return ChatScreen(session, it) }
     session.newChat?.let { return NewChatScreen(session, it) }
     BackHandler(session.place != Place.Chats) { session.show(Place.Chats) }

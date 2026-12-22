@@ -3,6 +3,7 @@ package app.aitvaras.android.session
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.aitvaras.android.device.PhoneNotifier
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,7 +11,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_ffi.CoreOptions
-import uniffi.aitvaras_ffi.NotificationSink
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
@@ -56,7 +56,7 @@ enum class Place { Chats, Memory, Activity, Settings }
  * the core calls its listeners on its own threads, and [main] runs in order,
  * so batches arrive in order.
  */
-class Session(val core: AitvarasCore, private val main: CoroutineScope) {
+class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, private val main: CoroutineScope) {
     val projects = KeyedList<ProjectRow>()
 
     var group by mutableStateOf(GroupView(GroupState.Alone, emptyList(), false))
@@ -158,6 +158,32 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
         })
     }
 
+    /** Whether the app is on screen. Nothing is news about the chat the user looks at. */
+    var inFront = false
+
+    private fun tell(device: PairedDevice, change: ChatNews) {
+        for (chat in change.settled) notifier.withdraw(device.id, chat)
+        val on = settings.rows.firstOrNull { it.id == "device.notifications" }?.let { SettingValues.bool(it.valueJson) } ?: true
+        if (!on) return
+        for (chat in change.news) if (!(inFront && this.chat?.id == chat.id)) notifier.post(device.id, device.row.name, chat)
+    }
+
+    /** A chat to open once its device has been read from the core (a tapped notification). */
+    private var wanted: Pair<String, String>? = null
+
+    fun openWhenKnown(device: String, chat: String) {
+        wanted = device to chat
+        openWanted()
+    }
+
+    private fun openWanted() {
+        val (device, chat) = wanted ?: return
+        open(devices.firstOrNull { it.id == device } ?: return, chat)
+        wanted = null
+        leaveNewChat()
+        notifier.withdraw(device, chat)
+    }
+
     private fun deliver(work: () -> Unit) {
         main.launch { work() }
     }
@@ -188,11 +214,12 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
         val gone = known.keys - rows.map { it.id }.toSet()
         devices = rows.mapNotNull { row ->
             known[row.id]?.also { it.row = row }
-                ?: runCatching { PairedDevice(core.device(row.id), row, main) }
+                ?: runCatching { PairedDevice(core.device(row.id), row, main, ::tell) }
                     .onFailure { lastError = (it as? Exception)?.words() }
                     .getOrNull()
         }
         devicesLoaded = true
+        openWanted()
         if (chat?.device?.row?.id in gone) closeChat()
         for (id in gone) main.launch { known.getValue(id).close() }
     }
@@ -221,13 +248,13 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
 
     companion object {
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
-        suspend fun open(database: File, notifications: NotificationSink, main: CoroutineScope): Session {
+        suspend fun open(database: File, notifier: PhoneNotifier, main: CoroutineScope): Session {
             val core = withContext(Dispatchers.IO) {
                 database.parentFile?.mkdirs()
                 // No agents on the phone until the Android spike (#110).
-                AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifications)
+                AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifier)
             }
-            return Session(core, main)
+            return Session(core, notifier, main)
         }
     }
 }
@@ -236,7 +263,9 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
 data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)
 
 /** A paired device and the screens it serves over the mesh. */
-class PairedDevice(val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope) {
+class PairedDevice(
+    val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope, private val tell: (PairedDevice, ChatNews) -> Unit,
+) {
     var row by mutableStateOf(row)
     val id get() = row.id
     val chats = KeyedList<ChatSummary>()
@@ -266,7 +295,13 @@ class PairedDevice(val core: RemoteCore, row: DeviceRow, private val main: Corou
         }),
         core.subscribeChats(object : ChatsListener {
             override fun onPatches(patches: List<ChatsPatch>) {
-                main.launch { chats.apply(patches.map { it.edit() }) }
+                main.launch {
+                    val known = chats.hasLoaded
+                    val before = chats.rows
+                    chats.apply(patches.map { it.edit() })
+                    // The first list is where things stand, not news.
+                    if (known) tell(this@PairedDevice, ChatNews.between(before, chats.rows))
+                }
             }
         }),
         core.subscribeApprovals(object : ApprovalsListener {

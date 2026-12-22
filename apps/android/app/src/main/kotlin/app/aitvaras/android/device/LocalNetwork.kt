@@ -8,8 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.CompletableDeferred
 
 /**
  * Android 17 lets an app reach devices on the local network only with the
@@ -21,17 +19,7 @@ fun Context.localNetworkAllowed(): Boolean =
         checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
 
 /** Asks for the local network when it isn't allowed yet. True when it is allowed afterwards. */
-suspend fun ComponentActivity.askForLocalNetwork(): Boolean {
-    if (localNetworkAllowed()) return true
-    val answer = CompletableDeferred<Boolean>()
-    val launcher = activityResultRegistry.register("local-network", ActivityResultContracts.RequestPermission()) { answer.complete(it) }
-    try {
-        launcher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-        return answer.await()
-    } finally {
-        launcher.unregister()
-    }
-}
+suspend fun ComponentActivity.askForLocalNetwork(): Boolean = localNetworkAllowed() || ask(Manifest.permission.ACCESS_LOCAL_NETWORK)
 
 /** Android asks only so often; after that the switch is in the app's system settings. */
 suspend fun ComponentActivity.allowLocalNetworkOrOpenSettings() {
