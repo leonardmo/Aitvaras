@@ -556,6 +556,15 @@ impl ChatService {
                     return Ok(id);
                 }
                 let id = match dequeue {
+                    // Given back meanwhile (Cancel right after another
+                    // answer): there is nothing to hold a card for.
+                    Some(id)
+                        if !turns::queue(ctx.conn(), chat)?
+                            .iter()
+                            .any(|item| item.id == id) =>
+                    {
+                        return Err(StoreError::Refused("the message left the queue"));
+                    }
                     Some(id) => id,
                     None => {
                         if let Some(delivery) = delivery

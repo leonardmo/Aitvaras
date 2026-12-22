@@ -1258,3 +1258,34 @@ async fn a_second_answer_during_the_switch_changes_nothing() {
     let queue: Vec<String> = s.queue(chat).into_iter().map(|q| q.text).collect();
     assert_eq!(queue, ["second"], "the next message waits its turn");
 }
+
+/// Review of #425: Send and Cancel answered at the same moment (two
+/// devices). Whichever wins, no card is left for a message that is gone:
+/// either the message went to the new agent, or it came back for the
+/// editor and nothing waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_and_cancel_at_once_leave_no_card_without_a_message() {
+    for _ in 0..6 {
+        let (s, fake) = with_models().await;
+        let (chat, _claude) = card_with_the_old_agent_alive(&s, &fake).await;
+        let (sent, cancelled) = tokio::join!(
+            s.service
+                .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten)),
+            s.service.answer_handover(chat, HandoverAnswer::Cancel),
+        );
+        let returned = matches!(cancelled, Ok(Some(_)));
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let card = s.store.read(|conn| backends::wait(conn, chat)).unwrap();
+        let queue = s.queue(chat);
+        if returned {
+            assert!(queue.is_empty(), "given back, not queued too");
+            assert_eq!(card, None, "{sent:?} {cancelled:?}");
+            assert_eq!(fake.launched(), 1, "and not sent");
+            assert_ne!(s.chat(chat).status, ChatStatus::NeedsYou);
+        } else {
+            let codex = next_agent(&s, &fake, 2).await;
+            assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+            assert!(queue.is_empty());
+        }
+    }
+}
