@@ -45,7 +45,7 @@ pub const VERSION: &str = match option_env!("AITVARASD_VERSION") {
     None => concat!(env!("CARGO_PKG_VERSION"), "+dev"),
 };
 
-pub use real::real_path;
+pub use real::{real_or_later, real_path};
 
 pub use policy::{Missing, Network, Placeholder, Policy, container_mode, container_mode_in};
 

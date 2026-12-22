@@ -60,6 +60,9 @@ Notable changes per release. The format follows
   when the call had no other warning; the call now stays in the chat.
 - **Security:** closed ways for an agent, on macOS and on Linux servers, to
   read or write what the sandbox denies. 0.1.0 is affected; update.
+- With the home folder as the project, an agent can't change macOS's
+  `LaunchAgents`, Linux's autostart and systemd user units, or fish's
+  startup files.
 - A project opened below `/System/Volumes/Data` can be written in the sandbox.
 - **Security:** a device that lost its access while its files were on their way
   could still send them with a message to a chat here.

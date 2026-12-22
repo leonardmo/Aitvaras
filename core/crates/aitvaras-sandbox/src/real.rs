@@ -17,7 +17,7 @@ pub fn real_path(path: &Path) -> Option<PathBuf> {
 
 /// [`real_path`] for a path that may not exist yet: its nearest existing
 /// folder resolved, plus the rest as given.
-pub(crate) fn real_or_later(path: &Path) -> PathBuf {
+pub fn real_or_later(path: &Path) -> PathBuf {
     path.ancestors()
         .find_map(|folder| {
             let real = real_path(folder)?;
