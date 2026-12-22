@@ -1012,6 +1012,41 @@ async fn an_own_turn_that_asks_at_the_card_keeps_full_access_until_it_ends() {
         .unwrap();
 }
 
+/// Review of #412: leaving Full access while an own turn at the card asks
+/// the user waits for that turn, as during any turn: the agent stays, the
+/// choice is kept, and it applies when the turn has ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_full_access_during_an_own_turn_at_the_card_waits_for_its_end() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    let (s, fake) = with_models().await;
+    let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
+    outside.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    let request = asks(&s, chat, &outside).await;
+
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    assert!(!shut_down_soon(&outside).await, "its turn goes on");
+    let record = s.chat(chat);
+    assert_eq!(
+        (record.mode, record.mode_next),
+        (Mode::FullAccess, Some(Mode::Ask))
+    );
+
+    s.service
+        .answer_plan(chat, &request, true, None)
+        .await
+        .unwrap();
+    outside.end_turn();
+    s.wait_until("Ask to apply", |s| {
+        let record = s.chat(chat);
+        ((record.mode, record.mode_next) == (Mode::Ask, None)).then_some(())
+    })
+    .await;
+    assert!(shut_down(&outside).await, "the agent outside ends");
+    assert!(s.chat(chat).sandboxed());
+}
+
 /// Review of #412: a turn that waits for the user without a handover card
 /// is a running turn; the sweep doesn't end its agent. The same holds
 /// while the summary for a card is written.
