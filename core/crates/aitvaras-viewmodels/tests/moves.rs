@@ -864,6 +864,41 @@ async fn a_handover_card_is_answered_before_its_chat_moves() {
     );
 }
 
+/// Review of #418: while the old agent writes the card's summary, a turn
+/// runs and the card can't be answered. The Move waits for that turn, as
+/// for any other, instead of asking for an answer nobody can give.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_waits_for_a_handover_summary_being_written() {
+    use aitvaras_store::backends;
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    mac.store()
+        .write(move |ctx| {
+            backends::set_wait(
+                ctx,
+                id,
+                r#"{"queued":null,"choice":null,"summarizing_from":1}"#,
+            )
+        })
+        .await
+        .unwrap();
+
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    assert_eq!(preview.refused, None);
+    assert!(preview.after_turn, "\"Move when this turn ends\"");
+}
+
 /// A Move that waited for the turn and then failed leaves a notice in the
 /// transcript, and the chat's next message goes after it, never over it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

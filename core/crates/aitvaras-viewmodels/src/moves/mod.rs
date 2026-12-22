@@ -526,14 +526,18 @@ impl Mover {
         // A message held for its handover card: the card stays open when its
         // summary failed or was stopped, on a chat that no longer works.
         // It wouldn't arrive with the message, so it is answered first.
-        let chat = record.id;
-        match self
-            .read(move |conn| aitvaras_store::backends::wait(conn, chat))
-            .await
-        {
-            Ok(None) => {}
-            Ok(Some(_)) => return Some("Answer the waiting card first.".into()),
-            Err(error) => return Some(error.to_string()),
+        // While the summary is written a turn runs and the card can't be
+        // answered: the Move waits for that turn like for any other.
+        if record.status != ChatStatus::Running {
+            let chat = record.id;
+            match self
+                .read(move |conn| aitvaras_store::backends::wait(conn, chat))
+                .await
+            {
+                Ok(None) => {}
+                Ok(Some(_)) => return Some("Answer the waiting card first.".into()),
+                Err(error) => return Some(error.to_string()),
+            }
         }
         // Every Move adds a handover that mirrors carry and check; past the
         // limit they could no longer prove whose chat it is.
