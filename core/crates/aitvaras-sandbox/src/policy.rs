@@ -263,15 +263,19 @@ impl Policy {
         self
     }
 
-    /// Adds the placeholder of `path` if it is missing, and returns the
-    /// placeholder's path. What `made` says yes to counts as missing.
+    /// Returns what `path` leads to, to protect it. If that is missing, it
+    /// is the first missing part, and its placeholder is added. What `made`
+    /// says yes to counts as missing.
     fn stand_in(
         &mut self,
         path: &Path,
         missing: Missing,
         made: &dyn Fn(&Path) -> bool,
     ) -> Option<PathBuf> {
-        let (first, is_target) = first_missing(path, made)?;
+        let (first, is_target) = match walk(path, made)? {
+            End::There(end) => return Some(end),
+            End::Missing(first, is_target) => (first, is_target),
+        };
         let contents = match missing {
             Missing::File(text) if is_target => Some(text.to_owned()),
             _ => None,
@@ -293,6 +297,8 @@ impl Policy {
     pub(crate) fn renew_placeholders(&mut self, made: &dyn Fn(&Path) -> bool) {
         self.placeholders.clear();
         for (path, missing) in self.wanted.clone() {
+            // A folder may have become a link since.
+            self.keep_the_way(&path);
             if let Some(first) = self.stand_in(&path, missing, made)
                 && !self.protect.contains(&first)
             {
@@ -432,11 +438,21 @@ impl Policy {
     }
 }
 
-/// The first part on the way to `path` that doesn't exist, or that `made`
-/// says yes to, and whether it is what `path` itself leads to. Links are
-/// followed, one after another too. `None` when `path` exists, or when its
-/// links lead in a circle: nothing can be created through one.
-fn first_missing(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, bool)> {
+/// Where the way to a path ends, with the folder before it resolved.
+enum End {
+    /// Everything on the way exists. Also a file behind a link that ends in
+    /// `/`, which the system itself doesn't open: a folder could take the
+    /// file's place.
+    There(PathBuf),
+    /// The first part that is missing, and whether it is what the path
+    /// itself leads to.
+    Missing(PathBuf, bool),
+}
+
+/// Follows the way to `path`, through links one after another too. What
+/// `made` says yes to counts as missing. `None` when the links lead in a
+/// circle: nothing can be created through one.
+fn walk(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<End> {
     let parts = |path: &Path| -> Vec<PathBuf> {
         let parts = path.components().rev();
         parts.map(|part| PathBuf::from(part.as_os_str())).collect()
@@ -454,7 +470,8 @@ fn first_missing(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, 
         let next = at.join(&part);
         let meta = std::fs::symlink_metadata(&next);
         if meta.is_err() || made(&next) {
-            return Some((real_path(&at)?.join(part), rest.is_empty()));
+            let first = real_path(&at)?.join(part);
+            return Some(End::Missing(first, rest.is_empty()));
         }
         if let Ok(to) = std::fs::read_link(&next) {
             links += 1;
@@ -466,7 +483,7 @@ fn first_missing(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, 
             at = next;
         }
     }
-    None
+    real_path(&at).map(End::There)
 }
 
 /// The real path of `path` whose last part may not exist yet: its folder
@@ -670,6 +687,20 @@ mod tests {
             policy.protect,
             vec![root.join(".git/hooks"), root.join(".githooks")]
         );
+        assert!(policy.placeholders.is_empty());
+    }
+
+    #[test]
+    fn a_file_behind_a_link_for_a_folder_is_protected() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("x"), "").unwrap();
+        std::fs::create_dir(root.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../x/", root.join(".claude/skills")).unwrap();
+        let mut policy = Policy::new();
+        policy.write_dir(&root);
+        policy.protect(&root.join(".claude/skills"), Missing::Folder);
+        assert!(policy.protect.contains(&root.join("x")), "{policy:?}");
         assert!(policy.placeholders.is_empty());
     }
 

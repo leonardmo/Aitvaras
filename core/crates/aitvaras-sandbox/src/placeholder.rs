@@ -360,6 +360,7 @@ mod tests {
         let _held = Placeholders::create(&mut policy).unwrap();
         assert!(root.join("shared").is_dir());
         assert!(policy.protect.contains(&root.join("shared")));
+        assert!(policy.on_the_way.contains(&root.join(".claude")));
     }
 
     /// The agent can't create anything outside its writable folders, and

@@ -1337,7 +1337,7 @@ async fn a_chat_that_ends_leaves_the_other_ones_protection() {
     };
     let first = launch("true");
     let second = launch(
-        "while [ ! -e ended ]; do sleep 0.1; done; \
+        "n=0; while [ ! -e ended ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; \
          for path in .mcp.json .claude/settings.json .codex/config.toml .agents/skills/x; do \
          (mkdir -p $(dirname $path); echo x > $path) 2>/dev/null && echo WROTE $path; \
          done; echo ran",
