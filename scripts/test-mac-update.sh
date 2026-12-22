@@ -169,21 +169,34 @@ feed same 1.0.0 same.zip "$good_seed"
 feed evil 1.1.0 good.zip "$evil_seed"
 feed otherapp 1.1.0 good.zip "$good_seed" app.example.other
 feed othercert 1.1.0 othercert.zip "$good_seed"
-# The archive is changed after signing, same length.
-cp "$www/good.zip" "$www/tampered.zip"
-size=$(stat -f %z "$www/tampered.zip")
-printf '\x00' | dd of="$www/tampered.zip" bs=1 seek=$((size / 2)) conv=notrunc 2>/dev/null
-sed "s|$base/good.zip|$base/tampered.zip|" "$www/good.xml" > "$www/tampered-archive.xml"
-# The URL changed, so the feed's signature no longer matches: sign it again
-# with the good key, as an attacker can't. Only the archive check is left.
-python3 - "$www/tampered-archive.xml" <<'EOF'
-import re, sys
-p = sys.argv[1]
-s = open(p).read()
-s = re.sub(r"<!--.*?-->\s*", "", s, flags=re.S)
-open(p, "w").write(s)
+# tampered <name> <change>: the good archive changed after signing, in a feed
+# of its own. The change is a Python expression over the archive's bytes `b`;
+# it must change them, or the case would test the good archive (#420).
+tampered() {
+    python3 - "$www/good.zip" "$www/$1.zip" "$2" <<'EOF'
+import sys
+b = open(sys.argv[1], "rb").read()
+flip = lambda at: b[:at] + bytes([b[at] ^ 1]) + b[at + 1:]
+open(sys.argv[2], "wb").write(eval(sys.argv[3]))
 EOF
-printf '%s' "$good_seed" | "$tools/sign_update" --ed-key-file - "$www/tampered-archive.xml" --disable-signing-warning
+    ! cmp -s "$www/good.zip" "$www/$1.zip" || fail "$1: the archive isn't changed"
+    # Without the signature of the good feed, whose URL no longer matches,
+    # and signed again with the good key, as an attacker can't. Only the
+    # archive check is left.
+    python3 - "$www/good.xml" "$www/$1.xml" "$base/good.zip" "$base/$1.zip" <<'EOF'
+import re, sys
+s = open(sys.argv[1]).read()
+s = re.sub(r"<!--.*?-->\s*", "", s, flags=re.S)
+assert s.count(sys.argv[3]) == 1
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))
+EOF
+    printf '%s' "$good_seed" | "$tools/sign_update" --ed-key-file - "$www/$1.xml" --disable-signing-warning
+}
+tampered tampered-archive 'flip(len(b) // 2)'
+tampered tampered-first-byte 'flip(0)'
+tampered tampered-last-byte 'flip(len(b) - 1)'
+tampered tampered-longer 'b + b"\0"'
+tampered tampered-shorter 'b[:-1]'
 # The archive signed with the attacker's key inside a feed signed with the
 # good one (again only possible with the good key; checks the archive alone).
 evil_sig=$(printf '%s' "$evil_seed" | "$tools/sign_update" --ed-key-file - -p "$www/good.zip")
@@ -273,7 +286,9 @@ echo "ok: installed 1.1.0, same designated requirement"
 [ "$(security list-keychains -d user)" = "$search_list" ] || fail "the keychain search list changed"
 
 say "Attacks: nothing installs"
-run_case tampered-archive tampered-archive 2 1.0.0
+for change in archive first-byte last-byte longer shorter; do
+    run_case "tampered-$change" "tampered-$change" 2 1.0.0
+done
 run_case archive-signed-by-another-key evil-archive 2 1.0.0
 run_case feed-signed-by-another-key evil 2 1.0.0
 run_case feed-edited-after-signing edited 2 1.0.0
