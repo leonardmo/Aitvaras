@@ -52,8 +52,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use landlock::{
-    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, PathBeneath, PathFd,
-    Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
+    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, PathBeneath, Ruleset,
+    RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
 };
 use seccompiler::{
     SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter, SeccompRule,
@@ -507,7 +507,9 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
         rules.push((path, file));
     }
     for (path, access) in rules {
-        let Ok(fd) = PathFd::new(&path) else { continue };
+        let Ok(fd) = open_in_place(&path) else {
+            continue;
+        };
         created = created
             .add_rule(PathBeneath::new(fd, access))
             .map_err(|e| fail(&e))?;
@@ -525,6 +527,21 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
         ));
     }
     Ok(())
+}
+
+/// Opens `path` for a rule, but only if no link is on its way. The policy's
+/// paths were real when it was made, so one that goes through a link now was
+/// swapped since, and a rule on where it leads would open that. Without its
+/// rule the path stays closed.
+fn open_in_place(path: &Path) -> rustix::io::Result<std::os::fd::OwnedFd> {
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+    openat2(
+        CWD,
+        path,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )
 }
 
 /// The read rules for "everything under `root` except `deny`": paths that

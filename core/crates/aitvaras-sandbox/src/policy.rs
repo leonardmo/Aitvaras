@@ -74,8 +74,8 @@ pub struct Policy {
     #[serde(default)]
     pub locked: Vec<PathBuf>,
     /// What decides where a denied path leads: the links on its way, and
-    /// its first missing folder. In a writable folder such a link can't be
-    /// removed or replaced, and (macOS) the missing folder can't be created,
+    /// its missing folders. In a writable folder such a link can't be
+    /// removed or replaced, and (macOS) a missing folder can't be created,
     /// since a link could be. Linux leaves a folder around a denied path
     /// without new entries anyway.
     #[serde(default)]
@@ -161,7 +161,8 @@ impl Policy {
 
     /// [`Policy::write_dir`] for a path [`crate::real_path`] gave, which
     /// isn't resolved again: whoever checked it allows that very path, not
-    /// what has taken its place since.
+    /// where a link that has taken its place since leads. The kernel's rules
+    /// don't follow one either.
     pub fn write_real_dir(&mut self, real: PathBuf) -> &mut Self {
         if std::fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_dir())
             && !self.write_dirs.contains(&real)
@@ -421,6 +422,21 @@ fn resolve_leaf(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The path was checked before; a link there now took its place.
+    #[test]
+    fn a_checked_folder_isnt_resolved_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (target, link) = (root.join("target"), root.join("link"));
+        std::fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let mut policy = Policy::new();
+        policy.write_real_dir(link);
+        assert!(policy.write_dirs.is_empty());
+        policy.write_real_dir(target.clone());
+        assert_eq!(policy.write_dirs, vec![target]);
+    }
 
     #[test]
     fn container_mode_needs_a_container() {

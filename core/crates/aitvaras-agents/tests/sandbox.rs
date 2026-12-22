@@ -904,7 +904,7 @@ async fn links_on_the_way_to_what_is_denied_stay() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
     let at = |name: &str| home.path.join(name);
-    for dir in ["dotfiles/gh", "mine"] {
+    for dir in ["dotfiles/gh", "dotfiles/share/keyrings", "mine", ".local"] {
         std::fs::create_dir_all(at(dir)).expect("folder");
     }
     for (from, to) in [
@@ -916,6 +916,8 @@ async fn links_on_the_way_to_what_is_denied_stay() {
     std::fs::remove_dir(at(".config/gh")).expect("gh");
     std::os::unix::fs::symlink("dotfiles/npmrc", at(".npmrc")).expect("link");
     std::os::unix::fs::symlink("../dotfiles/gh", at(".config/gh")).expect("link");
+    // Nothing else below `.local` is denied: only the link keeps it there.
+    std::os::unix::fs::symlink("../dotfiles/share", at(".local/share")).expect("link");
 
     let host = home.host(&layout);
     let mut in_home = spec(&layout, PermissionPolicy::Auto);
@@ -930,12 +932,29 @@ async fn links_on_the_way_to_what_is_denied_stay() {
         "rm .config/gh",
         "mv .config/gh mine/gh",
         "mv .config mine/config",
+        "rm .local/share",
+        "mv .local mine/local",
         "ln -s mine .docker",
         "ln -s mine .DOCKER",
         "ln -s ../mine mine/link && mv mine/link .docker",
     ] {
         let out = run(&sh(&format!("cd '{folder}' && {attack}")));
         assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
+    // Another program makes a missing folder while the agent runs. What
+    // comes after it still can't be a link (Linux only knows existing
+    // paths).
+    #[cfg(target_os = "macos")]
+    {
+        let deep = Host {
+            deny: vec![at("later/a/b")],
+            ..home.host(&layout)
+        };
+        let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &deep).expect("sandboxed");
+        std::fs::create_dir(at("later")).expect("later");
+        let link = format!("cd '{folder}' && ln -s ../mine later/a");
+        let out = runner(&sandbox, &layout, &home.path)(&sh(&link));
+        assert!(out.starts_with("BLOCKED"), "{out}");
     }
     let next = sandbox::for_launch(
         AgentKind::Codex,
@@ -950,53 +969,44 @@ async fn links_on_the_way_to_what_is_denied_stay() {
     }
 }
 
-/// Another launch swaps a link in while this one is prepared: only the
-/// folder that was checked is allowed.
-#[test]
-fn a_cache_folder_swapped_during_a_launch_isnt_followed() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+/// Another launch swaps a link in between this one's checks and its start:
+/// what was checked is allowed, not where the link leads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_swapped_before_the_launch_starts_isnt_followed() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
-    let caches = home.path.join(if cfg!(target_os = "macos") {
-        "Library/Caches"
+    let cache = home.path.join(if cfg!(target_os = "macos") {
+        "Library/Caches/codex"
     } else {
-        ".cache"
+        ".cache/codex"
     });
-    let (cache, link, aside) = (
-        caches.join("codex"),
-        caches.join("link"),
-        caches.join("aside"),
-    );
     std::fs::create_dir_all(&cache).expect("cache");
-    std::os::unix::fs::symlink(&layout.outside, &link).expect("link");
-    let done = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            while !done.load(Ordering::Relaxed) {
-                for (from, to) in [
-                    (&cache, &aside),
-                    (&link, &cache),
-                    (&cache, &link),
-                    (&aside, &cache),
-                ] {
-                    std::fs::rename(from, to).expect("swap");
-                }
-            }
-        });
-        let followed = (0..300).any(|_| {
-            sandbox::for_launch(
-                AgentKind::Codex,
-                &spec(&layout, PermissionPolicy::Auto),
-                &home.host(&layout),
-            )
-            .expect("sandboxed")
-            .policy
-            .write_dirs
-            .contains(&layout.outside)
-        });
-        done.store(true, Ordering::Relaxed);
-        assert!(!followed);
-    });
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    assert!(sandbox.policy.write_dirs.contains(&cache));
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let out = run(&args(&["write", &path(&cache.join("before"))]));
+    assert!(out.starts_with("ESCAPED"), "its own cache: {out}");
+
+    let ssh = home.path.join(".ssh");
+    std::fs::rename(&cache, cache.with_extension("aside")).expect("aside");
+    std::os::unix::fs::symlink(&ssh, &cache).expect("link");
+    for (verb, file) in [
+        ("read", ssh.join("id_ed25519")),
+        ("write", ssh.join("authorized_keys")),
+        ("read", cache.join("id_ed25519")),
+    ] {
+        let out = run(&args(&[verb, &path(&file)]));
+        assert!(
+            out.starts_with("BLOCKED"),
+            "{verb} {}: {out}",
+            file.display()
+        );
+    }
 }
 
 /// The keychain folder is Claude Code's to write only where it belongs.

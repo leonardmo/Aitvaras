@@ -47,9 +47,9 @@ pub(crate) fn behind_dangling_link(path: &Path) -> Option<PathBuf> {
     })
 }
 
-/// The links `path` goes through, and the first folder on its way that
-/// doesn't exist, each below its real folder. `path` itself isn't one when
-/// it is missing.
+/// The links `path` goes through, and the folders on its way that don't
+/// exist, each below its real folder. `path` itself isn't one when it is
+/// missing.
 pub(crate) fn on_the_way(path: &Path) -> Vec<PathBuf> {
     // As many links as the systems follow themselves.
     const MAX_LINKS: usize = 40;
@@ -80,8 +80,10 @@ pub(crate) fn on_the_way(path: &Path) -> Vec<PathBuf> {
             }
             Ok(_) => at = next,
             Err(_) => {
-                if !rest.is_empty() {
-                    found.push(real_path(&at).unwrap_or(at).join(name));
+                let mut missing = real_path(&at).unwrap_or(at).join(name);
+                for name in rest {
+                    let next = missing.join(name);
+                    found.push(std::mem::replace(&mut missing, next));
                 }
                 break;
             }
