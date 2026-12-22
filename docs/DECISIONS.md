@@ -652,8 +652,11 @@ command comes with something they can judge.
   Codex's command rules (`.codex/rules`, #251), and editors' task folders; in a project that is the home folder, git's and
   the shells' startup files too. In the CLI's home: what a later launch
   loads, its settings (which also enable plugins), commands, subagents,
-  skills and memory file (Claude Code), and its config, `AGENTS.md`,
-  prompts, command rules and skills (Codex). The skills folders stay
+  skills, memory file, rules, workflows, output styles, hook scripts and
+  `loop.md` (Claude Code), and its config, `AGENTS.md`,
+  `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
+  `.env` and `environments.toml` (Codex; #363), in every account's home.
+  The skills folders stay
   read-only as a whole (#184), although the CLIs write part of them by
   themselves (Claude Code syncs the account's skills into
   `skills/synced`, Codex installs its own into `skills/.system`): both
@@ -668,7 +671,11 @@ command comes with something they can judge.
   `plugins/synced`, and a plugin's hooks may run what it keeps in
   `plugins/data`. Inside the sandbox the CLI loads the plugins in place
   and its marketplace sync fails; marketplaces and plugins update when it
-  runs outside. A protected path symlinked elsewhere is protected at its
+  runs outside. Codex's `plugins` and the checkouts it copies plugins from
+  (`.tmp`) are read-only the same way. What the CLIs rewrite in ordinary
+  use stays writable: Claude Code's `.claude.json` (its MCP servers are
+  switched off per launch) and its cache of an organization's managed
+  settings. A protected path symlinked elsewhere is protected at its
   target, and one that is a symlink to nothing yet is protected as a whole,
   so its target can't be created. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as

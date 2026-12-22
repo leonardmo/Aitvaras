@@ -52,14 +52,22 @@ RUN set -eu; h=/var/lib/aitvarasd; \
     install -d -o root -g root -m 0755 \
       "$h/.aitvaras/claude/commands" "$h/.aitvaras/claude/agents" \
       "$h/.aitvaras/claude/skills" "$h/.aitvaras/claude/plugins" \
-      "$h/.aitvaras/codex/prompts" "$h/.aitvaras/codex/rules" "$h/.aitvaras/codex/skills"; \
+      "$h/.aitvaras/claude/rules" "$h/.aitvaras/claude/workflows" \
+      "$h/.aitvaras/claude/output-styles" "$h/.aitvaras/claude/hooks" \
+      "$h/.aitvaras/codex/prompts" "$h/.aitvaras/codex/rules" "$h/.aitvaras/codex/skills" \
+      "$h/.aitvaras/codex/agents" "$h/.aitvaras/codex/plugins" "$h/.aitvaras/codex/.tmp"; \
     for f in settings.json settings.local.json; do \
       printf '{}' > "$h/.aitvaras/claude/$f"; \
     done; \
-    : > "$h/.aitvaras/claude/CLAUDE.md"; \
-    : > "$h/.aitvaras/codex/config.toml"; : > "$h/.aitvaras/codex/AGENTS.md"; \
+    : > "$h/.aitvaras/claude/CLAUDE.md"; : > "$h/.aitvaras/claude/loop.md"; \
+    : > "$h/.aitvaras/codex/config.toml"; printf '{}' > "$h/.aitvaras/codex/hooks.json"; \
+    : > "$h/.aitvaras/codex/environments.toml"; : > "$h/.aitvaras/codex/.env"; \
+    : > "$h/.aitvaras/codex/AGENTS.md"; : > "$h/.aitvaras/codex/AGENTS.override.md"; \
     chmod 0644 "$h/.aitvaras/claude/settings.json" "$h/.aitvaras/claude/settings.local.json" \
-      "$h/.aitvaras/claude/CLAUDE.md" "$h/.aitvaras/codex/config.toml" "$h/.aitvaras/codex/AGENTS.md"
+      "$h/.aitvaras/claude/CLAUDE.md" "$h/.aitvaras/claude/loop.md" \
+      "$h/.aitvaras/codex/config.toml" "$h/.aitvaras/codex/hooks.json" \
+      "$h/.aitvaras/codex/environments.toml" "$h/.aitvaras/codex/.env" \
+      "$h/.aitvaras/codex/AGENTS.md" "$h/.aitvaras/codex/AGENTS.override.md"
 USER aitvaras
 # Agents run in Aitvaras's sandbox in container mode (D31): Landlock,
 # seccomp and the proxy as everywhere, but no user namespace, which

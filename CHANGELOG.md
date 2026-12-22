@@ -20,6 +20,13 @@ Notable changes per release. The format follows
 - **Reachable on and Port** for each device, **Update on its own**, and
   notification settings.
 
+### Security
+
+- An agent can no longer plant rules, workflows, hooks, subagents, plugins or
+  an `AGENTS.override.md` in its CLI's home for later launches to load. An
+  existing server volume must be prepared once
+  ([deploy/README.md](deploy/README.md)).
+
 ### Fixed
 
 - Package installs work in the sandbox, with caches of the project's own.
