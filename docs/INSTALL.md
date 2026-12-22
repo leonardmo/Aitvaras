@@ -1,10 +1,12 @@
 # Installing Aitvaras (M1: Mac + server)
 
 The first complete build is the new Mac app ("Aitvaras") and
-`aitvarasd` on an always-on Linux server. It installs next to the frozen
-Swift app ("Aitvaras") and shares nothing with it: its own bundle id
-(`app.aitvaras.next`), its own data in
-`~/Library/Application Support/Aitvaras Next`, its own device key.
+`aitvarasd` on an always-on Linux server. It shares nothing with the
+frozen Swift app: its own bundle id (`app.aitvaras.next`), its own data in
+`~/Library/Application Support/Aitvaras Next`, its own device key. Both
+are called `Aitvaras.app`, so only one of them can be in `/Applications`:
+neither installer replaces the other app, it stops and asks you to move
+it away first (rename it, or keep it in another folder).
 
 The Mac app is always a signed Release build: either a published release,
 or one you build yourself and sign with your own self-signed certificate,
@@ -80,7 +82,10 @@ checked, and only then quits the running app, replaces
 build is done, for the signing keychain's password, and locks the
 keychain again however the run ends. Your data in
 `~/Library/Application Support/Aitvaras Next` is never touched; the app
-backs it up itself before a new version updates it. Run it again in the
+backs it up itself before a new version updates it. A copy from before
+the rename (`Aitvaras Next.app`) is replaced the same way: its version,
+certificate and update key are checked like the installed copy's, and its
+folder is removed after the new one is in place. Run it again in the
 same checkout, or any other, to update: it builds incrementally in
 `~/Library/Caches/Aitvaras/install-mac`, so after a small change it takes
 a few minutes. The first time, quit the app yourself when it asks (v0.1.0
