@@ -72,6 +72,11 @@ pub async fn probe(
     let Some(program) = program else {
         return SetupState::Missing;
     };
+    if let Err(error) = crate::cli_home::clean_for(kind, env) {
+        return SetupState::Unusable {
+            reason: error.to_string(),
+        };
+    }
     let version = match run(program, &["--version"], env).await {
         Ok((true, out)) => match parse_version(&out) {
             Some(version) => version,

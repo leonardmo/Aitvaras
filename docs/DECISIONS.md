@@ -384,10 +384,9 @@ format (UUIDv7) and ownership and version fields from the start.
   copies or stores provider tokens.
 - **Claude Code gets Aitvaras's own folder** (`~/.aitvaras/claude` as
   `CLAUDE_CONFIG_DIR`), never the user's `~/.claude`, so it has its own
-  sign-in on each device. Claude Code writes its `.claude.json` (MCP
-  servers among it) as it runs, so a sandboxed agent could plant a server
-  there; in a separate folder that never reaches the user's own Claude
-  Code sessions, which run unsandboxed, and the user's personal settings,
+  sign-in on each device. What an agent might leave there never reaches
+  the user's own Claude Code sessions, which run unsandboxed (D31 says how
+  Aitvaras's later launches are kept from it), and the user's personal settings,
   plugins and memory don't leak into Aitvaras either. No launch can read
   or write the user's own folder (D31); a Claude Code installed inside it
   (the old installer's `~/.claude/local`) is refused with that reason. A
@@ -678,10 +677,19 @@ command comes with something they can judge.
   `plugins/data`. Inside the sandbox the CLI loads the plugins in place
   and its marketplace sync fails; marketplaces and plugins update when it
   runs outside. Codex's `plugins` and the checkouts it copies plugins from
-  (`.tmp`) are read-only the same way. What the CLIs rewrite in ordinary
-  use stays writable: Claude Code's `.claude.json` (its MCP servers are
-  switched off per launch; the variables in its `env` are a known gap,
-  #396). Its copy of an organization's managed settings
+  (`.tmp`) are read-only the same way. Three files that the CLIs rewrite
+  outside the sandbox are read-only inside it as well (#396), and both CLIs
+  run without writing them: Claude Code's `.claude.json` (it applies the
+  `env` in it to itself), `.config.json` (which it reads instead, if there)
+  and Codex's `models_cache.json` (every model's base instructions). Before
+  every start of a CLI, a sign-in, status check or sign-out included,
+  Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
+  second unless it is empty, and empties the third. If it can't, the CLI
+  doesn't start. That is all that holds in container mode, and on Linux
+  once a CLI outside the sandbox, or this clean-up, has replaced such a
+  file: an agent running
+  at that moment could plant something between the clean-up and the CLI's
+  first read. Claude Code's copy of an organization's managed settings
   (`remote-settings.json`) is read-only, because its hooks run; inside the
   sandbox Claude Code fetches them each time, and when it can't, the
   organization's restrictions don't apply to that launch (Aitvaras's own
@@ -728,11 +736,7 @@ command comes with something they can judge.
     reviewer (D33) watches for writes like these instead. A plugin Claude Code loads in place
     from a folder of the user's (a marketplace added from a local path,
     `--plugin-dir`) is that folder's code, writable when it is in a
-    project. Claude Code's own
-    `.claude.json` stays writable, because the CLI writes it as it runs; it
-    sits in Aitvaras's own folder (D13), and its MCP servers load only in
-    a profile set to load the CLI's own servers (Sensitive, outside
-    Aitvaras policy by choice). On Linux, a protected file
+    project. On Linux, a protected file
     the user or another program deletes during a launch is gone inside the
     sandbox too, so the agent could create it until the launch ends.
 - **Container mode.** In the server's container image
