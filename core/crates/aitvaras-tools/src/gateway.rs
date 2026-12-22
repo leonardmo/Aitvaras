@@ -745,13 +745,25 @@ impl Inner {
                 None => self.engine.invoke_tool(id, tool, call).await,
             }
         };
-        tokio::select! {
+        // A stop below ends the call by dropping it. Until then its card is
+        // still pending, and an answer to it must not count (#337).
+        let watch = self.engine.watch_stop(id, {
+            let (cancelled, calls, ended) =
+                (cancelled.clone(), calls.clone(), launch.ended.clone());
+            Arc::new(move || {
+                cancelled.is_cancelled() || calls.is_cancelled() || ended.is_cancelled()
+            })
+        });
+        let result = tokio::select! {
             biased;
             () = cancelled.cancelled() => Ok(CallResult::Cancelled),
             () = calls.cancelled() => Ok(CallResult::Cancelled),
             () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
             result = invoke => result,
-        }
+        };
+        // Only now: the call is dropped, and the engine knows it is gone.
+        drop(watch);
+        result
     }
 
     async fn refresh(&self) {

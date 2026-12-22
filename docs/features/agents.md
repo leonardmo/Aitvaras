@@ -296,7 +296,10 @@ title generation, routine review, drafting a proposal, and the like.
     one-shot runs keep the CLI's own rules, and so does a profile that loads
     the CLI's own servers.
   - A card puts the chat in "Needs you", and Stop ends the turn's waiting
-    calls.
+    calls. An answer to such a card after Stop comes too late: the card ends
+    cancelled like the call's entry in the activity log, and "Always allow"
+    stores nothing. An answer given before Stop stands, but the stopped call
+    still doesn't run.
   - The chat's mode (Ask / Auto / Full access) applies to MCP tools like to
     the agent's own. A server has no mode of its own; per project it's on or
     off.

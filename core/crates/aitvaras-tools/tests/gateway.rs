@@ -12,11 +12,11 @@ use std::time::Duration;
 use aitvaras_agents::PermissionPolicy;
 use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_model::{
-    ActivityEntry, ApprovalCard, ApprovalScope, ChatId, DecidedBy, DefinitionHash, Grant,
-    McpServerDefinition, McpTransport, Mode, Outcome, ProjectId, Risk, Setting, SettingValue,
-    StoredMark, Trigger,
+    ActivityEntry, ApprovalCard, ApprovalScope, CardState, ChatId, DecidedBy, DefinitionHash,
+    Grant, McpServerDefinition, McpTransport, Mode, Outcome, ProjectId, Risk, Setting,
+    SettingValue, StoredMark, Trigger,
 };
-use aitvaras_policy::{CallReview, Engine, ReviewVerdict, ToolRegistry};
+use aitvaras_policy::{CallReview, DecisionError, Engine, ReviewVerdict, ToolRegistry};
 use aitvaras_store::ops::has_grant;
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
@@ -971,6 +971,118 @@ async fn a_bad_token_gets_nothing_back() {
             String::from_utf8_lossy(&back)
         );
     }
+}
+
+/// Stop, then "Always allow" before the stopped call has ended (#337): the
+/// answer comes too late. The card ends cancelled like the entry, no grant
+/// is stored and the tool doesn't run.
+///
+/// On one thread the call's task can't end between the stop and the
+/// answer.
+#[tokio::test]
+async fn an_answer_after_stop_comes_too_late() {
+    for scope in [ApprovalScope::Project, ApprovalScope::Once] {
+        let s = setup().await;
+        let agent = s.connect(Mode::Ask).await;
+        let peer = agent.client.peer().clone();
+        let pending = tokio::spawn(async move {
+            peer.call_tool(
+                CallToolRequestParams::new("fake__note")
+                    .with_arguments(args(json!({"text": "milk"}))),
+            )
+            .await
+            .unwrap()
+        });
+        let card = s.pending_card().await;
+
+        agent.registration.as_ref().unwrap().stop_calls();
+        // Answered on another thread while this one stands still, and the
+        // call's task with it: the stopped call hasn't ended yet.
+        let answer = {
+            let (engine, id) = (s.engine.clone(), card.id);
+            std::thread::spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(engine.approve(id, scope))
+            })
+            .join()
+            .unwrap()
+        };
+        assert!(
+            matches!(
+                answer,
+                Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+            ),
+            "{scope:?}: {answer:?}"
+        );
+        let stopped = pending.await.unwrap();
+        assert_eq!(stopped.is_error, Some(true));
+        assert_ne!(text(&stopped), "noted milk");
+
+        let entries = s.entry_count(1).await;
+        assert!(matches!(entries[0].outcome, Outcome::Cancelled));
+        let stored = s.store.read(move |c| approvals::get(c, card.id)).unwrap();
+        assert_eq!(stored.unwrap().state, CardState::Cancelled);
+        let grant = Grant {
+            project: s.project,
+            tool: "fake__note".into(),
+            definition_hash: card.definition_hash.clone(),
+        };
+        assert!(!s.store.read(move |c| has_grant(c, &grant)).unwrap());
+
+        // The next turn asks again, and nothing more was logged.
+        agent.registration.as_ref().unwrap().allow_calls();
+        let peer = agent.client.peer().clone();
+        let again = tokio::spawn(async move {
+            peer.call_tool(CallToolRequestParams::new("fake__note"))
+                .await
+                .unwrap()
+        });
+        let next = s.pending_card().await;
+        assert_ne!(next.id, card.id);
+        assert_eq!(s.entries().len(), 1, "one entry for the stopped call");
+        s.engine.deny(next.id, None).await.unwrap();
+        again.await.unwrap();
+    }
+}
+
+/// An answer that was stored before the stop stands: the user gave it. The
+/// stopped call still doesn't run, and its entry says so.
+#[tokio::test]
+async fn an_answer_before_stop_stands_but_the_call_doesnt_run() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    let peer = agent.client.peer().clone();
+    let pending = tokio::spawn(async move {
+        peer.call_tool(
+            CallToolRequestParams::new("fake__note").with_arguments(args(json!({"text": "milk"}))),
+        )
+        .await
+        .unwrap()
+    });
+    let card = s.pending_card().await;
+
+    // The answer is stored, but the call hasn't heard of it yet.
+    let approve = s.engine.approve(card.id, ApprovalScope::Once);
+    tokio::pin!(approve);
+    assert!(futures::poll!(&mut approve).is_pending());
+    s.wait_until(|s| {
+        s.store
+            .read(approvals::pending)
+            .unwrap()
+            .is_empty()
+            .then_some(())
+    })
+    .await;
+    agent.registration.as_ref().unwrap().stop_calls();
+    approve.await.unwrap();
+
+    let stopped = pending.await.unwrap();
+    assert_eq!(stopped.is_error, Some(true));
+    assert_ne!(text(&stopped), "noted milk");
+    let entries = s.entry_count(1).await;
+    assert!(matches!(entries[0].outcome, Outcome::Cancelled));
 }
 
 #[tokio::test(flavor = "multi_thread")]

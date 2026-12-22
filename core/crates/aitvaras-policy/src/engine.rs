@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -100,12 +100,65 @@ pub const STOPPED_WHILE_RUNNING: &str = "stopped while it was running; it may ha
 
 type Waiters = Arc<Mutex<HashMap<InvocationId, oneshot::Sender<Decision>>>>;
 
+/// Whether whoever made a call has stopped it, asked at any time and from
+/// any thread. It never blocks.
+pub type Stopped = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Calls that end without their card's answer, while the card is still
+/// pending: an approval of it comes too late.
+#[derive(Default)]
+struct StopState {
+    /// Callers that stop a call by dropping it, until they have.
+    watched: HashMap<InvocationId, Stopped>,
+    /// Calls dropped before they ran, until their guard's write (which
+    /// cancels the card) has run.
+    dropped: HashSet<InvocationId>,
+}
+
+impl StopState {
+    fn is_stopped(&self, invocation: InvocationId) -> bool {
+        self.dropped.contains(&invocation)
+            || self
+                .watched
+                .get(&invocation)
+                .is_some_and(|stopped| stopped())
+    }
+}
+
+type Stops = Arc<Mutex<StopState>>;
+
+fn lock_stops(stops: &Stops) -> std::sync::MutexGuard<'_, StopState> {
+    stops
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Keeps a call's [`Stopped`] registered (see [`Engine::watch_stop`]).
+#[must_use = "the call is only watched while this is held"]
+pub struct StopWatch {
+    stops: Stops,
+    invocation: InvocationId,
+}
+
+impl Drop for StopWatch {
+    fn drop(&mut self) {
+        lock_stops(&self.stops).watched.remove(&self.invocation);
+    }
+}
+
+impl fmt::Debug for StopWatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StopWatch").finish_non_exhaustive()
+    }
+}
+
 /// Runs tool calls through the policy. One per peer.
 pub struct Engine {
     pub(crate) store: Store,
     tools: RwLock<ToolRegistry>,
     notifier: Arc<dyn Notifier>,
     waiters: Waiters,
+    stops: Stops,
 }
 
 impl fmt::Debug for Engine {
@@ -127,7 +180,23 @@ impl Engine {
             tools: RwLock::new(tools),
             notifier,
             waiters: Arc::new(Mutex::new(HashMap::new())),
+            stops: Stops::default(),
         })
+    }
+
+    /// For a caller that stops a waiting call by dropping it (a stopped
+    /// turn, an ended launch) rather than through [`Engine::stop`]. Between
+    /// its stop and the drop the card is still pending; from the moment
+    /// `stopped` says so, an approval of it comes too late: the card is
+    /// cancelled instead and no grant is stored. Hold the returned watch
+    /// until the call has been dropped; from the drop on, the engine knows
+    /// by itself.
+    pub fn watch_stop(&self, invocation: InvocationId, stopped: Stopped) -> StopWatch {
+        lock_stops(&self.stops).watched.insert(invocation, stopped);
+        StopWatch {
+            stops: self.stops.clone(),
+            invocation,
+        }
     }
 
     /// Adds or replaces a tool at runtime.
@@ -313,6 +382,7 @@ impl Engine {
         let mut guard = EntryGuard {
             store: self.store.clone(),
             waiters: self.waiters.clone(),
+            stops: self.stops.clone(),
             entry: NewActivity {
                 invocation: id,
                 project: call.project,
@@ -559,13 +629,30 @@ impl Engine {
     }
 
     /// Answers a card with "Allow once" or "Always allow in this project".
+    ///
+    /// A call that was dropped before it ran, or that its caller has
+    /// stopped ([`Engine::watch_stop`]), is not approved any more: its card
+    /// is cancelled here, with its entry.
     pub async fn approve(&self, card: CardId, scope: ApprovalScope) -> Result<(), DecisionError> {
+        let stops = self.stops.clone();
         let outcome = self
             .store
             .write(move |ctx| {
                 let Some(current) = approvals::get(ctx.conn(), card)? else {
                     return Ok(Err(DecisionError::NotFound));
                 };
+                if lock_stops(&stops).is_stopped(current.invocation) {
+                    return Ok(Err(
+                        match approvals::decide(ctx, card, &CardState::Cancelled)? {
+                            Decide::Decided(card) => {
+                                log_once(ctx, entry_for_card(&card, Outcome::Cancelled))?;
+                                DecisionError::AlreadyDecided(CardState::Cancelled)
+                            }
+                            Decide::AlreadyDecided(state) => DecisionError::AlreadyDecided(state),
+                            Decide::NotFound => DecisionError::NotFound,
+                        },
+                    ));
+                }
                 // Older clients send Once even when they cannot display the
                 // connection choices. That click never creates a grant.
                 let conversation =
@@ -707,6 +794,7 @@ impl Engine {
 struct EntryGuard {
     store: Store,
     waiters: Waiters,
+    stops: Stops,
     entry: NewActivity,
     armed: bool,
 }
@@ -735,8 +823,13 @@ impl Drop for EntryGuard {
         if let Ok(mut waiters) = self.waiters.lock() {
             waiters.remove(&invocation);
         }
+        // An approval whose write is queued already runs before the write
+        // below: it must find the call gone.
+        lock_stops(&self.stops).dropped.insert(invocation);
+        let stops = self.stops.clone();
         // Queued after every write this call made, so it sees them.
-        let _ = self.store.write_detached(move |ctx| {
+        let queued = self.store.write_detached(move |ctx| {
+            lock_stops(&stops).dropped.remove(&invocation);
             if let Decide::Decided(card) =
                 approvals::decide_by_invocation(ctx, invocation, &CardState::Cancelled)?
             {
@@ -744,6 +837,9 @@ impl Drop for EntryGuard {
             }
             log_once(ctx, entry)
         });
+        if queued.is_err() {
+            lock_stops(&self.stops).dropped.remove(&invocation);
+        }
     }
 }
 
