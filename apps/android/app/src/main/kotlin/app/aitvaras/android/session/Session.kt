@@ -38,6 +38,7 @@ import uniffi.aitvaras_viewmodels.GroupState
 import uniffi.aitvaras_viewmodels.GroupView
 import uniffi.aitvaras_viewmodels.KeyStoreException
 import uniffi.aitvaras_viewmodels.OpenException
+import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
@@ -114,6 +115,20 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
     val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.approvals.rows.map { WaitingCard(device, it) } }
 
     /** Devices this phone can let in. */
+    /** The link this phone shows to add a device. A one-time secret, so only in memory. */
+    var pairingOffer by mutableStateOf<PairingOffer?>(null)
+        private set
+
+    /** Call it after the user's check. */
+    suspend fun showPairingCode() {
+        pairingOffer = core.openPairing()
+    }
+
+    fun hidePairingCode() {
+        pairingOffer = null
+        core.closePairing()
+    }
+
     val devicesToLetIn: List<WaitingDevice> get() = group.waiting.filter { it.canApprove }
 
     /** The page of Settings that is open; none shows the list. */
@@ -200,6 +215,7 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
         subscriptions += core.subscribeGroup(object : GroupListener {
             override fun onPatches(patches: List<GroupPatch>) = deliver {
                 for (patch in patches) if (patch is GroupPatch.Reset) group = patch.group
+                if (!group.pairingOpen) pairingOffer = null
             }
         })
         subscriptions += core.subscribeDevices(object : DevicesListener {

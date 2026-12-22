@@ -44,6 +44,7 @@ import app.aitvaras.android.ui.chat.AskCard
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.LineButton
+import app.aitvaras.android.ui.pairing.AddDevicePage
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.DeviceLink
@@ -68,6 +69,7 @@ fun SettingsScreen(session: Session) {
         PERMISSIONS -> Permissions(session, leave)
         PHONE -> RegistryPage(session, "This phone", SettingsPage.DEVICE, leave)
         APPEARANCE -> RegistryPage(session, "Appearance", SettingsPage.APPEARANCE, leave)
+        ADD_DEVICE -> AddDevicePage(session, leave)
         else -> DevicePage(session, session.devices.firstOrNull { it.id == open }, leave)
     }
 }
@@ -76,6 +78,7 @@ private const val CHATS = "chats"
 private const val PERMISSIONS = "permissions"
 private const val PHONE = "phone"
 private const val APPEARANCE = "appearance"
+private const val ADD_DEVICE = "add-device"
 
 @Composable
 private fun Pages(session: Session, open: (String) -> Unit) = LazyColumn(Modifier.fillMaxSize()) {
@@ -92,6 +95,7 @@ private fun Pages(session: Session, open: (String) -> Unit) = LazyColumn(Modifie
         val symbol = if (device.row.hasScreen == false) R.drawable.sym_dns else R.drawable.sym_laptop_mac
         ListRow(device.row.name, device.row.status, symbol = symbol, onClick = { open(device.id) }) { Opens() }
     }
+    item { ListRow("Add device", symbol = R.drawable.sym_add, onClick = { open(ADD_DEVICE) }) { Opens() } }
     item { GroupTitle("This phone") }
     item { ListRow("Appearance", symbol = R.drawable.sym_brush, onClick = { open(APPEARANCE) }) { Opens() } }
     item { ListRow("Version", BuildConfig.VERSION_NAME, symbol = R.drawable.sym_info) }
