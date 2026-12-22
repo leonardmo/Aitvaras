@@ -260,6 +260,10 @@ impl AppHandler for AppRouter {
             serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
         if !crate::access::allows(&message)
             && !crate::access::may_use(self.client.store(), from).await
+            && !match self.client.core.upgrade() {
+                Some(core) => core.reports_to_creator(from, &message).await,
+                None => false,
+            }
         {
             let error = crate::access::not_allowed();
             return serde_json::to_value(Reply::Failed { error }).map_err(|e| e.to_string());

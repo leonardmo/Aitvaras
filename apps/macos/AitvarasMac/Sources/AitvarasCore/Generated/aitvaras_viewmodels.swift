@@ -6173,7 +6173,8 @@ public struct DeviceDetails: Equatable, Hashable {
     public var accounts: [AgentAccount]
     /**
      * Whether the device looking may use this one. Without it the page
-     * says only what this device is and who may use it (D35).
+     * says only what this device is and who may use it (D35). A peer from
+     * before that rule doesn't say it, and lets every paired device.
      */
     public var mayUse: Bool
     /**
@@ -6202,7 +6203,8 @@ public struct DeviceDetails: Equatable, Hashable {
          */accounts: [AgentAccount] = [], 
         /**
          * Whether the device looking may use this one. Without it the page
-         * says only what this device is and who may use it (D35).
+         * says only what this device is and who may use it (D35). A peer from
+         * before that rule doesn't say it, and lets every paired device.
          */mayUse: Bool = false, 
         /**
          * The other devices and whether they may use this one.

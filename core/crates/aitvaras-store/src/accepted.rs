@@ -245,8 +245,8 @@ pub struct Waiting {
     pub at_ms: u64,
 }
 
-/// Every accepted key, the removed ones too.
-fn rows(conn: &Connection) -> Result<Vec<Accepted>, StoreError> {
+/// Every key ever accepted here, the removed ones too.
+pub(crate) fn rows(conn: &Connection) -> Result<Vec<Accepted>, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT mesh_id, role, name, upgraded FROM accepted_devices ORDER BY mesh_id",
     )?;

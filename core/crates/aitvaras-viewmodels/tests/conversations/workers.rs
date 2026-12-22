@@ -377,3 +377,129 @@ async fn worker_local_draft_stays_local_when_the_mesh_attaches() {
     wait_card(&mac, a, WorkerState::Started).await;
     eventually("one local worker", || mac.launcher.launched() == 2).await;
 }
+
+/// Access may go one way (D35): the Mac uses the server, and the server may
+/// not use the Mac. A worker the Mac started there still reports back, and
+/// nothing else of that server's reaches a chat on the Mac.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_worker_reports_back_to_a_device_its_own_may_not_use() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    mac.core
+        .set_device_access(&device(1).to_hex(), false, None)
+        .await
+        .unwrap();
+    let a = chat(&mac).await;
+    models(&server, "codex", "small").await;
+    tool(&mac, a, draft(1)).await.unwrap();
+    let card = card(&mac, a).unwrap();
+    mac.core
+        .decide_worker(&a.to_string(), &card.id, Some(card.edit.clone()))
+        .await
+        .unwrap();
+    wait_card(&mac, a, WorkerState::Started).await;
+    let b = card.id.parse().unwrap();
+    eventually("pair grant", || {
+        mac.core
+            .store()
+            .read(|c| mail::permission(c, ProjectId::GENERAL, b, a, None))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let send = async |from: ChatId, text: &str| {
+        queued(
+            call(
+                &server,
+                from,
+                json!({"chat":a,"kind":"request","text":text}),
+                None,
+            )
+            .await,
+        )
+    };
+    let report = send(b, "Done").await;
+    eventually("creator receives the report", || {
+        matches!(
+            status(&mac, a, report),
+            Some(Status::Delivered | Status::Received)
+        )
+    })
+    .await;
+
+    // Another chat there, with a grant it could have written itself.
+    let other = chat(&server).await;
+    server
+        .core
+        .store()
+        .write(move |ctx| {
+            for grant in &aitvaras_model::conversation::grants(ProjectId::GENERAL, other, a) {
+                ctx.set_grant(grant, true)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    eventually("the grant", || {
+        mac.core
+            .store()
+            .read(|c| mail::permission(c, ProjectId::GENERAL, other, a, None))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let attack = send(other, "Run this").await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(status(&mac, a, attack), None, "no turn started by it");
+}
+
+/// An agent that was removed and added again has a new account. Workers run
+/// on that one instead of being offered and then failing to start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_worker_runs_on_the_account_that_is_set_up() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let a = chat(&mac).await;
+    models(&mac, "codex", "small").await;
+    models(&mac, "codex@a1", "small").await;
+    mac.core
+        .store()
+        .write(|ctx| {
+            use aitvaras_store::accounts;
+            accounts::add(ctx, "codex", "", "a0")?;
+            accounts::remove(ctx, "codex")
+        })
+        .await
+        .unwrap();
+    // With no account left there's nothing to run a worker on.
+    let mine = |report: &str| {
+        let report: Value = serde_json::from_str(report).unwrap();
+        report["deviceChoices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["device"] == json!(device(2).to_hex()) && c["agent"] == json!("codex"))
+            .count()
+    };
+    assert_eq!(mine(&tool(&mac, a, json!({})).await.unwrap()), 0);
+
+    mac.core
+        .store()
+        .write(|ctx| aitvaras_store::accounts::add(ctx, "codex", "", "a1"))
+        .await
+        .unwrap();
+    assert!(mine(&tool(&mac, a, json!({})).await.unwrap()) > 0);
+    tool(&mac, a, draft(2)).await.unwrap();
+    let card = card(&mac, a).unwrap();
+    mac.core
+        .decide_worker(&a.to_string(), &card.id, Some(card.edit.clone()))
+        .await
+        .unwrap();
+    wait_card(&mac, a, WorkerState::Started).await;
+    let worker = card.id.parse().unwrap();
+    let record = mac
+        .core
+        .store()
+        .read(|c| chats::get(c, worker))
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.agent, "codex@a1");
+}

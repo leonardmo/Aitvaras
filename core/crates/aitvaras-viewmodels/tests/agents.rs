@@ -282,6 +282,60 @@ async fn removing_works_when_the_sign_out_fails_and_says_so() {
     assert_ne!(again.state, SignInState::SignedIn, "a new account");
 }
 
+/// An open sign-in ends with its account: it could sign a removed account
+/// in again.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_an_account_ends_its_open_sign_in() {
+    let d = device(&["claude"]).await;
+    std::fs::write(
+        d.home.join("bin/claude"),
+        FAKE_CLI.replace(
+            r#"    touch "$home/signed-in" ;;"#,
+            r#"    sleep 1; touch "$home/signed-in" ;;"#,
+        ),
+    )
+    .unwrap();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "Work", None)
+        .await
+        .unwrap();
+    let work = d
+        .until("the account", |v| {
+            v.accounts.iter().find(|a| a.name == "Work").cloned()
+        })
+        .await;
+    let login = d
+        .core
+        .start_login(SignInCli::ClaudeCode, Some(work.id.clone()))
+        .await
+        .unwrap();
+    d.until("its link", |v| {
+        v.logins
+            .iter()
+            .find(|l| l.id == login && l.stage == LoginStage::Waiting)
+            .map(|_| ())
+    })
+    .await;
+    d.core.remove_agent(&work.id, None).await.unwrap();
+    d.until("its end", |v| {
+        v.logins
+            .iter()
+            .find(|l| l.id == login && l.stage == LoginStage::Cancelled)
+            .map(|_| ())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let own = d
+        .home
+        .join(".aitvaras/accounts")
+        .join(work.id.replace('@', "-"));
+    assert!(!own.join("signed-in").exists(), "it signed in anyway");
+}
+
 /// New chats start on an agent that is set up here.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_chat_starts_on_an_agent_that_is_set_up() {

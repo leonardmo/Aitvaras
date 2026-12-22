@@ -56,6 +56,42 @@ pub fn record_start(
     Ok(queued)
 }
 
+/// The user's approved worker goes to the device `mesh_id`.
+pub fn record_sent(
+    ctx: &mut WriteCtx<'_>,
+    creator: ChatId,
+    worker: ChatId,
+    mesh_id: &str,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT OR IGNORE INTO sent_workers (worker, creator, mesh_id) VALUES (?1, ?2, ?3)",
+        params![
+            worker.as_bytes().as_slice(),
+            creator.as_bytes().as_slice(),
+            mesh_id.to_ascii_lowercase()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Whether `creator` here started a worker on `mesh_id`: `worker`, or any.
+pub fn sent_to(
+    c: &Connection,
+    creator: ChatId,
+    worker: Option<ChatId>,
+    mesh_id: &str,
+) -> Result<bool, StoreError> {
+    Ok(c.prepare_cached(
+        "SELECT 1 FROM sent_workers WHERE creator = ?1 AND mesh_id = ?2 \
+         AND (?3 IS NULL OR worker = ?3)",
+    )?
+    .exists(params![
+        creator.as_bytes().as_slice(),
+        mesh_id.to_ascii_lowercase(),
+        worker.as_ref().map(|id| id.as_bytes().as_slice())
+    ])?)
+}
+
 pub fn card(c: &Connection, creator: ChatId) -> Result<Option<String>, StoreError> {
     Ok(c.query_row(
         "SELECT card FROM worker_cards WHERE creator=?1",

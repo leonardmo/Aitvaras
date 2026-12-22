@@ -12,7 +12,7 @@ use aitvaras_model::{
     ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, ToolCall};
-use aitvaras_store::{StoreError, chats, ops, workers};
+use aitvaras_store::{StoreError, accounts, chats, ops, workers};
 use aitvaras_tools::{AitvarasTool, LaunchContext};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -131,6 +131,40 @@ impl WorkerCard {
 }
 
 impl Core {
+    /// The account workers of `agent` run on here: the oldest in use.
+    /// `None` when all of its accounts were removed.
+    async fn worker_backend(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Option<aitvaras_chat::Backend>, CoreError> {
+        let first = aitvaras_chat::Backend::from(agent.kind());
+        let kind = first.name();
+        let (active, removed) = self
+            .read_blocking(move |c| {
+                let active = accounts::active(c)?.into_iter().find(|a| a.kind == kind);
+                Ok((active, accounts::get(c, &kind)?.is_some_and(|a| a.removed)))
+            })
+            .await?;
+        Ok(match active {
+            Some(account) => aitvaras_chat::Backend::parse(&account.id),
+            None => (!removed).then_some(first),
+        })
+    }
+
+    /// Whether `message` is how a worker the user started on `from` reaches
+    /// its creator here. It may, also without the yes to use this device
+    /// (D35); by this device's own record, never by a grant that syncs.
+    pub(crate) async fn reports_to_creator(&self, from: DeviceId, message: &AppMessage) -> bool {
+        let (creator, worker) = match message {
+            AppMessage::ChatAddress { chat, .. } => (*chat, None),
+            AppMessage::OfferMail { offer, .. } => (offer.target, Some(offer.source)),
+            _ => return false,
+        };
+        self.read_blocking(move |c| workers::sent_to(c, creator, worker, &from.to_hex()))
+            .await
+            .unwrap_or(false)
+    }
+
     async fn capacity(&self, project: ProjectId) -> Result<Capacity, CoreError> {
         let (storage, usage, default_folder) = self
             .read_blocking(move |c| {
@@ -153,7 +187,10 @@ impl Core {
             && (default_folder || self.chats.folder(project).await.is_ok())
         {
             for agent in [ChatAgent::ClaudeCode, ChatAgent::Codex] {
-                let models = self.chats.agent_models(agent.kind()).await?;
+                let Some(backend) = self.worker_backend(agent).await? else {
+                    continue;
+                };
+                let models = self.chats.agent_models(backend).await?;
                 for m in &models {
                     for effort in std::iter::once("").chain(m.efforts.iter().map(String::as_str)) {
                         if let Ok((model, effort)) =
@@ -573,7 +610,6 @@ impl Tool for Run {
     async fn run(&self, _: Value) -> Result<ToolOutput, ToolError> {
         let core = self.core.upgrade().ok_or_else(|| failure(invalid()))?;
         let a = &self.order;
-        let kind = a.target.agent.kind();
         if a.worker == a.creator
             || a.mode == ChatMode::FullAccess
             || a.brief.len() > 8192
@@ -583,9 +619,14 @@ impl Tool for Run {
         {
             return Err(failure(invalid()));
         }
+        let backend = core
+            .worker_backend(a.target.agent)
+            .await
+            .map_err(failure)?
+            .ok_or_else(|| failure(invalid()))?;
         if core.installed_agents {
             core.chats
-                .verify_worker_models(kind)
+                .verify_worker_models(backend.clone())
                 .await
                 .map_err(failure)?;
         }
@@ -608,7 +649,7 @@ impl Tool for Run {
             attachments: vec![],
         };
         core.chats
-            .start_worker(a.worker, a.creator, a.project, kind, &a.brief, options)
+            .start_worker(a.worker, a.creator, a.project, backend, &a.brief, options)
             .await
             .map_err(failure)?;
         Ok(ToolOutput {
@@ -717,6 +758,9 @@ impl Core {
                     return Err(invalid());
                 }
                 check_creator(ctx.conn(), &a)?;
+                if from.is_some() {
+                    workers::record_sent(ctx, a.creator, a.worker, &target)?;
+                }
                 if card.state == WorkerState::Waiting {
                     card.state = WorkerState::Starting;
                     workers::replace(ctx, offer.creator, &raw, Some(encode(&card)?))?;

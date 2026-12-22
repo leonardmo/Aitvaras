@@ -2,8 +2,9 @@
 //! on this one. Pairing alone gives sync and chat copies.
 //!
 //! [`allows`] is the one place that decides what a device that may not use
-//! this one can still ask: only what is listed there. Everything new needs
-//! the user's yes until someone adds it.
+//! this one can still ask: only what is listed there, and the reports of
+//! workers the user started there (`Core::reports_to_creator`). Everything
+//! new needs the user's yes until someone adds it.
 
 use std::sync::Arc;
 

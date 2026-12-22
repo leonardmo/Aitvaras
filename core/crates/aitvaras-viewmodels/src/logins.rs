@@ -449,6 +449,32 @@ impl Logins {
         self.runner.installed(cli)
     }
 
+    /// Ends the open sign-ins of the account `id`, which was removed.
+    pub(crate) async fn end_for(&self, id: &str) {
+        let first = Backend::parse(id)
+            .filter(|backend| backend.account().is_none())
+            .map(|backend| crate::accounts::sign_in_cli(&backend).login());
+        let open: Vec<(String, Option<mpsc::Sender<Control>>)> = self
+            .lock()
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.ended_at.is_none())
+            .filter(|(_, entry)| match entry.row.account.as_deref() {
+                Some(account) => account == id,
+                None => first == Some(entry.cli),
+            })
+            .map(|(login, entry)| (login.clone(), entry.control.clone()))
+            .collect();
+        for (login, control) in open {
+            match control {
+                Some(control) => {
+                    let _ = control.send(Control::Cancel).await;
+                }
+                None => self.end(&login, LoginStage::Cancelled, None),
+            }
+        }
+    }
+
     /// Signs the account `id` out with its CLI's own command.
     pub(crate) async fn sign_out(&self, id: &str) -> bool {
         let Some(backend) = Backend::parse(id) else {

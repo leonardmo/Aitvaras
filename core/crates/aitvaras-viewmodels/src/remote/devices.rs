@@ -137,6 +137,10 @@ impl From<&UpdateStatus> for DeviceUpdate {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// One device's own page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -159,8 +163,9 @@ pub struct DeviceDetails {
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub accounts: Vec<AgentAccount>,
     /// Whether the device looking may use this one. Without it the page
-    /// says only what this device is and who may use it (D35).
-    #[serde(default)]
+    /// says only what this device is and who may use it (D35). A peer from
+    /// before that rule doesn't say it, and lets every paired device.
+    #[serde(default = "yes")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub may_use: bool,
     /// The other devices and whether they may use this one.

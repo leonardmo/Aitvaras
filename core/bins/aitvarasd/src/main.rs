@@ -61,6 +61,9 @@ enum Command {
     Status,
     /// Unpair a device by its id.
     Unpair { device: String },
+    /// Let a paired device use this one: run chats here and change its
+    /// settings. Its id is in `status`.
+    Allow { device: String },
     /// Stop waiting for your OK after pairing: forgets the devices it paired
     /// with, here only. Your other devices aren't told.
     StopWaiting,
@@ -310,6 +313,13 @@ fn main() -> ExitCode {
         Command::Unpair { device } => match control(&state_dir, &Control::Unpair { device }) {
             Ok(ControlReply::Unpaired) => {
                 println!("Unpaired.");
+                ExitCode::SUCCESS
+            }
+            other => fail(other),
+        },
+        Command::Allow { device } => match control(&state_dir, &Control::Allow { device }) {
+            Ok(ControlReply::Allowed) => {
+                println!("Allowed.");
                 ExitCode::SUCCESS
             }
             other => fail(other),

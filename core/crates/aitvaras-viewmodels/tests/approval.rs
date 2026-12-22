@@ -2093,7 +2093,7 @@ async fn only_the_only_screen_can_allow_itself() {
         refused
             .unwrap_err()
             .to_string()
-            .contains("another of your devices")
+            .contains("on another one with a screen")
     );
     assert!(!may(&phone, &server).await);
     on(&mac, &server)
@@ -2164,4 +2164,36 @@ async fn a_removed_device_comes_back_without_its_access() {
     .await;
     assert!(!may(&phone, &server).await);
     assert!(!old_may(old));
+}
+
+/// The attack on "only while no other device has a screen": remove the
+/// others first, which needs no OK, then ask again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_the_other_screens_doesnt_let_a_device_allow_itself() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let ask = async || {
+        phone
+            .core
+            .on(&server.id())
+            .unwrap()
+            .set_access(&phone.id(), true)
+            .await
+    };
+    assert!(ask().await.is_err());
+    phone.core.unpair(&mac.id()).await.unwrap();
+    eventually(async || {
+        server.catch_up().await;
+        server.standing(&mac) == Standing::Removed
+    })
+    .await;
+    assert!(ask().await.is_err());
+    assert!(!may(&phone, &server).await);
+    // The way out is at the device itself.
+    server
+        .core
+        .set_device_access(&phone.id(), true, None)
+        .await
+        .unwrap();
+    assert!(may(&phone, &server).await);
 }

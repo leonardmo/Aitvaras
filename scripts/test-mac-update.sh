@@ -298,6 +298,8 @@ run_case during-background-check good 0 1.1.0 background
 say "Update on its own: installs at quit, and not once it is turned off"
 RUNNING=1 run_case at-quit good 0 1.1.0 quit
 RUNNING=1 run_case at-quit-turned-off good 1 1.0.0 quit-off
+RUNNING=1 run_case at-quit-turned-off-while-downloading good 1 1.0.0 quit-off-early
+RUNNING=1 run_case at-quit-survives-a-check good 0 1.1.0 quit-check
 RUNNING=1 run_case at-quit-tampered tampered-archive 2 1.0.0 quit
 
 say "A build with no update key refuses to update"
