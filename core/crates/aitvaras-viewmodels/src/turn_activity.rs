@@ -907,6 +907,7 @@ mod tests {
             file("Read", "a  b, c.md"),
             json!({"row": "tool", "call": "nb", "name": "NotebookEdit", "state": "succeeded",
                 "output": "", "input": {"notebook_path": "a, b.ipynb"}}),
+            file("Read", ""),
         ];
         let panel = place(&rows, false)[&1].activity.clone().unwrap();
         let files: Vec<&[String]> = panel.entries.iter().map(|e| e.files.as_slice()).collect();
@@ -918,6 +919,7 @@ mod tests {
         assert_eq!(files[5], ["a  b, c.md"], "the path itself, not the line");
         assert_eq!(panel.entries[5].text, "a b, c.md");
         assert_eq!(files[6], ["a, b.ipynb"], "a notebook is a file too");
+        assert!(files[7].is_empty(), "an empty path is none");
         assert_eq!(panel.files, 3, "the Reads don't count as edits");
     }
 
