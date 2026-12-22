@@ -250,9 +250,8 @@ cargo-deny`) to run exactly what CI runs.
   nothing, a wrong code, and a terminal that goes away.
 - **Two accounts of one CLI** (#344), live and by hand:
   `aitvaras-viewmodels/tests/live_accounts.rs`. You need two accounts at the
-  provider. The test keeps both in `~/.aitvaras-live-accounts` (or
-  `AITVARAS_LIVE_ACCOUNTS`) and can't reach the device's own sign-ins. For
-  each CLI:
+  provider. The test keeps both in `~/.aitvaras/accounts/live`, where no
+  agent may read, and can't reach the device's own sign-ins. For each CLI:
   1. Run one test, from `core/`:
      `cargo test -p aitvaras-viewmodels --test live_accounts -- --ignored
      --nocapture two_codex_accounts_side_by_side` (or
@@ -266,9 +265,9 @@ cargo-deny`) to run exactly what CI runs.
      first chat going on with the other one, and `liveb` removed.
   `livea` stays signed in for the next run; `liveb` asks again. To end it
   for good, sign `livea` out with the CLI's own command in its folder
-  (`CODEX_HOME=<folder>/.aitvaras/accounts/codex-livea codex logout`,
-  `CLAUDE_CONFIG_DIR=<folder>/.aitvaras/accounts/claude-livea claude auth
-  logout`), then delete the folder.
+  (`CODEX_HOME=~/.aitvaras/accounts/live/.aitvaras/accounts/codex-livea codex logout`,
+  `CLAUDE_CONFIG_DIR=~/.aitvaras/accounts/live/.aitvaras/accounts/claude-livea
+  claude auth logout`), then delete the folder.
 - **Mac updates** (D32): `make test-mac-update` (`scripts/test-mac-update.sh`)
   makes throwaway update keys and certificates in a keychain file of its
   own (never on the search list), builds a small test app, and updates it

@@ -493,47 +493,69 @@ impl Logins {
     }
 
     /// Checks every CLI again, at most every half minute unless `force`.
+    /// All are asked at once and each answer counts as it comes, so one
+    /// that hangs doesn't hold the others back.
     pub async fn refresh(self: &Arc<Self>, force: bool) {
         let _checking = self.checking.lock().await;
+        if !force
+            && self
+                .lock()
+                .checked
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
         {
-            let mut inner = self.lock();
-            if !force
-                && inner
-                    .checked
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
-            {
-                return;
-            }
-            inner.checked = Some(Instant::now());
-        }
-        let mut states = Vec::new();
-        for cli in SignInCli::ALL {
-            states.push((cli, self.runner.check(cli.login(), None).await));
+            return;
         }
         let store = self.store.clone();
-        let known =
+        let known: Vec<Backend> =
             tokio::task::spawn_blocking(move || store.read(aitvaras_store::accounts::active))
                 .await
                 .ok()
                 .and_then(Result::ok)
-                .unwrap_or_default();
-        let mut accounts = HashMap::new();
-        for backend in known.iter().filter_map(|known| Backend::parse(&known.id)) {
-            let cli = crate::accounts::sign_in_cli(&backend);
-            let state = match backend.account() {
-                // Just checked, with its CLI.
-                None => states.iter().find(|(c, _)| *c == cli).map(|(_, s)| *s),
-                own => Some(self.runner.check(cli.login(), own).await),
-            };
-            accounts.insert(backend.name(), state.unwrap_or(SignInState::Unknown));
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|known| Backend::parse(&known.id))
+                .collect();
+        // Every CLI's first account, set up or not, and each further one.
+        let mut asked: Vec<(SignInCli, Option<String>)> =
+            SignInCli::ALL.into_iter().map(|cli| (cli, None)).collect();
+        asked.extend(known.iter().filter_map(|backend| {
+            let own = backend.account()?.to_owned();
+            Some((crate::accounts::sign_in_cli(backend), Some(own)))
+        }));
+        // Ends with this call, and the CLIs it started with it.
+        let mut checks = tokio::task::JoinSet::new();
+        for (cli, own) in asked {
+            let runner = self.runner.clone();
+            checks.spawn(async move {
+                let state = runner.check(cli.login(), own.as_deref()).await;
+                (cli, own, state)
+            });
         }
-        let mut inner = self.lock();
-        inner.accounts = accounts;
-        for (cli, state) in states {
-            if let Some(row) = inner.clis.iter_mut().find(|r| r.cli == cli) {
+        while let Some(done) = checks.join_next().await {
+            let Ok((cli, own, state)) = done else {
+                continue;
+            };
+            let mut inner = self.lock();
+            if own.is_none()
+                && let Some(row) = inner.clis.iter_mut().find(|row| row.cli == cli)
+            {
                 row.state = state;
             }
+            for backend in &known {
+                if backend.account() == own.as_deref()
+                    && crate::accounts::sign_in_cli(backend) == cli
+                {
+                    inner.accounts.insert(backend.name(), state);
+                }
+            }
+            drop(inner);
+            self.bump();
         }
+        let mut inner = self.lock();
+        inner
+            .accounts
+            .retain(|id, _| known.iter().any(|backend| backend.name() == *id));
+        inner.checked = Some(Instant::now());
         drop(inner);
         self.bump();
     }
@@ -1077,6 +1099,8 @@ mod tests {
         go_on: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
         signed_in: std::sync::atomic::AtomicBool,
         slow_check: std::sync::atomic::AtomicBool,
+        /// The GitHub CLI never answers.
+        hangs: std::sync::atomic::AtomicBool,
     }
 
     impl Default for Slow {
@@ -1087,6 +1111,7 @@ mod tests {
                 go_on: Mutex::default(),
                 signed_in: Default::default(),
                 slow_check: Default::default(),
+                hangs: Default::default(),
             }
         }
     }
@@ -1116,6 +1141,9 @@ mod tests {
         async fn check(&self, cli: LoginCli, _account: Option<&str>) -> SignInState {
             use std::sync::atomic::Ordering::SeqCst;
             let signed_in = self.signed_in.load(SeqCst);
+            if cli == LoginCli::GitHub && self.hangs.load(SeqCst) {
+                std::future::pending::<()>().await;
+            }
             if cli == LoginCli::Codex && self.slow_check.swap(false, SeqCst) {
                 self.reached.add_permits(1);
                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1207,5 +1235,28 @@ mod tests {
             .find(|row| row.cli == SignInCli::Codex)
             .unwrap();
         assert_eq!(codex.state, SignInState::SignedIn);
+    }
+
+    /// One CLI hangs until the caller gives up: the others' answers count,
+    /// and the next look asks again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cli_that_hangs_costs_only_its_own_state() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner.signed_in.store(true, SeqCst);
+        runner.hangs.store(true, SeqCst);
+        let logins = slow_logins(dir.path(), runner.clone());
+        let state = |cli| {
+            let rows = logins.clis();
+            rows.into_iter().find(|row| row.cli == cli).unwrap().state
+        };
+        let gave_up = tokio::time::timeout(Duration::from_millis(500), logins.refresh(true)).await;
+        assert!(gave_up.is_err());
+        assert_eq!(state(SignInCli::Codex), SignInState::SignedIn);
+        assert_eq!(state(SignInCli::GitHub), SignInState::Unknown);
+        runner.hangs.store(false, SeqCst);
+        logins.refresh(false).await;
+        assert_eq!(state(SignInCli::GitHub), SignInState::SignedIn);
     }
 }

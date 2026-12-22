@@ -7,8 +7,8 @@
 //! it's ignored by default. The steps are in docs/TESTING.md, "Two accounts
 //! of one CLI".
 //!
-//! The accounts live in a folder of their own (`~/.aitvaras-live-accounts`,
-//! or `AITVARAS_LIVE_ACCOUNTS`). The CLI's first account, which is the
+//! The accounts live in a folder of their own (`~/.aitvaras/accounts/live`).
+//! The CLI's first account, which is the
 //! device's real sign-in, is out of reach: [`OwnOnly`] never runs a CLI for
 //! it, and neither does [`OwnChats`].
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
@@ -109,19 +109,15 @@ impl Launcher for OwnChats {
     }
 }
 
-/// The folder with the two accounts: never one the user's own CLIs or
-/// Aitvaras use.
+/// Where the two accounts' folders are below: inside the folder of the real
+/// accounts, which no agent may read, under a name no real one has.
+fn root_in(home: &Path) -> PathBuf {
+    home.join(launch::ACCOUNTS_DIR).join("live")
+}
+
 fn root() -> PathBuf {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-    let root = std::env::var_os("AITVARAS_LIVE_ACCOUNTS")
-        .map_or_else(|| home.join(".aitvaras-live-accounts"), PathBuf::from);
-    std::fs::create_dir_all(&root).unwrap();
-    let (root, home) = (root.canonicalize().unwrap(), home.canonicalize().unwrap());
-    let used = [".aitvaras", ".claude", ".codex"].map(|dir| home.join(dir));
-    assert!(
-        root != home && !used.iter().any(|dir| root.starts_with(dir)),
-        "a folder of its own"
-    );
+    let root = root_in(Path::new(&std::env::var_os("HOME").unwrap()));
+    launch::ensure_account_home(&root).unwrap();
     root
 }
 
@@ -321,6 +317,39 @@ impl Live {
             .and_then(|row| row["text"].as_str().map(str::to_lowercase))
             .unwrap_or_default()
     }
+}
+
+/// `livea` stays signed in between runs, so other agents must not get at it.
+#[test]
+fn no_other_agent_reads_the_live_accounts() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let own = |own| launch::account_home(&root_in(&home), AgentKind::Codex, own).unwrap();
+    let project = home.join("project");
+    for dir in [&own("livea"), &own("liveb"), &project] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let host = aitvaras_agents::sandbox::Host {
+        home: Some(home.clone()),
+        ..Default::default()
+    };
+    let denied = |profile: launch::Profile, path: &Path| {
+        let spec = launch::LaunchSpec::new(&project, profile);
+        aitvaras_agents::sandbox::for_launch(AgentKind::Codex, &spec, &host)
+            .unwrap()
+            .policy
+            .is_read_denied(path)
+    };
+    let login = |name| own(name).join("auth.json");
+    assert!(denied(
+        launch::Profile::default_home("default"),
+        &login("livea")
+    ));
+    let second = launch::Profile {
+        home: Some(own("liveb")),
+        ..launch::Profile::default_home("liveb")
+    };
+    assert!(denied(second, &login("livea")));
 }
 
 async fn two_accounts(agent: ChatAgent) {
