@@ -803,9 +803,12 @@ mod tests {
             .unwrap();
         let common = other.join(".git");
         let objects = common.join("objects");
+        // A clone that already holds the commit: git would leave it out.
+        let alternate = source.join(".git/objects");
         for (variable, value) in [
             ("GIT_COMMON_DIR", &common),
             ("GIT_OBJECT_DIRECTORY", &objects),
+            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alternate),
         ] {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([

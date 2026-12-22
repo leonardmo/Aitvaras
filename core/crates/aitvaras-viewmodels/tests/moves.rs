@@ -1211,6 +1211,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // Some tests read what git prints.
+        .env("LC_ALL", "C")
         // Set by `inherited_git_variables_never_point_a_move_at_another_repository`.
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_OBJECT_DIRECTORY")
