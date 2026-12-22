@@ -320,6 +320,66 @@ mod tests {
         assert!(!root.join(".claude").exists());
     }
 
+    /// `.claude -> shared -> later`, and `later` is missing: the end of the
+    /// links is held, by both launches, whichever policy was made first.
+    #[test]
+    fn a_placeholder_behind_links_is_shared_too() {
+        let (_dir, root, _) = project();
+        std::os::unix::fs::symlink("shared", root.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("later", root.join("shared")).unwrap();
+        let policy = || {
+            let mut policy = Policy::new();
+            policy.write_dir(&root);
+            policy.protect(&root.join(".claude/settings.json"), Missing::File("{}"));
+            policy.protect(&root.join(".claude"), Missing::Folder);
+            policy
+        };
+        let (mut one, mut two) = (policy(), policy());
+        let first = Placeholders::create(&mut one).unwrap();
+        let second = Placeholders::create(&mut two).unwrap();
+        for policy in [&one, &two] {
+            assert!(policy.protect.contains(&root.join("later")));
+        }
+        drop(first);
+        assert!(root.join("later").is_dir());
+        assert!(!root.join("later/settings.json").exists());
+        drop(second);
+        assert!(!root.join("later").exists(), "left behind");
+    }
+
+    /// A checkout replaces a folder with a link to nothing before the start.
+    #[test]
+    fn a_folder_that_became_a_link_is_held_at_its_end() {
+        let (_dir, root, _) = project();
+        std::fs::create_dir(root.join(".claude")).unwrap();
+        let mut policy = Policy::new();
+        policy.write_dir(&root);
+        policy.protect(&root.join(".claude/settings.json"), Missing::File("{}"));
+        std::fs::remove_dir(root.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("shared", root.join(".claude")).unwrap();
+        let _held = Placeholders::create(&mut policy).unwrap();
+        assert!(root.join("shared").is_dir());
+        assert!(policy.protect.contains(&root.join("shared")));
+    }
+
+    /// The agent can't create anything outside its writable folders, and
+    /// often this user can't either.
+    #[test]
+    fn nothing_stands_outside_the_writable_folders() {
+        let (_dir, root, _) = project();
+        let work = root.join("work");
+        std::fs::create_dir(&work).unwrap();
+        std::os::unix::fs::symlink("../volume", work.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(".idea", work.join(".idea")).unwrap();
+        let mut policy = Policy::new();
+        policy.write_dir(&work);
+        policy.protect(&work.join(".claude/settings.json"), Missing::File("{}"));
+        policy.protect(&work.join(".idea"), Missing::Folder);
+        let held = Placeholders::create(&mut policy).unwrap();
+        assert_eq!(held.paths().count(), 0);
+        assert!(!root.join("volume").exists());
+    }
+
     /// What the user put into another launch's placeholder is theirs: the
     /// folder is no placeholder any more.
     #[test]

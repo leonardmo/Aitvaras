@@ -127,6 +127,9 @@ pub struct Placeholder {
     pub contents: Option<String>,
 }
 
+/// How many links the system follows on the way to one path.
+const KERNEL_LINKS: usize = 40;
+
 /// How many links to something missing are followed one after another.
 const MAX_LINKS: usize = 8;
 
@@ -268,11 +271,7 @@ impl Policy {
         missing: Missing,
         made: &dyn Fn(&Path) -> bool,
     ) -> Option<PathBuf> {
-        let target = match std::fs::read_link(path) {
-            Ok(to) => path.parent()?.join(to),
-            Err(_) => path.to_path_buf(),
-        };
-        let (first, is_target) = first_made(&target, made).or_else(|| first_missing(&target))?;
+        let (first, is_target) = first_missing(path, made)?;
         let contents = match missing {
             Missing::File(text) if is_target => Some(text.to_owned()),
             _ => None,
@@ -289,7 +288,8 @@ impl Policy {
     /// Decides again, when the launch starts, which protected paths are
     /// missing. One that exists only as the placeholder another running
     /// launch made (`made`) is missing: it goes with that launch, unless
-    /// this one holds it too.
+    /// this one holds it too. Outside the writable folders nothing can be
+    /// created, so nothing needs to stand there.
     pub(crate) fn renew_placeholders(&mut self, made: &dyn Fn(&Path) -> bool) {
         self.placeholders.clear();
         for (path, missing) in self.wanted.clone() {
@@ -299,6 +299,9 @@ impl Policy {
                 self.protect.push(first);
             }
         }
+        let mut placeholders = std::mem::take(&mut self.placeholders);
+        placeholders.retain(|p| self.writable_root(&p.path).is_some());
+        self.placeholders = placeholders;
     }
 
     /// [`Policy::protect`], and in container mode a launch is refused
@@ -429,32 +432,41 @@ impl Policy {
     }
 }
 
-/// The first part of `path` that doesn't exist, with the folder before it
-/// resolved, and whether that part is `path` itself. `None` when `path`
-/// exists (or nothing on its way does).
-fn first_missing(path: &Path) -> Option<(PathBuf, bool)> {
-    if std::fs::symlink_metadata(path).is_ok() {
-        return None;
-    }
-    let mut missing = path;
-    for dir in path.ancestors().skip(1) {
-        if std::fs::symlink_metadata(dir).is_ok() {
-            let real = real_path(dir)?;
-            return Some((real.join(missing.file_name()?), missing == path));
+/// The first part on the way to `path` that doesn't exist, or that `made`
+/// says yes to, and whether it is what `path` itself leads to. Links are
+/// followed, one after another too. `None` when `path` exists, or when its
+/// links lead in a circle: nothing can be created through one.
+fn first_missing(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, bool)> {
+    let parts = |path: &Path| -> Vec<PathBuf> {
+        let parts = path.components().rev();
+        parts.map(|part| PathBuf::from(part.as_os_str())).collect()
+    };
+    // What is left of the way, the next part last.
+    let mut rest = parts(path);
+    let mut at = PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = rest.pop() {
+        if part.as_os_str() == ".." {
+            at.pop();
+            continue;
         }
-        missing = dir;
+        // The root replaces what came before it.
+        let next = at.join(&part);
+        let meta = std::fs::symlink_metadata(&next);
+        if meta.is_err() || made(&next) {
+            return Some((real_path(&at)?.join(part), rest.is_empty()));
+        }
+        if let Ok(to) = std::fs::read_link(&next) {
+            links += 1;
+            if links > KERNEL_LINKS {
+                return None;
+            }
+            rest.extend(parts(&to));
+        } else {
+            at = next;
+        }
     }
     None
-}
-
-/// The outermost part of `path` that `made` says yes to, with the folder
-/// before it resolved, and whether that part is `path` itself.
-fn first_made(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, bool)> {
-    let parts: Vec<&Path> = path.ancestors().collect();
-    parts.into_iter().rev().find_map(|part| {
-        let real = real_path(part.parent()?)?.join(part.file_name()?);
-        made(&real).then_some((real, part == path))
-    })
 }
 
 /// The real path of `path` whose last part may not exist yet: its folder
