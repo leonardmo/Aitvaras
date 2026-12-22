@@ -12,7 +12,7 @@ Catalog: sections "Dragon mark" and "App icon". Artwork:
 | below 40 pt, including 16 pt | the **head cut**: the master cut to a circle around the head |
 
 Both come mirrored (facing left) when a layout needs it. The mark is a template
-(one color) in the menu bar and the sidebar, the ember gradient in brand places
+(one color) in the menu bar, the sidebar and the phone's round button, the ember gradient in brand places
 (the Aitvaras button, empty states, About), and the running gradient in the menu
 bar while something runs.
 

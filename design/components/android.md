@@ -21,9 +21,10 @@ top. The first one is a working model of the app.
   shows the name, TalkBack reads it, and each place says it in its title. The
   waiting count sits on Activity. There is no line or bar behind the dock;
   content fades out beneath.
-- **The Aitvaras button** is the round Dusk button beside it, with the dragon
-  mark in plain white (`text.onAccent`), not in ember. It opens the start page
-  (below) from every place.
+- **The Aitvaras button** is the round Dusk button beside it, with the head
+  cut of the dragon mark (the one cut to a circle, 38 dp) in plain white
+  (`text.onAccent`), not in ember. It opens the start page (below) from every
+  place.
 - **One piece of glass.** When a chat opens, the capsule gets wider and becomes
   the composer, and the Aitvaras button becomes Send inside it (`phone.openChat`). For
   search it becomes the field (`phone.search`). It keeps its corners; Send is

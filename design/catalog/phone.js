@@ -25,7 +25,7 @@ const round = (name, title, act = '', cls = '') => `<button class="ph-round ${cl
 const glyph = (name, state = null) => `<span class="glyph">${ic(name)}${state ? d.badgeHtml(state, 'sm') : ''}</span>`;
 const sw = (on, act = '') => `<button class="ph-switch" role="switch" aria-checked="${on}" ${act ? `data-ph="${act}"` : 'data-ph="toggle"'}><i></i></button>`;
 // The mark in the text color, for the Aitvaras button.
-const plainMark = (px) => `<span class="dmask" style="--src:url(assets/dragon/mark.svg);width:${px}px;height:${px}px"></span>`;
+const plainMark = (px) => `<span class="dmask" style="--src:url(assets/dragon/headCut.svg);width:${px}px;height:${px}px"></span>`;
 const ember = (px) => `<span class="dmask ember" style="--src:url(assets/dragon/headCut.svg);width:${px}px;height:${px}px"></span>`;
 const mark = (px, gray = false) => `<div class="dragon-mark ${gray ? 'is-gray' : ''}" style="width:${px}px;height:${px}px"></div>`;
 const tag = (text, name = '', cls = '') => `<span class="s-tag ${cls}">${name ? ic(name, 12) : ''}${text}</span>`;
@@ -60,7 +60,7 @@ const dock = ({ mode = 'auto', text = '', placeholder = 'Message', waiting = 2, 
       </div>
       <div class="ph-find"><button class="ph-attach" data-ph="home" title="Close" aria-label="Close">${ic('x')}</button><span class="ph-query">${search || '<span class="ph-ph">Search chats</span>'}</span></div>
     </div>
-    <button class="ph-orb" data-ph="orb" title="Aitvaras" aria-label="Aitvaras: ask, or start something"><span class="o-new">${plainMark(34)}</span><span class="o-send">${ic('arrowUp', 22)}</span><span class="o-stop">${ic('stop', 18)}</span></button>
+    <button class="ph-orb" data-ph="orb" title="Aitvaras" aria-label="Aitvaras: ask, or start something"><span class="o-new">${plainMark(38)}</span><span class="o-send">${ic('arrowUp', 22)}</span><span class="o-stop">${ic('stop', 18)}</span></button>
   </div>`;
 
 const keyboard = () => `<div class="ph-keys" aria-hidden="true">${['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((r, i) => `<div>${i === 2 ? '<i class="wide">⇧</i>' : ''}${[...r].map((c) => `<i>${c}</i>`).join('')}${i === 2 ? '<i class="wide">⌫</i>' : ''}</div>`).join('')}<div><i class="wide">?123</i><i>,</i><i class="space"></i><i>.</i><i class="wide">↵</i></div></div>`;
