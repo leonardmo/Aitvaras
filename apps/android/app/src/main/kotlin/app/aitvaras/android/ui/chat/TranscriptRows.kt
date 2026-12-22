@@ -157,18 +157,22 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
         return
     }
     val request = RequestContent.of(item.tool, item.summary, item.detail, item.warnings, item.blocked)
-    RequestCard(request, null, item.canAllowForProject, inputs(item.request), { actions.deny(card) }) { actions.approve(card, it) }
+    RequestCard(request, null, item.canAllowForProject, inputs(item.request), deny = { actions.deny(card) }, approve = { actions.approve(card, it) })
 }
 
 /** A tool the agent wants to use, in the chat and on the Activity screen. */
 @Composable
-fun RequestCard(request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, deny: () -> Unit, approve: (Boolean) -> Unit) = AskCard(
+fun RequestCard(
+    request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, conversation: Boolean = false, deny: () -> Unit,
+    approve: (Boolean) -> Unit,
+) = AskCard(
     request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),
     if (request.risky) CardTone.Risk else CardTone.NeedsYou,
     buildList {
-        if (forProject) add(CardButton("Always allow in this project", ButtonKind.Plain) { approve(true) })
+        // Letting two chats talk is another question than running a tool.
+        if (forProject) add(CardButton(if (conversation) "Allow across project" else "Always allow in this project", ButtonKind.Plain) { approve(true) })
         add(CardButton("Deny", ButtonKind.Secondary) { deny() })
-        add(CardButton("Allow once", ButtonKind.Primary) { approve(false) })
+        add(CardButton(if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },
     inputs,
 ) { RequestBody(request) }

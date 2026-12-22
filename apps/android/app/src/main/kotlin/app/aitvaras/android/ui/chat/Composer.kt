@@ -93,7 +93,7 @@ fun Composer(session: Session, chat: OpenChat) {
             },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-            SettingsPill(session, chat)
+            runSettings(session, chat)?.let { SettingsPill(it) }
             Spacer(Modifier.weight(1f))
             if (runs) AitvarasButton("Stop") { session.act { chat.device.core.stopChat(chat.id) } }
             if (!runs || chat.draft.isNotBlank()) {

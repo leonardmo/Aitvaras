@@ -4,8 +4,14 @@ import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsPatch
+import uniffi.aitvaras_viewmodels.GrantRow
+import uniffi.aitvaras_viewmodels.MemoryPageRow
+import uniffi.aitvaras_viewmodels.MemoryPatch
+import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.SettingRow
+import uniffi.aitvaras_viewmodels.SettingsPatch
 
 // Each keyed screen's patches as list edits: one function per screen.
 
@@ -28,4 +34,25 @@ fun ApprovalsPatch.edit(): ListEdit<ApprovalCardView> = when (this) {
     is ApprovalsPatch.Insert -> ListEdit.Insert(index.toInt(), card)
     is ApprovalsPatch.Remove -> ListEdit.Remove(index.toInt())
     is ApprovalsPatch.Update -> ListEdit.Update(index.toInt(), card)
+}
+
+fun MemoryPatch.edit(): ListEdit<MemoryPageRow> = when (this) {
+    is MemoryPatch.Reset -> ListEdit.Reset(rows)
+    is MemoryPatch.Insert -> ListEdit.Insert(index.toInt(), row)
+    is MemoryPatch.Remove -> ListEdit.Remove(index.toInt())
+    is MemoryPatch.Update -> ListEdit.Update(index.toInt(), row)
+}
+
+fun SettingsPatch.edit(): ListEdit<SettingRow> = when (this) {
+    is SettingsPatch.Reset -> ListEdit.Reset(rows)
+    is SettingsPatch.Insert -> ListEdit.Insert(index.toInt(), row)
+    is SettingsPatch.Remove -> ListEdit.Remove(index.toInt())
+    is SettingsPatch.Update -> ListEdit.Update(index.toInt(), row)
+}
+
+fun PermissionsPatch.edit(): ListEdit<GrantRow> = when (this) {
+    is PermissionsPatch.Reset -> ListEdit.Reset(rows)
+    is PermissionsPatch.Insert -> ListEdit.Insert(index.toInt(), row)
+    is PermissionsPatch.Remove -> ListEdit.Remove(index.toInt())
+    is PermissionsPatch.Update -> ListEdit.Update(index.toInt(), row)
 }

@@ -13,6 +13,9 @@ import uniffi.aitvaras_ffi.CoreOptions
 import uniffi.aitvaras_ffi.NotificationSink
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
+import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.ActivityListener
+import uniffi.aitvaras_viewmodels.ActivityPatch
 import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ApprovalsListener
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
@@ -24,15 +27,22 @@ import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.GrantRow
 import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.GroupPatch
 import uniffi.aitvaras_viewmodels.GroupState
 import uniffi.aitvaras_viewmodels.GroupView
 import uniffi.aitvaras_viewmodels.KeyStoreException
 import uniffi.aitvaras_viewmodels.OpenException
+import uniffi.aitvaras_viewmodels.PermissionsListener
+import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.SettingRow
+import uniffi.aitvaras_viewmodels.SettingsListener
+import uniffi.aitvaras_viewmodels.SettingsPatch
+import uniffi.aitvaras_viewmodels.WaitingDevice
 
 /** The four places of the navigation bar (android.md, "Shape"). */
 enum class Place { Chats, Memory, Activity, Settings }
@@ -87,9 +97,50 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
         main.launch { closing.close() }
     }
 
+    val settings = KeyedList<SettingRow>()
+
+    /** The "Always allow" grants, on every device. */
+    val grants = KeyedList<GrantRow>()
+    val memories = Memories(core, main)
+    private var activitySubscription: WindowScreenSubscription? = null
+    val activity = ActivityLog { activitySubscription?.setWindow(it) }
+
+    /** What waits for the user on any device, with the device that asks. */
+    val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.approvals.rows.map { WaitingCard(device, it) } }
+
+    /** Devices this phone can let in. */
+    val devicesToLetIn: List<WaitingDevice> get() = group.waiting.filter { it.canApprove }
+
+    /** The devices agents run on that can be reached now. */
+    val agentDevices: List<PairedDevice> get() = devices.filter { it.row.mayUse != false }
+
+    /** The new chat being written, while its screen is open. */
+    var newChat by mutableStateOf<NewChat?>(null)
+        private set
+
+    fun startNewChat(project: String? = null) {
+        val row = projects.rows.firstOrNull { it.id == project } ?: projects.rows.firstOrNull { it.isGeneral } ?: projects.rows.firstOrNull() ?: return
+        newChat = NewChat(this, row)
+    }
+
+    fun leaveNewChat() {
+        newChat = null
+    }
+
+    fun set(setting: SettingRow, json: String) = act { core.setSetting(setting.id, null, json) }
+
     private val subscriptions = mutableListOf<ScreenSubscription>()
 
     init {
+        subscriptions += core.subscribeSettings(null, object : SettingsListener {
+            override fun onPatches(patches: List<SettingsPatch>) = deliver { settings.apply(patches.map { it.edit() }) }
+        })
+        subscriptions += core.subscribePermissions(object : PermissionsListener {
+            override fun onPatches(patches: List<PermissionsPatch>) = deliver { grants.apply(patches.map { it.edit() }) }
+        })
+        activitySubscription = core.subscribeActivity(ActivityLog.tail, object : ActivityListener {
+            override fun onPatches(patches: List<ActivityPatch>) = deliver { activity.apply(patches) }
+        })
         subscriptions += core.subscribeProjects(object : ProjectsListener {
             override fun onPatches(patches: List<ProjectsPatch>) = deliver { projects.apply(patches.map { it.edit() }) }
         })
@@ -149,6 +200,8 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
 
     suspend fun close() {
         chat?.close()
+        memories.close()
+        activitySubscription?.end()
         for (device in devices) device.close()
         for (subscription in subscriptions) subscription.end()
         core.shutdown()
@@ -167,13 +220,23 @@ class Session(val core: AitvarasCore, private val main: CoroutineScope) {
     }
 }
 
+/** An approval card and the device it waits on. */
+data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)
+
 /** A paired device and the screens it serves over the mesh. */
 class PairedDevice(val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope) {
     var row by mutableStateOf(row)
+    val id get() = row.id
     val chats = KeyedList<ChatSummary>()
     val approvals = KeyedList<ApprovalCardView>()
+    val settings = KeyedList<SettingRow>()
 
     private val subscriptions = listOf(
+        core.subscribeSettings(object : SettingsListener {
+            override fun onPatches(patches: List<SettingsPatch>) {
+                main.launch { settings.apply(patches.map { it.edit() }) }
+            }
+        }),
         core.subscribeChats(object : ChatsListener {
             override fun onPatches(patches: List<ChatsPatch>) {
                 main.launch { chats.apply(patches.map { it.edit() }) }

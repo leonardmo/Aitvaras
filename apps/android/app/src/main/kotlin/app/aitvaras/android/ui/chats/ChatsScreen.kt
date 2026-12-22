@@ -1,41 +1,56 @@
 package app.aitvaras.android.ui.chats
 
-import android.text.format.DateUtils
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.age
+import app.aitvaras.android.ui.chat.LineButton
 import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.horizontal
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.ChatState
 
 @Composable
 fun ChatsScreen(session: Session) {
     val folders = chatFolders(session.projects.rows, session.devices.map { DeviceChats(it.row.id, it.row.name, it.chats.rows) })
     val closed = remember { mutableStateMapOf<String, Boolean>() }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.safeDrawing.asPaddingValues()) {
+    val everything = remember { mutableStateMapOf<String, Boolean>() }
+    var menu by remember { mutableStateOf<ChatOnDevice?>(null) }
+    Box(Modifier.fillMaxSize()) {
+    // The last rows stay clear of the New chat button.
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = T.Control.touch * 2)) {
         item(key = "title") {
             Row(
                 Modifier.padding(T.Space.lg),
@@ -49,19 +64,35 @@ fun ChatsScreen(session: Session) {
         for (folder in folders) {
             val isClosed = closed[folder.id] ?: false
             item(key = "project ${folder.id}") {
-                FolderRow(folder, isClosed) { closed[folder.id] = !isClosed }
+                FolderRow(folder, isClosed, { session.startNewChat(folder.id) }) { closed[folder.id] = !isClosed }
             }
-            if (!isClosed) items(folder.chats, key = { "chat ${it.device} ${it.chat.id}" }) { row ->
-                ChatRow(row) { session.devices.firstOrNull { it.row.id == row.device }?.let { session.open(it, row.chat.id) } }
+            if (isClosed) continue
+            val shown = if (everything[folder.id] == true) folder.chats else folder.recent
+            items(shown, key = { "chat ${it.device} ${it.chat.id}" }) { row ->
+                ChatRow(row, { menu = row }) { session.devices.firstOrNull { it.id == row.device }?.let { session.open(it, row.chat.id) } }
+            }
+            if (folder.recent.size < folder.chats.size) item(key = "more ${folder.id}") {
+                val all = everything[folder.id] == true
+                Box(Modifier.padding(horizontal = T.Space.sm)) { LineButton(if (all) "Show less" else "Show more") { everything[folder.id] = !all } }
             }
         }
     }
+    Row(
+        Modifier.align(Alignment.BottomEnd).padding(T.Space.lg).clip(RoundedCornerShape(T.Radius.full)).background(T.Color.Accent.primary().horizontal())
+            .clickable(role = Role.Button) { session.startNewChat() }.heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.xl),
+        horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Symbol(R.drawable.sym_edit_square, tint = T.Color.Text.onAccent())
+        Text("New chat", color = T.Color.Text.onAccent(), style = TypeRole.Body.style(T.FontWeight.semibold))
+    }
+    }
+    menu?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
 }
 
 @Composable
-private fun FolderRow(folder: ChatFolder, closed: Boolean, onToggle: () -> Unit) {
+private fun FolderRow(folder: ChatFolder, closed: Boolean, onNew: () -> Unit, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = T.Control.touch).padding(horizontal = T.Space.lg),
+        Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = T.Control.touch).padding(start = T.Space.lg, end = T.Space.xs),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -71,13 +102,15 @@ private fun FolderRow(folder: ChatFolder, closed: Boolean, onToggle: () -> Unit)
             style = TypeRole.Body.style(T.FontWeight.semibold),
         )
         if (closed) folder.loudest?.let { StateDot(it) }
+        IconAction(R.drawable.sym_add, "New chat in ${folder.name}", onClick = onNew)
     }
 }
 
 @Composable
-private fun ChatRow(row: ChatOnDevice, onClick: () -> Unit) {
+private fun ChatRow(row: ChatOnDevice, onMenu: () -> Unit, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.lg, vertical = T.Space.xs),
+        Modifier.fillMaxWidth().background(if (row.chat.state == ChatState.NEEDS_YOU) T.Color.State.needsYouRow() else Color.Transparent)
+            .combinedClickable(onLongClickLabel = "Chat menu", onLongClick = onMenu, onClick = onClick).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.lg, vertical = T.Space.xs),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -96,7 +129,7 @@ private fun ChatRow(row: ChatOnDevice, onClick: () -> Unit) {
             )
         }
         Text(
-            DateUtils.getRelativeTimeSpanString(row.chat.updatedMs.toLong(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString(),
+            age(row.chat.updatedMs),
             color = T.Color.Text.secondary(), style = TypeRole.Caption.style(),
         )
     }

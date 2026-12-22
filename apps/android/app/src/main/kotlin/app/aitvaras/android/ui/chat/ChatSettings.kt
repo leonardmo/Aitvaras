@@ -5,15 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,15 +18,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
+import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
+import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.words
+import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Option
+import app.aitvaras.android.ui.OptionList
+import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
 
 val ChatMode.title: String
     get() = when (this) {
@@ -48,12 +51,45 @@ val ChatMode.symbol: Int
         ChatMode.FULL_ACCESS -> R.drawable.sym_gpp_maybe
     }
 
-/** The composer's one settings control: it shows the mode and opens the sheet. */
+/** Where and how a chat runs, for one that runs and for one being written. */
+class RunSettings(
+    val device: PairedDevice?,
+    /** The devices to choose from; empty when the chat has its place. */
+    val devices: List<PairedDevice>,
+    val agent: ChatAgent?,
+    val model: String,
+    val effort: String,
+    val mode: ChatMode,
+    val setDevice: (PairedDevice) -> Unit,
+    val setAgent: (ChatAgent) -> Unit,
+    val setModel: (ChatModel) -> Unit,
+    val setEffort: (String) -> Unit,
+    val setMode: (ChatMode) -> Unit,
+)
+
+fun runSettings(session: Session, chat: NewChat) = RunSettings(
+    chat.device, session.agentDevices, chat.agent, chat.model, chat.effort, chat.mode,
+    { chat.device = it }, { chat.choose(it) }, { chat.choose(it) }, { chat.effort = it }, { chat.mode = it },
+)
+
+/** `null` until the chat's row has arrived. */
+fun runSettings(session: Session, chat: OpenChat): RunSettings? {
+    val row = chat.summary ?: return null
+    val core = chat.device.core
+    return RunSettings(
+        chat.device, emptyList(), row.agent, row.model, row.effort, row.mode, {},
+        { session.act { core.setChatAgent(chat.id, it, "", "") } },
+        { session.act { core.setChatModel(chat.id, it.id, if (row.effort in it.efforts) row.effort else "") } },
+        { session.act { core.setChatModel(chat.id, row.model, it) } },
+        { session.act { core.setChatMode(chat.id, it) } },
+    )
+}
+
+/** The composer's one settings control: it shows the agent and the mode, and opens the sheet. */
 @Composable
-fun SettingsPill(session: Session, chat: OpenChat) {
-    val summary = chat.summary ?: return
+fun SettingsPill(settings: RunSettings) {
     var open by remember { mutableStateOf(false) }
-    val risky = summary.mode == ChatMode.FULL_ACCESS
+    val risky = settings.mode == ChatMode.FULL_ACCESS
     Row(
         Modifier.clip(RoundedCornerShape(T.Radius.full)).background(if (risky) T.Color.Risk.fill() else T.Color.Fill.secondary())
             .clickable(onClickLabel = "Change the chat's settings", role = Role.Button) { open = true }
@@ -61,37 +97,80 @@ fun SettingsPill(session: Session, chat: OpenChat) {
         horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
     ) {
         val ink = if (risky) T.Color.Risk.text() else T.Color.Text.primary()
-        Symbol(summary.mode.symbol, tint = ink, size = T.Icon.frameMd)
-        Text(summary.mode.title, color = ink, style = TypeRole.Footnote.style(T.FontWeight.medium))
+        Symbol(settings.mode.symbol, tint = ink, size = T.Icon.frameMd)
+        Text(
+            listOfNotNull(settings.agent?.title, settings.mode.title).joinToString(", "), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TypeRole.Footnote.style(T.FontWeight.medium),
+        )
     }
-    if (open) ModeSheet(session, chat, summary.mode) { open = false }
+    if (open) SettingsSheet(settings) { open = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class Step(val title: String) { Device("Device"), Agent("Agent"), Model("Model"), Effort("Effort"), Permissions("Permissions") }
+
+/** One sheet: a row per setting, each opening its list in the same sheet. */
 @Composable
-private fun ModeSheet(session: Session, chat: OpenChat, chosen: ChatMode, close: () -> Unit) {
-    ModalBottomSheet(close, containerColor = T.Color.Surface.card()) {
-        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = T.Space.lg).padding(bottom = T.Space.lg)) {
-            Text(
-                "Permissions", Modifier.padding(bottom = T.Space.sm).semantics { heading() }, color = T.Color.Text.primary(),
-                style = TypeRole.Title3.style(T.FontWeight.semibold),
-            )
-            for (mode in ChatMode.entries) {
-                val ink = if (mode == ChatMode.FULL_ACCESS) T.Color.Risk.text() else T.Color.Text.primary()
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.sm))
-                        .background(if (mode == chosen) T.Color.Surface.selection() else T.Color.Surface.card())
-                        .clickable(role = Role.RadioButton) {
-                            close()
-                            if (mode != chosen) session.act { chat.device.core.setChatMode(chat.id, mode) }
-                        }.heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.md, vertical = T.Space.sm),
-                    horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Symbol(mode.symbol, tint = ink)
-                    Text(mode.title, Modifier.weight(1f), color = ink, style = TypeRole.Body.style(T.FontWeight.medium))
-                    if (mode == chosen) Symbol(R.drawable.sym_check, label = "Chosen")
+private fun SettingsSheet(settings: RunSettings, close: () -> Unit) {
+    var step by remember { mutableStateOf<Step?>(null) }
+    val models = remember(settings.device, settings.agent) {
+        val device = settings.device
+        val agent = settings.agent
+        if (device == null || agent == null) Result.success(emptyList()) else runCatching { device.core.agentModels(agent) }
+    }
+    val known = models.getOrDefault(emptyList())
+    val model = known.firstOrNull { it.id == settings.model } ?: known.firstOrNull { it.isDefault }.takeIf { settings.model.isEmpty() }
+    fun back() {
+        step = null
+    }
+    Sheet(step?.title ?: "Chat settings", { if (step == null) close() else back() }) {
+        when (step) {
+            null -> Column {
+                ListRow("Device", settings.device?.row?.name ?: "None", onClick = if (settings.devices.isEmpty()) null else ({ step = Step.Device })) { if (settings.devices.isNotEmpty()) Opens() }
+                ListRow("Agent", settings.agent?.title ?: "None", onClick = { step = Step.Agent }) { Opens() }
+                ListRow("Model", model?.name ?: settings.model.ifEmpty { "Agent's default" }, onClick = { step = Step.Model }) { Opens() }
+                if (model?.efforts?.isNotEmpty() == true) {
+                    ListRow("Effort", effortTitle(settings.effort.ifEmpty { model.defaultEffort.orEmpty() }), onClick = { step = Step.Effort }) { Opens() }
                 }
+                ListRow("Permissions", settings.mode.title, onClick = { step = Step.Permissions }) { Opens() }
+            }
+            Step.Device -> OptionList(settings.devices.map { Option(it.id, it.row.name, it.row.status) }, settings.device?.id) { id ->
+                settings.devices.firstOrNull { it.id == id }?.let(settings.setDevice)
+                back()
+            }
+            Step.Agent -> OptionList(ChatAgent.entries.map { Option<ChatAgent?>(it, it.title) }, settings.agent) {
+                if (it != null && it != settings.agent) settings.setAgent(it)
+                back()
+            }
+            Step.Model -> {
+                val problem = models.exceptionOrNull()
+                if (known.isEmpty()) {
+                    Text(
+                        (problem as? Exception)?.words() ?: "This device hasn't sent its models yet.",
+                        Modifier.padding(horizontal = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Body.style(),
+                    )
+                }
+                OptionList(known.map { Option(it.id, it.name, it.description) }, model?.id.orEmpty()) { id ->
+                    known.firstOrNull { it.id == id }?.let(settings.setModel)
+                    back()
+                }
+            }
+            Step.Effort -> OptionList(model?.efforts.orEmpty().map { Option(it, effortTitle(it)) }, settings.effort.ifEmpty { model?.defaultEffort.orEmpty() }) {
+                settings.setEffort(it)
+                back()
+            }
+            Step.Permissions -> OptionList(ChatMode.entries.map { Option(it, it.title, symbol = it.symbol, risky = it == ChatMode.FULL_ACCESS) }, settings.mode) {
+                if (it != settings.mode) settings.setMode(it)
+                close()
             }
         }
     }
+}
+
+@Composable
+private fun Opens() = Symbol(R.drawable.sym_chevron_right, tint = T.Color.Text.tertiary())
+
+private fun effortTitle(effort: String) = when (effort) {
+    "" -> "Agent's default"
+    "xhigh" -> "Extra high"
+    else -> effort.replaceFirstChar { it.uppercase() }
 }

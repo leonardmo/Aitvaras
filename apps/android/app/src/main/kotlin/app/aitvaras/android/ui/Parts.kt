@@ -1,0 +1,163 @@
+package app.aitvaras.android.ui
+
+import android.text.format.DateUtils
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import app.aitvaras.android.R
+import app.aitvaras.tokens.AitvarasTokens as T
+
+/** The title of one of the four places, with what belongs to its right. */
+@Composable
+fun ScreenTitle(text: String, detail: String? = null, back: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = T.Layout.rowHeightTouch).padding(start = if (back == null) T.Space.lg else T.Space.xs, end = T.Space.sm),
+        horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (back != null) IconAction(R.drawable.sym_arrow_back, "Back", onClick = back)
+        Column(Modifier.weight(1f)) {
+            Text(text, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title2.style(T.FontWeight.semibold))
+            if (detail != null) Text(detail, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        }
+        trailing()
+    }
+}
+
+@Composable
+fun GroupTitle(text: String) = Text(
+    text, Modifier.padding(start = T.Space.lg, end = T.Space.lg, top = T.Space.lg, bottom = T.Space.xs).semantics { heading() },
+    color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(T.FontWeight.semibold),
+)
+
+/** What a screen says when it has nothing to show. */
+@Composable
+fun EmptyState(title: String, text: String = "") = Column(
+    Modifier.fillMaxWidth().padding(T.Space.s4xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(T.Space.xs),
+) {
+    Text(title, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold), textAlign = TextAlign.Center)
+    if (text.isNotEmpty()) Text(text, color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center)
+}
+
+/** A row of a list: what it is, one quiet line below, and its control. */
+@Composable
+fun ListRow(
+    label: String, hint: String = "", modifier: Modifier = Modifier, @DrawableRes symbol: Int? = null, onClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+) = Row(
+    modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
+        .heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.lg, vertical = T.Space.sm),
+    horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
+) {
+    if (symbol != null) Symbol(symbol)
+    Column(Modifier.weight(1f)) {
+        Text(label, color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        if (hint.isNotEmpty()) Text(hint, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+    }
+    trailing()
+}
+
+/** A row that is one switch; the whole row turns it. */
+@Composable
+fun SwitchRow(label: String, hint: String, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) =
+    ListRow(label, hint, Modifier.toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = change)) {
+        Switch(
+            on, null, enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = T.Palette.Dusk.deep, checkedThumbColor = T.Color.Text.onAccent(),
+                uncheckedTrackColor = T.Color.Fill.secondary(), uncheckedBorderColor = T.Color.Line.border(),
+            ),
+        )
+    }
+
+/** A bottom sheet with a title: what a popover or menu is on the Mac. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Sheet(title: String, close: () -> Unit, content: @Composable () -> Unit) {
+    ModalBottomSheet(close, containerColor = T.Color.Surface.card()) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = T.Space.lg)) {
+            Text(
+                title, Modifier.padding(horizontal = T.Space.lg).padding(bottom = T.Space.sm).semantics { heading() }, color = T.Color.Text.primary(),
+                style = TypeRole.Title3.style(T.FontWeight.semibold),
+            )
+            content()
+        }
+    }
+}
+
+class Option<Value>(val value: Value, val title: String, val hint: String = "", @param:DrawableRes val symbol: Int? = null, val risky: Boolean = false)
+
+/** One choice of a list. The chosen one has a fill and a check mark. */
+@Composable
+fun <Value> OptionList(options: List<Option<Value>>, chosen: Value, pick: (Value) -> Unit) = Column(Modifier.padding(horizontal = T.Space.lg)) {
+    for (option in options) {
+        val ink = if (option.risky) T.Color.Risk.text() else T.Color.Text.primary()
+        val on = option.value == chosen
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.sm)).background(if (on) T.Color.Surface.selection() else T.Color.Surface.card())
+                .clickable(role = Role.RadioButton) { pick(option.value) }
+                .heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = T.Space.md, vertical = T.Space.sm),
+            horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (option.symbol != null) Symbol(option.symbol, tint = ink)
+            Column(Modifier.weight(1f)) {
+                Text(option.title, color = ink, style = TypeRole.Body.style(T.FontWeight.medium))
+                if (option.hint.isNotEmpty()) Text(option.hint, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            }
+            if (on) Symbol(R.drawable.sym_check, label = "Chosen")
+        }
+    }
+}
+
+@Composable
+fun SearchField(text: String, hint: String, change: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    OutlinedTextField(
+        text, change, Modifier.fillMaxWidth().padding(horizontal = T.Space.lg), singleLine = true, textStyle = TypeRole.Body.style(),
+        placeholder = { Text(hint, style = TypeRole.Body.style()) }, shape = RoundedCornerShape(T.Radius.full),
+        leadingIcon = { Symbol(R.drawable.sym_search, tint = T.Color.Text.secondary()) },
+        trailingIcon = if (text.isEmpty()) null else ({ IconAction(R.drawable.sym_close, "Clear search") { change("") } }),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { focus.clearFocus() },
+    )
+}
+
+@Composable
+fun Tag(text: String, @DrawableRes symbol: Int? = null) = Row(
+    Modifier.clip(RoundedCornerShape(T.Radius.full)).background(T.Color.Fill.secondary()).padding(horizontal = T.Space.sm, vertical = T.Space.xxs),
+    horizontalArrangement = Arrangement.spacedBy(T.Space.xs), verticalAlignment = Alignment.CenterVertically,
+) {
+    if (symbol != null) Symbol(symbol, tint = T.Color.Text.secondary(), size = T.Icon.badge)
+    Text(text, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
+}
+
+/** "5 min ago", "Yesterday", "Dec 3". */
+fun age(ms: ULong): String =
+    DateUtils.getRelativeTimeSpanString(ms.toLong(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()

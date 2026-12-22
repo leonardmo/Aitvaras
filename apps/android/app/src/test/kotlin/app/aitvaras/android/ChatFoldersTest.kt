@@ -51,4 +51,11 @@ class ChatFoldersTest {
         assertEquals(ChatState.FAILED, loudest(ChatState.FINISHED, ChatState.RUNNING, ChatState.FAILED))
         assertNull(loudest(ChatState.SEEN, ChatState.STOPPED))
     }
+
+    @Test
+    fun recentShowsFiveChatsAndEveryOneThatRunsOrWaits() {
+        val chats = (1..8).map { chat("$it", "a", (100 - it).toULong(), if (it == 7) ChatState.NEEDS_YOU else ChatState.SEEN) }
+        val folder = chatFolders(listOf(project("a")), listOf(DeviceChats("mac", "Mac", chats))).single()
+        assertEquals(listOf("1", "2", "3", "4", "5", "7"), folder.recent.map { it.chat.id })
+    }
 }

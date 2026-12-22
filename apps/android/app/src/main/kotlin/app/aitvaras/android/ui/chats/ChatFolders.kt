@@ -13,7 +13,12 @@ data class ChatFolder(val id: String, val name: String, val chats: List<ChatOnDe
     val loudest: ChatState?
         get() = LOUDNESS.firstOrNull { state -> chats.any { it.chat.state == state } }
 
+    /** The five most recent, plus every running or waiting one, in the list's order. */
+    val recent: List<ChatOnDevice>
+        get() = chats.filterIndexed { index, row -> index < RECENT || row.chat.state == ChatState.RUNNING || row.chat.state == ChatState.NEEDS_YOU }
+
     private companion object {
+        const val RECENT = 5
         val LOUDNESS = listOf(ChatState.NEEDS_YOU, ChatState.FAILED, ChatState.RUNNING, ChatState.FINISHED)
     }
 }
