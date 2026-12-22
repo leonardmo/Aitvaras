@@ -85,7 +85,7 @@ Aitvaras chat ([features/voice-and-meetings.md](features/voice-and-meetings.md))
 - **Spike before agents on the phone** (#110): on-device CLI agents (Codex
   static build; Claude Code through a bundled loader), plus size, login and
   store-policy checks.
-- **A full peer:** the Aitvaras chat as the start screen, chats (local and remote), approvals, accounts, memory,
+- **A full peer:** the Aitvaras chat one tap away from everywhere, chats (local and remote), approvals, accounts, memory,
   notifications, Android capabilities for the mesh (location, notifications,
   files, system triggers).
 - **Meeting mode** on Android, as fully as the OS allows.

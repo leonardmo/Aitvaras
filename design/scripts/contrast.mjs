@@ -138,6 +138,7 @@ function pairs(get, mode) {
     for (const fg of ['primary', 'secondary', 'link']) list.push([`text.${fg} on surface.glass over ${name}`, get(`color.text.${fg}`), glassOver, TEXT]);
     list.push([`text.primary on surface.selection on surface.glass over ${name}`, get('color.text.primary'), [...glassOver, get('color.surface.selection')], TEXT]);
     list.push([`risk.text on risk.fill on surface.glass over ${name}`, get('color.risk.text'), [...glassOver, get('color.risk.fill')], TEXT]);
+    for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on fill.secondary over ${name}`, get(`color.text.${fg}`), [...layers, get('color.fill.secondary')], fg === 'primary' ? TEXT : ICON]);
     // Red and link text isn't strong enough on the bare backdrop: always on glass.
     list.push([`accent.destructive on surface.glass over ${name}`, get('color.accent.destructive'), glassOver, TEXT]);
   }

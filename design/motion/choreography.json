@@ -506,7 +506,7 @@
     ]
   },
   "phone.openChat": {
-    "description": "A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while New chat becomes Send inside it. Back plays it the other way; the system's back gesture drives it with the finger.",
+    "description": "A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture drives it with the finger.",
     "class": "interface",
     "tracks": [
       {
@@ -531,7 +531,7 @@
         "note": "the outline itself widens; its corners stay"
       },
       {
-        "target": "dock.newChat",
+        "target": "dock.aitvaras",
         "property": "frame",
         "to": "composer.send",
         "spring": "snappy",
@@ -566,7 +566,7 @@
         "note": "as in phone.openChat"
       },
       {
-        "target": "dock.newChat",
+        "target": "dock.aitvaras",
         "property": "opacity",
         "to": 0,
         "duration": "standard",
@@ -634,6 +634,48 @@
         "to": 1,
         "duration": "standard",
         "easing": "standard"
+      }
+    ]
+  },
+  "phone.start": {
+    "description": "The Aitvaras button opens the start page: the list steps back, the page fades in and rises, and the dock becomes its composer as in phone.openChat. The dragon in the button fades into the Send arrow.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "place.old",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "start",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "standard"
+      },
+      {
+        "target": "start",
+        "property": "offsetY",
+        "from": 8,
+        "to": 0,
+        "spring": "snappy"
+      },
+      {
+        "target": "dock.glass",
+        "property": "frame",
+        "to": "composer",
+        "spring": "snappy",
+        "note": "as in phone.openChat"
+      },
+      {
+        "target": "dock.aitvaras",
+        "property": "frame",
+        "to": "composer.send",
+        "spring": "snappy",
+        "note": "as in phone.openChat"
       }
     ]
   }

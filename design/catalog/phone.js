@@ -4,19 +4,19 @@
 // The Mac's window, folded onto one screen: the sidebar is the back layer
 // (the backdrop gradient under the translucent tint), a chat is an opaque
 // sheet that slides over it, and the folded sidebar's floating glass bar is
-// the dock at the bottom. In a chat the same glass becomes the composer and
-// New chat becomes Send. Every movement is a CSS transition on a token
+// the dock at the bottom. On the start page and in a chat the same glass
+// becomes the composer and the Aitvaras button becomes Send. Every movement is a CSS transition on a token
 // spring, switched by the data- attributes of .ph-screen.
-import { card, command, allow, caution } from './cards.js';
+import { card, command, allow } from './cards.js';
 import { panelHtml } from './activity.js';
 
 let d; // the catalog's helpers, set by addPhone
 
 export const phoneGroups = [
   ['Try it', ['phone']],
-  ['Screens', ['phone-home', 'phone-chat', 'phone-asks', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices']],
+  ['Screens', ['phone-home', 'phone-start', 'phone-aitvaras', 'phone-chat', 'phone-asks', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices']],
   ['Around the app', ['phone-system', 'phone-rules']],
-  ['After the first build', ['phone-aitvaras']],
+  ['Later', ['phone-later']],
 ];
 
 const ic = (name, size = 20, cls = '') => d.icon(name, { size, cls });
@@ -24,6 +24,9 @@ const btn = (label, kind = 'secondary', act = '') => `<button class="btn ${kind}
 const round = (name, title, act = '', cls = '') => `<button class="ph-round ${cls}" title="${title}" aria-label="${title}" ${act ? `data-ph="${act}"` : ''}>${ic(name)}</button>`;
 const glyph = (name, state = null) => `<span class="glyph">${ic(name)}${state ? d.badgeHtml(state, 'sm') : ''}</span>`;
 const sw = (on, act = '') => `<button class="ph-switch" role="switch" aria-checked="${on}" ${act ? `data-ph="${act}"` : 'data-ph="toggle"'}><i></i></button>`;
+// The mark in the text color, for the Aitvaras button.
+const plainMark = (px) => `<span class="dmask" style="--src:url(assets/dragon/mark.svg);width:${px}px;height:${px}px"></span>`;
+const ember = (px) => `<span class="dmask ember" style="--src:url(assets/dragon/headCut.svg);width:${px}px;height:${px}px"></span>`;
 const mark = (px, gray = false) => `<div class="dragon-mark ${gray ? 'is-gray' : ''}" style="width:${px}px;height:${px}px"></div>`;
 const tag = (text, name = '', cls = '') => `<span class="s-tag ${cls}">${name ? ic(name, 12) : ''}${text}</span>`;
 
@@ -46,9 +49,9 @@ const gauges = (five = 64, week = 13, ctx = 35) => `<button class="usage-mini" d
 const modeChip = (mode) => `<button class="chip ph-mode ${mode === 'full' ? 'risk' : ''}" data-ph="sheet:settings" title="${modes[mode][1]}" aria-label="${modes[mode][1]}">${ic(modes[mode][0], 17, mode === 'full' ? '' : 'dim')}${mode === 'full' ? '<span class="num">42m</span>' : ''}</button>`;
 const tabs = [['chats', 'chat', 'Chats'], ['memory', 'memory', 'Memory'], ['activity', 'activity', 'Activity'], ['settings', 'settings', 'Settings']];
 
-const dock = ({ mode = 'auto', text = '', placeholder = 'Message', waiting = 1, model = 'Opus, Medium', files = '', search = '' } = {}) => `<div class="ph-dock">
+const dock = ({ mode = 'auto', text = '', placeholder = 'Message', waiting = 2, model = 'Opus, Medium', files = '', search = '' } = {}) => `<div class="ph-dock">
     <div class="ph-glass glass">
-      <div class="ph-bar"><i class="ph-pick"></i>${tabs.map(([id, name, label]) => `<button class="ph-tab" data-ph="tab:${id}" data-tab="${id}">${ic(name)}${id === 'activity' && waiting ? `<span class="wait-count">${waiting}</span>` : ''}<span>${label}</span></button>`).join('')}</div>
+      <div class="ph-bar"><i class="ph-pick"></i>${tabs.map(([id, name, label]) => `<button class="ph-tab" data-ph="tab:${id}" data-tab="${id}" title="${label}" aria-label="${label}">${ic(name, 24)}${id === 'activity' && waiting ? `<span class="wait-count">${waiting}</span>` : ''}</button>`).join('')}</div>
       <div class="ph-comp">
         ${files ? `<div class="ph-files">${files}</div>` : ''}
         <div class="ph-editor" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="${placeholder}" data-placeholder="${placeholder}">${text}</div>
@@ -57,7 +60,7 @@ const dock = ({ mode = 'auto', text = '', placeholder = 'Message', waiting = 1, 
       </div>
       <div class="ph-find"><button class="ph-attach" data-ph="home" title="Close" aria-label="Close">${ic('x')}</button><span class="ph-query">${search || '<span class="ph-ph">Search chats</span>'}</span></div>
     </div>
-    <button class="ph-orb" data-ph="orb" aria-label="New chat"><span class="o-new">${ic('compose', 22)}</span><span class="o-send">${ic('arrowUp', 22)}</span><span class="o-stop">${ic('stop', 18)}</span></button>
+    <button class="ph-orb" data-ph="orb" title="Aitvaras" aria-label="Aitvaras: ask, or start something"><span class="o-new">${plainMark(34)}</span><span class="o-send">${ic('arrowUp', 22)}</span><span class="o-stop">${ic('stop', 18)}</span></button>
   </div>`;
 
 const keyboard = () => `<div class="ph-keys" aria-hidden="true">${['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((r, i) => `<div>${i === 2 ? '<i class="wide">⇧</i>' : ''}${[...r].map((c) => `<i>${c}</i>`).join('')}${i === 2 ? '<i class="wide">⌫</i>' : ''}</div>`).join('')}<div><i class="wide">?123</i><i>,</i><i class="space"></i><i>.</i><i class="wide">↵</i></div></div>`;
@@ -80,14 +83,15 @@ const chatRow = (id, { dim = false, doing, time } = {}) => {
 };
 const folder = (name, rows, { open = true, state = null, more = false } = {}) => `<section class="ph-folder" data-open="${open}"><div class="ph-folder-head"><button class="ph-fold" data-ph="fold" aria-expanded="${open}">${ic('chevronRight', 18, 'chev')}${ic('folder', 19)}<b>${name}</b></button>${state ? `<span class="agg">${d.badgeHtml(state)}</span>` : ''}<button class="ph-plus" data-ph="new:${name}" title="New chat in ${name}" aria-label="New chat in ${name}">${ic('plus', 19)}</button></div>
     ${rows.length ? `<div class="ph-rows"><div>${rows.join('')}${more ? '<button class="ph-more">Show more</button>' : ''}</div></div>` : ''}</section>`;
-const brand = `<span class="ph-brand">${mark(30)}</span>`;
+// The general chat, first in the list as on the Mac's sidebar.
+const aiRow = (waiting = 2) => `<button class="ph-row ph-ai" data-ph="aitvaras">${ember(28)}<span class="ph-text"><b>Aitvaras</b><span>${waiting ? 'What’s left on the garden plan?' : 'One chat for everything'}</span></span>${waiting ? `<span class="wait-count num" title="${waiting} waiting for you">${waiting}</span>` : ''}</button>`;
 const homeActions = () => round('search', 'Search', 'search');
-const chatsPlace = (body) => place('chats', 'Aitvaras', body ?? `
+const chatsPlace = (body, waiting) => place('chats', 'Chats', `${aiRow(waiting)}${body ?? `
     ${folder('Website', [chatRow('sync'), chatRow('notes'), chatRow('branch')], { more: true })}
     ${folder('Garden planner', [chatRow('week'), chatRow('chart'), chatRow('script')])}
     ${folder('Recipes app', [chatRow('branch', { doing: 'Home server', time: '5 d' })], { open: false, state: 'needs' })}
     ${folder('Travel 2027', [], { open: false })}
-    <button class="ph-new-project">${ic('folderPlus', 19)}New project</button>`, { lead: brand, actions: homeActions() });
+    <button class="ph-new-project" data-ph="sheet:project">${ic('folderPlus', 19)}New project</button>`}`, { actions: homeActions() });
 
 const setting = (label, hint = '', control = '', { lead = '', cls = '', act = '' } = {}) => `<${act ? 'button' : 'div'} class="setting ${cls}" ${act ? `data-ph="${act}"` : ''}>${lead}<span class="text">${label}${hint ? `<span class="hint">${hint}</span>` : ''}</span>${control}</${act ? 'button' : 'div'}>`;
 const group = (title, ...rows) => `${title ? `<div class="group-title">${title}</div>` : ''}<div class="group">${rows.join('')}</div>`;
@@ -104,7 +108,8 @@ const memoryPlace = () => place('memory', 'Memory', `
 const actRow = (name, tone, title, sub, time) => `<div class="setting ph-act"><span class="s-tile ${tone}">${ic(name, 14)}</span><span class="text">${title}<span class="hint">${sub}</span></span><span class="ph-time num">${time}</span></div>`;
 const activityPlace = () => place('activity', 'Activity', `
     <div class="group-title">Waiting for you</div>
-    ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test') + btn('Allow once', 'primary', 'answer:Allowed: npm run build &amp;&amp; npm test'), { sub: 'Website, Draft release notes' })}
+    ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test') + btn('Allow once', 'primary', 'answer:Allowed: npm run build &amp;&amp; npm test'), { sub: 'Website, Draft release notes', cls: 'ask-notes' })}
+    ${approval('week', 'Garden planner, Plan the week', 'Add 3 events', 'To the calendar “Garden”', 'calendar')}
     ${group('Today', actRow('check', 'ok', 'Ran 14 commands', 'Fix flaky sync test, without asking', '14:32'), actRow('check', 'ok', 'Commit 3 files', 'Fix flaky sync test, you allowed it once', '14:10'), actRow('x', '', 'Push to origin', 'Fix flaky sync test, you denied it', '13:58'), actRow('exclamation', 'bad', 'Add 3 calendar events', 'Plan the week, the server didn’t answer', '11:05'))}
     ${group('Yesterday', actRow('check', 'ok', 'Moved a chat to Home server', 'Draft release notes', '18:20'))}`,
 { actions: round('search', 'Search activity') });
@@ -125,7 +130,7 @@ const answer = `<p>The test waits a fixed 200 ms before it checks the merged log
   <pre>await sync.until(.merged,
   timeout: .seconds(5))</pre>`;
 
-const askRun = card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), `<button class="btn plain lead" data-ph="answer:Always allowed in Website">Always allow in Website</button>${btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test')}${btn('Allow once', 'primary', 'answer:Allowed: npm run build && npm test')}`, { sub: 'Build the site and run its tests' });
+const askRun = card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), `<button class="btn plain lead" data-ph="answer:Always allowed in Website">Always allow in Website</button>${btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test')}${btn('Allow once', 'primary', 'answer:Allowed: npm run build && npm test')}`, { sub: 'Build the site and run its tests', cls: 'ask-notes' });
 
 const bodies = {
   sync: () => `${user('Can you find out why the sync test fails on CI only?')}${finished('Read 6 files, edited 2', '1:12')}${answer}${user('Run it 20 times to be sure.')}${working('Running the sync test 20 times', 38)}`,
@@ -134,8 +139,57 @@ const bodies = {
 };
 const head = (c, { sub, risk = false } = {}) => `<header class="ph-head">${round('chevronLeft', 'Back', 'back', 'glass')}<button class="ph-name" data-ph="sheet:menu">${glyph(c.glyph, c.state)}<span class="ph-text"><b>${c.title}</b><span>${sub ?? `${c.project}, ${c.device}`}</span></span></button>${round('search', 'Find in chat', '', 'glass')}${risk ? `<div class="ph-risk"><span class="chip risk">${ic('shieldAlert', 14)}Outside the sandbox</span></div>` : ''}</header>`;
 const chatLayer = (c, body, opts = {}) => `<div class="ph-chat">${head(c, opts)}<div class="ph-scroll"><div class="column">${body}</div></div>${opts.below ?? ''}</div>`;
-const newChat = (project = 'Website') => `<div class="ph-chat"><header class="ph-head">${round('chevronLeft', 'Back', 'back', 'glass')}<div class="ph-name"><span class="ph-text"><b>New chat</b></span></div></header>
-    <div class="ph-start">${mark(64)}<h2>What should we do?</h2><div class="ph-chips"><button class="chip">${ic('folder', 15, 'dim')}${project}${ic('chevronsUpDown', 13, 'dim')}</button><button class="chip" data-ph="sheet:settings">${ic('server', 15, 'dim')}Home server${ic('chevronsUpDown', 13, 'dim')}</button></div></div></div>`;
+
+// ---------- the start page: ask Aitvaras, or start something ----------
+
+const projects = ['Website', 'Garden planner', 'Recipes app', 'Travel 2027'];
+const counts = (waiting = 2, fresh = 1) => `<span class="ph-counts">${waiting ? `<button class="count-chip glass" data-ph="sheet:waiting" aria-label="${waiting} waiting for you"><span class="needs-dot"></span>${waiting}</button>` : ''}${fresh ? `<button class="count-chip glass" data-ph="sheet:inbox" aria-label="${fresh} new in the inbox">${ic('inbox', 15)}${fresh}</button>` : ''}</span>`;
+const toChip = (id, label, lead, to) => `<button class="chip" data-ph="to:${id}" aria-pressed="${id === to}">${lead}${label}</button>`;
+const destinations = (to, ai) => `<div class="ph-to" role="group" aria-label="Goes to">${ai ? toChip('aitvaras', 'Aitvaras', ember(18), to) : ''}${projects.map((p) => toChip(p, p, ic('folder', 15, 'dim'), to)).join('')}</div>`;
+const tileButton = (name, label, act) => `<button data-ph="${act}">${ic(name, 22)}<span>${label}</span></button>`;
+const opt = (iconName, label, value, control) => setting(label, '', control ?? next(value), { lead: tile(iconName), act: control ? '' : 'sheet:settings' });
+const startMid = (to, { later = true } = {}) => (to === 'aitvaras' ? `
+    <div class="ph-hello">${mark(76)}<h2>What’s on your mind?</h2><div class="ph-chips">${['What needs me?', 'What’s running?'].map((q) => `<button class="chip" data-ph="ask:${q}">${q}</button>`).join('')}</div></div>
+    <button class="ph-continue" data-ph="aitvaras">${ic('chat', 20)}<span class="ph-text"><b>Continue</b><span>What’s left on the garden plan?</span></span>${ic('chevronRight', 17, 'dim')}</button>
+    <div class="ph-tiles">${tileButton('folderPlus', 'New project', 'sheet:project')}${later ? tileButton('mic', 'Meeting', 'sheet:meeting') + tileButton('audioLines', 'Talk', 'sheet:talk') : ''}</div>` : `
+    <div class="ph-hello"><h2>What should happen in ${to}?</h2></div>
+    ${group('', opt('server', 'Device', 'Home server'), opt('cloud', 'Model', 'Opus, Medium'), opt('sparkle', 'Permissions', 'Auto'), opt('branch', 'Own worktree', '', sw(false)))}`);
+
+// Typing also finds: chats, projects, places. A sentence matches nothing, so
+// the page stays calm while you write a message.
+const findable = () => [
+  ...projects.map((p) => ['folder', p, 'New chat in this project', `to:${p}`]),
+  ...Object.entries(samples).map(([id, c]) => [c.glyph, c.title, `${c.project}, ${c.device}`, `open:${id}`]),
+  ['server', 'Home server', 'Device', 'tab:settings'], ['memory', 'Memory', 'Place', 'tab:memory'], ['activity', 'Activity', 'Place', 'tab:activity'], ['settings', 'Settings', 'Place', 'tab:settings'],
+  ['mic', 'Record a meeting', 'Action', 'sheet:meeting'], ['folderPlus', 'New project', 'Action', 'sheet:project'],
+];
+const esc = (t) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const matches = (q) => {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return findable().filter(([, title]) => { const t = title.toLowerCase().split(/\s+/); return words.every((w) => t.some((x) => x.startsWith(w))); }).slice(0, 4);
+};
+const results = (q) => {
+  const hits = matches(q);
+  return `${hits.length ? `<div class="group ph-found">${hits.map(([g, t, sub, act]) => setting(t, sub, next(), { lead: tile(g), act })).join('')}${setting(`Search messages for “${esc(q)}”`, '', next(), { lead: tile('search'), act: 'search' })}</div>` : ''}`;
+};
+const startPage = (to = 'aitvaras', { q = '', later = true, ai = true } = {}) => `<div class="ph-place ph-startpage" data-place="start"><header class="ph-head">${round('x', 'Close', 'home', 'glass')}<span class="grow"></span>${ai ? counts() : ''}</header>
+    <div class="ph-mid">${q ? results(q) : startMid(to, { later })}</div>${destinations(to, ai)}</div>`;
+
+// ---------- Aitvaras, the general chat ----------
+
+const approval = (id, where, title, detail, iconName) => card(iconName, title, iconName === 'terminal' ? command(detail) : `<p>${detail}</p>`, btn('Deny', 'secondary', `answer:Denied: ${title}`) + btn('Approve', 'primary', `answer:Approved: ${title}`), { sub: where, cls: `ask-${id}` });
+const delegation = (project, brief) => card('send', `Delegate to ${project}`, `<div class="ph-brief" contenteditable="plaintext-only" spellcheck="false" aria-label="The first message in the chat">${brief}</div>
+    <div class="ph-chips"><button class="chip" data-ph="sheet:settings">${ic('server', 15, 'dim')}Home server</button><button class="chip" data-ph="sheet:settings"><span class="agent-mark">${ic('cloud', 12)}</span>Opus</button><button class="chip" data-ph="sheet:settings">${ic('shield', 15, 'dim')}Ask</button></div>`,
+  btn('Dismiss', 'secondary', 'answer:Dismissed') + btn('Start', 'primary', `answer:Started in ${project}, New chat`), { sub: 'New chat. You can edit its first message' });
+const aiBodies = {
+  earlier: () => `${user('What’s left on the garden plan?')}<p>Two things: sow the tomatoes on Wednesday, and prepare the beds on Friday. The seeds are sorted.</p>`,
+  needs: () => `${user('What needs me?')}<p>Two approvals. The first one only builds and tests:</p>${approval('notes', 'Website, Draft release notes', 'Run a command', 'npm run build &amp;&amp; npm test', 'terminal')}<p>The other one changes your calendar:</p>${approval('week', 'Garden planner, Plan the week', 'Add 3 events', 'To the calendar “Garden”', 'calendar')}`,
+  running: () => `${user('What’s running?')}<p>One chat: <b>Fix flaky sync test</b> on Home server. It’s running the test 20 times and is at 14.</p>`,
+  fresh: () => `${user('What’s new?')}<p><b>Plan the week</b> finished, and the usage chart failed because its data file is empty. Should I have an agent look at the file?</p>`,
+  delegate: (text = 'The site’s dark mode is hard to read on the pricing page. Can someone fix that?', project = 'Website') => `${user(text)}<p>That’s work for ${project}. I’d start this chat there:</p>${delegation(project, esc(text))}`,
+};
+const aiChat = (body, { below = '' } = {}) => `<div class="ph-chat is-ai"><header class="ph-head">${round('chevronLeft', 'Back', 'back', 'glass')}<div class="ph-name">${ember(26)}<span class="ph-text"><b>Aitvaras</b><span>All projects</span></span></div>${counts()}</header><div class="ph-scroll"><div class="column">${body}</div></div>${below}</div>`;
 
 // A drawing of a QR code, not a real one: finder squares and a fixed pattern.
 const qrSample = () => {
@@ -162,6 +216,14 @@ const sheets = {
     ${mode === 'full' ? `<div class="ph-ends"><span>Ends in <b class="num">42 min</b></span>${btn('Add an Hour')}</div>` : ''}`, 'Chat settings'),
   usage: () => sheet(`<h2>Claude usage</h2>${[['5 hours', 64, 'g-elevated', 'Resets at 16:00', 40, 'At this pace the limit is reached at about 14:05'], ['Week', 13, 'g-low', 'Resets on Monday at 9:00', 43, '']].map(([what, pct, g, when, passed, pace]) => `<div class="ph-limit"><div><b>${what}</b><b class="num">${pct}%</b></div><div class="ph-meter"><i class="${g}" style="width:${pct}%"></i><i class="tick" style="left:${passed}%"></i></div><span>${pace ? `<em>${pace}.</em> ` : ''}${when}</span></div>`).join('')}
     <div class="ph-limit"><div><b>Context</b><b class="num">35%</b></div><div class="ph-meter"><i class="ph-ctx" style="width:35%"></i></div><span>How full this chat is</span></div>${btn('Compact Now')}`, 'Usage'),
+  waiting: () => sheet(`<h2>Waiting for you</h2>${approval('notes', 'Website, Draft release notes', 'Run a command', 'npm run build &amp;&amp; npm test', 'terminal')}${approval('week', 'Garden planner, Plan the week', 'Add 3 events', 'To the calendar “Garden”', 'calendar')}`, 'Waiting for you'),
+  inbox: () => sheet(`<h2>New</h2><div class="group">${setting('Weekly planning', 'Meeting finished: summary and 3 action items', '<span class="ph-time num">11:30</span>', { lead: tile('mic') })}</div>${btn('Ask What Came Out of It', 'secondary', 'ask:What’s new?')}`, 'New'),
+  project: () => sheet(`<h2>New project</h2><label class="ask-option own"><input placeholder="Name" aria-label="Name"></label>
+    <div class="group-title">Folder on</div>${pick([`${ic('server', 16)}Home server`, `${ic('laptop', 16)}Mac`], 0, 'seg')}<div class="ph-ends"><span>~/projects/</span>${btn('Choose…')}</div>${btn('Create', 'primary', 'close')}`, 'New project'),
+  meeting: () => sheet(`<div class="ph-record"><span class="ph-ring still"><span class="svc-icon">${ic('mic', 34)}</span></span><h2>Record a meeting</h2><p>It becomes a chat with a live transcript, answers while you talk, and a summary.</p></div>
+    <div class="group-title">Goes to</div><div class="ph-chips"><button class="chip" aria-pressed="true">General</button>${projects.slice(0, 2).map((p) => `<button class="chip" aria-pressed="false">${p}</button>`).join('')}</div>
+    <p class="ph-fine">Tell everyone that you’re recording.</p>${btn('Start Recording', 'primary', 'close')}`, 'Record a meeting'),
+  talk: () => sheet(`<div class="ph-record"><span class="ph-ring"><span class="svc-icon">${ic('audioLines', 34)}</span></span><h2>Listening…</h2><p>Just talk. Aitvaras answers aloud.</p></div>${btn('Stop', 'secondary', 'close')}`, 'Talk'),
   attach: () => sheet(`<div class="ph-actions3">${[['image', 'Photos'], ['camera', 'Camera'], ['doc', 'Files']].map(([i, l]) => `<button data-ph="close"><span>${ic(i, 24)}</span>${l}</button>`).join('')}</div>`, 'Attach'),
   menu: (id = 'notes') => sheet(`<div class="ph-menu-head">${glyph((samples[id] ?? samples.notes).glyph, (samples[id] ?? samples.notes).state)}<span class="ph-text"><b>${(samples[id] ?? samples.notes).title}</b><span>${(samples[id] ?? samples.notes).project}, ${(samples[id] ?? samples.notes).device}</span></span></div>
     <div class="ph-menu">${[['pencil', 'Rename'], ['sparkle', 'Choose glyph'], ['moveTo', 'Move to…'], ['archive', 'Archive'], ['trash', 'Delete…']].map(([i, l]) => `<button data-ph="close" class="${i === 'trash' ? 'danger' : ''}">${ic(i, 20)}${l}</button>`).join('')}</div>`, 'Chat'),
@@ -169,7 +231,9 @@ const sheets = {
 
 // ---------- static screens built from the layers ----------
 
-const home = (opts = {}, attrs = '') => phone(`${chatsPlace(opts.body)}${dock({ waiting: opts.waiting ?? 1, ...opts.dock })}${opts.sheet ?? ''}`, { ...opts, attrs: `data-view="home" data-place="chats" ${opts.sheet ? 'data-sheet' : ''} ${attrs}` });
+const home = (opts = {}, attrs = '') => phone(`${chatsPlace(opts.body, opts.waiting)}${dock({ waiting: opts.waiting ?? 2, ...opts.dock })}${opts.sheet ?? ''}`, { ...opts, attrs: `data-view="home" data-place="chats" ${opts.sheet ? 'data-sheet' : ''} ${attrs}` });
+const start = (to, { keys = false, dockOpts = {}, sheetHtml = '', page: pageOpts = {}, ...opts } = {}) => phone(`${startPage(to, pageOpts)}${dock({ placeholder: to === 'aitvaras' ? 'Ask or find' : 'First message', ...dockOpts })}${keys ? keyboard() : ''}${sheetHtml}`, { ...opts, attrs: `data-view="start" data-place="chats" data-to="${to === 'aitvaras' ? to : 'project'}" ${dockOpts.text ? 'data-text' : ''} ${keys ? 'data-keys data-compose' : ''} ${sheetHtml ? 'data-sheet' : ''}` });
+const aitvaras = (body, { dockOpts = {}, sheetHtml = '', ...opts } = {}) => phone(`${aiChat(body)}${dock({ placeholder: 'Ask Aitvaras', ...dockOpts })}${sheetHtml}`, { ...opts, attrs: `data-view="chat" data-place="chats" data-to="aitvaras" ${sheetHtml ? 'data-sheet' : ''}` });
 const onPlace = (id, render, opts) => phone(render() + dock(), { ...opts, attrs: `data-view="home" data-place="${id}"` });
 const chat = (c, body, { dockOpts = {}, attrs = '', sheetHtml = '', keys = false, ...opts } = {}) => phone(`${chatLayer(c, body, opts)}${opts.replace ?? dock(dockOpts)}${keys ? keyboard() : ''}${sheetHtml}`, { ...opts, attrs: `data-view="chat" data-place="chats" ${dockOpts.text ? 'data-text' : ''} ${sheetHtml ? 'data-sheet' : ''} ${keys ? 'data-keys data-compose' : ''} ${attrs}` });
 const page = (title, hero, body, opts) => phone(`<div class="ph-place ph-page" data-place="chats"><header class="ph-head">${round('chevronLeft', 'Back', '', 'glass')}<div class="ph-name"><span class="ph-text"><b>${title}</b></span></div></header>${hero}${body}</div>`, { ...opts, attrs: 'data-view="home" data-place="chats"' });
@@ -179,15 +243,27 @@ export function addPhone(helpers) {
   d = helpers;
   const { section } = d;
 
-  section('phone', 'The app', 'This one works: open a chat, go back or swipe from the left edge, change the place in the bar, hold a chat for its menu, type and send, answer the card, open the settings from the composer. The Mac’s sidebar is the back layer, a chat is a sheet over it, and one piece of glass is the bar, the composer and the search field.', () => `
+  section('phone', 'The app', 'This one works. The dragon button is where everything starts: ask Aitvaras, pick a project for a new chat, or type a few letters to jump somewhere (try “gar”). You can also open a chat, swipe back from the left edge, hold a chat for its menu, answer cards and change the settings from the composer.', () => `
     <div class="row" style="margin-bottom:14px"><span class="label">Backdrop</span><div class="presets">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<button class="p ${d.state.backdrop === b ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></button>`).join('')}</div></div>
-    ${d.panes(() => `<div class="ph-set">${phone(`${chatsPlace()}${memoryPlace()}${activityPlace()}${settingsPlace()}<div class="ph-front"></div>${dock()}<div class="ph-sheets"></div>`, { cls: 'is-live', attrs: 'data-view="home" data-place="chats"' })}</div>`)}`);
+    ${d.panes(() => `<div class="ph-set">${phone(`${chatsPlace()}${memoryPlace()}${activityPlace()}${settingsPlace()}${startPage()}<div class="ph-front"></div>${dock({ waiting: 2 })}<div class="ph-sheets"></div>`, { cls: 'is-live', attrs: 'data-view="home" data-place="chats" data-to="aitvaras"' })}</div>`)}`);
 
   section('phone-home', 'Chats', 'The sidebar as the first screen. A row says what the chat is doing, so most of the time you don’t need to open it.', () => set(
     () => home({ caption: 'Chats', note: 'States, colors and the amber row are the sidebar’s' }),
     () => home({ caption: 'A device is away', note: 'Its chats stay readable as copies, and dim', waiting: 0, body: `<button class="ph-notice">${ic('cloud', 18)}<span>Mac is offline since 8:15</span></button>${folder('Website', [chatRow('sync'), chatRow('notes', { dim: true, doing: 'Copy from Mac', time: '2 h' }), chatRow('branch', { dim: true, doing: 'Copy from Mac' })])}${folder('Garden planner', [chatRow('week'), chatRow('script', { dim: true, doing: 'Copy from Mac', time: '5 h' })])}` }),
     () => phone(`<div class="ph-place" data-place="chats"><div class="ph-hits"><div class="group-title">Chats</div>${chatRow('sync')}<div class="group-title">Messages</div>${[['bug', 'Fix flaky sync test', 'On slow runners the <mark>merge</mark> takes longer, so…', '14:02'], ['branch', 'Branch cleanup', 'Delete the branches that are <mark>merge</mark>d into main?', 'Sun'], ['terminal', 'Migrate build script', '…waits for the <mark>merge</mark> queue before it…', 'Dec 12']].map(([g, t, x, w]) => `<button class="ph-row">${glyph(g)}<span class="ph-text"><b>${t}</b><span>${x}</span></span><span class="ph-time num">${w}</span></button>`).join('')}</div></div>${dock({ search: 'merge<i class="ph-caret"></i>' })}${keyboard()}`, { caption: 'Search', note: 'The bar becomes the field, at your thumb', attrs: 'data-view="find" data-place="chats" data-keys' }),
-    () => home({ caption: 'No chats yet', waiting: 0, body: `<div class="ph-empty">${mark(88)}<h2>No chats yet</h2><p>Start one here or on your Mac. It shows up on both.</p></div>` })));
+    () => home({ caption: 'No chats yet', waiting: 0, body: `<div class="ph-empty"><h2>No chats yet</h2><p>Press the dragon to start one, or start it on your Mac. It shows up on both.</p></div>` })));
+
+  section('phone-start', 'The Aitvaras button', 'One button for everything you want done. It opens a page with one field: what you write goes to Aitvaras, or to a new chat in the project you pick below. The field also finds chats, projects and places, so it is the quick way to anywhere.', () => set(
+    () => start('aitvaras', { caption: 'Ask, or start something', note: 'Meeting and Talk join once they exist' }),
+    () => start('Website', { caption: 'New chat in a project', note: 'With the Mac’s options, on your last choices. The + of a project opens this too' }),
+    () => start('aitvaras', { caption: 'Quick access', note: 'Finds while you type. Send still asks Aitvaras', keys: true, page: { q: 'gar' }, dockOpts: { text: 'gar' } }),
+    () => start('Website', { caption: 'Before the Aitvaras chat exists', note: 'The same page, straight on the project you used last', page: { ai: false } })));
+
+  section('phone-aitvaras', 'Aitvaras, the general chat', 'One chat above all projects, the same one as on the Mac. She knows every project and chat, answers right away or hands the work to a project. It is the first row in Chats, and what you ask on the start page lands here.', () => set(
+    () => aitvaras(aiBodies.needs(), { caption: 'What needs me?', note: 'Cards come only when you ask' }),
+    () => aitvaras(aiBodies.delegate(), { caption: 'Handing work over', note: 'Nothing starts before you press Start' }),
+    () => aitvaras(aiBodies.running(), { caption: 'The waiting list', note: 'From the count at the top right', sheetHtml: sheets.waiting() }),
+    () => aitvaras(`${aiBodies.earlier()}<div class="user-msg queued"><div>Remind me to buy potting soil.</div><span class="queued-note">${ic('clock', 13)}Queued, delivers when Home server is online</span></div>`, { caption: 'Her device is away', note: 'Your message waits on the phone and is delivered later' })));
 
   section('phone-chat', 'Chat', 'The text gets the whole width and no lines or bars around it: it fades out under the header and runs beneath the glass.', () => set(
     () => chat(samples.sync, bodies.sync(), { caption: 'Answer and a running turn', attrs: 'data-running' }),
@@ -202,8 +278,8 @@ export function addPhone(helpers) {
     () => chat(samples.sync, `${user('Plan it first.')}${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}${resolved('Allowed: npm test')}${resolved('Answered on Mac')}`, { caption: 'Plan, and decided cards', note: 'A decided card becomes one quiet line' })));
 
   const fileChip = (name, sub, iconName) => `<span class="ph-file">${ic(iconName, 18)}<span><b>${name}</b><span>${sub}</span></span><button aria-label="Remove">${ic('x', 14)}</button></span>`;
-  section('phone-composer', 'New chat and composer', 'One line until you type. Then it grows upward with the model, and Send turns Dusk. In a running chat Send becomes Stop.', () => set(
-    () => phone(newChat() + dock({ placeholder: 'First message' }), { caption: 'New chat', note: 'Starts with your last choices', attrs: 'data-view="chat" data-place="chats"' }),
+  section('phone-composer', 'Composer', 'One line until you type. Then it grows upward with the model, and Send turns Dusk. In a running chat Send becomes Stop.', () => set(
+    () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'One line' }),
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'Typing', keys: true, dockOpts: { text: 'Move the sowing to Thursday, and' } }),
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'With files', attrs: 'data-compose data-files', dockOpts: { text: 'Does this plan fit?', files: fileChip('Garden.jpg', 'JPEG, 1.4 MB', 'image') + fileChip('beds.pdf', 'PDF, 2.1 MB', 'doc') } }),
     () => chat({ ...samples.notes, state: null }, `${user('Draft the release notes for 0.2.')}${finished('Read 11 files', '0:41')}<p>The notes are in <code>CHANGELOG.md</code>.</p>`, { caption: 'A copy', note: 'Its device is away; one line takes the composer’s place', replace: `<div class="ph-replace glass">${ic('copy', 18)}<span>A copy. Mac is offline.</span></div>` })));
@@ -241,14 +317,15 @@ export function addPhone(helpers) {
 
   section('phone-rules', 'Big text and no blur', 'At 200% text everything wraps and nothing is cut off; the bar keeps its icons. Where Android can’t blur (battery saver), glass becomes a solid surface of the same shape.', () => set(
     () => home({ caption: 'Text at 200%', cls: 'is-big', body: `${folder('Website', [chatRow('sync'), chatRow('notes')])}` }),
+    () => start('aitvaras', { caption: 'Start page at 200%', cls: 'is-big' }),
     () => chat(samples.notes, askRun, { caption: 'Card at 200%', cls: 'is-big' }),
     () => chat(samples.sync, bodies.sync(), { caption: 'Without blur', cls: 'is-solid', attrs: 'data-running' })));
 
-  const counts = `<button class="count-chip"><span class="needs-dot"></span>2</button><button class="count-chip">${ic('inbox', 14)}1</button>`;
-  const aiChat = (body, opts) => phone(`<div class="ph-chat is-ai"><header class="ph-head">${round('sidebar', 'Projects and chats', '', 'glass')}<div class="ph-name"><span class="dragon-mark" style="width:24px;height:24px"></span><span class="ph-text"><b>Aitvaras</b><span>All projects</span></span></div>${counts}</header>${body}</div>${dock({ placeholder: 'Ask Aitvaras' })}`, { ...opts, attrs: 'data-view="chat" data-place="chats"' });
-  section('phone-aitvaras', 'Aitvaras as the start screen', 'Once the Aitvaras chat exists, the app opens here, ready to type. Projects and chats are the layer beneath: a tap at the top left or a swipe to the right.', () => set(
-    () => aiChat(`<div class="ph-start">${mark(96)}<h2>What’s on your mind?</h2></div>`, { caption: 'Start screen' }),
-    () => aiChat(`<div class="ph-scroll"><div class="column">${user('What needs me right now?')}<p>Two approvals are waiting. The first one is small:</p>${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), btn('Deny') + btn('Approve', 'primary'), { sub: 'Website, Draft release notes' })}<p>The other one adds 3 events to your Garden calendar.</p></div></div>`, { caption: 'Cards only inside an answer' })));
+  const homeScreen = `<div class="ph-apps">${'<i></i>'.repeat(16)}</div>`;
+  section('phone-later', 'Later: meetings, talking, from anywhere', 'All of these start from the same button. The quick field also opens over any other app, from Android’s assistant gesture or a tile in the quick settings, as the shortcut does on the Mac.', () => set(
+    () => start('aitvaras', { caption: 'Meeting', sheetHtml: sheets.meeting() }),
+    () => start('aitvaras', { caption: 'Talk', sheetHtml: sheets.talk() }),
+    () => phone(`${homeScreen}<div class="ph-quick glass">${ember(26)}<span>Water the tomatoes tonight<i class="ph-caret"></i></span><span class="ph-send">${ic('arrowUp', 22)}</span></div>${keyboard()}`, { caption: 'From anywhere', note: 'One line to Aitvaras, then back to what you were doing', cls: 'is-wall', status: true, attrs: 'data-keys' })));
 }
 
 // ---------- the live phone ----------
@@ -274,27 +351,70 @@ const typed = (screen) => {
   screen.toggleAttribute('data-text', !!text);
   return text;
 };
+const clear = (screen) => { screen.querySelector('.ph-editor').textContent = ''; typed(screen); blur(screen); };
 const scrollDown = (screen) => { const s = screen.querySelector('.ph-front .ph-scroll'); if (s) s.scrollTo({ top: s.scrollHeight }); };
+
+const setTo = (screen, to) => {
+  const page = screen.querySelector('.ph-startpage');
+  page.dataset.dest = to;
+  screen.dataset.to = to === 'aitvaras' ? to : 'project';
+  screen.querySelector('.ph-editor').dataset.placeholder = to === 'aitvaras' ? 'Ask or find' : 'First message';
+  for (const b of page.querySelectorAll('.ph-to .chip')) {
+    const on = b.dataset.ph === `to:${to}`;
+    b.setAttribute('aria-pressed', String(on));
+    if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  showMid(screen);
+};
+const showMid = (screen) => {
+  const page = screen.querySelector('.ph-startpage'); const mid = page.querySelector('.ph-mid');
+  const to = page.dataset.dest ?? 'aitvaras'; const q = screen.querySelector('.ph-editor').textContent.trim();
+  // A project's options stay in view while its first message is written.
+  const html = q && to === 'aitvaras' ? results(q) : startMid(to);
+  if (mid.dataset.shown === `${to} ${q && to === 'aitvaras' ? html : ''}`) return;
+  mid.dataset.shown = `${to} ${q && to === 'aitvaras' ? html : ''}`;
+  mid.innerHTML = html;
+  d.polish(mid);
+};
+const reply = (screen, doing, html, wait = 1600) => {
+  const column = screen.querySelector('.ph-front .column');
+  column.insertAdjacentHTML('beforeend', `<div class="ph-reply"><span class="working"><span class="spin-dot"></span><span class="w-doing">${doing}</span><span class="w-timer">0:01</span></span></div>`);
+  screen.toggleAttribute('data-running', true);
+  scrollDown(screen);
+  const box = column.lastElementChild;
+  setTimeout(() => { if (box.isConnected && screen.hasAttribute('data-running')) finish(screen, box, html); }, wait);
+};
+const isAi = (screen) => !!screen.querySelector('.ph-front .is-ai');
+const openAitvaras = (screen, body = aiBodies.earlier()) => {
+  screen.removeAttribute('data-running');
+  screen.dataset.to = 'aitvaras';
+  screen.querySelector('.ph-editor').dataset.placeholder = 'Ask Aitvaras';
+  open(screen, aiChat(body));
+  scrollDown(screen);
+};
+const withoutUser = (html) => html.slice(html.indexOf('</div></div>') + 12);
+const ask = (screen, text) => {
+  const known = { 'What needs me?': aiBodies.needs, 'What’s running?': aiBodies.running, 'What’s new?': aiBodies.fresh }[text];
+  const project = projects.find((p) => text.toLowerCase().includes(p.toLowerCase().split(' ')[0])) ?? 'Website';
+  reply(screen, 'Looking through your projects', withoutUser(known ? known() : aiBodies.delegate(esc(text), project)));
+};
 
 function send(screen) {
   const text = typed(screen);
   if (!text) return;
   const editor = screen.querySelector('.ph-editor');
-  if (screen.querySelector('.ph-front .ph-start')) {
-    open(screen, chatLayer({ title: text.length > 34 ? `${text.slice(0, 32)}…` : text, glyph: 'chat', project: 'Website', device: 'Home server', state: 'running' }, ''));
-  }
-  const bubble = document.createElement('div');
-  bubble.className = 'user-msg';
-  bubble.append(Object.assign(document.createElement('div'), { textContent: text }));
-  const column = screen.querySelector('.ph-front .column');
-  column.append(bubble);
-  column.insertAdjacentHTML('beforeend', '<div class="ph-reply"><span class="working"><span class="spin-dot"></span><span class="w-doing">Reading the project</span><span class="w-timer">0:01</span></span></div>');
   editor.textContent = '';
   typed(screen); blur(screen);
-  screen.toggleAttribute('data-running', true);
-  scrollDown(screen);
-  const reply = column.lastElementChild;
-  setTimeout(() => { if (reply.isConnected && screen.hasAttribute('data-running')) finish(screen, reply, `${finished('Read 3 files', '0:04')}<p>Done. This is a sample answer, so nothing was changed.</p>`); }, 3600);
+  if (screen.dataset.view === 'start') {
+    const to = screen.querySelector('.ph-startpage').dataset.dest ?? 'aitvaras';
+    if (to === 'aitvaras') { openAitvaras(screen); showMid(screen); } else {
+      screen.querySelector('.ph-editor').dataset.placeholder = 'Message';
+      open(screen, chatLayer({ title: esc(text.length > 34 ? `${text.slice(0, 32)}…` : text), glyph: 'chat', project: to, device: 'Home server', state: 'running' }, ''));
+    }
+  }
+  screen.querySelector('.ph-front .column').insertAdjacentHTML('beforeend', user(esc(text)));
+  if (isAi(screen)) ask(screen, text);
+  else reply(screen, 'Reading the project', `${finished('Read 3 files', '0:04')}<p>Done. This is a sample answer, so nothing was changed.</p>`, 3600);
 }
 function finish(screen, reply, html) {
   reply.innerHTML = html;
@@ -304,18 +424,30 @@ function finish(screen, reply, html) {
 }
 
 const actions = {
-  tab: (screen, id) => { screen.dataset.place = id; },
+  tab: (screen, id) => { clear(screen); screen.dataset.view = 'home'; screen.dataset.place = id; },
   open: (screen, id) => {
+    clear(screen);
     const c = samples[id];
     const body = bodies[id]?.() ?? `${user('Can you take care of this?')}<p>${c.doing}.</p>`;
     screen.toggleAttribute('data-running', c.state === 'running');
+    screen.dataset.to = 'project';
+    screen.querySelector('.ph-editor').dataset.placeholder = 'Message';
     open(screen, chatLayer(c, body));
     scrollDown(screen);
   },
-  new: (screen, project) => { screen.removeAttribute('data-running'); open(screen, newChat(project || 'Website')); },
-  back: (screen) => { blur(screen); screen.dataset.view = 'home'; },
-  home: (screen) => { screen.dataset.view = 'home'; },
-  search: (screen) => { screen.dataset.view = 'find'; },
+  // The start page, on Aitvaras or on a project (its "+").
+  new: (screen, project) => { screen.removeAttribute('data-running'); setTo(screen, project || 'aitvaras'); screen.dataset.view = 'start'; },
+  to: (screen, to) => { const e = screen.querySelector('.ph-editor'); if (matches(e.textContent).length) { e.textContent = ''; typed(screen); } setTo(screen, to); },
+  aitvaras: (screen) => { closeSheet(screen); openAitvaras(screen); },
+  ask: (screen, text) => {
+    closeSheet(screen);
+    if (!isAi(screen) || screen.dataset.view !== 'chat') openAitvaras(screen);
+    screen.querySelector('.ph-front .column').insertAdjacentHTML('beforeend', user(text));
+    ask(screen, text);
+  },
+  back: (screen) => { clear(screen); screen.dataset.view = 'home'; },
+  home: (screen) => { clear(screen); screen.dataset.view = 'home'; },
+  search: (screen) => { clear(screen); screen.dataset.view = 'find'; },
   orb: (screen) => {
     if (screen.dataset.view === 'home') actions.new(screen);
     else if (typed(screen)) send(screen);
@@ -337,8 +469,14 @@ const actions = {
     const line = document.createElement('div');
     line.innerHTML = resolved('', text.startsWith('Denied') ? 'x' : 'check');
     line.querySelector('.ph-resolved span').textContent = text;
-    c.replaceWith(line.firstElementChild);
-    for (const x of screen.querySelectorAll('.ph-tab .wait-count')) x.remove();
+    // The same card can also be in another place; it is answered there too.
+    const same = [...c.classList].find((x) => x.startsWith('ask-'));
+    for (const other of same ? screen.querySelectorAll(`.card.${same}`) : [c]) other.replaceWith(line.firstElementChild.cloneNode(true));
+    if (!same) return;
+    for (const x of screen.querySelectorAll('.ph-tab .wait-count, .ph-ai .wait-count, .count-chip:has(.needs-dot)')) {
+      const left = parseInt(x.textContent, 10) - 1;
+      if (left > 0) [...x.childNodes].filter((n) => /\d/.test(n.textContent)).at(-1).textContent = left; else x.remove();
+    }
   },
   toggle: (screen, _, el) => el.setAttribute('aria-checked', String(el.getAttribute('aria-checked') !== 'true')),
   option: (screen, _, el) => { for (const o of el.parentElement.querySelectorAll('.ask-option')) o.classList.toggle('on', o === el); },
@@ -371,12 +509,12 @@ export function bindPhone(root) {
       const [name, ...rest] = el.dataset.ph.split(':');
       actions[name]?.(screen, rest.join(':'), el);
     } else if (e.target.closest('.ph-place .ask-title')) actions.open(screen, 'notes');
-    else if (e.target.closest('.ph-chat')) blur(screen);
+    else if (e.target.closest('.ph-chat, .ph-startpage')) blur(screen);
   });
   root.addEventListener('focusin', (e) => {
     if (e.target.matches('.is-live .ph-editor')) e.target.closest('.ph-screen').toggleAttribute('data-compose', true);
   });
-  root.addEventListener('input', (e) => { if (e.target.matches('.is-live .ph-editor')) typed(e.target.closest('.ph-screen')); });
+  root.addEventListener('input', (e) => { if (!e.target.matches('.is-live .ph-editor')) return; const screen = e.target.closest('.ph-screen'); typed(screen); if (screen.dataset.view === 'start') showMid(screen); });
   root.addEventListener('pointerdown', (e) => {
     const screen = e.target.closest('.ph-screen.is-live');
     if (!screen) return;

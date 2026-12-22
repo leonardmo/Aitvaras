@@ -17,16 +17,18 @@ top. The first one is a working model of the app.
   away, or Android's predictive back, shows the list again underneath.
 - **The dock** floats at the bottom, as the Mac's folded sidebar does: a glass
   capsule, 60 dp high, 12 dp from the edges, with four places (**Chats**,
-  **Memory**, **Activity**, **Settings**), and beside it the round Dusk
-  **New chat** button. The waiting count sits on Activity. There is no line or
-  bar behind it; content fades out beneath.
+  **Memory**, **Activity**, **Settings**) as icons without labels. A long press
+  shows the name, TalkBack reads it, and each place says it in its title. The
+  waiting count sits on Activity. There is no line or bar behind the dock;
+  content fades out beneath.
+- **The Aitvaras button** is the round Dusk button beside it, with the dragon
+  mark in plain white (`text.onAccent`), not in ember. It opens the start page
+  (below) from every place.
 - **One piece of glass.** When a chat opens, the capsule gets wider and becomes
-  the composer, and New chat becomes Send inside it (`phone.openChat`). For
+  the composer, and the Aitvaras button becomes Send inside it (`phone.openChat`). For
   search it becomes the field (`phone.search`). It keeps its corners; Send is
   6 dp inside them, so both circles share a center.
-- **Start screen:** Chats, until the Aitvaras chat exists (`aitvaras-chat.md`).
-  Then the app opens in that chat, with the projects and chats as the layer
-  beneath: a tap at the top left or a swipe to the right.
+- **The app opens** on Chats. The Aitvaras button is one tap away there.
 - **Surfaces.** Memory, Activity, Settings, project and device pages lie on the
   same backdrop, their rows on glass groups. Link and red text is never on the
   bare backdrop, where it is too weak; it gets glass too. Only the dock, the composer and the
@@ -44,9 +46,47 @@ top. The first one is a working model of the app.
 - **System icons** are Material Symbols Outlined, the same family as the chat
   glyphs.
 
+## Start page (the Aitvaras button)
+
+The one entry for everything the user wants done.
+
+- **One field with a destination.** Above the composer is a row of chips: first
+  **Aitvaras** (the general chat, picked by default), then the projects, last
+  used first. What the user sends goes where the picked chip says.
+- **On Aitvaras:** the ember dragon, "What's on your mind?", two questions to
+  press ("What needs me?", "What's running?"), **Continue** with the last
+  question, and tiles for **New project**, later **Meeting** and **Talk**. A
+  tile appears when its feature exists, never before.
+- **On a project:** "What should happen in ‹project›?" and a new chat's options
+  as on the Mac: Device, Model, Permissions, and Own worktree in a git project.
+  They start with the last choices there. A project's "+" opens this directly.
+- **It also finds things.** While the user types on Aitvaras, projects, chats,
+  devices, places and actions whose words start with the text show above the
+  chips, at most four, then "Search messages for …". A press goes there; Send
+  always sends the text. A sentence matches nothing, so the page stays calm.
+  The search runs on the phone; nothing is sent to an agent before Send.
+- **The counts** at the top right (waiting, new) open their lists as sheets.
+- **Until the Aitvaras chat exists** (M1.1), the page has no Aitvaras chip, no
+  questions and no counts, and starts on the project used last. The field finds
+  things there too.
+- **From anywhere (later, #200):** the same field as one glass line over any
+  app, from Android's assistant gesture or a quick settings tile.
+
+## Aitvaras, the general chat
+
+- The chat of `aitvaras-chat.md`, the same one as on the Mac. It is the first
+  row in Chats, on glass, with the ember mark, its last question and the
+  waiting count.
+- **Header:** back, the ember mark, "Aitvaras", "All projects", and the two
+  counts. Their lists are sheets instead of popovers.
+- It has no permissions chip: Aitvaras reads and proposes, and a delegated chat
+  gets its permissions on its card.
+- A message for a device that is away stays on the phone as an outlined bubble
+  with "Queued, delivers when ‹device› is online".
+
 ## Chats
 
-- **Top:** the dragon mark and "Aitvaras", large, then search. Search covers chats and
+- **Top:** "Chats", large, then search. The Aitvaras row comes first. Search covers chats and
   messages, like the Mac's quick-input capsule.
 - **Projects as folders,** as in the sidebar: several can be open, a closed one
   shows the loudest state inside, then the recent chats and "Show more".
@@ -56,8 +96,7 @@ top. The first one is a working model of the app.
   quiet chat shows its device. The needs-you background and all states are the
   sidebar's. The line for a running chat needs an addition to the core's chat
   list; until then the row shows the state in words.
-- **New chat** is the dock's Dusk button. A project's "+" starts a chat in that
-  project.
+- A project's "+" opens the start page on that project.
 - **Long press** opens the row's menu as a sheet, with the same entries as on
   the Mac: Rename, Choose glyph, Move to…, Archive, Delete…. On a project it
   offers New chat and Project settings.

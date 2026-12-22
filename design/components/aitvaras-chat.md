@@ -25,8 +25,9 @@ counts and come into the chat only when the user asks.
 - **Overlay shortcut: a quick input**, a floating glass capsule (48 pt high, at
   most 560 pt wide) with the dragon mark and one line of text. Return sends to
   Aitvaras, Esc closes it.
-- **Android: the start screen**, with the projects one tap away (designed when
-  the Android app starts).
+- **Android: the round Aitvaras button** beside the bar opens the start page,
+  which asks Aitvaras by default, and the chat is the first row in Chats
+  (`android.md`).
 
 ## Header
 
