@@ -24,7 +24,8 @@
 # Prints the tags the container image gets, one per line: the version, and
 # "latest" unless a higher version is tagged. Published releases don't
 # decide that: an image can be out while its release is still a draft, and
-# servers that pulled it must not get an older one after it.
+# servers that pulled it must not get an older one after it. Fails when the
+# tag's release is public: its image isn't replaced either.
 set -euo pipefail
 
 die() { echo "::error::$1" >&2; exit 1; }
@@ -33,6 +34,7 @@ number='(0|[1-9][0-9]{0,8})'
 release_tag="^v$number\.$number\.$number\$"
 [[ "${TAG:?}" =~ $release_tag ]] || die "not a release tag: $TAG"
 version=${TAG#v}
+version_tag=${TAG//./\\.} # as a regular expression
 : "${REPOSITORY:?}"
 
 # All releases as "<id> <draft> <tag>". Drafts are listed only for a token
@@ -50,7 +52,11 @@ is_highest() {
     [ "$highest" = "$version" ]
 }
 
+published="$TAG is already published. A published release isn't changed: devices may be installing it."
+
 if [ "${1:-}" = --image-tags ]; then
+    all=$(releases) || die "can't list the releases"
+    if grep -q "^[0-9]* false $version_tag\$" <<< "$all"; then die "$published"; fi
     tags=$(gh api --paginate "repos/$REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")') \
         || die "can't list the tags"
     echo "$version"
@@ -81,7 +87,7 @@ $marker"
         ;;
     1)
         read -r id draft _ <<< "$mine"
-        [ "$draft" = true ] || die "$TAG is already published. A published release isn't changed: devices may be installing it."
+        [ "$draft" = true ] || die "$published"
         body=$(gh api "repos/$REPOSITORY/releases/$id" --jq .body) || die "can't read the draft"
         [[ "$body" == *"$marker"* ]] || die "there is a draft release for $TAG that these workflows didn't make from $COMMIT. Delete the draft and rerun."
         ;;

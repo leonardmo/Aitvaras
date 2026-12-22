@@ -152,15 +152,17 @@ run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"
 is "latest although a higher version is still a draft" "$(state .latest)" v0.1.1
 
 echo "image tags"
-image() { # <tag> <all tags>
-    jq -n --arg t "$2" '{releases: [], tags: ($t / " " | map({(.): "x"}) | add)}' > "$STATE"
+image() { # <tag> <all tags> [<release>]
+    jq -n --arg t "$2" --argjson r "${3:-$first}" '{releases: [$r], tags: ($t / " " | map({(.): "x"}) | add)}' > "$STATE"
     TAG=$1 "$root/scripts/publish-release.sh" --image-tags 2>&1 | paste -sd ' ' - || echo failed
 }
-is "the first version" "$(image v0.1.0 "v0.1.0")" "0.1.0 latest"
+is "the first version" "$(image v0.1.0 "v0.1.0" "$(release 1 v0.1.0 true)")" "0.1.0 latest"
 is "the highest version" "$(image v0.10.0 "v0.1.0 v0.9.0 v0.10.0")" "0.10.0 latest"
 is "an older version, the higher one maybe only a draft" "$(image v0.1.1 "v0.1.0 v0.1.1 v0.2.0")" 0.1.1
-is "a tag that isn't a release doesn't count" "$(image v0.1.0 "v0.1.0 v2 v0.2.0-beta.1")" "0.1.0 latest"
-[[ "$(FAIL=matching-refs image v0.1.0 v0.1.0)" == *"can't list the tags"*failed ]] \
+is "a tag that isn't a release doesn't count" "$(image v0.2.0 "v0.1.0 v0.2.0 v3 v0.3.0-beta.1")" "0.2.0 latest"
+[[ "$(image v0.1.0 v0.1.0)" == *"already published"*failed ]] \
+    && ok "a published release's image isn't replaced" || wrong "a published release's image isn't replaced"
+[[ "$(FAIL=matching-refs image v0.2.0 v0.2.0)" == *"can't list the tags"*failed ]] \
     && ok "an error isn't an answer" || wrong "an error isn't an answer"
 
 echo "refused"
@@ -229,6 +231,9 @@ for file in "$root"/.github/workflows/{mac,server}-release.yml; do
 done
 workflow=$(sed 's/#.*//' "$root/.github/workflows/server-release.yml")
 is "server-release.yml: :latest comes only from --image-tags" "$(grep -c -- '--image-tags' <<< "$workflow") $(grep -c 'latest"\|:latest' <<< "$workflow" || true)" "1 0"
+is "server-release.yml: --image-tags comes before the first push" "$(grep -oE -- '--image-tags|docker push' <<< "$workflow" | head -n 1)" --image-tags
+is "server-release.yml: a manifest needs both halves of the key" "$(grep -c "HAS_SIGNING_KEY: .*secrets.UPDATE_SIGNING_KEY != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != ''" <<< "$workflow")" 1
+is "server-release.yml: one image job at a time, for all tags" "$(grep -c '^      group: publish-image$' <<< "$workflow")" 1
 is "server-release.yml: the files wait for the image" "$(awk '/^  publish:/ { on = 1 } on && /^    needs:/ { print; exit }' <<< "$workflow")" "    needs: [build, image]"
 is "mac-release.yml has no manual run" "$(sed 's/#.*//' "$root/.github/workflows/mac-release.yml" | grep -c workflow_dispatch || true)" 0
 

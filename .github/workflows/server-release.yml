@@ -15,7 +15,7 @@ name: Server release
 # Update signing (D32, #148): the repository variable
 # AITVARASD_UPDATE_PUBLIC_KEY (base64 raw Ed25519 public key) is built into
 # the binary, and the secret UPDATE_SIGNING_KEY (PEM private key) signs the
-# manifest. Without them the binaries can't update themselves, the release
+# manifest. Without both, the binaries can't update themselves, the release
 # carries no manifest and stays a draft.
 
 on:
@@ -221,14 +221,15 @@ jobs:
           set -euo pipefail
           version=${TAG#v}
           image="ghcr.io/${OWNER,,}/aitvarasd"
+          # The version, and "latest" unless a higher version is tagged. Fails
+          # when the release is public, before anything is pushed.
+          names=$(scripts/publish-release.sh --image-tags)
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           for arch in amd64 arm64; do
             loaded=$(gunzip -c "artifacts/aitvarasd-image-$arch.tar.gz" | docker load | sed -n 's/^Loaded image: //p')
             docker tag "$loaded" "$image:$version-$arch"
             docker push "$image:$version-$arch"
           done
-          # The version, and "latest" unless a higher version exists.
-          names=$(scripts/publish-release.sh --image-tags)
           tags=()
           for name in $names; do tags+=(-t "$image:$name"); done
           docker buildx imagetools create "${tags[@]}" \
@@ -248,7 +249,9 @@ jobs:
     permissions:
       contents: write
     env:
-      HAS_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
+      # Both halves: without the public one the binaries can't update
+      # themselves, and the missing manifest then keeps the release a draft.
+      HAS_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
