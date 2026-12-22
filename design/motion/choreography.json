@@ -504,5 +504,137 @@
         "spring": "snappy"
       }
     ]
+  },
+  "phone.openChat": {
+    "description": "A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while New chat becomes Send inside it. Back plays it the other way; the system's back gesture drives it with the finger.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "chat",
+        "property": "offsetX",
+        "from": "100%",
+        "to": 0,
+        "spring": "snappy"
+      },
+      {
+        "target": "list",
+        "property": "offsetX",
+        "from": 0,
+        "to": -84,
+        "spring": "snappy"
+      },
+      {
+        "target": "dock.glass",
+        "property": "frame",
+        "to": "composer",
+        "spring": "snappy",
+        "note": "the outline itself widens; its corners stay"
+      },
+      {
+        "target": "dock.newChat",
+        "property": "frame",
+        "to": "composer.send",
+        "spring": "snappy",
+        "note": "the circle shrinks and moves into the glass, never scaled"
+      },
+      {
+        "target": "dock.places",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "dock.composer",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "fast",
+        "easing": "out"
+      }
+    ]
+  },
+  "phone.search": {
+    "description": "The floating bar becomes the search field and rides up on the keyboard.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "dock.glass",
+        "property": "frame",
+        "to": "search",
+        "spring": "snappy",
+        "note": "as in phone.openChat"
+      },
+      {
+        "target": "dock.newChat",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "standard"
+      },
+      {
+        "target": "dock.places",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "dock.search",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "fast",
+        "easing": "out"
+      }
+    ]
+  },
+  "phone.changePlace": {
+    "description": "The selection slides to the pressed place; the places cross-fade.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "dock.selection",
+        "property": "offsetX",
+        "to": "place",
+        "spring": "snappy"
+      },
+      {
+        "target": "place.old",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "standard"
+      },
+      {
+        "target": "place.new",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "standard"
+      }
+    ]
+  },
+  "phone.sheet": {
+    "description": "A sheet rises from the bottom edge and follows the finger down again.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "sheet",
+        "property": "offsetY",
+        "from": "100%",
+        "to": 0,
+        "spring": "snappy"
+      },
+      {
+        "target": "scrim",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "standard"
+      }
+    ]
   }
 }

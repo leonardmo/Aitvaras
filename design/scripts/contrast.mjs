@@ -131,6 +131,16 @@ function pairs(get, mode) {
     list.push([`text.${fg} on added line`, get(`color.text.${fg}`), [content, get('color.state.finishedTint')], TEXT]);
     list.push([`text.${fg} on removed line`, get(`color.text.${fg}`), [content, get('color.risk.fill')], TEXT]);
   }
+  // The phone: glass groups and the bar over the backdrop, and the composer's
+  // risk chip on that glass while a chat slides away.
+  for (const [name, layers] of sidebars) {
+    const glassOver = [...layers, get('color.surface.glass')];
+    for (const fg of ['primary', 'secondary', 'link']) list.push([`text.${fg} on surface.glass over ${name}`, get(`color.text.${fg}`), glassOver, TEXT]);
+    list.push([`text.primary on surface.selection on surface.glass over ${name}`, get('color.text.primary'), [...glassOver, get('color.surface.selection')], TEXT]);
+    list.push([`risk.text on risk.fill on surface.glass over ${name}`, get('color.risk.text'), [...glassOver, get('color.risk.fill')], TEXT]);
+    // Red and link text isn't strong enough on the bare backdrop: always on glass.
+    list.push([`accent.destructive on surface.glass over ${name}`, get('color.accent.destructive'), glassOver, TEXT]);
+  }
   return list.map(([label, fg, bg, min]) => ({ label: `${label} (${mode})`, fg, bg, min }));
 }
 
