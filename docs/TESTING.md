@@ -295,7 +295,8 @@ cargo-deny`) to run exactly what CI runs.
   reads is tested with a stub (`KeychainKeyStoreTests`,
   `DeviceKeyAccessTests`). It checks that a good update keeps the
   designated requirement and the user's keychain search list, and
-  that each attack installs nothing: a tampered archive, an archive or
+  that each attack installs nothing: an archive changed by one bit, made
+  longer or cut short (each checked to differ from the good one), an archive or
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same
   version replayed, a feed that offers another version than the one
