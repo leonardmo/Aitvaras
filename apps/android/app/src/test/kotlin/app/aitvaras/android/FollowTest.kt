@@ -2,6 +2,9 @@ package app.aitvaras.android
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +19,7 @@ import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.Rows
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -120,5 +124,23 @@ class FollowTest {
         compose.waitForIdle()
         assertTrue(shown("row 300"))
         assertTrue(core.asked.none { it is WindowRequest.Tail })
+    }
+
+    @Test fun aChatThatTakesAnothersPlaceStaysWhereTheUserScrolled() {
+        val copy = Core(150)
+        val live = Core(150)
+        copy.send()
+        live.send()
+        var shownChat by mutableStateOf(copy)
+        compose.setContent { AitvarasTheme(dark = false) { Box(Modifier.fillMaxSize()) { Rows(shownChat.transcript, null, { CardInputs() }, None) } } }
+        compose.waitForIdle()
+        // Its device is back: the same chat, from there.
+        compose.runOnIdle { shownChat = live }
+        compose.waitForIdle()
+        repeat(2) { compose.onRoot().performTouchInput { swipeDown() }; compose.waitForIdle() }
+        compose.runOnIdle { live.total++; live.send() }
+        compose.waitForIdle()
+        assertFalse("pulled back to the end", shown("row 151"))
+        assertTrue(shown("Jump to latest"))
     }
 }

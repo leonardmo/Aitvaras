@@ -71,24 +71,28 @@ class NewChat(private val session: Session, project: ProjectRow) {
     fun start() {
         val text = draft.trim()
         val target = device ?: return
-        val chosen = project
+        // As it was at Start: the user may choose other things while it starts.
+        val chosen = Chosen(project.id, agent, model, effort, mode)
+        val account = account
         if (text.isEmpty() || starting) return
         session.startingChat = true
         session.act {
             try {
-                val id = target.core.startChatWith(chosen.id, agent, text, mode, model.ifEmpty { null }, effort.ifEmpty { null }, account)
+                val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account)
                 if (draft.trim() == text) draft = ""
                 // Not over what the user went to meanwhile.
                 if (session.newChat === this@NewChat) {
                     session.leaveNewChat()
                     session.open(target, id)
                 }
-                session.remember(chosen.id, agent, model, effort, mode)
+                session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode)
             } finally {
                 session.startingChat = false
             }
         }
     }
+
+    private class Chosen(val project: String, val agent: ChatAgent, val model: String, val effort: String, val mode: ChatMode)
 
     companion object {
         /**

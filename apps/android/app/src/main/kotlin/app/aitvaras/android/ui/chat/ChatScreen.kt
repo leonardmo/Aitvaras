@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -166,11 +167,19 @@ private fun FindBar(chat: OpenChat) {
     }
 }
 
-/** The transcript, newest at the bottom. It follows the end until the user scrolls away. */
+/**
+ * The transcript, newest at the bottom. It follows the end until the user
+ * scrolls away. Another chat in its place, or the same one from elsewhere,
+ * starts anew.
+ */
 @Composable
-internal fun Rows(transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions) {
+internal fun Rows(transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions) =
+    key(transcript) { TranscriptList(transcript, jump, inputs, actions) }
+
+@Composable
+private fun TranscriptList(transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions) {
     val list = rememberLazyListState()
-    var follows by remember(transcript) { mutableStateOf(true) }
+    var follows by remember { mutableStateOf(true) }
     val rows = remember(transcript.rows) { transcript.rows.filter { it.isShown }.asReversed() }
 
     // Only the user's own scrolling decides whether to follow.
