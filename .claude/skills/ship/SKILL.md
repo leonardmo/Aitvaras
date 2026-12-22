@@ -34,9 +34,10 @@ Follow `AGENTS.md` → "How work flows". Steps:
 8. **Review.** Run the `review-pr` skill on it (`review-pr <n>`, or
    `review-pr <n> critical` if the PR is security-relevant); otherwise it decides
    the level, and it picks the model, for every provider. After each round, copy
-   its `Review level` line into the PR description. Fix every Must fix, push, and
+   its `Review level` line into the PR description and delete an older
+   `Reviewed up to` line. Fix every Must fix, push, and
    run the same command again; it reviews what is left. With none open,
-   add its `Reviewed up to <sha>` line and run `gh pr merge --auto --squash`.
+   add its `Reviewed up to <sha>` line below it and run `gh pr merge --auto --squash`.
 9. **Report** the PR link and CI state. If CI goes red, read the failing
    job log (`gh run view --log-failed`) and fix it on the same branch.
 10. **Clean up** once the PR has merged: from another checkout, run

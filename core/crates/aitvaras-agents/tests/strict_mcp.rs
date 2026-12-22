@@ -300,6 +300,38 @@ async fn codex_reach_switches() {
     );
 }
 
+/// Only the gateway may use its name (#238): without one in the launch, a
+/// server the user configured as `aitvaras` is one of the home's own.
+#[tokio::test(start_paused = true)]
+async fn codex_drops_a_home_server_with_the_gateways_name_without_a_gateway() {
+    let mut without = spec(PermissionPolicy::Auto, McpReach::default());
+    without.gateway = None;
+    // A one-shot run gets no gateway entry, even if the launch has one.
+    let mut one_shot = spec(PermissionPolicy::Auto, McpReach::default());
+    one_shot.one_shot = true;
+    let mut lockdown = spec(
+        PermissionPolicy::Lockdown,
+        McpReach {
+            cli_servers: true,
+            ..McpReach::default()
+        },
+    );
+    lockdown.gateway = None;
+    for launch in [without, one_shot, lockdown] {
+        let (config, servers) = codex_start(launch).await;
+        assert_eq!(
+            config["mcp_servers"],
+            json!({
+                "tracker": { "enabled": false },
+                "aitvaras": { "enabled": false },
+            })
+        );
+        // If Codex reports it as running anyway, it isn't shown as ours.
+        assert_eq!(servers[0].name, "aitvaras");
+        assert_eq!(servers[0].origin, McpOrigin::Cli);
+    }
+}
+
 #[test]
 fn codex_origins() {
     use codex::origin;

@@ -51,6 +51,8 @@ echo /etc/apparmor.d/aitvaras-sandbox > "$deb/DEBIAN/conffiles"
 install -m 0755 deploy/deb/postinst "$deb/DEBIAN/postinst"
 install -m 0755 deploy/deb/prerm "$deb/DEBIAN/prerm"
 install -m 0644 deploy/deb/aitvarasd.service "$deb/usr/lib/systemd/user/aitvarasd.service"
+# A checkout's 0.1.0+7 (scripts/server-version.sh) is a valid Debian version
+# as it is, between 0.1.0 and 0.1.1.
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$deb_arch/" deploy/deb/control.in > "$deb/DEBIAN/control"
 dpkg-deb --root-owner-group --build "$deb" "dist/aitvarasd_${version}_${deb_arch}.deb"
 

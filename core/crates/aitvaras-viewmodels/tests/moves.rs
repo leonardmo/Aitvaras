@@ -1238,6 +1238,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // Some tests read what git prints.
+        .env("LC_ALL", "C")
+        // Set by `inherited_git_variables_never_point_a_move_at_another_repository`.
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .output()
         .unwrap();
     assert!(
@@ -1336,6 +1342,16 @@ async fn a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder() {
     assert_eq!(git(&repo, &["status", "--porcelain"]), status_before);
     assert_eq!(git(&repo, &["for-each-ref", "refs/aitvaras"]), "");
     assert_eq!(git(&target, &["for-each-ref", "refs/aitvaras"]), "");
+    // Both hold every object they need themselves. The packed work is no
+    // longer on a branch, and fsck follows such a commit only by name.
+    git(&target, &["fsck", "--full"]);
+    let left = git(&repo, &["fsck", "--full"]);
+    let packed: Vec<&str> = left
+        .lines()
+        .filter_map(|line| line.strip_prefix("dangling commit "))
+        .collect();
+    assert_eq!(packed.len(), 1, "{left}");
+    git(&repo, &["fsck", "--full", packed[0]]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1390,6 +1406,86 @@ async fn a_git_chat_into_an_existing_clone_never_overwrites_its_branch() {
         .await
         .unwrap_err();
     assert!(mac.owns(&second) && mac.status(&second) == Some(chats::ChatStatus::Idle));
+}
+
+/// Every file below `dir` with its content.
+fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+    found
+}
+
+/// Started from a git hook or a repository's tooling, the app inherits
+/// variables that point git at that repository (#228). Whole Moves run in a
+/// child process that has them, since a test can't change its own
+/// environment safely.
+#[test]
+fn inherited_git_variables_never_point_a_move_at_another_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]);
+    // The same content as the chat's uncommitted files: git doesn't store
+    // an object again that it finds through an alternate.
+    std::fs::write(other.join("app.txt"), "v2\n").unwrap();
+    std::fs::write(other.join("notes.md"), "todo\n").unwrap();
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-q", "-m", "theirs"]);
+    let before = files(&other);
+    let common = other.join(".git");
+    let objects = common.join("objects");
+    let all = [
+        ("GIT_COMMON_DIR", &common),
+        ("GIT_OBJECT_DIRECTORY", &objects),
+        ("GIT_ALTERNATE_OBJECT_DIRECTORIES", &objects),
+    ];
+    let new_folder = "a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder";
+    let into_a_clone = "a_git_chat_into_an_existing_clone_never_overwrites_its_branch";
+    // Together, and each alone: one could hide what another does. All at
+    // once, so the test stays short on a busy machine.
+    let children: Vec<_> = [
+        (&all[..], new_folder),
+        (&all[..], into_a_clone),
+        (&all[..1], new_folder),
+        (&all[1..2], new_folder),
+        (&all[2..], new_folder),
+    ]
+    .into_iter()
+    .map(|(variables, moves)| {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([moves, "--exact"])
+            .envs(variables.iter().copied())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        (variables, moves, child)
+    })
+    .collect();
+    let done: Vec<_> = children
+        .into_iter()
+        .map(|(variables, moves, child)| (variables, moves, child.wait_with_output().unwrap()))
+        .collect();
+    let mut failed = String::new();
+    for (variables, moves, out) in done {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() || !text.contains("1 passed") {
+            failed += &format!("{variables:?} {moves}: {text}\n");
+        }
+    }
+    // Both in one message: a failed Move may have written there too.
+    let untouched = files(&other) == before;
+    assert!(
+        untouched && failed.is_empty(),
+        "untouched: {untouched}\n{failed}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
