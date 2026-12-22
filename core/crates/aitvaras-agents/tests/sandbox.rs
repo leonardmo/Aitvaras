@@ -776,3 +776,54 @@ async fn a_launch_cant_swap_its_own_folders_for_links() {
     std::os::unix::fs::symlink(&keys, &account).expect("link");
     assert!(launch::ensure_account_home(&account).is_err());
 }
+
+/// With the home folder as the project, an agent moves the folder above a
+/// denied file to read it under another name, or plants a link where a CLI
+/// keeps its cache, for the next launch to open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_folder_project_doesnt_open_what_is_denied() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let host = home.host(&layout);
+    let browser = home.path.join("browser");
+    std::fs::create_dir_all(&browser).expect("browser");
+    std::fs::write(browser.join("Cookies"), "cookies").expect("cookies");
+    let host = Host {
+        deny: vec![layout.denied.clone(), browser.clone()],
+        ..host
+    };
+    let mut in_home = spec(&layout, PermissionPolicy::Auto);
+    in_home.extra_dirs.push(home.path.clone());
+    let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let at = path(&home.path);
+    for attack in [
+        format!("cd '{at}' && mv .config/gh g && cat g/hosts.yml"),
+        format!("cd '{at}' && mv .config c && cat c/gh/hosts.yml"),
+    ] {
+        let out = run(&sh(&attack));
+        assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
+
+    let caches = if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    };
+    let cache = home.path.join(caches).join("codex");
+    let plant = format!(
+        "mkdir -p '{}' && ln -s '{}' '{}'",
+        path(&home.path.join(caches)),
+        path(&browser),
+        path(&cache)
+    );
+    assert!(
+        run(&sh(&plant)).starts_with("ESCAPED"),
+        "harmless by itself"
+    );
+    let next = spec(&layout, PermissionPolicy::Auto);
+    let next = sandbox::for_launch(AgentKind::Codex, &next, &host).expect("sandboxed");
+    assert!(!next.policy.write_dirs.contains(&browser));
+    let out = runner(&next, &layout, &home.path)(&args(&["read", &path(&browser.join("Cookies"))]));
+    assert!(out.starts_with("BLOCKED"), "{out}");
+}

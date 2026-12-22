@@ -594,7 +594,21 @@ fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<Path
             AgentKind::Claude => "claude-cli-nodejs",
             AgentKind::Codex => "codex",
         };
-        paths.push(caches.join(cache));
+        // Not through a link: a launch whose project is the home folder
+        // could have planted one that leads into a denied folder.
+        let cache = caches.join(cache);
+        let in_place = home
+            .canonicalize()
+            .ok()
+            .zip(cache.strip_prefix(home).ok())
+            .is_some_and(|(home, rest)| {
+                cache
+                    .canonicalize()
+                    .is_ok_and(|real| real == home.join(rest))
+            });
+        if in_place {
+            paths.push(cache);
+        }
         // Claude Code keeps its login in the macOS keychain and saves a
         // refreshed token there (D13). Items stay protected by their own
         // access lists.
