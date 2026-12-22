@@ -7973,8 +7973,9 @@ data class ApprovalCardView (
     var `createdMs`: kotlin.ULong
     , 
     /**
-     * The chat whose agent asked, where one did: the card shows in that
-     * chat too, not only on the Activity page (S1).
+     * The chat that has to show this card itself: one of its agent's calls
+     * to Aitvaras's own tools (S1). `None` for the agent's other tools,
+     * whose card is already a row in the transcript.
      */
     var `chat`: kotlin.String? = null 
     
