@@ -350,7 +350,8 @@ cargo-deny`) to run exactly what CI runs.
 - **Publishing a release** (`scripts/test-publish-release.sh`, in CI): with a
   stand-in for `gh`, a release stays a draft until both platforms' files are
   there, an older version doesn't become latest, a leftover draft or a moved
-  tag is refused, and no manual run can publish. Only a real tag shows that
+  tag is refused, a tag without its heading in `CHANGELOG.md`, or with entries
+  still under Unreleased, stops before the build, and no manual run can publish. Only a real tag shows that
   GitHub behaves like the stand-in.
 - **Update signatures** (`scripts/test-update-signature.sh`, in CI): with
   throwaway keys, the release workflows write neither the server's manifest

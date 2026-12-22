@@ -131,6 +131,7 @@ jobs:
             echo "::error::not a release version: $version"
             exit 1
           fi
+          scripts/check-changelog.sh "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
