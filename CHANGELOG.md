@@ -7,6 +7,12 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- "Move when this turn ends" didn't happen when a message was queued: the
+  queue started the next turn first. The Move goes first now, and the queue
+  moves along and goes on where the chat arrives.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
@@ -99,9 +105,6 @@ Notable changes per release. The format follows
 - With a handover card open, a failed turn the old agent had started itself
   offered Retry for the message before it, and answering the card could end
   that turn in the middle.
-- "Move when this turn ends" didn't happen when a message was queued: the
-  queue started the next turn first. The Move goes first now, and the queue
-  moves along and goes on where the chat arrives.
 
 ## [0.1.0] - 2026-12-21
 
