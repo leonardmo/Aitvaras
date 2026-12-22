@@ -31,14 +31,8 @@ actor ClaudeRun: AgentRun {
     private var assistantFailure: AgentFailure?
     private var usageFailure: AgentFailure?
     private var closed = false
-    /// The wire fails its waiting requests before it reports the disconnect,
-    /// so a turn can end on a dead wire while `closed` is still false.
-    var isClosed: Bool {
-        get async {
-            if closed { return true }
-            return await wire.failureReport != nil
-        }
-    }
+    /// A crash ends the turn in `disconnected`, which sets `closed` first.
+    var isClosed: Bool { closed }
     private var terminalFailure: AgentFailure?
     private let verifiesResumeIdentity: Bool
     private var modeState: AgentModeState
