@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -97,7 +98,7 @@ private fun PlacesBar(current: Place, waiting: Int, show: (Place) -> Unit) = Nav
         NavigationBarItem(
             selected = place == current, onClick = { show(place) },
             icon = {
-                BadgedBox({ if (place == Place.Activity && waiting > 0) CountBadge(waiting) }) { Symbol(place.symbol) }
+                BadgedBox({ if (place == Place.Activity && waiting > 0) CountBadge(waiting, Modifier.offset(T.Space.sm, -T.Space.xs)) }) { Symbol(place.symbol) }
             },
             label = { Text(place.name, style = TypeRole.Caption.style(T.FontWeight.medium)) },
             colors = NavigationBarItemDefaults.colors(

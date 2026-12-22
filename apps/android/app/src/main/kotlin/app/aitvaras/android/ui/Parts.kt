@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +24,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,8 +104,9 @@ fun SwitchRow(label: String, hint: String, on: Boolean, enabled: Boolean = true,
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(title: String, close: () -> Unit, content: @Composable () -> Unit) {
-    ModalBottomSheet(close, containerColor = T.Color.Surface.card()) {
-        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = T.Space.lg)) {
+    // Open to its full height at once, and above the keyboard: a form in it stays in view.
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = T.Color.Surface.card()) {
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = T.Space.lg)) {
             Text(
                 title, Modifier.padding(horizontal = T.Space.lg).padding(bottom = T.Space.sm).semantics { heading() }, color = T.Color.Text.primary(),
                 style = TypeRole.Title3.style(T.FontWeight.semibold),
@@ -158,6 +161,7 @@ fun Tag(text: String, @DrawableRes symbol: Int? = null) = Row(
     Text(text, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
 }
 
-/** "5 min ago", "Yesterday", "Dec 3". */
-fun age(ms: ULong): String =
-    DateUtils.getRelativeTimeSpanString(ms.toLong(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+/** "Now", "5 min. ago", "Yesterday", "Dec 3". */
+fun age(ms: ULong, now: Long = System.currentTimeMillis()): String =
+    if (now - ms.toLong() < DateUtils.MINUTE_IN_MILLIS) "Now"
+    else DateUtils.getRelativeTimeSpanString(ms.toLong(), now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()

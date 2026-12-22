@@ -569,11 +569,7 @@ fn real_path(file: &std::fs::File) -> std::io::Result<PathBuf> {
     std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
-#[cfg(not(any(
-    target_vendor = "apple",
-    target_os = "linux",
-    target_os = "android"
-)))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
 fn real_path(_file: &std::fs::File) -> std::io::Result<PathBuf> {
     Err(std::io::Error::other(
         "attaching files isn't supported on this system",
