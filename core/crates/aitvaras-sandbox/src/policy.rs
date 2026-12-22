@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::real::real_path;
+
 /// The network a sandboxed process gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -137,7 +139,8 @@ impl Policy {
 
     /// Allows writing in `dir`. A folder that doesn't exist is skipped:
     /// a rule for a path that appears later could be a symlink planted to
-    /// widen it.
+    /// widen it. One given below macOS's data volume (`/System/Volumes/Data`)
+    /// keeps that spelling, which allows nothing.
     pub fn write_dir(&mut self, dir: &Path) -> &mut Self {
         if let Ok(real) = dir.canonicalize()
             && real.is_dir()
@@ -161,9 +164,12 @@ impl Policy {
 
     /// Denies reading `path` and everything below it. Paths that don't
     /// exist are kept as given, so one created later is covered on macOS;
-    /// Linux only knows existing paths.
+    /// Linux only knows existing paths. An existing one is denied under the
+    /// path the kernel reports ([`crate::real`]).
     pub fn deny_read(&mut self, path: &Path) -> &mut Self {
-        let real = resolve_leaf(path).unwrap_or_else(|| path.to_path_buf());
+        let real = real_path(path)
+            .or_else(|| Some(real_path(path.parent()?)?.join(path.file_name()?)))
+            .unwrap_or_else(|| path.to_path_buf());
         if !self.deny_read.contains(&real) {
             self.deny_read.push(real);
         }
@@ -175,7 +181,7 @@ impl Policy {
     /// folder that doesn't exist is skipped, so a path that appears later
     /// can't be a planted symlink.
     pub fn read_dir(&mut self, dir: &Path) -> &mut Self {
-        if let Ok(real) = dir.canonicalize()
+        if let Some(real) = real_path(dir)
             && real.is_dir()
             && !self.read_dirs.contains(&real)
         {
@@ -581,6 +587,106 @@ mod tests {
             vec![root.join(".claude")]
         );
         policy.validate().unwrap();
+    }
+
+    /// macOS finds a folder under any case and either Unicode form of its
+    /// name, and below the data volume's own mount point (#248). The policy
+    /// has to compare the one path the kernel reports.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn other_spellings_of_a_folder_are_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        // On disk with a composed a-umlaut.
+        let state = root.join("Zust\u{e4}nde");
+        std::fs::create_dir_all(state.join("Projects/General/.git")).unwrap();
+        std::fs::create_dir_all(state.join("Attachments/A")).unwrap();
+        std::fs::write(state.join("Key"), "").unwrap();
+        for other in [
+            root.join("zust\u{e4}nde"),
+            root.join("ZUST\u{c4}NDE"),
+            root.join("Zusta\u{308}nde"),
+            root.join("zusta\u{308}nde"),
+            Path::new("/System/Volumes/Data").join(state.strip_prefix("/").unwrap()),
+        ] {
+            assert!(other.exists(), "this volume doesn't know {other:?}");
+            // A project's folder is given in its own spelling.
+            let project = root.join("zust\u{e4}nde");
+            let mut policy = Policy::new();
+            policy.deny_read(&other);
+            policy.deny_read(&other.join("key"));
+            // Missing for now: its folder still counts.
+            policy.deny_read(&other.join("later"));
+            policy.write_dir(&project.join("projects/general"));
+            policy.write_file(&project.join("projects/cli.json"));
+            policy.read_dir(&other.join("attachments/a"));
+            policy.protect(
+                &project.join("projects/general/.git/hooks"),
+                Missing::Folder,
+            );
+            assert_eq!(
+                policy.deny_read,
+                vec![state.clone(), state.join("Key"), state.join("later")],
+                "{other:?}"
+            );
+            assert!(policy.is_read_denied(&state.join("core.sqlite")));
+            // What is carved out of it still is, and only that.
+            let general = state.join("Projects/General");
+            assert!(!policy.is_read_denied(&general.join("a.md")));
+            assert!(!policy.is_read_denied(&state.join("Projects/cli.json")));
+            assert!(!policy.is_read_denied(&state.join("Attachments/A/shot.png")));
+            assert!(policy.is_read_denied(&state.join("Attachments/B/shot.png")));
+            // Protected paths below it are pinned.
+            let hooks = general.join(".git/hooks");
+            assert!(policy.protect.contains(&hooks), "{:?}", policy.protect);
+            assert_eq!(policy.ancestors_to_pin(&hooks), vec![general.join(".git")]);
+        }
+    }
+
+    /// A file with a second name keeps the one it was denied under: the
+    /// kernel may report either.
+    #[test]
+    fn a_denied_file_with_two_names_keeps_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("first"), "").unwrap();
+        std::fs::hard_link(root.join("first"), root.join("second")).unwrap();
+        for name in ["first", "second"] {
+            let mut policy = Policy::new();
+            policy.deny_read(&root.join(name));
+            assert_eq!(policy.deny_read, vec![root.join(name)]);
+        }
+    }
+
+    /// A folder this user can't open (macOS guards some, like Mail) is
+    /// denied all the same.
+    #[test]
+    fn a_folder_that_cant_be_opened_is_still_denied() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let closed = root.join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let mut policy = Policy::new();
+        policy.deny_read(&closed);
+        #[cfg(target_os = "macos")]
+        policy
+            .deny_read(&Path::new("/System/Volumes/Data").join(closed.strip_prefix("/").unwrap()));
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(policy.deny_read, vec![closed]);
+    }
+
+    /// Denying a named pipe never waits for its other end.
+    #[test]
+    fn a_denied_pipe_never_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().canonicalize().unwrap().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let mut policy = Policy::new();
+        policy.deny_read(&pipe);
+        assert_eq!(policy.deny_read, vec![pipe]);
     }
 
     #[test]
