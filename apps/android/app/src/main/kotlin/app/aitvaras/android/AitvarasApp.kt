@@ -1,0 +1,116 @@
+package app.aitvaras.android
+
+import android.app.Application
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import app.aitvaras.android.device.KeystoreBox
+import app.aitvaras.android.device.KeystoreKeyStore
+import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.SavedPlace
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.SettingValues
+import app.aitvaras.android.session.words
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+
+/** Owns the one core of this process; activities come and go. */
+class AitvarasApp : Application() {
+    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var session by mutableStateOf<Session?>(null)
+        private set
+
+    /** Why the core didn't open, in words for the user. */
+    var problem by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Settings > Appearance. The core keeps it; the copy here only gives the
+     * first frame the right look before the core is open.
+     */
+    val look: Look
+        get() {
+            val setting = session?.settings?.rows?.firstOrNull { it.id == "appearance.mode" } ?: return Look.of(remembered.getString(LOOK, null))
+            return Look.of(SettingValues.string(setting.valueJson))
+        }
+    private val remembered by lazy { getSharedPreferences("look", MODE_PRIVATE) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // No backup copy ever leaves the phone, also from a tool that ignores the manifest.
+        val state = File(noBackupFilesDir, "state")
+        main.launch {
+            try {
+                val opened = Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this@AitvarasApp), SharedFiles(this@AitvarasApp), main)
+                session = opened
+                main.launch { rememberLook() }
+                ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+                    override fun onStart(owner: LifecycleOwner) {
+                        opened.inFront = true
+                        // The Keystore may only have been busy, as after a restart.
+                        if (opened.devicesProblem != null) main.launch { connect(opened, state) }
+                    }
+
+                    override fun onStop(owner: LifecycleOwner) {
+                        opened.inFront = false
+                    }
+                })
+                saved?.let(opened::restore)
+                wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
+                connect(opened, state)
+            } catch (error: Exception) {
+                problem = error.words()
+            }
+        }
+    }
+
+    private suspend fun connect(session: Session, state: File) = session.connect(
+        keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
+        peers = File(state, "peers.json"),
+        name = Build.MODEL,
+        version = BuildConfig.VERSION_NAME,
+    )
+
+    private suspend fun rememberLook() = snapshotFlow { if (session?.settings?.hasLoaded == true) look else null }.filterNotNull().distinctUntilChanged()
+        .collect { remembered.edit().putString(LOOK, it.name.lowercase()).apply() }
+
+    /** From a tapped notification, also before the core is open. */
+    fun open(device: String, chat: String) {
+        val session = session
+        if (session == null) wanted = device to chat else session.openWhenKnown(device, chat)
+    }
+
+    private var wanted: Pair<String, String>? = null
+
+    /** Only for a new process: else the session still has it all. */
+    fun restore(place: SavedPlace) {
+        if (session == null) saved = place
+    }
+
+    private var saved: SavedPlace? = null
+
+    private companion object {
+        const val LOOK = "mode"
+    }
+}
+
+enum class Look {
+    System, Light, Dark;
+
+    companion object {
+        /** A value from a newer version follows the system. */
+        fun of(value: String?) = entries.firstOrNull { it.name.lowercase() == value } ?: System
+    }
+}

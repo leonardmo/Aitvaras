@@ -1,0 +1,346 @@
+package app.aitvaras.android.ui.chat
+
+import androidx.compose.ui.util.lerp
+import app.aitvaras.android.ui.LineButton
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.coerceAtLeast
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.aitvaras.android.R
+import app.aitvaras.android.session.Attachments
+import app.aitvaras.android.session.NewChat
+import app.aitvaras.android.session.OpenChat
+import app.aitvaras.android.session.PairedDevice
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.Dock
+import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.Motion
+import app.aitvaras.android.ui.Symbol
+import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.WellField
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.rememberField
+import app.aitvaras.tokens.AitvarasTokens as T
+import java.text.DateFormat
+import java.util.Date
+import kotlin.math.roundToInt
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.QueuedMessage
+import uniffi.aitvaras_viewmodels.StopActions
+import uniffi.aitvaras_viewmodels.TurnAction
+import uniffi.aitvaras_viewmodels.UsageLimitOptions
+
+val ChatAgent.title: String
+    get() = when (this) {
+        ChatAgent.CLAUDE_CODE -> "Claude Code"
+        ChatAgent.CODEX -> "Codex"
+    }
+
+/** The composer's face of the dock (composer.md; android.md, "Composer"). */
+@Composable
+fun Composer(session: Session, chat: OpenChat) {
+    val device = chat.device ?: return
+    val live = chat.transcript.live
+    val settings = runSettings(session, chat)
+    val summary = chat.summary
+    var choosing by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Notes(session, chat, device)
+        Writer(
+            chat.draft, { chat.draft = it }, "Message", chat.attachments, { AttachButton(session, chat.attachments) },
+            { settings?.let { ModelChip(it) { choosing = true } } },
+        ) {
+            UsagePill(device.details?.usage?.firstOrNull { it.agent == summary?.agent && it.account == summary.account }, live?.context)
+            settings?.let { ModeChip(it) { choosing = true } }
+        }
+    }
+    if (choosing && settings != null) SettingsSheet(settings, { choosing = false })
+}
+
+/** The same for a chat that doesn't exist yet. Its options are on the page above. */
+@Composable
+fun StartComposer(session: Session, chat: NewChat) =
+    Writer(chat.draft, { chat.draft = it }, "First message", chat.attachments, { AttachButton(session, chat.attachments) }, {}) {
+        UsagePill(chat.usage, null)
+    }
+
+private const val FILES = 0
+private const val FIELD = 1
+private const val ATTACH = 2
+private const val MODEL = 3
+private const val TOOLS = 4
+
+/**
+ * One line until the user writes: then the text goes above the tools, over
+ * the whole width. The field is the same one in both, so it keeps its cursor
+ * and the keyboard. Send is the dock's button, at the right.
+ */
+@Composable
+private fun Writer(
+    text: String, change: (String) -> Unit, hint: String, files: Attachments, attach: @Composable () -> Unit, model: @Composable () -> Unit,
+    tools: @Composable RowScope.() -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val writes = focused || text.isNotEmpty() || files.items.isNotEmpty()
+    val open by animateFloatAsState(if (writes) 1f else 0f, Motion.snappy(), label = "writes")
+    val seen by animateFloatAsState(if (writes) 1f else 0f, Motion.fade(), label = "model")
+    LeavesWithKeyboard(focused)
+    Layout(
+        {
+            Box { StagedFiles(files) }
+            Field(text, hint, change) { focused = it }
+            Box { attach() }
+            Box(Modifier.graphicsLayer { alpha = seen }) { if (writes || seen > 0f) model() }
+            Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically, content = tools)
+        },
+        Modifier.fillMaxWidth(),
+    ) { children, constraints ->
+        val width = constraints.maxWidth
+        val inset = 6.dp.roundToPx()
+        val touch = T.Control.touch.roundToPx()
+        val gap = T.Space.sm.roundToPx()
+        val send = inset + touch + inset
+        val free = Constraints(maxWidth = width)
+        val attached = children[ATTACH].measure(free)
+        val end = children[TOOLS].measure(free)
+        val left = inset + attached.width
+        val chip = children[MODEL].measure(Constraints(maxWidth = (width - left - end.width - gap - send).coerceAtLeast(0)))
+        val edge = T.Space.md.roundToPx()
+        val staged = children[FILES].measure(Constraints(maxWidth = width - 2 * edge))
+        val narrow = width - left - send - (if (end.width > 0) end.width + gap else 0) + inset
+        val wide = width - 2 * 20.dp.roundToPx()
+        val field = children[FIELD].measure(Constraints.fixedWidth(lerp(narrow.toFloat(), wide.toFloat(), open).roundToInt().coerceAtLeast(0)))
+        // The field's own room above and below its text belongs to these.
+        val low = 53.dp.roundToPx()
+        val above = if (staged.height > 0) edge + staged.height + 9.dp.roundToPx() else 5.dp.roundToPx()
+        val height = if (writes) above + field.height + low else maxOf(Dock.height.roundToPx(), field.height + 2 * inset)
+        layout(width, height) {
+            staged.place(edge, edge)
+            field.place(
+                lerp((left - T.Space.xs.roundToPx()).toFloat(), 20.dp.toPx(), open).roundToInt(),
+                height - field.height - lerp(inset.toFloat(), low.toFloat(), open).roundToInt(),
+            )
+            val middle = height - inset - touch / 2
+            attached.place(inset, middle - attached.height / 2)
+            chip.place(left, middle - chip.height / 2)
+            end.place(width - send - end.width, middle - end.height / 2)
+        }
+    }
+}
+
+@Composable
+private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (Boolean) -> Unit) {
+    var field by rememberField(text)
+    val style = TypeRole.Row.style().copy(color = T.Color.Text.primary(), lineHeight = 22.sp)
+    // A long message scrolls in its field: the chat above it stays readable.
+    val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.3f).toDp() }.coerceIn(94.dp, 320.dp)
+    BasicTextField(
+        field,
+        {
+            field = it
+            if (it.text != text) change(it.text)
+        },
+        Modifier.heightIn(min = T.Control.touch, max = most).onFocusChanged { focus(it.isFocused) }.semantics { contentDescription = hint },
+        textStyle = style, cursorBrush = SolidColor(T.Color.Line.focus()), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+        decorationBox = { inner ->
+            Box(Modifier.padding(vertical = 13.dp), contentAlignment = Alignment.CenterStart) {
+                if (field.text.isEmpty()) Text(hint, color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
+                inner()
+            }
+        },
+    )
+}
+
+/** Closing the keyboard ends the writing, so an empty field is one line again. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LeavesWithKeyboard(focused: Boolean) {
+    val manager = LocalFocusManager.current
+    val shown = WindowInsets.isImeVisible
+    var was by remember { mutableStateOf(false) }
+    LaunchedEffect(shown, focused) {
+        if (was && !shown && focused) manager.clearFocus()
+        was = shown && focused
+    }
+}
+
+/** What waits or stands still in this chat, above the field. */
+@Composable
+private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
+    val live = chat.transcript.live ?: return
+    fun turn(action: TurnAction) = session.act { device.core.turnAction(chat.id, action) }
+    val handover = live.handover?.takeIf { it.card == null }
+    if (live.reviewing.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
+    Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
+        for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
+        if (live.queue.isNotEmpty()) Queue(live.queue, live.queuePaused, ::turn) { message, text, finished ->
+            session.act {
+                var saved = false
+                try {
+                    device.core.turnAction(chat.id, TurnAction.SaveQueued(message.id, text))
+                    saved = true
+                } finally {
+                    finished(saved)
+                }
+            }
+        }
+        live.stop?.let { StopRow(it, ::turn) }
+        if (live.automationPaused) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Automation paused until you resume or send a message.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            LineButton("Resume") { turn(TurnAction.Resume) }
+        }
+        handover?.let { QuietLine(R.drawable.sym_swap_horiz, HandoverWords.line(it), wraps = true) }
+    }
+}
+
+/** In place of the composer: whose copy this is and what leads to the chat itself, or that the chat is archived. */
+@Composable
+fun InsteadOfComposer(session: Session, chat: OpenChat) = Row(
+    Modifier.fillMaxWidth().heightIn(min = Dock.height).padding(start = 20.dp, end = T.Space.md, top = T.Space.s, bottom = T.Space.s),
+    horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
+) {
+    val device = chat.device
+    if (device != null) {
+        Symbol(R.drawable.sym_archive, tint = T.Color.Text.secondary(), size = 18.dp)
+        Text("This chat is archived.", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        AitvarasButton("Unarchive", small = true) { session.act { device.core.setChatArchived(chat.id, false) } }
+        return@Row
+    }
+    val copy = session.copy(chat.id) ?: return@Row
+    val owner = session.devices.firstOrNull { it.id == copy.owner }
+    val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
+    Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
+    Text(
+        if (owner?.isOnline == true) "A copy. $name runs this chat." else "A copy. $name is offline.", Modifier.weight(1f), color = T.Color.Text.primary(),
+        style = TypeRole.Body.style(),
+    )
+    if (owner?.isOnline == true) {
+        if (owner.isBlocked) AitvarasButton("Allow…", small = true) { session.showDevice(owner) }
+        else if (owner.chat(chat.id) != null) AitvarasButton("Open on $name", kind = ButtonKind.Primary, small = true) { session.open(owner, chat.id) }
+    }
+}
+
+/** Messages that wait for their turn (chat.md, "Queue"). */
+@Composable
+private fun Queue(
+    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+) {
+    var editing by remember { mutableStateOf<QueuedMessage?>(null) }
+    if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
+    for (message in queue) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Symbol(R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
+            Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
+                Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
+                val note = message.waitingOn?.let { "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
+                if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
+            }
+            if (message.waitingOn == null) {
+                if (!message.held) IconAction(R.drawable.sym_bolt, "Stop the running turn and send this message now") { turn(TurnAction.SendQueuedNow(message.id)) }
+                IconAction(R.drawable.sym_edit, "Edit") {
+                    turn(TurnAction.HoldQueued(message.id))
+                    editing = message
+                }
+            }
+            IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }
+        }
+    }
+    editing?.let { message ->
+        var text by remember(message.id) { mutableStateOf(TextFieldValue(message.text, TextRange(message.text.length))) }
+        val done = remember(message.id) { mutableStateOf(false) }
+        var saving by remember(message.id) { mutableStateOf(false) }
+        // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
+        DisposableEffect(message.id) {
+            onDispose { if (!done.value) turn(TurnAction.ReleaseQueued(message.id)) }
+        }
+        fun release() {
+            editing = null
+        }
+        Ask(
+            "Edit message", ::release,
+            confirm = {
+                AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.text.isNotBlank() && !saving) {
+                    saving = true
+                    // It closes once the text has arrived, so an unreachable device loses nothing.
+                    save(message, text.text) { saved ->
+                        saving = false
+                        done.value = saved
+                        if (saved) editing = null
+                    }
+                }
+            },
+        ) { WellField(text, "Message", maxLines = 12) { text = it } }
+    }
+}
+
+/** What the last stopped turn offers (chat.md, "Stopped turns", "Usage limits"). */
+@Composable
+private fun StopRow(stop: StopActions, turn: (TurnAction) -> Unit) {
+    val limit = stop.usageLimit
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.xs), itemVerticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(end = T.Space.xs), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+            Symbol(if (limit == null) R.drawable.sym_pause else R.drawable.sym_hourglass_empty, tint = T.Color.State.stopped(), size = T.Icon.frameSm)
+            Text(if (limit == null) "Stopped by you" else limitTitle(limit), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        }
+        if (limit == null) {
+            if (stop.canRetry) LineButton("Retry") { turn(TurnAction.Retry(stop.afterSeq)) }
+            LineButton("Continue") { turn(TurnAction.Continue(stop.afterSeq)) }
+        } else {
+            for (agent in limit.continueWith) LineButton("Continue with ${agent.title}") { turn(TurnAction.ContinueWith(stop.afterSeq, agent)) }
+            if (limit.continuesAtMs != null || limit.autoContinue) {
+                LineButton(if (limit.autoContinue) "Don't continue then" else "Continue then") { turn(TurnAction.AutoContinue(!limit.autoContinue)) }
+            }
+        }
+    }
+}
+
+fun limitTitle(limit: UsageLimitOptions): String {
+    val at = limit.continuesAtMs ?: return "Usage limit reached."
+    return "Usage limit reached. It resets at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))}."
+}

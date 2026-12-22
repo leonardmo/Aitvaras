@@ -468,7 +468,8 @@ impl RemoteClient {
                 action: Action::PreviewMove { .. },
             } => MOVE_MARGIN,
             AppMessage::Action {
-                action: Action::SendMessageWithAttachments { .. },
+                action:
+                    Action::SendMessageWithAttachments { .. } | Action::StartChatWithOptions { .. },
             } => super::attachments::TRANSFER_TIMEOUT + CALL_DEADLINE,
             AppMessage::Action {
                 action: Action::ReviewProposalServer { .. },
@@ -677,7 +678,7 @@ impl RemoteClient {
     ) -> Result<(), CoreError> {
         let busy = || CoreError::Invalid {
             message: format!(
-                "Port {port} is taken on this Mac, so the browser can't hand the sign-in back \
+                "Port {port} is taken on this device, so the browser can't hand the sign-in back \
                  here. Use the code below instead."
             ),
         };

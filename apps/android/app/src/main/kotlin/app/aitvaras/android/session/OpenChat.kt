@@ -1,0 +1,98 @@
+package app.aitvaras.android.session
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.TranscriptListener
+import uniffi.aitvaras_viewmodels.TranscriptPatch
+
+/**
+ * The chat on screen: its transcript, and what the user typed. It comes over
+ * the mesh from [device], or without one from the read-only copy this phone
+ * keeps. Closing it ends the subscription.
+ */
+class OpenChat(val id: String, val device: PairedDevice?, private val session: Session, main: CoroutineScope) {
+    private var subscription: WindowScreenSubscription? = null
+    val transcript = Transcript { subscription?.setWindow(it) }
+
+    /** The match to scroll to. A new object each time, so the same row can be asked for twice. */
+    var jump by mutableStateOf<Jump?>(null)
+        private set
+
+    class Jump(val seq: ULong)
+
+    val finder = ChatFinder(id, main, { seq ->
+        transcript.around(seq)
+        jump = Jump(seq)
+    }) { session.core.searchChats(it) }
+
+    /** The search field over the transcript is open. */
+    var finds by mutableStateOf(false)
+        private set
+
+    fun find(query: String = "", options: SearchIn = SearchIn(), first: ULong? = null) {
+        finds = true
+        if (query.isNotEmpty()) finder.ask(query, options, first)
+    }
+
+    fun endFind() {
+        finds = false
+        jump = null
+        finder.ask("")
+    }
+
+    /** What isn't sent yet. The session keeps it, also while the chat is closed. */
+    var draft: String
+        get() = session.drafts[id].orEmpty()
+        set(text) {
+            if (text.isEmpty()) session.drafts.remove(id) else session.drafts[id] = text
+        }
+
+    val attachments = session.attachments(id)
+
+    /** A message is on its way; the field keeps its text until it arrived. */
+    val sending get() = id in session.sending
+
+    fun send() {
+        val core = device?.core ?: return
+        val text = draft.trim()
+        val files = attachments.ready.map { it.id }
+        if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending) return
+        session.sending[id] = Unit
+        session.act {
+            try {
+                if (files.isEmpty()) core.sendMessage(id, text) else core.sendMessageWith(id, text, files)
+                attachments.sent(files.toSet())
+                // What was typed meanwhile stays.
+                if (draft.trim() == text) draft = ""
+                transcript.toEnd()
+            } finally {
+                session.sending.remove(id)
+            }
+        }
+    }
+
+    val summary: ChatSummary? get() = if (device != null) device.chat(id) else session.copy(id)?.chat
+
+    init {
+        val listener = object : TranscriptListener {
+            override fun onPatches(patches: List<TranscriptPatch>) {
+                main.launch { transcript.apply(patches) }
+            }
+        }
+        subscription = if (device != null) device.core.subscribeTranscript(id, Transcript.tail, listener)
+        else session.core.subscribeMirrorTranscript(id, Transcript.tail, listener)
+    }
+
+    /** The session keeps them: the chat is opened anew when its device goes away and comes back. */
+    fun inputs(request: String): CardInputs = session.cardInputs(id, request)
+
+    suspend fun close() {
+        subscription?.end()
+        subscription = null
+    }
+}

@@ -282,7 +282,8 @@ so nothing looks lost:
 
 - **#40 Telegram/WhatsApp chat.** Replaced by Aitvaras's own phone app (D1);
   no messenger bot ships (D17). Two parts carry over to the phone app: voice
-  notes and photos as chat input, and streaming replies.
+  notes and photos as chat input, and streaming replies. Photos and streaming
+  are in the Android app; voice notes come with "Voice in chat" (#25).
 - **#76 Edit a sent message and continue in the same chat.** Dropped by the
   maintainer in the chat-finish grilling: a wrong message is fixed by Stop
   and sending the right one, and rewinding adds a second path through the

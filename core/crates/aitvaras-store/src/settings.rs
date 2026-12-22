@@ -229,8 +229,9 @@ impl WriteCtx<'_> {
     }
 
     /// The user chose `value` for a new-chat setting in this project
-    /// (agent, model or effort). New chats there start with it unless the
-    /// project fixes one. Per device, like the last mode.
+    /// (agent, model, effort or mode). New chats there start with it unless
+    /// the project fixes one. Per device. The app calls it for a chat it
+    /// started on another device; one that runs here remembers its own.
     pub fn remember_choice(
         &mut self,
         project: ProjectId,
@@ -238,6 +239,13 @@ impl WriteCtx<'_> {
         value: &str,
     ) -> Result<(), StoreError> {
         let def = def_for(setting, None)?;
+        if def.id == id::CHATS_MODE {
+            // Any mode, also Full access: only synced settings can't name it.
+            let mode = Mode::parse(value).ok_or_else(|| {
+                StoreError::Invalid(format!("{value:?} isn't a value for {setting:?}"))
+            })?;
+            return chats::remember_mode(self, project, mode);
+        }
         if ![id::CHATS_AGENT, id::CHATS_MODEL, id::CHATS_EFFORT].contains(&def.id) {
             return Err(StoreError::Invalid(format!(
                 "{setting:?} isn't remembered per project"

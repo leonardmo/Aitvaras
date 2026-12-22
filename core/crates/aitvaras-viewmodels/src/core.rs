@@ -2694,8 +2694,8 @@ impl Core {
         })
     }
 
-    /// The user chose `value` for a new chat in the project (agent, model
-    /// or effort); new chats there start with it.
+    /// The user chose `value` for a chat in the project (agent, model, effort
+    /// or mode) that runs on another device; new chats here start with it.
     pub async fn remember_chat_choice(
         &self,
         project: &str,
@@ -3752,7 +3752,7 @@ impl From<ChatError> for CoreError {
     }
 }
 
-fn project_id(id: &str) -> Result<ProjectId, CoreError> {
+pub(crate) fn project_id(id: &str) -> Result<ProjectId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("project"))
 }
 
@@ -4145,17 +4145,44 @@ impl RemoteDevice {
 
     /// Starts a chat there with a model and effort from its list
     /// ([`Self::agent_models`]); `None` takes that device's own choice
-    /// (#282). The device checks them against its own list.
+    /// (#282). The device checks them against its own list. `worktree` and
+    /// the files staged here (`attachments`) as in [`Core::start_chat_with`].
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_chat_with(
         &self,
         project: &str,
         agent: impl Into<AgentPick>,
         text: &str,
         mode: Option<ChatMode>,
+        worktree: bool,
+        attachments: &[String],
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<String, CoreError> {
         let AgentPick { agent, account } = agent.into();
+        if worktree || !attachments.is_empty() {
+            let ids = attachment_ids(attachments)?;
+            let core = self
+                .core
+                .upgrade()
+                .ok_or_else(|| CoreError::not_found("device"))?;
+            let client = self.client.clone();
+            let device = self.device;
+            let chat = crate::remote::attachments::NewChat {
+                project: project.to_owned(),
+                agent: AgentPick::new(agent, account),
+                text: text.to_owned(),
+                mode,
+                model,
+                effort,
+                worktree,
+            };
+            return self
+                .runtime
+                .spawn(async move { client.start_with_options(&core, device, chat, ids).await })
+                .await
+                .map_err(|_| unexpected())?;
+        }
         let action = if model.is_none() && effort.is_none() && account.is_none() {
             // What an older device understands.
             match mode {

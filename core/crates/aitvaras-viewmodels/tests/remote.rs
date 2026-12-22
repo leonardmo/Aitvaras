@@ -156,6 +156,13 @@ enum Intercept {
     /// Once set, like a build on this protocol: a hello gets its version,
     /// everything else "update needed".
     As(Arc<Mutex<Option<ProtocolVersion>>>),
+    /// Says when a staged file is asked for, then waits before answering.
+    HoldFiles {
+        asked: Arc<tokio::sync::Notify>,
+        answer: Arc<tokio::sync::Notify>,
+    },
+    /// Keeps a copy of every request.
+    Record(Arc<Mutex<Vec<Vec<u8>>>>),
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
@@ -200,6 +207,18 @@ async fn peer_with(
         tokio::spawn(async move {
             while let Some(incoming) = all.recv().await {
                 let body = String::from_utf8_lossy(&incoming.body).into_owned();
+                match &intercept {
+                    Intercept::HoldFiles { asked, answer }
+                        if body.contains("\"stagedAttachmentChunk\"") =>
+                    {
+                        asked.notify_one();
+                        answer.notified().await;
+                    }
+                    Intercept::Record(requests) => {
+                        requests.lock().unwrap().push(incoming.body.clone());
+                    }
+                    _ => {}
+                }
                 let answer_as = match &intercept {
                     Intercept::As(version) => *version.lock().unwrap(),
                     _ => None,
@@ -219,6 +238,7 @@ async fn peer_with(
                     incoming.reply(serde_json::to_vec(&reply).unwrap());
                 } else if matches!(intercept, Intercept::Before17)
                     && (body.contains("\"startChatWithModel\"")
+                        || body.contains("\"startChatWithOptions\"")
                         || body.contains("\"setChatModel\""))
                 {
                     let refused = Response::Error {
@@ -2047,6 +2067,8 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
             ChatAgent::ClaudeCode,
             "Hello",
             None,
+            false,
+            &[],
             Some("small-1".into()),
             None,
         )
@@ -2087,6 +2109,8 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
                     ChatAgent::ClaudeCode,
                     "Hi",
                     None,
+                    false,
+                    &[],
                     Some(model.into()),
                     Some(effort.into()),
                 )
@@ -2129,7 +2153,7 @@ async fn an_older_device_still_starts_chats_without_a_model() {
         async move {
             let agent = ChatAgent::ClaudeCode;
             remote
-                .start_chat_with(&general(), agent, "Hello", mode, model, None)
+                .start_chat_with(&general(), agent, "Hello", mode, false, &[], model, None)
                 .await
         }
     };
@@ -2140,7 +2164,370 @@ async fn an_older_device_still_starts_chats_without_a_model() {
 
     assert!(start(None, Some("big-1")).await.is_err());
     assert!(remote.set_chat_model(&chat, "big-1", "").await.is_err());
+    // Without the worktree or the file it wouldn't be what the user asked for.
+    let (project, agent) = (general(), ChatAgent::ClaudeCode);
+    let new = remote.start_chat_with(&project, agent, "Hello", None, true, &[], None, None);
+    assert!(new.await.is_err());
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec());
+    let file = file.await.unwrap();
+    let ids = std::slice::from_ref(&file.id);
+    let new = remote.start_chat_with(&project, agent, "Hello", None, false, ids, None, None);
+    assert!(new.await.is_err());
+    assert!(Path::new(&file.path.unwrap()).is_file());
     assert_eq!(server.launcher.launched(), 2);
+}
+
+/// Paths of every file that lies in `dir` or below it.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let paths = entries.map(|entry| entry.unwrap().path());
+    let nested = paths.map(|path| {
+        if path.is_dir() {
+            files_below(&path)
+        } else {
+            vec![path]
+        }
+    });
+    nested.flatten().collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_starts_on_the_server_in_its_own_worktree_with_a_file_from_the_mac() {
+    use aitvaras_viewmodels::TranscriptItem;
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let root = server.dir.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.name", "Alex"],
+        &["config", "user.email", "alex@example.org"],
+        &["config", "commit.gpgSign", "false"],
+        &["add", "."],
+        &["commit", "-q", "-m", "First"],
+    ] {
+        let git = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status();
+        assert!(git.unwrap().success(), "git {args:?}");
+    }
+    let project = server.core.create_project("Site").await.unwrap().id;
+    let core = &server.core;
+    core.set_project_storage(&project, aitvaras_viewmodels::ProjectStorage::Git)
+        .await
+        .unwrap();
+    core.set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    core.set_project_worktree_root(&project, Some(root.join("wt").to_string_lossy().into()))
+        .await
+        .unwrap();
+
+    // More than one mesh message.
+    let bytes = vec![b'a'; 1_100_000];
+    let staged = mac
+        .core
+        .stage_attachment_data("notes.txt", bytes.clone())
+        .await
+        .unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat_with(
+            &project,
+            ChatAgent::ClaudeCode,
+            "Read it",
+            Some(ChatMode::Ask),
+            true,
+            std::slice::from_ref(&staged.id),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(|row| row.worktree.is_some()))
+        .await;
+    let row = chats.get(&chat).unwrap();
+    assert_eq!(row.mode, ChatMode::Ask);
+    assert!(row.worktree.unwrap().branch.starts_with("aitvaras/chat-"));
+
+    let seen = TranscriptMirror::new();
+    let _seen = core
+        .subscribe_transcript(&chat, TAIL, seen.clone())
+        .unwrap();
+    let sent = || match seen.window().rows.first().map(|row| row.item.clone()) {
+        Some(TranscriptItem::User {
+            text, attachments, ..
+        }) if text == "Read it" => attachments.first().cloned(),
+        _ => None,
+    };
+    seen.deliveries.until(|| sent().is_some()).await;
+    let there = sent().unwrap();
+    assert_eq!(there.name, "notes.txt");
+    assert_eq!(std::fs::read(there.path.unwrap()).unwrap(), bytes);
+    assert!(!Path::new(&staged.path.unwrap()).exists(), "it went along");
+    // Both ends log the file (D14).
+    for (peer, tool) in [
+        (&mac, "chat.attachment.share"),
+        (&server, "chat.attachment.receive"),
+    ] {
+        let log = peer
+            .core
+            .store()
+            .read(|conn| aitvaras_store::activity::range(conn, 1, i64::MAX as u64))
+            .unwrap();
+        assert!(log.iter().any(|entry| entry.tool == tool), "{tool}");
+    }
+}
+
+/// What can't start leaves nothing behind there, and the file here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_that_is_refused_keeps_the_file_and_leaves_no_chat() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let staged = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    let start = |project: String, worktree, model: Option<&str>| {
+        let (remote, id, model) = (remote.clone(), staged.id.clone(), model.map(str::to_owned));
+        async move {
+            let agent = ChatAgent::ClaudeCode;
+            remote
+                .start_chat_with(&project, agent, "Hi", None, worktree, &[id], model, None)
+                .await
+        }
+    };
+    let nowhere = uuid::Uuid::from_u128(7).to_string();
+    // General has no worktrees, the project isn't there, the model isn't listed.
+    assert!(start(general(), true, None).await.is_err());
+    assert!(start(nowhere, false, None).await.is_err());
+    assert!(start(general(), false, Some("--yolo")).await.is_err());
+
+    // Withdrawn access: refused before a byte is asked for (D35).
+    let fetched = || {
+        let log = server
+            .core
+            .store()
+            .read(|conn| aitvaras_store::activity::range(conn, 1, i64::MAX as u64))
+            .unwrap();
+        log.iter()
+            .filter(|entry| entry.tool == "chat.attachment.receive")
+            .count()
+    };
+    let before = fetched();
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert!(start(general(), false, None).await.is_err());
+    assert_eq!(fetched(), before);
+
+    assert_eq!(server.launcher.launched(), 0);
+    assert!(Path::new(&staged.path.unwrap()).is_file());
+    let attachments = server.dir.path().join("attachments");
+    eventually("the server drops what it fetched", || {
+        files_below(&attachments).is_empty()
+    })
+    .await;
+}
+
+/// The offer ends with its call: the same request sent again gets no file
+/// and starts no second chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replayed_start_with_files_starts_nothing() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        Arc::new(Info("server")),
+        Vec::new(),
+        Intercept::Record(requests.clone()),
+    )
+    .await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let staged = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    remote
+        .start_chat_with(
+            &general(),
+            ChatAgent::ClaudeCode,
+            "Hello",
+            None,
+            false,
+            &[staged.id],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    eventually("the first launch", || server.launcher.launched() == 1).await;
+
+    let start = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|body| String::from_utf8_lossy(body).contains("\"startChatWithOptions\""))
+        .cloned()
+        .expect("the start was sent");
+    let answer = mac
+        .mesh
+        .request(device(1), start, Duration::from_secs(5))
+        .await
+        .unwrap();
+    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
+    let refused = match answer.body {
+        Response::Error { .. } => true,
+        Response::App { body } => body["type"] != "created",
+        _ => false,
+    };
+    assert!(refused);
+    assert_eq!(server.launcher.launched(), 1);
+
+    // After a refused start the file is still here, but no longer on offer.
+    requests.lock().unwrap().clear();
+    let kept = mac
+        .core
+        .stage_attachment_data("kept.txt", b"kept".to_vec())
+        .await
+        .unwrap();
+    let (agent, ids) = (ChatAgent::ClaudeCode, [kept.id]);
+    remote
+        .start_chat_with(&general(), agent, "Hi", None, true, &ids, None, None)
+        .await
+        .expect_err("General has no worktrees");
+    assert!(Path::new(&kept.path.unwrap()).is_file());
+    let start = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+        .find_map(|body| find_key(&body, "transfer").map(|t| (t, find_key(&body, "attachments"))));
+    let (transfer, attachments) = start.expect("the start was sent");
+    let ask = serde_json::json!({"type": "stagedAttachmentChunk", "transfer": transfer,
+        "attachment": attachments.unwrap()[0]["id"], "offset": 0});
+    let answer = server
+        .mesh
+        .request(
+            device(2),
+            Envelope::new(Request::App { body: ask }).encode(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    let answer = String::from_utf8(answer).unwrap();
+    assert!(
+        answer.contains("not found") || answer.contains("notFound"),
+        "{answer}"
+    );
+}
+
+fn find_key(value: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .get(key)
+            .cloned()
+            .or_else(|| map.values().find_map(|v| find_key(v, key))),
+        serde_json::Value::Array(list) => list.iter().find_map(|v| find_key(v, key)),
+        _ => None,
+    }
+}
+
+/// Access withdrawn while the files are on their way counts too (D35):
+/// neither a new chat starts nor a message arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn access_withdrawn_while_the_files_arrive_starts_nothing() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let (asked, answer) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let hold = Intercept::HoldFiles {
+        asked: asked.clone(),
+        answer: answer.clone(),
+    };
+    let mac = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("mac")),
+        Vec::new(),
+        hold,
+    )
+    .await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    eventually("the first message", || agent.sent().len() == 1).await;
+
+    for new_chat in [true, false] {
+        let staged = mac
+            .core
+            .stage_attachment_data("notes.txt", b"notes".to_vec())
+            .await
+            .unwrap();
+        let (remote, chat) = (remote.clone(), chat.clone());
+        let call = tokio::spawn(async move {
+            let ids = [staged.id];
+            if new_chat {
+                let agent = ChatAgent::ClaudeCode;
+                remote
+                    .start_chat_with(&general(), agent, "Hi", None, false, &ids, None, None)
+                    .await
+                    .map(drop)
+            } else {
+                remote.send_message_with(&chat, "Look", &ids).await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(10), asked.notified())
+            .await
+            .expect("the server asks for the file");
+        let mac_id = device(2).to_hex();
+        server
+            .core
+            .set_device_access(&mac_id, false, None)
+            .await
+            .unwrap();
+        answer.notify_one();
+        assert!(call.await.unwrap().is_err(), "new chat: {new_chat}");
+        assert_eq!(server.launcher.launched(), 1, "new chat: {new_chat}");
+        assert_eq!(agent.sent().len(), 1, "new chat: {new_chat}");
+        approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    }
 }
 
 /// What an owner answers to an action from a newer version: an error, and
@@ -3235,6 +3622,8 @@ async fn a_devices_agents_are_managed_from_another_one() {
             aitvaras_viewmodels::AgentPick::new(ChatAgent::ClaudeCode, Some(work.id.clone())),
             "Hello",
             None,
+            false,
+            &[],
             None,
             None,
         )

@@ -1296,7 +1296,7 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_in_mode(uint64_t pt
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_WITH
-uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, RustBuffer model, RustBuffer effort, RustBuffer account
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, RustBuffer model, RustBuffer effort, RustBuffer account, int8_t worktree, RustBuffer attachments
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_LOGIN

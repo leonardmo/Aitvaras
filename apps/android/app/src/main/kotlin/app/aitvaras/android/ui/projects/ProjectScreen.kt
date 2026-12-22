@@ -1,0 +1,312 @@
+package app.aitvaras.android.ui.projects
+
+import app.aitvaras.android.ui.settings.symbol
+import app.aitvaras.android.ui.chat.symbol
+import app.aitvaras.android.ui.LineButton
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.unit.dp
+import app.aitvaras.android.R
+import app.aitvaras.android.session.AgentChoice
+import app.aitvaras.android.session.PairedDevice
+import app.aitvaras.android.session.ProjectDeletion
+import app.aitvaras.android.session.ProjectSettings
+import app.aitvaras.android.session.ProjectStart
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.approve
+import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.AskText
+import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.EmptyState
+import app.aitvaras.android.ui.GlassButton
+import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.GroupNote
+import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.MenuRow
+import app.aitvaras.android.ui.Next
+import app.aitvaras.android.ui.Option
+import app.aitvaras.android.ui.OptionList
+import app.aitvaras.android.ui.Sheet
+import app.aitvaras.android.ui.SheetGroupTitle
+import app.aitvaras.android.ui.SubPage
+import app.aitvaras.android.ui.SwitchRow
+import app.aitvaras.android.ui.TextDialog
+import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.chat.AgentSheet
+import app.aitvaras.android.ui.chat.agentTitle
+import app.aitvaras.android.ui.chat.hint
+import app.aitvaras.android.ui.chat.runs
+import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.chats.ChatRow
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.settings.status
+import app.aitvaras.tokens.AitvarasTokens as T
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.filterNotNull
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.NewChatsRunOn
+import uniffi.aitvaras_viewmodels.ProjectMirrors
+import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
+
+/** A project's page (projects.md, "One home for project settings"). Every change counts at once, on every device. */
+@Composable
+fun ProjectScreen(session: Session, id: String) {
+    val project = session.projects.rows.firstOrNull { it.id == id }
+    val scope = remember { MainScope() }
+    val own = remember(id) { ProjectSettings(session.core, id, scope) }
+    DisposableEffect(own) { onDispose { own.close() } }
+    var renaming by remember { mutableStateOf(false) }
+    SubPage(
+        project?.name ?: "Project", session.projectActions::close,
+        { if (project != null && !project.isGeneral) IconAction(R.drawable.sym_edit, "Rename") { renaming = true } },
+    ) {
+        if (project == null) item { EmptyState("This project is gone.") } else groups(session, project, own)
+    }
+    if (renaming && project != null) TextDialog("Rename project", project.name, 200, "Name", needsText = true, close = { renaming = false }) {
+        session.act { session.core.renameProject(id, it) }
+    }
+    session.projectActions.deletion?.let { Deletion(session, it) }
+}
+
+/** Why nothing can be done there now. */
+private val PairedDevice.reach get() = if (isOnline && isBlocked) "Not allowed" else row.status
+
+private fun LazyListScope.groups(session: Session, project: ProjectRow, own: ProjectSettings) {
+    val core = session.core
+    item(key = "instructions") { Instructions(session, project) }
+    item(key = "folders") { Folders(session, project) }
+    item(key = "new chats") { StartGroup(session, project, own) }
+    item(key = "archived") { Archived(session, project) }
+    if (!project.isGeneral) item(key = "files") { Files(session, project) }
+    item(key = "servers") {
+        val servers = session.servers.rows.mapNotNull { server -> server.projects.firstOrNull { it.projectId == project.id }?.let { server to it.on } }
+        if (servers.isNotEmpty()) Group(title = "MCP servers") {
+            for ((server, on) in servers) SwitchRow(server.name, "", on, symbol = R.drawable.sym_extension) { session.act { core.setMcpServerOn(server.id, project.id, it) } }
+        }
+    }
+    item(key = "links") { Links(session, project) }
+    item(key = "grants") {
+        val grants = session.grants.rows.filter { it.projectId == project.id }
+        if (grants.isNotEmpty()) Group(title = "Always allowed here") {
+            for (grant in grants) ListRow(grant.tool) { LineButton("Remove") { session.act { core.removeGrant(grant.id) } } }
+        }
+    }
+    if (!project.isGeneral) item(key = "delete") {
+        Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            GlassButton("Delete Project…") { session.projectActions.delete(project) }
+            GroupNote("Its folders and their files stay.")
+        }
+    }
+}
+
+@Composable
+private fun Instructions(session: Session, project: ProjectRow) {
+    var editing by remember { mutableStateOf(false) }
+    Group(title = "Instructions") {
+        ListRow(project.instructions.ifEmpty { "What every agent in this project is told" }.trim().lines().take(4).joinToString("\n").take(300), onClick = { editing = true }) { Next() }
+    }
+    if (editing) TextDialog("Instructions", project.instructions, 20_000, "What every agent in this project is told", lines = 6, close = { editing = false }) {
+        session.act { session.core.setProjectInstructions(project.id, it) }
+    }
+}
+
+@Composable
+private fun Folders(session: Session, project: ProjectRow) {
+    var picking by remember { mutableStateOf<PairedDevice?>(null) }
+    val actions = session.projectActions
+    if (session.devices.isEmpty()) return
+    Group(title = "Folders") {
+        for (device in session.devices) {
+            val folder = device.project(project.id)?.folder
+            ListRow(
+                device.row.name, if (device.takesChats) folder ?: if (project.isGeneral) "Aitvaras's own" else "No folder yet" else device.reach, symbol = device.row.symbol,
+                online = device.isOnline, onClick = if (device.takesChats) ({ picking = device }) else null,
+            ) {
+                when {
+                    device.isOnline && device.isBlocked -> AitvarasButton("Allow…", small = true) { session.showDevice(device) }
+                    !device.takesChats -> {}
+                    folder != null || project.isGeneral -> Next()
+                    else -> AitvarasButton("Choose…", small = true) { picking = device }
+                }
+            }
+        }
+    }
+    picking?.let { device ->
+        val folder = device.project(project.id)?.folder
+        Sheet("Folder on ${device.row.name}", { picking = null }) {
+            FolderBrowser(device, folder) {
+                picking = null
+                actions.setFolder(device, project.id, it)
+            }
+            if (folder != null) AitvarasButton("Remove Folder", Modifier.fillMaxWidth().padding(top = T.Space.sm), ButtonKind.Destructive) {
+                picking = null
+                actions.removeFolder(device, project.id)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartGroup(session: Session, project: ProjectRow, own: ProjectSettings) {
+    var choosing by remember { mutableStateOf<String?>(null) }
+    val core = session.core
+    val device = session.devices.firstOrNull { it.takesChats }
+    val agent = own.agent
+    fun setAgent(choice: AgentChoice?) = session.act { for ((id, json) in ProjectStart.agent(choice)) core.setSetting(id, project.id, json) }
+    Group(title = "New chats") {
+        ListRow("Model", onClick = { choosing = "agent" }) { Next(agent?.let { agentTitle(device, it) } ?: "Last used") }
+        ListRow("Permissions", onClick = { choosing = "mode" }) { Next(own.mode?.title ?: "Last used") }
+    }
+    when (choosing) {
+        "agent" -> AgentSheet(device, agent, { choosing = null }, ::setAgent) {
+            if (agent != null) AitvarasButton("Use the Last One", Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                choosing = null
+                setAgent(null)
+            }
+        }
+        "mode" -> Sheet("Permissions", { choosing = null }) {
+            OptionList(
+                listOf(Option<ChatMode?>(null, "Last used", symbol = R.drawable.sym_history)) + listOf(ChatMode.ASK, ChatMode.AUTO).map { Option(it, it.title, it.hint, it.symbol) }, own.mode,
+            ) { mode ->
+                choosing = null
+                session.act { ProjectStart.mode(mode)?.let { (id, json) -> core.setSetting(id, project.id, json) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Archived(session: Session, project: ProjectRow) {
+    val chats = session.allChats.filter { it.chat.archived && it.chat.projectId == project.id }.sortedByDescending { it.chat.updatedMs }
+    var open by remember { mutableStateOf(false) }
+    Group { ListRow("Archived chats", onClick = if (chats.isEmpty()) null else ({ open = true })) { if (chats.isEmpty()) Text("0", color = T.Color.Text.secondary(), style = TypeRole.Body.style()) else Next("${chats.size}") } }
+    if (open) Sheet("Archived chats", { open = false }) {
+        for (row in chats) ChatRow(row) {
+            open = false
+            session.open(row)
+        }
+    }
+}
+
+@Composable
+private fun Links(session: Session, project: ProjectRow) {
+    val core = session.core
+    var linking by remember { mutableStateOf(false) }
+    val linked = project.links.map { it.id }.toSet()
+    val others = session.projects.rows.filter { it.id != project.id && it.id !in linked }
+    if (linked.isEmpty() && others.isEmpty()) return
+    Group(title = "Linked projects") {
+        for (link in project.links) ListRow(link.name, "Chats here can read its files, not change them.", symbol = R.drawable.sym_folder) {
+            LineButton("Remove") { session.act { core.setProjectLink(project.id, link.id, false) } }
+        }
+        if (others.isNotEmpty()) ListRow(
+            "Read another project", if (linked.isEmpty()) "Lets chats here read its files, not change them." else "", symbol = R.drawable.sym_add, onClick = { linking = true },
+        ) { Next() }
+    }
+    if (linking) Sheet("Read another project", { linking = false }) {
+        for (other in others) MenuRow(other.name, R.drawable.sym_folder) {
+            linking = false
+            session.act { core.setProjectLink(project.id, other.id, true) }
+        }
+    }
+}
+
+/** How the files reach other devices, where new chats start, and copies of chats (projects.md, "Storage modes"). */
+@Composable
+private fun Files(session: Session, project: ProjectRow) {
+    val core = session.core
+    var choosing by remember { mutableStateOf<String?>(null) }
+    val storage = project.storage ?: ProjectStorage.LinkedFolder
+    val runsOn = project.runsOn ?: NewChatsRunOn.ThisDevice
+    val mirrors = project.mirrors ?: ProjectMirrors.AllDevices
+    fun name(id: String) = session.devices.firstOrNull { it.id == id }?.row?.name ?: if (id == core.deviceId()) "This phone" else "Another device"
+    Group(title = "Files and devices") {
+    ListRow(
+        "Files",
+        when (storage) {
+            is ProjectStorage.LinkedFolder -> "Linked folder: one per device, which you keep in sync."
+            is ProjectStorage.Git -> "Git: each device has its own clone. A chat's branch moves with it."
+            is ProjectStorage.OneDevice -> "Only on ${name(storage.device)}"
+        },
+        onClick = { choosing = "files" },
+    ) { Next() }
+    ListRow("New chats run on", (runsOn as? NewChatsRunOn.Device)?.let { name(it.device) } ?: "The device you start them on", onClick = { choosing = "runs" }) { Next() }
+    ListRow("Copies of chats", ProjectWords.mirrors(mirrors), onClick = { choosing = "copies" }) { Next() }
+    }
+    when (choosing) {
+        "files" -> Sheet("Files", { choosing = null }) {
+            OptionList(
+                listOf<Option<ProjectStorage>>(Option(ProjectStorage.LinkedFolder, "Linked folder"), Option(ProjectStorage.Git, "Git")) +
+                    session.devices.map { Option(ProjectStorage.OneDevice(it.id), "Only on ${it.row.name}") },
+                storage,
+            ) {
+                choosing = null
+                if (it != storage) session.act { core.setProjectStorage(project.id, it) }
+            }
+        }
+        "runs" -> Sheet("New chats run on", { choosing = null }) {
+            OptionList(
+                listOf<Option<NewChatsRunOn>>(Option(NewChatsRunOn.ThisDevice, "The device you start them on", "From this phone: the first one that can be reached.")) +
+                    session.devices.map { Option(NewChatsRunOn.Device(it.id), it.row.name) },
+                runsOn,
+            ) {
+                choosing = null
+                if (it != runsOn) session.act { core.setProjectRunsOn(project.id, it) }
+            }
+        }
+        "copies" -> Sheet("Copies of chats", { choosing = null }) {
+            AskText("Read-only, for when the device that runs them is offline.", Modifier.padding(start = 10.dp, end = 10.dp, bottom = T.Space.md))
+            fun set(to: ProjectMirrors) = session.act { core.setProjectMirrors(project.id, to) }
+            val selected = (mirrors as? ProjectMirrors.Selected)?.devices
+            OptionList(listOf<Option<ProjectMirrors>>(Option(ProjectMirrors.AllDevices, "On all devices"), Option(ProjectMirrors.Off, "Off")), mirrors) { set(it) }
+            SheetGroupTitle("Only on")
+            // Also a device that is no longer paired, so it can be taken off.
+            val ids = listOf(core.deviceId()).filterNotNull() + session.devices.map { it.id }
+            Group {
+                for (id in (ids + selected.orEmpty()).distinct()) SwitchRow(name(id), "", selected?.contains(id) ?: false) { on ->
+                    set(ProjectWords.toggled(selected.orEmpty(), id, on))
+                }
+            }
+            if (selected != null && selected.size < 2) GroupNote("Include a device that's always on, like the server, so copies reach the others.")
+        }
+    }
+}
+
+object ProjectWords {
+    fun mirrors(mirrors: ProjectMirrors) = when (mirrors) {
+        is ProjectMirrors.AllDevices -> "On all devices"
+        is ProjectMirrors.Off -> "Off"
+        is ProjectMirrors.Selected -> if (mirrors.devices.size == 1) "On 1 device" else "On ${mirrors.devices.size} devices"
+    }
+
+    /** With none left there are no copies, which is Off. */
+    fun toggled(selected: List<String>, id: String, on: Boolean): ProjectMirrors {
+        val next = selected.filter { it != id } + if (on) listOf(id) else emptyList()
+        return if (next.isEmpty()) ProjectMirrors.Off else ProjectMirrors.Selected(next)
+    }
+}
+
+/** Not answered by a swipe or Back: those only leave the question open on the core, so they mean Cancel. */
+@Composable
+private fun Deletion(session: Session, asked: ProjectDeletion) = Ask(
+    "Delete “${asked.name}”?", { session.projectActions.answer(asked, approve = false) },
+    confirm = {
+        AitvarasButton("Delete Project", kind = ButtonKind.DestructiveConfirm, enabled = !asked.answered) { session.projectActions.answer(asked, approve = true) }
+    },
+) { AskText("${asked.memoryMessage} Your project folders and files stay on their devices.") }
