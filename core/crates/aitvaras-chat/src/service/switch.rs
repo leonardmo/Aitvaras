@@ -663,6 +663,20 @@ impl ChatService {
         chat: ChatId,
         answer: HandoverAnswer,
     ) -> Result<Option<Returned>, ChatError> {
+        // Serialized with turn starts and with other answers. A switch can
+        // replace the session while this waits (an earlier answer's): then
+        // again, on the one that replaced it.
+        let (session, sending) = loop {
+            let record = self.record(chat).await?;
+            let session = self.session(&record, parse_agent(record.running_agent())?);
+            let sending = Arc::clone(&session.sending).lock_owned().await;
+            if self.is_current(&session) {
+                break (session, sending);
+            }
+        };
+        // Read under the lock: what an earlier answer did is seen, so a
+        // second one (a double click, another device) never works from
+        // the card as it was.
         let record = self.record(chat).await?;
         let wait = self
             .read(move |store| store.read(|conn| Wait::read(conn, chat)))
@@ -671,11 +685,9 @@ impl ChatService {
         if wait.summarizing(record.status) {
             return Err(ChatError::Busy);
         }
-        // A turn the old agent started itself is open (#425): the answer
-        // would end its process mid-turn, with what it asked and did. Held
-        // against a turn starting until the answer is stored.
-        let session = self.session(&record, parse_agent(record.running_agent())?);
-        let sending = Arc::clone(&session.sending).lock_owned().await;
+        // A turn is open: one the old agent started itself at the card
+        // (#425), or the held message's own after an earlier answer. The
+        // answer would end the agent mid-turn, with what it asked and did.
         if session.state.lock().await.edit_turn.is_some() {
             return Err(ChatError::Invalid(
                 "The agent is still working. Answer the card when its turn has ended.".into(),

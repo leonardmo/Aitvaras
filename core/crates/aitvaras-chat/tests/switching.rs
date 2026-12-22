@@ -1214,3 +1214,47 @@ async fn the_card_isnt_answered_while_an_own_turn_is_open() {
     assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
     assert!(s.queue(chat).is_empty());
 }
+
+/// Review of #425: a second answer to the card (a double click, another
+/// device) that arrives while the first one's switch is under way waits
+/// for it and then sees what it did. It is never applied over the new
+/// agent's turn: nothing is sent into that turn, the chat stays Running,
+/// and the card doesn't come back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_answer_during_the_switch_changes_nothing() {
+    let (s, fake) = with_models().await;
+    let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+    s.service.send(chat, "second").await.unwrap();
+    // Ending the old agent takes a while: the switch holds the chat then.
+    claude.shutdown_ms.store(300, Ordering::SeqCst);
+
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    for _ in 0..500 {
+        if claude.shut_down.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    assert!(claude.shut_down.load(Ordering::SeqCst), "the switch began");
+    for answer in [
+        HandoverAnswer::Send(Choice::Shorten),
+        HandoverAnswer::Send(Choice::Summarize),
+        HandoverAnswer::Cancel,
+    ] {
+        let late = s.service.answer_handover(chat, answer).await;
+        assert!(late.is_err(), "{late:?}");
+    }
+
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(codex.sent(), ["go on"], "nothing went into its turn");
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    let card = s.store.read(|conn| backends::wait(conn, chat)).unwrap();
+    assert_eq!(card, None, "the card is gone");
+    let queue: Vec<String> = s.queue(chat).into_iter().map(|q| q.text).collect();
+    assert_eq!(queue, ["second"], "the next message waits its turn");
+}
