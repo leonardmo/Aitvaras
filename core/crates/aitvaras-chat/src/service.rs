@@ -670,6 +670,9 @@ impl ChatService {
                 // A Move this device was offering can't finish after a
                 // restart: the chat stays here, unfrozen.
                 moves::abort_offered(ctx)?;
+                // No waiting Full access survives a restart, also where
+                // the handover card keeps the chat waiting.
+                chats::drop_all_waiting_full_access(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
                     chats::drop_waiting_full_access(ctx, chat)?;
                     let record =
@@ -1591,6 +1594,16 @@ impl ChatService {
             mode,
             user_started: record.user_started,
         };
+        // A message held by the handover card was sent in the old mode and
+        // runs in it: not at the card, not while its summary is written
+        // and not after that failed does Full access start. Nothing is
+        // stored, so no composer promises it.
+        if record.sandboxed() && !wanted.sandboxed() && self.held_for_handover(&record).await? {
+            return Err(ChatError::Invalid(
+                "Answer the card first. Full access can start once the waiting message has been sent."
+                    .into(),
+            ));
+        }
         if record.status.is_active() && record.sandboxed() != wanted.sandboxed() {
             // Into or out of Full access moves the sandbox, which the
             // running turn can't: the choice is kept and applies when the

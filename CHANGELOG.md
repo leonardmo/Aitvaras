@@ -41,6 +41,11 @@ Notable changes per release. The format follows
 - A message sent while a card waits no longer cancels the card.
 - The composer no longer promises Full access for the next turn after a Stop
   that didn't reach the agent, or a restart, had already dropped it.
+- Full access chosen while a message waited for its handover card was dropped
+  without a word, and after a restart the composer still showed it as coming.
+  It is now refused there with the reason.
+- A server that updates on its own no longer restarts while an agent sign-in
+  is open.
 - Codex asked for a sign-in while its status was still being read.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.

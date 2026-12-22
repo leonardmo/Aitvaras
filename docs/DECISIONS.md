@@ -491,6 +491,10 @@ format (UUIDv7) and ownership and version fields from the start.
   new process can do (an OS sandbox can't be widened for a running
   process), so it applies at the next turn. Until then the composer shows
   it as pending; stopping the turn applies it sooner.
+  While a message waits for its over-budget handover card, Full access
+  can't be chosen: the message was sent inside the sandbox and never
+  starts outside it (the refusal names the card, and nothing is shown as
+  pending). Leaving Full access there applies before that message runs.
 - **The log stays bounded.** Changes get one entry per call and are kept as
   the audit record (with a "clear older than" option). Reads are rolled up
   per turn and server, and dropped 30 days after their chat is archived or

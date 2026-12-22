@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, Role, TurnOrigin, WakeReason};
-use aitvaras_chat::HandoverAnswer;
 use aitvaras_chat::handover::Choice;
-use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_chat::{ChatError, HandoverAnswer};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::backends;
 use aitvaras_store::chats::ChatStatus;
 use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
@@ -200,6 +200,13 @@ async fn summary_whose_agent_does_not_launch() {
         (!card.summarizing && card.failed.is_some()).then_some(())
     })
     .await;
+    // The card is still open on a chat that no longer works: Full access
+    // isn't chosen for the held message here either (#407).
+    let before = s.chat(chat).mode;
+    let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+    assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
+    let record = s.chat(chat);
+    assert_eq!((record.mode, record.mode_next), (before, None));
     let returned = s
         .service
         .answer_handover(chat, HandoverAnswer::Cancel)

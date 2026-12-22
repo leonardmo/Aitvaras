@@ -64,6 +64,11 @@ fn install(home: &Path, cli: &str) {
 }
 
 async fn device(clis: &[&str]) -> Device {
+    device_with_window(clis, None).await
+}
+
+/// A device whose sign-ins stay open for `window`.
+async fn device_with_window(clis: &[&str], window: Option<Duration>) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap().join("home");
     std::fs::create_dir(&home).unwrap();
@@ -79,6 +84,9 @@ async fn device(clis: &[&str]) -> Device {
         ("HOME".to_owned(), home.to_string_lossy().into_owned()),
     ];
     config.logins = Some(Arc::new(InstalledLogins::with_env(env, Some(home.clone()))));
+    if let Some(window) = window {
+        config.login_window = window;
+    }
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     let seen = Arc::new(Agents(Mutex::new(None)));
     let screen = core.subscribe_agents(seen.clone());
@@ -334,6 +342,85 @@ async fn removing_an_account_ends_its_open_sign_in() {
         .join(".aitvaras/accounts")
         .join(work.id.replace('@', "-"));
     assert!(!own.join("signed-in").exists(), "it signed in anyway");
+}
+
+/// A CLI whose sign-in shows its link and then waits for the user.
+fn waiting_cli(home: &Path) {
+    std::fs::write(
+        home.join("bin/claude"),
+        FAKE_CLI.replace(r#"    touch "$home/signed-in" ;;"#, r#"    sleep 30 ;;"#),
+    )
+    .unwrap();
+}
+
+impl Device {
+    /// Starts a sign-in and waits until its link shows.
+    async fn open_sign_in(&self) -> String {
+        self.core
+            .add_agent(ChatAgent::ClaudeCode, "", None)
+            .await
+            .unwrap();
+        let account = self
+            .until("the account", |v| v.accounts.first().cloned())
+            .await;
+        let login = self
+            .core
+            .start_login(SignInCli::ClaudeCode, Some(account.id))
+            .await
+            .unwrap();
+        self.until("its link", |v| {
+            v.logins
+                .iter()
+                .find(|l| l.id == login && l.stage == LoginStage::Waiting)
+                .map(|_| ())
+        })
+        .await;
+        login
+    }
+}
+
+/// An open sign-in counts as work (#408): an update that waits for an idle
+/// device doesn't restart it in the middle. Once it ended, the device is
+/// idle again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_sign_in_keeps_the_device_from_being_idle() {
+    let d = device(&["claude"]).await;
+    waiting_cli(&d.home);
+    assert!(d.core.idle().unwrap(), "nothing works yet");
+
+    let login = d.open_sign_in().await;
+    assert!(!d.core.idle().unwrap(), "a sign-in is open");
+
+    d.core.cancel_login(&login).await.unwrap();
+    d.until("its end", |v| {
+        v.logins
+            .iter()
+            .find(|l| l.id == login && l.stage == LoginStage::Cancelled)
+            .map(|_| ())
+    })
+    .await;
+    assert!(d.core.idle().unwrap(), "the sign-in ended");
+}
+
+/// A sign-in nobody finishes holds an update back only for its window.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_abandoned_sign_in_counts_only_for_its_window() {
+    let window = Duration::from_millis(1500);
+    let d = device_with_window(&["claude"], Some(window)).await;
+    waiting_cli(&d.home);
+    let started = std::time::Instant::now();
+    d.open_sign_in().await;
+    if started.elapsed() < window {
+        assert!(!d.core.idle().unwrap(), "inside its window");
+    }
+
+    // Nobody answers. Idle again once the window is over, not earlier.
+    let deadline = started + Duration::from_secs(20);
+    while !d.core.idle().unwrap() {
+        assert!(std::time::Instant::now() < deadline, "still not idle");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(started.elapsed() >= window, "idle before the window ended");
 }
 
 /// New chats start on an agent that is set up here.

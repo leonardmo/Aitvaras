@@ -226,8 +226,9 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   switch): a Mac downloads and checks a new version in the background and
   installs it when the user quits; the page says "Version X installs when
   you quit". Turning it off, or **Keep this version**, throws a waiting
-  version away. A server looks every six hours, waits until no chat works,
-  installs and restarts. A `.deb` or container install only shows its
+  version away. A server looks every six hours, waits until no chat works
+  and no agent sign-in is open (an abandoned one counts only for its ten
+  minutes), installs and restarts. A `.deb` or container install only shows its
   command. There is no card, because the switch is the OK; the policy reads
   the switch itself right before each install and the activity log names it.
 - The update goes through the core's policy as `device.update`
