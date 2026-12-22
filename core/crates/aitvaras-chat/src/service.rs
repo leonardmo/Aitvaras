@@ -1598,7 +1598,7 @@ impl ChatService {
         // runs in it: not at the card, not while its summary is written
         // and not after that failed does Full access start. Nothing is
         // stored, so no composer promises it.
-        if record.sandboxed() && !wanted.sandboxed() && self.held_for_handover(chat).await? {
+        if record.sandboxed() && !wanted.sandboxed() && self.held_for_handover(&record).await? {
             return Err(ChatError::Invalid(
                 "Answer the card first. Full access can start once the waiting message has been sent."
                     .into(),

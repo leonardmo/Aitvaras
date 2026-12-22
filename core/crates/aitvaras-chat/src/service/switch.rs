@@ -618,11 +618,26 @@ impl ChatService {
 
     /// Whether a message of the chat is held for its over-budget card,
     /// from Send until it is sent on or given back, the summary included.
-    pub(super) async fn held_for_handover(&self, chat: ChatId) -> Result<bool, ChatError> {
-        let wait = self
-            .read(move |store| store.read(|conn| Wait::read(conn, chat)))
-            .await?;
-        Ok(wait.is_some())
+    /// A card left open after its message was deleted from the queue counts
+    /// while it waits for its answer, and no longer after it.
+    pub(super) async fn held_for_handover(&self, record: &ChatRecord) -> Result<bool, ChatError> {
+        let (chat, status) = (record.id, record.status);
+        self.read(move |store| {
+            store.read(|conn| {
+                let Some(wait) = Wait::read(conn, chat)? else {
+                    return Ok(false);
+                };
+                if status == ChatStatus::NeedsYou {
+                    return Ok(true);
+                }
+                let queue = turns::queue(conn, chat)?;
+                Ok(wait
+                    .queued
+                    .is_some_and(|held| queue.iter().any(|queued| queued.id == held)))
+            })
+        })
+        .await
+        .map_err(Into::into)
     }
 
     /// The user's answer to the over-budget card. Cancel returns the

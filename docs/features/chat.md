@@ -232,8 +232,8 @@ issues from that app that are still wanted.
   only when the turn it was chosen in completed or was stopped: after a
   crash, a usage limit or a restart the choice is dropped, while a waiting Ask or Auto still applies.
   A message that waits for its handover card (over budget, below) was sent
-  in the old mode and runs in it: from Send until it is sent on or given
-  back, also while its summary is written or after that failed, choosing
+  in a sandboxed mode and never starts outside the sandbox: from Send until
+  it is sent on or given back, also while its summary is written or after that failed, choosing
   Full access is refused with "Answer the card first", so the composer
   never shows it as pending. Leaving Full access there applies before the
   held message runs.
