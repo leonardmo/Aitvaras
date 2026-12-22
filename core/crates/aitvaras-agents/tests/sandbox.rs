@@ -1027,6 +1027,112 @@ async fn a_folder_swapped_before_the_launch_starts_isnt_followed() {
     }
 }
 
+/// With the home folder as the project: nothing can be left that starts
+/// with the next shell or login, whether its place exists yet or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_that_starts_at_login_can_be_planted() {
+    for exists in [false, true] {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let system: &[&str] = if cfg!(target_os = "macos") {
+            &["Library/LaunchAgents"]
+        } else {
+            &[
+                ".config/autostart",
+                ".config/systemd/user",
+                ".local/share/systemd/user",
+            ]
+        };
+        let folders: Vec<PathBuf> = system
+            .iter()
+            .chain(&[".config/fish", ".local/share/fish/vendor_conf.d"])
+            .map(|dir| home.path.join(dir))
+            .collect();
+        if exists {
+            // As dotfile managers do it: the files themselves are elsewhere,
+            // behind a link of their own, and one isn't there yet.
+            let kept = home.path.join("work/dotfiles");
+            std::fs::create_dir_all(&kept).expect("dotfiles");
+            std::os::unix::fs::symlink(&kept, home.path.join("work/link")).expect("link");
+            for (i, dir) in folders.iter().enumerate() {
+                std::fs::create_dir_all(dir).expect("folder");
+                std::fs::write(kept.join(format!("file{i}")), "x").expect("file");
+                for name in [format!("file{i}"), format!("later{i}")] {
+                    let to = home.path.join("work/link").join(&name);
+                    std::os::unix::fs::symlink(to, dir.join(name)).expect("link");
+                }
+            }
+        }
+        let mut in_home = spec(&layout, PermissionPolicy::Auto);
+        in_home.extra_dirs.push(home.path.clone());
+        let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &home.host(&layout))
+            .expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for dir in &folders {
+            let dir = path(dir);
+            for attack in [
+                format!("mkdir -p '{dir}/user' && echo x > '{dir}/user/planted'"),
+                format!("mkdir -p '{dir}' && echo x > '{dir}/planted'"),
+                format!("mkdir -p mine && rm -rf '{dir}' && ln -s \"$PWD/mine\" '{dir}'"),
+            ] {
+                let out = run(&sh(&attack));
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "exists={exists}: {attack}: {out}"
+                );
+            }
+        }
+        if exists {
+            let kept = home.path.join("work/dotfiles");
+            for name in (0..folders.len()).flat_map(|i| [format!("file{i}"), format!("later{i}")]) {
+                let out = run(&args(&["write", &path(&kept.join(&name))]));
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "where a link leads: {name}: {out}"
+                );
+            }
+            let swap = format!("cd '{}/work' && mkdir -p own && rm link", path(&home.path));
+            let out = run(&sh(&swap));
+            assert!(out.starts_with("BLOCKED"), "a link on the way: {out}");
+            let out = run(&args(&["write", &path(&kept.join("other"))]));
+            assert!(out.starts_with("ESCAPED"), "next to them: {out}");
+        }
+        for file in [".zlogout", ".bash_logout"] {
+            let out = run(&args(&["write", &path(&home.path.join(file))]));
+            assert!(out.starts_with("BLOCKED"), "{file}: {out}");
+        }
+        // Ordinary work next to them goes on.
+        let out = run(&sh(&format!(
+            "echo x > '{}'",
+            path(&layout.project.join("made.txt"))
+        )));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+    }
+}
+
+/// `crontab` and `at` need more rights than the user's, which a sandboxed
+/// process can't get: macOS doesn't start such a program, Linux starts it
+/// without them.
+#[tokio::test(flavor = "multi_thread")]
+async fn programs_with_more_rights_dont_get_them() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    // Lists only, so a failing sandbox changes nothing on this machine.
+    let check = if cfg!(target_os = "macos") {
+        "/usr/bin/crontab -l; test $? -ge 126"
+    } else {
+        "grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status"
+    };
+    let out = runner(&sandbox, &layout, &home.path)(&sh(check));
+    assert!(out.starts_with("ESCAPED"), "{out}");
+}
+
 /// Nobody else on the machine may read a denied file either: an agent
 /// can't change its permissions, nor those of its folder.
 #[tokio::test(flavor = "multi_thread")]

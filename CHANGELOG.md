@@ -38,6 +38,8 @@ Notable changes per release. The format follows
   picked there.
 - A Mac could end up on a port another program already used for IPv4, and
   then no device reached it there. It now takes another port.
+- A device that crashed or lost power and came right back could stay
+  unreachable for up to a minute.
 - An agent that ended without a word left the chat "working"; it now says
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
@@ -54,11 +56,17 @@ Notable changes per release. The format follows
 - Codex asked for a sign-in while its status was still being read.
 - **Security:** closed ways for an agent, on macOS and on Linux servers, to
   read or write what the sandbox denies. 0.1.0 is affected; update.
+- With the home folder as the project, an agent can't change macOS's
+  `LaunchAgents`, Linux's autostart and systemd user units, or fish's
+  startup files.
 - A project opened below `/System/Volumes/Data` can be written in the sandbox.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.
 - A server built from a checkout says so in its version (0.1.0+7) instead of
   reporting the release's.
+- A chat could be moved while a message waited for its handover card after a
+  failed summary; the message arrived without its card. The card is answered
+  first now.
 
 ## [0.1.0] - 2026-12-21
 

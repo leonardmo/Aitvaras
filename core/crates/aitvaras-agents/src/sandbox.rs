@@ -68,7 +68,7 @@ pub const DENIED: &[&str] = &[
 /// runs later outside the sandbox, the way Claude Code's own sandbox
 /// protects them. The CLIs' project settings and commands and editors'
 /// task files; git's own files are in [`git_protected`], the home folder's
-/// in [`HOME_PROTECTED`]. Each with what stands in for it while it doesn't
+/// in [`HOME_PROTECTED`] and [`LOGIN_PROTECTED`]. Each with what stands in for it while it doesn't
 /// exist ([`Missing`]). A legitimate change goes through
 /// `run_outside_sandbox`.
 pub const PROTECTED: &[(&str, Missing)] = &[
@@ -101,6 +101,21 @@ pub const HOME_PROTECTED: &[(&str, Missing)] = &[
     (".zshenv", Missing::File("")),
     (".zprofile", Missing::File("")),
     (".zlogin", Missing::File("")),
+    (".zlogout", Missing::File("")),
+    (".bash_logout", Missing::File("")),
+    (".config/fish", Missing::Folder),
+    (".local/share/fish", Missing::Folder),
+];
+
+/// Where a program is set to start when the user logs in, in the home
+/// folder too. Only this system's: a missing one gets a placeholder.
+#[cfg(target_os = "macos")]
+pub const LOGIN_PROTECTED: &[(&str, Missing)] = &[("Library/LaunchAgents", Missing::Folder)];
+#[cfg(not(target_os = "macos"))]
+pub const LOGIN_PROTECTED: &[(&str, Missing)] = &[
+    (".config/autostart", Missing::Folder),
+    (".config/systemd", Missing::Folder),
+    (".local/share/systemd", Missing::Folder),
 ];
 
 /// The files in a repository's git folder that decide what git runs: its
@@ -126,6 +141,45 @@ const WORKTREE_CONTROL: &[(&str, Missing)] = &[
 /// At most this many folders are looked at below one `.git/modules` or
 /// `.git/worktrees`, so a planted tree can't hold up a launch.
 const MAX_GIT_FOLDERS: usize = 2_000;
+
+/// The same for [`protect_linked_files`], per folder.
+const MAX_LINKED_FILES: usize = 500;
+
+/// Files that dotfile managers link into the home folder's protected
+/// folders (`~/.config/fish/config.fish`): each is protected where it is,
+/// if that is in the home folder too.
+fn protect_linked_files(policy: &mut Policy, home: &Path) {
+    let Some(real_home) = aitvaras_sandbox::real_path(home) else {
+        return;
+    };
+    let entries = |folder: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(folder)
+            .into_iter()
+            .flat_map(|entries| entries.flatten().take(MAX_LINKED_FILES))
+            .map(|entry| entry.path())
+            .collect()
+    };
+    for (path, missing) in HOME_PROTECTED.iter().chain(LOGIN_PROTECTED) {
+        let Missing::Folder = missing else { continue };
+        for entry in entries(&home.join(path)) {
+            // One folder further down too: `systemd/user`, `fish/conf.d`.
+            let below = if entry.is_symlink() {
+                Vec::new()
+            } else {
+                entries(&entry)
+            };
+            for link in below.into_iter().chain([entry]) {
+                let Ok(to) = std::fs::read_link(&link) else {
+                    continue;
+                };
+                let to = aitvaras_sandbox::real_or_later(&link.with_file_name("").join(to));
+                if to.starts_with(&real_home) && to != real_home {
+                    policy.protect(&link, Missing::File(""));
+                }
+            }
+        }
+    }
+}
 
 /// A CLI folder in `folder` that is a symlink to nothing yet
 /// (`.claude -> ../shared` before `shared` exists): its own protected
@@ -469,9 +523,13 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                 .as_deref()
                 .and_then(aitvaras_sandbox::real_path)
                 .is_some_and(|home| aitvaras_sandbox::real_path(dir) == Some(home));
-            let home_paths = if is_home { HOME_PROTECTED } else { &[] };
+            let home_paths = [HOME_PROTECTED, LOGIN_PROTECTED].concat();
+            let home_paths = home_paths.iter().filter(|_| is_home);
             for (path, missing) in PROTECTED.iter().chain(home_paths) {
                 policy.protect(&dir.join(path), *missing);
+            }
+            if is_home {
+                protect_linked_files(&mut policy, dir);
             }
             protect_dangling_links(&mut policy, dir);
             // Repositories and CLI folders in subfolders aren't protected

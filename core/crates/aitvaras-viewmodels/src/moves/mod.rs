@@ -240,6 +240,16 @@ impl Drop for Waiting {
     }
 }
 
+/// Whether the stored handover card says its summary is being written
+/// now: asked for, neither there nor failed, and a turn runs.
+fn summary_runs(wait: &str, status: ChatStatus) -> bool {
+    let Ok(wait) = serde_json::from_str::<serde_json::Value>(wait) else {
+        return false;
+    };
+    let set = |key: &str| wait.get(key).is_some_and(|value| !value.is_null());
+    status == ChatStatus::Running && set("summarizing_from") && !set("summary") && !set("failed")
+}
+
 /// What the agent is asked before a Move (D11), built only from facts. It
 /// names nothing project-specific: the agent knows how its project works.
 fn preparation_note(from: &str, to: &str, storage: &StorageMode, general: bool) -> String {
@@ -522,6 +532,26 @@ impl Mover {
             ChatStatus::NeedsYou => return Some("Answer the waiting card first.".into()),
             ChatStatus::Moving => return Some("The chat is already moving.".into()),
             _ => {}
+        }
+        // A message held for its handover card: the card stays open when its
+        // summary failed or was stopped, on a chat that no longer works.
+        // It wouldn't arrive with the message, so it is answered first.
+        // While its summary is written the card can't be answered, and the
+        // message goes on by itself afterwards: the reason says so.
+        let chat = record.id;
+        match self
+            .read(move |conn| aitvaras_store::backends::wait(conn, chat))
+            .await
+        {
+            Ok(None) => {}
+            Ok(Some(wait)) if summary_runs(&wait, record.status) => {
+                return Some(
+                    "A handover summary is being written. Move the chat once its message has been sent."
+                        .into(),
+                );
+            }
+            Ok(Some(_)) => return Some("Answer the waiting card first.".into()),
+            Err(error) => return Some(error.to_string()),
         }
         // Every Move adds a handover that mirrors carry and check; past the
         // limit they could no longer prove whose chat it is.

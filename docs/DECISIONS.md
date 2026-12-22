@@ -667,7 +667,11 @@ command comes with something they can judge.
   worktree's git folder; `.mcp.json`, the CLIs' project settings,
   commands, agents and skills (`.claude/skills`, `.agents/skills`),
   Codex's command rules (`.codex/rules`, #251), and editors' task folders; in a project that is the home folder, git's and
-  the shells' startup files too. In the CLI's home: what a later launch
+  the shells' startup files too, and where the system looks for programs
+  to start at login (`~/Library/LaunchAgents` on macOS; `~/.config/autostart`
+  and systemd's user units on Linux), and the files that links directly in
+  these folders, or one folder further down, lead to within the home
+  folder. In the CLI's home: what a later launch
   loads, its settings (which also enable plugins; the managed ones
   included), commands, subagents,
   skills, memory file, rules, workflows, output styles, hook scripts and
@@ -707,7 +711,7 @@ command comes with something they can judge.
   sandbox Claude Code fetches them each time, and when it can't, the
   organization's restrictions don't apply to that launch (Aitvaras's own
   sandbox and policy still do). A protected path symlinked elsewhere is protected at its
-  target, and one that is a symlink to nothing yet is protected as a whole,
+  target (the links in between stay too), and one that is a symlink to nothing yet is protected as a whole,
   so its target can't be created. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
@@ -727,7 +731,9 @@ command comes with something they can judge.
     protected path once the placeholders are gone. Nothing is watched or
     renamed after the fact: that can't tell the agent's writes from the
     user's, and an agent can outrun it.
-  - **Not covered:** hooks the project itself names in its own files
+  - **Not covered:** in the home folder, places only some desktops or
+    programs start something from (`~/.xprofile`, an editor's own config,
+    a program in `~/.local/bin`). Hooks the project itself names in its own files
     (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
     call) are project code, the user's to review like any other. Because
     such a hooks folder is often gitignored, and so missing from diffs, a

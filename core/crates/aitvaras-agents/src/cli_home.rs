@@ -370,8 +370,12 @@ mod tests {
         std::fs::write(&state, r#"{"env":{"A":"1"}}"#).unwrap();
         let dir = open_home(home.path()).unwrap().unwrap();
         let (before, _) = read(&dir, STATE).unwrap().unwrap();
-        // The same size, in place: only the times tell.
+        // The same size, in place: only the times tell. Set, because some
+        // file systems give two quick writes the same one.
         std::fs::write(&state, r#"{"env":{"B":"1"}}"#).unwrap();
+        let later = SystemTime::now() + Duration::from_secs(5);
+        let file = std::fs::File::options().write(true).open(&state).unwrap();
+        file.set_modified(later).unwrap();
         let result = replace(&dir, "staged", b"{}", &before).unwrap();
         assert!(matches!(result, Progress::Again(_)));
         assert_eq!(std::fs::read(&state).unwrap(), br#"{"env":{"B":"1"}}"#);
