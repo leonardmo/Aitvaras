@@ -82,4 +82,59 @@ class TranscriptTest {
         assertEquals(2, asked.size)
         assertEquals(Transcript.tail, asked.last())
     }
+
+    /** A chat of [total] rows where all but [visible] hide in folded turns, answered as the core does. */
+    private class Folded(val total: Int, visible: Set<Int>) {
+        val asked = mutableListOf<WindowRequest.Around>()
+        val transcript: Transcript = Transcript { asked += it as WindowRequest.Around }
+        private val all = (1..total).map { TranscriptRow(it.toULong(), TranscriptItem.Marker("row", MarkerTone.INFO), grouped = it !in visible) }
+
+        fun load(range: IntRange) = transcript.apply(
+            listOf(
+                TranscriptPatch.Reset(
+                    all.subList(range.first - 1, range.last), total.toULong(), (total - range.last).toULong(),
+                    TranscriptLive(state = ChatState.RUNNING, queue = emptyList(), stop = null, nextWakeupMs = null), null,
+                ),
+            ),
+        )
+
+        /** Asks and loads until nothing more is asked for. */
+        fun settle(oldest: Int, newest: Int) {
+            repeat(20) {
+                val before = asked.size
+                transcript.scrolled(oldest.toULong(), newest.toULong())
+                if (asked.size == before) return
+                val window = asked.last()
+                val seq = window.seq.toInt()
+                load(maxOf(1, seq - window.before.toInt())..minOf(total, seq + window.after.toInt()))
+            }
+            throw AssertionError("it never stops asking")
+        }
+    }
+
+    @Test
+    fun theAnswerOfALongFoldedTurnStays() {
+        val chat = Folded(400, visible = setOf(1, 201, 400))
+        chat.load(201..400)
+        chat.settle(oldest = 201, newest = 400)
+        assertEquals(400uL, chat.transcript.rows.last().seq)
+        assertTrue(chat.transcript.rows.first().seq <= 51uL)
+    }
+
+    @Test
+    fun whatFollowsALongFoldedTurnLoads() {
+        val chat = Folded(1_000, visible = setOf(1, 2, 900))
+        chat.load(1..151)
+        chat.settle(oldest = 1, newest = 2)
+        assertTrue("the answer behind the turn is loaded", chat.transcript.rows.any { it.seq == 900uL })
+        assertEquals(1uL, chat.transcript.rows.first().seq)
+    }
+
+    @Test
+    fun scrollingInTheMiddleAsksForNothing() {
+        val chat = Folded(1_000, visible = (1..1_000).toSet())
+        chat.load(300..600)
+        chat.transcript.scrolled(440uL, 450uL)
+        assertEquals(emptyList<WindowRequest.Around>(), chat.asked)
+    }
 }

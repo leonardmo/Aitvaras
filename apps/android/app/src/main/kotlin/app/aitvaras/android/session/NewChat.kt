@@ -15,7 +15,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
     var project by mutableStateOf(project)
         private set
     var device by mutableStateOf<PairedDevice?>(null)
-    var draft by mutableStateOf("")
+
+    /** The session keeps it, also when the user looks at something else first. */
+    var draft by session::newDraft
     var agent by mutableStateOf(ChatAgent.CLAUDE_CODE)
         private set
 
@@ -24,8 +26,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         private set
     var effort by mutableStateOf("")
     var mode by mutableStateOf(ChatMode.ASK)
-    var starting by mutableStateOf(false)
-        private set
+    val starting get() = session.startingChat
     private var account: String? = null
 
     init {
@@ -71,14 +72,18 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val text = draft.trim()
         val target = device ?: return
         if (text.isEmpty() || starting) return
-        starting = true
+        session.startingChat = true
         session.act {
             try {
                 val id = target.core.startChatWith(project.id, agent, text, mode, model.ifEmpty { null }, effort.ifEmpty { null }, account)
-                session.leaveNewChat()
-                session.open(target, id)
+                if (draft.trim() == text) draft = ""
+                // Not over what the user went to meanwhile.
+                if (session.newChat === this@NewChat) {
+                    session.leaveNewChat()
+                    session.open(target, id)
+                }
             } finally {
-                starting = false
+                session.startingChat = false
             }
         }
     }

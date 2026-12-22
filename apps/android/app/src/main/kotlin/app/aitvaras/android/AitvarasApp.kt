@@ -13,6 +13,7 @@ import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.words
@@ -64,6 +65,7 @@ class AitvarasApp : Application() {
                         opened.inFront = false
                     }
                 })
+                saved?.let(opened::restore)
                 wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
                 opened.connect(
                     keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
@@ -87,6 +89,13 @@ class AitvarasApp : Application() {
     }
 
     private var wanted: Pair<String, String>? = null
+
+    /** Only for a new process: else the session still has it all. */
+    fun restore(place: SavedPlace) {
+        if (session == null) saved = place
+    }
+
+    private var saved: SavedPlace? = null
 
     private companion object {
         const val LOOK = "mode"

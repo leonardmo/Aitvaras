@@ -20,8 +20,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Aitvaras"
         android:usesCleartextTraffic="false">
+        <!-- Turning the phone keeps the activity: what is typed, a scan and
+             the system's question for the user's check go on. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">

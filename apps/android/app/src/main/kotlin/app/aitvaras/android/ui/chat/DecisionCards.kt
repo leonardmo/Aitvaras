@@ -76,7 +76,7 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
         if (worker != null) key(worker.id) { WorkerStart(worker) { session.act { core.decideWorker(worker.creator, worker.id, it) } } }
         for (proposal in proposals) key(proposal.id, proposal.revision) { Proposal(session, core, proposal) }
         for (card in waiting) key(card.id) { WaitingCardView(session, device, card, remember { CardInputs() }) }
-        overBudget?.let { Handover(it) { choice -> session.act { core.turnAction(chat, TurnAction.Handover(choice)) } } }
+        if (live != null) overBudget?.let { Handover(it) { choice -> session.answerHandover(device, chat, live, choice) } }
     }
 }
 
@@ -168,7 +168,7 @@ private fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView)
         if (pending) CardTone.NeedsYou else CardTone.Quiet,
         when {
             pending -> listOf(
-                CardButton("Reject", ButtonKind.Secondary) { decide(false) },
+                CardButton("Reject", ButtonKind.Secondary, needsReady = false) { decide(false) },
                 CardButton("Approve", ButtonKind.Primary) { decide(true) },
             )
             proposal.status == "rejected" && !proposal.mayRepeat ->

@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,7 +75,17 @@ fun Composer(session: Session, chat: OpenChat) {
             return@Column
         }
         live?.reviewing?.forEach { QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${it.title}", it.reviewing)) }
-        if (live != null && live.queue.isNotEmpty()) Queue(live.queue, live.queuePaused, ::turn)
+        if (live != null && live.queue.isNotEmpty()) Queue(live.queue, live.queuePaused, ::turn) { message, text, finished ->
+            session.act {
+                var saved = false
+                try {
+                    device.core.turnAction(chat.id, TurnAction.SaveQueued(message.id, text))
+                    saved = true
+                } finally {
+                    finished(saved)
+                }
+            }
+        }
         live?.stop?.let { StopRow(it, ::turn) }
         if (live?.automationPaused == true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -136,7 +147,9 @@ private fun CopyBar(session: Session, chat: OpenChat) {
 
 /** Messages that wait for their turn (chat.md, "Queue"). */
 @Composable
-private fun Queue(queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit) {
+private fun Queue(
+    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
     for (message in queue) {
@@ -159,8 +172,13 @@ private fun Queue(queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction
     }
     editing?.let { message ->
         var text by remember(message.id) { mutableStateOf(message.text) }
+        val done = remember(message.id) { mutableStateOf(false) }
+        var saving by remember(message.id) { mutableStateOf(false) }
+        // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
+        DisposableEffect(message.id) {
+            onDispose { if (!done.value) turn(TurnAction.ReleaseQueued(message.id)) }
+        }
         fun release() {
-            turn(TurnAction.ReleaseQueued(message.id))
             editing = null
         }
         AlertDialog(
@@ -168,9 +186,14 @@ private fun Queue(queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction
             title = { Text("Edit message", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
             text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = chatText()) },
             confirmButton = {
-                AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.isNotBlank()) {
-                    turn(TurnAction.SaveQueued(message.id, text))
-                    editing = null
+                AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.isNotBlank() && !saving) {
+                    saving = true
+                    // It closes once the text has arrived, so an unreachable device loses nothing.
+                    save(message, text) { saved ->
+                        saving = false
+                        done.value = saved
+                        if (saved) editing = null
+                    }
                 }
             },
             dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain, onClick = ::release) },

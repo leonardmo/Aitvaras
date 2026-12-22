@@ -22,7 +22,10 @@ class SharedFiles(private val context: Context) {
 
     /** Copies left over from an earlier run. */
     fun clear() {
-        for (folder in listOf(incoming, opened, camera)) folder.deleteRecursively()
+        for (folder in listOf(incoming, opened)) folder.deleteRecursively()
+        // Android may end the app while the camera is in front, and a new run gets the picture.
+        val old = System.currentTimeMillis() - CAMERA_MS
+        for (folder in camera.listFiles().orEmpty()) if (folder.lastModified() < old) folder.deleteRecursively()
     }
 
     fun name(uri: Uri): String {
@@ -107,6 +110,7 @@ class SharedFiles(private val context: Context) {
         /** The core's own limit for a file. */
         const val MAX_BYTES = 100L * 1024 * 1024
         private const val MAX_SIDE = 8192
+        private const val CAMERA_MS = 60L * 60 * 1000
         private val HEIC = setOf("image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence", "image/avif")
 
         /** Another app or device chose the name: only its last part counts, and it can't point elsewhere. */

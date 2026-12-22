@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.PersistableBundle
+import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -59,6 +61,15 @@ import uniffi.aitvaras_viewmodels.PairingOffer
 @Composable
 fun AddDevicePage(session: Session, back: () -> Unit) {
     val form = rememberPairForm(session, paired = back)
+    val page = remember { OpenPage() }
+    // The code goes with the page, and the next one needs the user's check again.
+    DisposableEffect(session) {
+        page.isOpen = true
+        onDispose {
+            page.isOpen = false
+            if (session.pairingOffer != null) session.hidePairingCode()
+        }
+    }
     Scanning(form) {
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
             ScreenTitle("Add device", back = back)
@@ -72,7 +83,7 @@ fun AddDevicePage(session: Session, back: () -> Unit) {
             GroupTitle("Or show a code on this phone")
             Column(Modifier.padding(horizontal = T.Space.lg).padding(bottom = T.Space.xl), Arrangement.spacedBy(T.Space.md)) {
                 when (val offer = session.pairingOffer) {
-                    null -> ShowCode(session)
+                    null -> ShowCode(session, page)
                     else -> Offer(session, offer)
                 }
             }
@@ -80,14 +91,21 @@ fun AddDevicePage(session: Session, back: () -> Unit) {
     }
 }
 
+private class OpenPage {
+    var isOpen = true
+}
+
 @Composable
-private fun ShowCode(session: Session) {
+private fun ShowCode(session: Session, page: OpenPage) {
     val activity = LocalActivity.current as? FragmentActivity
     Note("It works once, for 10 minutes.")
     AitvarasButton("Show Code…", Modifier.fillMaxWidth(), enabled = activity != null && session.devicesProblem == null) {
         session.act {
             when (val check = activity!!.confirmUser("Show a code that adds a device")) {
-                UserCheckResult.Confirmed -> session.showPairingCode()
+                UserCheckResult.Confirmed -> {
+                    session.showPairingCode()
+                    if (!page.isOpen) session.hidePairingCode()
+                }
                 UserCheckResult.Cancelled -> {}
                 is UserCheckResult.Failed -> session.lastError = check.why
             }
@@ -98,6 +116,12 @@ private fun ShowCode(session: Session) {
 @Composable
 private fun ColumnScope.Offer(session: Session, offer: PairingOffer) {
     val clipboard = LocalClipboard.current
+    val window = LocalActivity.current?.window
+    // Not in screenshots, nor in the picture the list of recent apps shows.
+    DisposableEffect(window) {
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(offer) {
         while (true) {

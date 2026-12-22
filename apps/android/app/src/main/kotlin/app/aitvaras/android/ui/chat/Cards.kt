@@ -49,7 +49,8 @@ import uniffi.aitvaras_viewmodels.QuestionView
 
 enum class CardTone { NeedsYou, Risk, Quiet }
 
-class CardButton(val title: String, val kind: ButtonKind, val action: () -> Unit)
+/** [needsReady]: only once the card is filled in. A no never is. */
+class CardButton(val title: String, val kind: ButtonKind, val needsReady: Boolean = true, val action: () -> Unit)
 
 /**
  * A card that asks for something (transcript-and-cards.md, "Cards"): a tile
@@ -111,7 +112,7 @@ fun AskCard(
                 horizontalArrangement = Arrangement.spacedBy(T.Space.sm, Alignment.End), verticalArrangement = Arrangement.spacedBy(T.Space.sm),
             ) {
                 for (button in buttons) {
-                    AitvarasButton(button.title, kind = button.kind, enabled = ready && !inputs.sent) {
+                    AitvarasButton(button.title, kind = button.kind, enabled = (ready || !button.needsReady) && !inputs.sent) {
                         // Set before the action, so a second tap in the same frame does nothing.
                         if (!inputs.sent) {
                             inputs.sent = true

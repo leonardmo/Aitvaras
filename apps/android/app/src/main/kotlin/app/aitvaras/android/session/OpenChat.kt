@@ -55,15 +55,14 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     val attachments = session.attachments(id)
 
     /** A message is on its way; the field keeps its text until it arrived. */
-    var sending by mutableStateOf(false)
-        private set
+    val sending get() = id in session.sending
 
     fun send() {
         val core = device?.core ?: return
         val text = draft.trim()
         val files = attachments.ready.map { it.id }
         if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending) return
-        sending = true
+        session.sending[id] = Unit
         session.act {
             try {
                 if (files.isEmpty()) core.sendMessage(id, text) else core.sendMessageWith(id, text, files)
@@ -72,7 +71,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
                 if (draft.trim() == text) draft = ""
                 transcript.toEnd()
             } finally {
-                sending = false
+                session.sending.remove(id)
             }
         }
     }

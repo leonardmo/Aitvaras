@@ -59,7 +59,7 @@ fun SearchScreen(session: Session, finder: ChatFinder) {
                         style = TypeRole.Footnote.style(T.FontWeight.semibold),
                     )
                 }
-                items(folder.chats, key = { it.chat.id }) { row ->
+                items(folder.chats, key = { "${it.device} ${it.chat.id}" }) { row ->
                     val hit = finder.hits[row.chat.id]
                     val count = hit?.count?.toLong() ?: 0
                     ChatRow(row, {}, if (count == 1L) "1 match" else "$count matches") {

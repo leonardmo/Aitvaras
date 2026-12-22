@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -27,9 +28,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TextDialog
+import app.aitvaras.android.ui.chat.AskCard
+import app.aitvaras.android.ui.chat.CardButton
+import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.FileChip
 import app.aitvaras.android.ui.chat.LineButton
 import app.aitvaras.android.ui.chat.QuestionBody
@@ -141,6 +146,21 @@ class LayoutTest {
         compose.onNode(hasSetTextAction()).performTextInput(" plans and more")
         compose.onNodeWithText("Save").performClick()
         assertEquals("cut at the limit", "Garden pla", saved)
+    }
+
+    @Test
+    fun anUnfinishedCardCanBeRefused() {
+        var refused = 0
+        show(1f) {
+            AskCard(
+                R.drawable.sym_tune, "Review configuration changes", null, CardTone.NeedsYou,
+                listOf(CardButton("Reject", ButtonKind.Secondary, needsReady = false) { refused++ }, CardButton("Approve", ButtonKind.Primary) { refused = 99 }),
+                androidx.compose.runtime.remember { CardInputs() }, ready = false,
+            )
+        }
+        compose.onNodeWithText("Approve").assertIsNotEnabled()
+        compose.onNodeWithText("Reject").performClick()
+        assertEquals(1, refused)
     }
 
     @Test

@@ -9,6 +9,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.Root
 
@@ -33,8 +34,22 @@ class MainActivity : FragmentActivity() {
             AitvarasTheme(dark) { Root(app.session, app.problem) }
         }
         // Not again after a rotation: the user may have left the chat since.
-        if (savedInstanceState == null) openFrom(intent)
+        if (savedInstanceState == null) openFrom(intent) else app.restore(savedInstanceState.place())
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val session = (application as AitvarasApp).session ?: return
+        val chat = session.chat
+        outState.putString(PhoneNotifier.DEVICE, chat?.device?.id)
+        outState.putString(PhoneNotifier.CHAT, chat?.id)
+        // Android refuses a saved state of about 1 MB, for the whole app.
+        outState.putString(DRAFT, chat?.draft?.take(MAX_SAVED))
+        outState.putString(NEW_DRAFT, session.newDraft.take(MAX_SAVED))
+    }
+
+    private fun Bundle.place() =
+        SavedPlace(getString(PhoneNotifier.DEVICE), getString(PhoneNotifier.CHAT), getString(DRAFT).orEmpty(), getString(NEW_DRAFT).orEmpty())
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -45,5 +60,11 @@ class MainActivity : FragmentActivity() {
         val device = intent.getStringExtra(PhoneNotifier.DEVICE) ?: return
         val chat = intent.getStringExtra(PhoneNotifier.CHAT) ?: return
         (application as AitvarasApp).open(device, chat)
+    }
+
+    private companion object {
+        const val DRAFT = "draft"
+        const val NEW_DRAFT = "newDraft"
+        const val MAX_SAVED = 100_000
     }
 }

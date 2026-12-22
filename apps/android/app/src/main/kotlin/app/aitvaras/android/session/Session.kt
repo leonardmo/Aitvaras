@@ -42,6 +42,7 @@ import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.GroupPatch
 import uniffi.aitvaras_viewmodels.GroupState
 import uniffi.aitvaras_viewmodels.GroupView
+import uniffi.aitvaras_viewmodels.HandoverChoice
 import uniffi.aitvaras_viewmodels.KeyStoreException
 import uniffi.aitvaras_viewmodels.McpServerRow
 import uniffi.aitvaras_viewmodels.McpServersListener
@@ -59,6 +60,8 @@ import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsPatch
+import uniffi.aitvaras_viewmodels.TranscriptLive
+import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.WaitingDevice
 
 /** The four places of the navigation bar (android.md, "Shape"). */
@@ -120,6 +123,30 @@ class Session(
 
     /** Messages that aren't sent yet, by chat. */
     val drafts = mutableStateMapOf<String, String>()
+
+    /** The first message of a chat that isn't started yet. */
+    var newDraft by mutableStateOf("")
+
+    /** Chats with a message on its way, also while they are closed: reopened, they don't send it again. */
+    val sending = mutableStateMapOf<String, Unit>()
+    var startingChat by mutableStateOf(false)
+
+    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor. */
+    fun answerHandover(device: PairedDevice, chat: String, live: TranscriptLive, choice: HandoverChoice) {
+        val waiting = waitingText(live)
+        act {
+            device.core.turnAction(chat, TurnAction.Handover(choice))
+            if (choice == HandoverChoice.CANCEL && waiting != null) drafts[chat] = putBack(waiting, drafts[chat].orEmpty())
+        }
+    }
+
+    /** After Android ended the app: the chat that was open, and what was typed. */
+    fun restore(saved: SavedPlace) {
+        if (saved.newDraft.isNotEmpty() && newDraft.isEmpty()) newDraft = saved.newDraft
+        val chat = saved.chat ?: return
+        if (saved.draft.isNotEmpty() && drafts[chat].isNullOrEmpty()) drafts[chat] = saved.draft
+        saved.device?.let { openWhenKnown(it, chat) }
+    }
 
     private val attachments = mutableMapOf<String, Attachments>()
 
@@ -376,6 +403,13 @@ class Session(
     companion object {
         private const val AWAY_MS = 4_000L
 
+        /** The text of the message the card is about. */
+        fun waitingText(live: TranscriptLive): String? =
+            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id }?.text }?.takeIf { it.isNotEmpty() }
+
+        /** What was typed since stays, below. */
+        fun putBack(text: String, draft: String) = if (draft.isEmpty()) text else "$text\n$draft"
+
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
         suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, main: CoroutineScope): Session {
             val core = withContext(Dispatchers.IO) {
@@ -388,6 +422,9 @@ class Session(
         }
     }
 }
+
+/** What a restart by Android must not lose. */
+data class SavedPlace(val device: String?, val chat: String?, val draft: String, val newDraft: String)
 
 /** An approval card and the device it waits on. */
 data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)

@@ -39,6 +39,7 @@ import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Transcript
+import app.aitvaras.android.session.isShown
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.SearchField
@@ -159,7 +160,7 @@ private fun Rows(chat: OpenChat, actions: RowActions) {
     val transcript = chat.transcript
     val list = rememberLazyListState()
     var follows by remember(chat) { mutableStateOf(true) }
-    val rows = remember(transcript.rows) { transcript.rows.filter { !it.grouped || it.activity != null }.asReversed() }
+    val rows = remember(transcript.rows) { transcript.rows.filter { it.isShown }.asReversed() }
 
     // Only the user's own scrolling decides whether to follow.
     LaunchedEffect(list) {
@@ -221,21 +222,11 @@ private fun LoadsMore(list: LazyListState, transcript: Transcript, follows: Bool
         if (follows) return@LaunchedEffect
         snapshotFlow {
             val shown = list.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? Long)?.toULong() }
-            val first = transcript.rows.firstOrNull()?.seq
-            val last = transcript.rows.lastOrNull()?.seq
-            val oldest = shown.minOrNull()
-            val newest = shown.maxOrNull()
-            when {
-                first == null || last == null || oldest == null || newest == null -> null
-                transcript.hasOlder && oldest < first + EDGE -> oldest
-                transcript.newer > 0 && newest + EDGE > last -> newest
-                else -> null
-            }
-        }.collect { seq -> if (seq != null) transcript.around(seq) }
+            // Also looked at again when more rows came, for a long folded turn.
+            listOf(shown.minOrNull(), shown.maxOrNull(), transcript.rows.firstOrNull()?.seq, transcript.rows.lastOrNull()?.seq)
+        }.collect { (oldest, newest) -> if (oldest != null && newest != null) transcript.scrolled(oldest, newest) }
     }
 }
-
-private const val EDGE = 20uL
 
 private class Actions(private val session: Session, private val chat: OpenChat) : RowActions {
     /** Nothing in a copy can be answered. */

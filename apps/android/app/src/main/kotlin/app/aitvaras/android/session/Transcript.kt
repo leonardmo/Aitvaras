@@ -95,8 +95,23 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
     /** Follows the end again. */
     fun toEnd() = ask(tail)
 
-    /** Loads the rows around [seq], which the user scrolled to near an edge of the window. */
+    /** Loads the rows around [seq], to go there. */
     fun around(seq: ULong) = ask(WindowRequest.Around(seq, REACH, REACH))
+
+    /**
+     * Loads more when the visible rows, [oldest] to [newest], come near an
+     * edge of the window, and keeps all of them: the rows of a folded turn
+     * take no room, so hundreds can lie between two visible ones or behind
+     * the last.
+     */
+    fun scrolled(oldest: ULong, newest: ULong) {
+        val first = rows.firstOrNull()?.seq ?: return
+        val last = rows.last().seq
+        val reached = rows.firstOrNull { it.seq > newest && it.isShown }?.let { it.seq - 1uL } ?: last
+        val nearStart = hasOlder && oldest < first + EDGE
+        val nearEnd = newer > 0 && reached + EDGE > last
+        if (nearStart || nearEnd) ask(WindowRequest.Around(oldest, REACH, REACH + (maxOf(reached, oldest) - oldest).toUInt()))
+    }
 
     private fun ask(window: WindowRequest) {
         if (window == asked) return
@@ -107,5 +122,9 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
     companion object {
         val tail = WindowRequest.Tail(200u)
         private const val REACH = 150u
+        private const val EDGE = 20uL
     }
 }
+
+/** Rows of a turn hide behind its activity panel, which hangs on one of them. */
+val TranscriptRow.isShown get() = !grouped || activity != null
