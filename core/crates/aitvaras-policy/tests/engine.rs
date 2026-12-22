@@ -541,6 +541,49 @@ async fn an_approval_queued_before_the_drop_finds_the_call_gone() {
     }
 }
 
+/// The dropped call's cancel fails (a full disk, say) and the card stays
+/// pending. The call is still gone: "Always allow" cancels the card itself
+/// and stores nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_call_stays_gone_when_its_cancel_fails() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let call = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+
+    let sql = |sql: &'static str| {
+        s.store.write(move |ctx| {
+            ctx.conn().execute_batch(sql)?;
+            Ok(())
+        })
+    };
+    sql("CREATE TRIGGER full BEFORE UPDATE ON approvals
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    .await
+    .unwrap();
+    call.abort();
+    let _ = call.await;
+    // After the dropped call's write, which failed.
+    sql("DROP TRIGGER full").await.unwrap();
+    assert_eq!(s.card(&card), CardState::Pending);
+    assert!(s.entries().is_empty());
+
+    let answer = s.engine.approve(card.id, ApprovalScope::Project).await;
+    assert!(
+        matches!(
+            answer,
+            Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+        ),
+        "{answer:?}"
+    );
+    assert_eq!(s.card(&card), CardState::Cancelled);
+    assert!(!s.granted(&card));
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Cancelled);
+    assert_eq!(tool.runs(), 0);
+}
+
 /// A caller that stops a call by dropping it says so first (`watch_stop`).
 /// From then on an answer to the card comes too late, before the call is
 /// dropped too.

@@ -828,10 +828,13 @@ async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Cha
 #[allow(clippy::unwrap_used)]
 mod tests {
     use aitvaras_agents::launch::{LaunchSpec, Profile};
-    use aitvaras_model::{McpServerDefinition, McpTransport, Mode};
-    use aitvaras_policy::ToolRegistry;
-    use aitvaras_store::StoreConfig;
-    use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+    use aitvaras_model::{
+        ApprovalScope, CardState, Grant, McpServerDefinition, McpTransport, Mode, Risk,
+    };
+    use aitvaras_policy::{DecisionError, ToolRegistry};
+    use aitvaras_store::ops::has_grant;
+    use aitvaras_store::{StoreConfig, approvals};
+    use aitvaras_testkit::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
     use rmcp::ServiceExt;
     use rmcp::model::CallToolRequestParams;
     use tokio::sync::watch;
@@ -917,5 +920,108 @@ mod tests {
         let (_registration, client, _server) = connect().await;
         assert!(client.list_tools(None).await.is_ok());
         assert!(started.exists());
+    }
+
+    /// Each way a waiting call is stopped (the turn, the agent's own
+    /// cancel, the launch's end) makes "Always allow" come too late, before
+    /// the call has ended (#337). On one thread, with the answer decided on
+    /// another while this one stands still, the call can't end in between.
+    #[tokio::test]
+    async fn an_approval_comes_too_late_after_each_kind_of_stop() {
+        for stop in ["turn", "request", "launch"] {
+            let dir = tempfile::tempdir().unwrap();
+            let workdir = tempfile::tempdir().unwrap();
+            let store = Store::open(StoreConfig {
+                path: dir.path().join("aitvaras.db"),
+                clock: ManualClock::new(),
+                ids: SequentialIds::new(),
+                readers: 2,
+            })
+            .unwrap();
+            let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
+            let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
+            let gateway = Gateway::new(
+                store.clone(),
+                engine.clone(),
+                Arc::new(MemorySecrets::new()),
+            );
+            let (_mode, state) = watch::channel(CallState {
+                mode: Mode::Ask,
+                turn: Some("turn-1".into()),
+            });
+            let spec = LaunchSpec::new(workdir.path(), Profile::default_home("default"));
+            let registration = gateway
+                .register_launch(LaunchContext::new(
+                    &spec,
+                    "claude",
+                    None,
+                    Some(project),
+                    state,
+                ))
+                .unwrap();
+            let launch = gateway
+                .inner
+                .launches
+                .resolve(registration.token().expose())
+                .unwrap();
+            let tool = FakeTool::new("files.write", Risk::Confirmable);
+            let request = CancellationToken::new();
+            let call = {
+                let (inner, launch, request) =
+                    (gateway.inner.clone(), launch.clone(), request.clone());
+                let tool: Arc<dyn Tool> = tool.clone();
+                tokio::spawn(async move {
+                    let calls = launch.calls();
+                    inner
+                        .invoke(&launch, calls, tool, Value::Null, request)
+                        .await
+                })
+            };
+            let card = loop {
+                let mut changes = store.subscribe();
+                if let Some(card) = store.read(approvals::pending).unwrap().pop() {
+                    break card;
+                }
+                let _ = changes.recv().await;
+            };
+
+            match stop {
+                "turn" => registration.stop_calls(),
+                "request" => request.cancel(),
+                _ => drop(registration),
+            }
+            let answer = {
+                let (engine, id) = (engine.clone(), card.id);
+                std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .build()
+                        .unwrap()
+                        .block_on(engine.approve(id, ApprovalScope::Project))
+                })
+                .join()
+                .unwrap()
+            };
+            assert!(
+                matches!(
+                    answer,
+                    Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+                ),
+                "{stop}: {answer:?}"
+            );
+            let grant = Grant {
+                project,
+                tool: card.tool.clone(),
+                definition_hash: card.definition_hash.clone(),
+            };
+            assert!(
+                !store.read(move |c| has_grant(c, &grant)).unwrap(),
+                "{stop}"
+            );
+            assert!(
+                matches!(call.await.unwrap(), Ok(CallResult::Cancelled)),
+                "{stop}"
+            );
+            assert_eq!(tool.runs(), 0, "{stop}");
+        }
     }
 }

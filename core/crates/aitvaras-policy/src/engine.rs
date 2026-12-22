@@ -111,7 +111,7 @@ struct StopState {
     /// Callers that stop a call by dropping it, until they have.
     watched: HashMap<InvocationId, Stopped>,
     /// Calls dropped before they ran, until their guard's write (which
-    /// cancels the card) has run.
+    /// cancels the card) is committed.
     dropped: HashSet<InvocationId>,
 }
 
@@ -826,10 +826,8 @@ impl Drop for EntryGuard {
         // An approval whose write is queued already runs before the write
         // below: it must find the call gone.
         lock_stops(&self.stops).dropped.insert(invocation);
-        let stops = self.stops.clone();
         // Queued after every write this call made, so it sees them.
-        let queued = self.store.write_detached(move |ctx| {
-            lock_stops(&stops).dropped.remove(&invocation);
+        let queued = self.store.write_queued(move |ctx| {
             if let Decide::Decided(card) =
                 approvals::decide_by_invocation(ctx, invocation, &CardState::Cancelled)?
             {
@@ -837,8 +835,23 @@ impl Drop for EntryGuard {
             }
             log_once(ctx, entry)
         });
-        if queued.is_err() {
-            lock_stops(&self.stops).dropped.remove(&invocation);
+        // The call counts as gone until its card is decided for good. If
+        // the write fails, or nothing is left to hear how it ended, it
+        // stays gone: an approval then cancels the card itself.
+        let stops = self.stops.clone();
+        match (queued, tokio::runtime::Handle::try_current()) {
+            (Ok(written), Ok(runtime)) => {
+                runtime.spawn(async move {
+                    if written.await.is_ok() {
+                        lock_stops(&stops).dropped.remove(&invocation);
+                    }
+                });
+            }
+            (Ok(_), Err(_)) => {}
+            // The store is closed: nothing is approved any more.
+            (Err(_), _) => {
+                lock_stops(&stops).dropped.remove(&invocation);
+            }
         }
     }
 }

@@ -1063,10 +1063,20 @@ async fn an_answer_before_stop_stands_but_the_call_doesnt_run() {
     });
     let card = s.pending_card().await;
 
-    // The answer is stored, but the call hasn't heard of it yet.
+    // The answer is stored, but the call hasn't heard of it yet. The
+    // store's writer is held while the answer is queued, so the first poll
+    // can't find it written already.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    s.store
+        .write_detached(move |_| {
+            let _ = held.recv();
+            Ok(())
+        })
+        .unwrap();
     let approve = s.engine.approve(card.id, ApprovalScope::Once);
     tokio::pin!(approve);
     assert!(futures::poll!(&mut approve).is_pending());
+    release.send(()).unwrap();
     s.wait_until(|s| {
         s.store
             .read(approvals::pending)
