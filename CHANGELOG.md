@@ -32,6 +32,27 @@ Notable changes per release. The format follows
   Files planted before the update stay: look through `~/.aitvaras/claude` and
   `~/.aitvaras/codex`. An existing server volume must also be prepared once
   ([deploy/README.md](deploy/README.md)).
+- Closed ways for an agent, on macOS and on Linux servers, to read or write
+  what the sandbox denies. 0.1.0 is affected; update. The update can't undo a
+  read: if agents worked on content you don't trust, replace tokens that were
+  stored as files below `~/.config`, such as the GitHub CLI's.
+- With the home folder as the project, an agent can't change macOS's
+  `LaunchAgents`, Linux's autostart and systemd user units, or fish's
+  startup files. If a chat used the home folder as its project before, look
+  through them for entries you don't know.
+- "Always allow" pressed just after Stop no longer stores a permission for a
+  call that never ran.
+- A Codex MCP server of the user's own named `aitvaras` no longer stays on
+  outside Aitvaras's rules.
+
+### Changed
+
+- **Full access ends by itself:** after the time in Settings, and the chat goes
+  back to the mode it had. A chat left in Full access by 0.1.0 goes back to
+  Auto at its next turn.
+- The Mac app is now called **Aitvaras** instead of "Aitvaras Next" and keeps
+  its data. The earlier Swift app has the same name: see
+  [docs/INSTALL.md](docs/INSTALL.md) before you replace it.
 
 ### Fixed
 
@@ -56,11 +77,6 @@ Notable changes per release. The format follows
   its own outside the sandbox after the user had left Full access or its time
   was over.
 - Codex asked for a sign-in while its status was still being read.
-- **Security:** closed ways for an agent, on macOS and on Linux servers, to
-  read or write what the sandbox denies. 0.1.0 is affected; update.
-- With the home folder as the project, an agent can't change macOS's
-  `LaunchAgents`, Linux's autostart and systemd user units, or fish's
-  startup files.
 - A project opened below `/System/Volumes/Data` can be written in the sandbox.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.
