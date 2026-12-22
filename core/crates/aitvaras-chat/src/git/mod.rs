@@ -289,9 +289,11 @@ fn object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The canonical path, or the path itself when it doesn't exist.
+/// The path the sandbox's rules know `path` by, or the path itself when it
+/// doesn't exist. Whether agents could write something is judged by it, so
+/// it must be the sandbox's own function (#389).
 pub fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    aitvaras_sandbox::real_path(path).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// A pathspec that matches exactly `path` (relative to the checkout),

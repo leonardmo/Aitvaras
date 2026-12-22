@@ -130,6 +130,9 @@ impl Forge {
             .current_dir(dir)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("NO_COLOR", "1")
+            // Another repository than the folder's.
+            .env_remove("GH_REPO")
+            .env_remove("GITLAB_REPO")
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         let out = output(command, kind.cli())

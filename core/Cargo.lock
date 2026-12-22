@@ -47,6 +47,7 @@ dependencies = [
  "aitvaras-model",
  "aitvaras-policy",
  "aitvaras-review",
+ "aitvaras-sandbox",
  "aitvaras-store",
  "aitvaras-testkit",
  "aitvaras-tools",

@@ -762,6 +762,8 @@ async fn variables_never_point_git_or_the_forge_elsewhere() {
         .env(VARIABLES_IN, &f.root)
         .env("GIT_SHALLOW_FILE", &shallow)
         .env("GIT_DIR", f.root.join("elsewhere"))
+        .env("GH_REPO", "other/repo")
+        .env("GITLAB_REPO", "other/repo")
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
@@ -778,7 +780,7 @@ async fn git_and_forge_for_the_test_that_started_it() {
     let mut count = aitvaras_chat::git::command(&repo);
     count.args(["rev-list", "--count", "HEAD"]);
     let count = String::from_utf8(count.output().await.unwrap().stdout).unwrap();
-    assert_ne!(count.trim(), "1", "git took the given shallow file");
+    assert_eq!(count.trim(), "2", "git took the given shallow file");
 
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -801,8 +803,44 @@ async fn git_and_forge_for_the_test_that_started_it() {
         std::fs::write(&cli, script.replacen("#!/bin/sh\n", &line, 1)).unwrap();
         forge.create(kind, &repo, &request).await.unwrap();
         let env = std::fs::read_to_string(&env).unwrap();
-        for variable in ["GIT_DIR=", "GIT_SHALLOW_FILE="] {
+        for variable in ["GIT_DIR=", "GIT_SHALLOW_FILE=", "GH_REPO=", "GITLAB_REPO="] {
             assert!(!env.contains(variable), "{name} got {variable}");
         }
+    }
+}
+
+/// A project opened below macOS's data volume covers the repositories in
+/// it: an agent can write their hooks, so Commit skips them (#389).
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_project_below_the_data_volume_covers_nested_hooks() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let on_data =
+        |path: &Path| Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap());
+    let marker = f.root.join("ran");
+    let hook = f.repo.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let git = Git::new();
+    for (n, (project, repo)) in [
+        (on_data(&f.root), f.repo.clone()),
+        (f.root.clone(), on_data(&f.repo)),
+        (on_data(&f.root), on_data(&f.repo)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(f.repo.join("README.md"), format!("{n}\n")).unwrap();
+        let locked = git.open(&repo).await.unwrap();
+        let roots = [project];
+        let policy = locked.hooks_policy(Some(&roots)).await;
+        assert!(matches!(policy, HookPolicy::Skip(_)), "{n}: {policy:?}");
+        locked
+            .commit(&repo, "message", &[], Some(&roots))
+            .await
+            .unwrap();
+        assert!(!marker.exists(), "{n}: the planted hook ran");
     }
 }

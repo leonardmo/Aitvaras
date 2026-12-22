@@ -94,14 +94,17 @@ impl Repo {
 }
 
 fn classify_hooks(path: PathBuf, roots: &[PathBuf], main_checkout: Option<&Path>) -> HookPolicy {
-    let resolved = path.canonicalize();
+    let resolved = aitvaras_sandbox::real_path(&path);
     let protected_checkout = main_checkout.filter(|checkout| {
         let hooks = checkout.join(".git/hooks");
-        path.starts_with(&hooks) && resolved.as_ref().is_ok_and(|path| path.starts_with(&hooks))
+        path.starts_with(&hooks)
+            && resolved
+                .as_ref()
+                .is_some_and(|path| path.starts_with(&hooks))
     });
     // When `..` is involved, verify and pin the resolved location
     // instead of treating the literal prefix as a directory ancestor.
-    let use_prefix = resolved.is_err() || !path.components().any(|c| c == Component::ParentDir);
+    let use_prefix = resolved.is_none() || !path.components().any(|c| c == Component::ParentDir);
     if roots.iter().any(|root| {
         let real_root = canonical(root);
         // A launch in a containing project may miss this nested
@@ -110,11 +113,11 @@ fn classify_hooks(path: PathBuf, roots: &[PathBuf], main_checkout: Option<&Path>
             return false;
         }
         (use_prefix && (path.starts_with(root) || path.starts_with(&real_root)))
-            || resolved.as_ref().is_ok_and(|p| p.starts_with(&real_root))
+            || resolved.as_ref().is_some_and(|p| p.starts_with(&real_root))
     }) {
         return HookPolicy::Skip(path);
     }
-    let Ok(resolved) = resolved else {
+    let Some(resolved) = resolved else {
         return HookPolicy::Unverified;
     };
     // A symlink can send Git through an agent-writable path even when
