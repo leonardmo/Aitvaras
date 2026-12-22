@@ -15,10 +15,12 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -27,6 +29,7 @@ import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.SwitchRow
+import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.chat.FileChip
 import app.aitvaras.android.ui.chat.LineButton
 import app.aitvaras.android.ui.chat.QuestionBody
@@ -129,6 +132,15 @@ class LayoutTest {
             Text("Fits")
         }
         assertEquals(listOf("Too high", "Shortened"), cutOff().map { if (it.startsWith("Too high")) "Too high" else it.substringBefore(" ") })
+    }
+
+    @Test
+    fun aNameIsTypedAtItsEnd() {
+        var saved = ""
+        show(1f) { TextDialog("Rename", "Garden", 10, needsText = true, close = {}) { saved = it } }
+        compose.onNode(hasSetTextAction()).performTextInput(" plans and more")
+        compose.onNodeWithText("Save").performClick()
+        assertEquals("cut at the limit", "Garden pla", saved)
     }
 
     @Test

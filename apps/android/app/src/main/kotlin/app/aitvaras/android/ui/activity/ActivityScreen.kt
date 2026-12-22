@@ -127,7 +127,7 @@ fun ActivityScreen(session: Session) {
                 }
             }
         } else {
-            if (log.hasLoaded && log.total == 0L) item(key = "empty") { EmptyState("Nothing yet", "What agents do on this phone shows up here.") }
+            if (log.hasLoaded && log.total == 0L) item(key = "empty") { EmptyState("Nothing yet", "What agents do shows up here.") }
             if (log.newer > 0) item(key = "newer") {
                 Box(Modifier.fillMaxWidth().padding(T.Space.sm), contentAlignment = Alignment.Center) {
                     AitvarasButton("Jump to latest (${log.newer} newer)") {

@@ -27,6 +27,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,11 +35,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import app.aitvaras.android.R
 import app.aitvaras.tokens.AitvarasTokens as T
@@ -171,23 +176,29 @@ fun age(ms: ULong, now: Long = System.currentTimeMillis()): String =
     if (now - ms.toLong() < DateUtils.MINUTE_IN_MILLIS) "Now"
     else DateUtils.getRelativeTimeSpanString(ms.toLong(), now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
 
-/** One text to type. [save] gets it trimmed; an unchanged one isn't saved. */
+/** One text to type, with the cursor at its end. [save] gets it trimmed; an unchanged one isn't saved. */
 @Composable
-fun TextDialog(title: String, value: String, limit: Int, hint: String = "", lines: Int = 1, close: () -> Unit, save: (String) -> Unit) {
-    var text by remember { mutableStateOf(value) }
+fun TextDialog(
+    title: String, value: String, limit: Int, hint: String = "", lines: Int = 1, action: String = "Save", needsText: Boolean = false,
+    close: () -> Unit, save: (String) -> Unit,
+) {
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title, style = TypeRole.Title3.style(T.FontWeight.semibold)) },
         text = {
             OutlinedTextField(
-                text, { text = it.take(limit) }, Modifier.fillMaxWidth(), singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12,
-                placeholder = { Text(hint) },
+                field, { field = if (it.text.length <= limit) it else TextFieldValue(it.text.take(limit), TextRange(limit)) }, Modifier.fillMaxWidth().focusRequester(focus),
+                singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12, placeholder = { Text(hint) },
             )
         },
         confirmButton = {
-            AitvarasButton("Save", kind = ButtonKind.Primary) {
+            AitvarasButton(action, kind = ButtonKind.Primary, enabled = !needsText || field.text.isNotBlank()) {
                 close()
-                if (text.trim() != value) save(text.trim())
+                val text = field.text.trim()
+                if (text != value) save(text)
             }
         },
         dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain, onClick = close) },

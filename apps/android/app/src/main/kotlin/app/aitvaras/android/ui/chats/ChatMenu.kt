@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,12 +18,10 @@ import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
-import app.aitvaras.android.ui.AitvarasButton
-import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Sheet
-import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasGlyph
@@ -73,20 +68,8 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
                 session.moving = MoveRequest(chat, device, target)
             })
         }
-        Asking.Name -> {
-            var name by remember { mutableStateOf(chat.title) }
-            AlertDialog(
-                onDismissRequest = close,
-                title = { Text("Rename chat", style = TypeRole.Title3.style(T.FontWeight.semibold)) },
-                text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true) },
-                confirmButton = {
-                    AitvarasButton("Rename", kind = ButtonKind.Primary, enabled = name.isNotBlank()) {
-                        close()
-                        session.act { device.core.renameChat(chat.id, name.trim()) }
-                    }
-                },
-                dismissButton = { AitvarasButton("Cancel", kind = ButtonKind.Plain, onClick = close) },
-            )
+        Asking.Name -> TextDialog("Rename chat", chat.title, 200, action = "Rename", needsText = true, close = close) {
+            session.act { device.core.renameChat(chat.id, it) }
         }
     }
 }
