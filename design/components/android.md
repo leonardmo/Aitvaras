@@ -42,14 +42,23 @@ on-device agents (#110) is decided.
 - **New chat** is a floating Dusk button at the lower right. A project's "+"
   starts a chat in that project.
 - **Long press** opens the row's menu as a sheet, with the same entries as on
-  the Mac: Rename, Choose Glyph…, Move to, Archive, Delete….
+  the Mac: Rename, Choose glyph, Move to…, Archive, Delete…. On a project it
+  offers New chat and Project settings.
+- **New project…** is the last row of the list.
+- **Copies** of chats whose device is away are in the same list, with
+  "offline" or "copy" behind the device's name. A row is there once: the chat
+  itself while its device can be reached, else the copy.
+- **Search** is a screen of its own over the list, with the same options as on
+  the Mac. A hit opens the chat at the match, with the find bar open; back
+  returns to the hits.
 - **Notice line** above the navigation bar (an update, a device asking to pair).
 
 ## Chat
 
-- **Header:** back, glyph, title, and below it what differs from the usual
-  (agent, device, "continued from …"). The branch chip and Chat / Changes are
-  in a row under it, only for a chat of a git project.
+- **Header:** back, glyph, title, and below it the agent and the device; then
+  find in chat. The chats it continues or that continue it are links under it.
+- **No Changes view and no branch chip yet:** the files are on the device that
+  runs the chat, and the Mac shows changes only for its own chats too.
 - **Transcript** uses the full width with `space.lg` at the sides. A long press
   selects text; Copy message is in the row's menu.
 - **Wide content** (tables, code) scrolls sideways inside its own block, never
@@ -57,6 +66,14 @@ on-device agents (#110) is decided.
 - **Cards** (approval, plan, questions, proposal, worker) are as wide as the
   transcript. Their buttons share the row; they stack when a label doesn't fit.
 - **Activity panel** starts as the working pill and opens in place.
+- **Cards the chat waits for outside its transcript** (worker, configuration
+  proposal, Aitvaras's own tools, catch-up over budget) sit between transcript
+  and composer and scroll within half the screen, so the composer stays
+  reachable.
+- **Device away:** after four seconds the chat shows its copy, and goes back to
+  the live chat by itself. In a copy, one line takes the composer's place: whose
+  copy it is, and **Open on …** or **Allow…**. There is no Continue Here,
+  because no agent runs on the phone.
 
 ## Composer
 
@@ -66,7 +83,39 @@ on-device agents (#110) is decided.
   rows; each opens its own list in the same sheet. The Mac's three model
   columns become three steps: agent, model, effort.
 - Return makes a new line; Send is the button.
-- **Attach** offers Photos, Camera and Files.
+- **Attach** offers Photos, Camera and Files. Every file in the composer is a
+  chip with its name, kind and size, pictures too. HEIC pictures become JPEG,
+  because agents don't read HEIC. A file opens in the app the user has for it.
+- **Device** in the settings sheet of a running chat moves the chat there
+  (the Move sheet of `devices-and-sync.md`, "Moving a chat").
+- **Usage** opens a sheet with each limit and the context.
+
+## Projects
+
+- The project page is a screen with the Mac's groups, one row per setting. A
+  tap opens a sheet or a dialog with the choice.
+- **Folders** has a row per device; the phone itself has none. A tap browses the
+  folders of that device.
+- A new project needs a name and a folder on one device. The first one that can
+  be reached gets its default folder unless the user changes it.
+- A device without a folder for the project says so in a new chat, with
+  **Choose Folder…**.
+- **Worktree folder** is set on the device it belongs to, not on the phone.
+
+## Settings
+
+- A list of pages, then the page: **All devices** (Chats, Permissions, MCP
+  servers), **Devices** (this phone, each other device, Add device), **This
+  phone** (Appearance, version).
+- A device's page has its connection, agents with their sign-in, "May use this
+  device" and its own settings. What only a Mac or a server does (updates of
+  the phone app, backdrop, shortcuts, network addresses) is left out.
+- **Signing in an agent:** the page opens in the phone's browser. The phone
+  passes the browser's answer to the device; when it can't, the card offers the
+  code instead.
+- **Access:** pairing alone only syncs and gives copies. "This phone" on a
+  device's page is the switch to use it (D35); the chat, the new chat and the
+  copy lead there with **Allow…**.
 
 ## Sheets and dialogs
 
@@ -88,6 +137,8 @@ on-device agents (#110) is decided.
   until the user allows it. Aitvaras asks right after the user check, before it
   pairs. Without it, pairing says how to allow it, and Chats shows a notice
   line with **Allow**, because every device would only look offline.
+- **Add device** (Settings) scans or pastes a link, or shows this phone's own
+  code after the user's check. The code goes away when the page is left.
 - **Waiting for the OK** shows the devices that can give it, the short code,
   and Stop Waiting.
 
@@ -97,5 +148,9 @@ on-device agents (#110) is decided.
   and **Chats** (finished, failed, stopped).
 - A notification opens the chat. It never carries an Approve button: the user
   answers on the card, where everything the approval covers is visible.
+- It goes away once the chat no longer waits, and none comes for the chat that
+  is open on the screen.
+- They arrive while Android keeps the app running. Staying connected in the
+  background is not decided yet.
 - On the lock screen a notification hides its text unless Android shows
   sensitive content.
