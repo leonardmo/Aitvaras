@@ -57,6 +57,7 @@ expect fail "SystemKeychain in a Mac test" apps/macos/AitvarasMac/Tests/Aitvaras
 expect fail "the frozen app's KeychainStore in a Swift package test" Tests/AitvarasCoreTests/ZZ.swift <<< 'let c = Connector(keychain: KeychainStore())'
 expect fail "a KeychainStore with its own service" Tests/AitvarasCoreTests/ZZ.swift <<< 'let k = KeychainStore(service: "test")'
 expect fail "a KeychainStore built with .init()" Tests/AitvarasCoreTests/ZZ.swift <<< 'let c = Connector(keychain: .init())'
+expect fail "a typed KeychainStore variable" Tests/AitvarasCoreTests/ZZ.swift <<< 'let k: KeychainStore = .init()'
 expect pass "checking a KeychainStore's service name" Tests/AitvarasCoreTests/ZZ.swift <<< '#expect(KeychainStore(service: service).service == service)'
 expect fail "the login keychain in a Swift package test" Tests/AitvarasCoreTests/ZZ.swift <<< 'let p = "login.keychain-db"'
 expect fail "security-framework in a core test" core/crates/aitvaras-ffi/tests/zz.rs <<< 'fn t() { set_generic_password("a", "b", b"c").unwrap(); }'

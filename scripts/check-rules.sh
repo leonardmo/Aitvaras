@@ -118,7 +118,7 @@ refuse() {
 
 # The frozen app's KeychainStore reads the user's Keychain directly, so tests
 # pass a stub closure. Only checking the service name it computed is safe.
-matching 'KeychainStore(\.init)?\(|keychain:[[:space:]]*\.init\(' Tests
+matching 'KeychainStore([[:space:]]*=[[:space:]]*)?(\.init)?\(|keychain:[[:space:]]*\.init\(' Tests
 HITS=$(awk '!/KeychainStore\(service: [A-Za-z]+\)\.service == /' <<< "$HITS")
 refuse "a test building the real KeychainStore (use a stub)" "$HITS"
 
