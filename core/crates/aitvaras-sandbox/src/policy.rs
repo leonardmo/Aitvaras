@@ -690,6 +690,17 @@ mod tests {
             assert!(policy.is_read_denied(&root.join(denied).join("key")));
         }
         assert!(!policy.is_read_denied(&root.join("vault/other")));
+        // The link itself, with nothing below it, and a link whose text
+        // ends in a slash.
+        link("second/", "slash");
+        for name in ["first", "slash"] {
+            let mut policy = Policy::new();
+            policy.deny_read(&root.join(name));
+            for denied in [name, "second", "vault/passwords"] {
+                assert!(policy.deny_read.contains(&root.join(denied)), "{denied}");
+                assert!(policy.is_read_denied(&root.join(denied).join("key")));
+            }
+        }
         assert!(policy.is_read_denied(&root.join("circle")));
     }
 

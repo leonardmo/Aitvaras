@@ -37,7 +37,10 @@ pub(crate) fn behind_dangling_link(path: &Path) -> Option<PathBuf> {
             return None;
         }
         let rest = path.strip_prefix(link).ok()?;
-        Some(link.parent()?.join(to).join(rest))
+        // Collected again to drop a slash at the end, which an empty rest
+        // or the link's own text leaves: with it, `read_link` would take
+        // the next link for a folder and the chain would end there.
+        Some(link.parent()?.join(to).join(rest).components().collect())
     })
 }
 
