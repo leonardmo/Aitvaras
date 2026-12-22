@@ -143,6 +143,8 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
 pub struct CliLauncher {
     parent_env: Vec<(String, String)>,
     home: Option<PathBuf>,
+    /// The folder the accounts' CLI homes are below, if not `home`.
+    accounts: Option<PathBuf>,
     /// Paths no agent may read, such as Aitvaras's database.
     denied: Vec<PathBuf>,
     /// Where each chat's attachments are (`<root>/<chat>`): a chat's
@@ -172,6 +174,7 @@ impl CliLauncher {
         CliLauncher {
             parent_env,
             home,
+            accounts: None,
             denied: Vec::new(),
             attachments: None,
             caches: None,
@@ -181,6 +184,13 @@ impl CliLauncher {
             memory: None,
             review_dir: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Keeps the accounts' CLI homes below `root` instead of the user's
+    /// home folder: the live tests' own sign-ins.
+    pub fn with_accounts_below(mut self, root: PathBuf) -> Self {
+        self.accounts = Some(root);
+        self
     }
 
     /// Starts every chat with its always-known memories.
@@ -340,8 +350,9 @@ impl CliLauncher {
             return Ok(launcher);
         };
         let home = self
-            .home
+            .accounts
             .as_deref()
+            .or(self.home.as_deref())
             .and_then(|home| launch::account_home(home, kind, account))
             .ok_or_else(|| LaunchError::Failed("this account has no folder here".into()))?;
         launch::ensure_account_home(&home).map_err(|error| {
@@ -763,6 +774,7 @@ mod tests {
         let launcher = CliLauncher {
             parent_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             home: Some(PathBuf::from("/home/user")),
+            accounts: None,
             denied: Vec::new(),
             attachments: None,
             caches: None,

@@ -67,12 +67,19 @@ enum Command {
     /// Stop waiting for your OK after pairing: forgets the devices it paired
     /// with, here only. Your other devices aren't told.
     StopWaiting,
-    /// Sign an agent CLI in right here, in this terminal, with the same
-    /// environment the service gives it. Paired apps can do this without
-    /// typing on the server (Devices, Sign In).
+    /// List this device's agents, their accounts and whether they're signed in.
+    Accounts,
+    /// Sign an agent in from this terminal, adding it if it isn't set up yet.
+    /// Paired apps can do this too (Devices, Sign In).
     Login {
         #[arg(value_enum)]
         cli: LoginTarget,
+        /// Sign in this account, by its name or id (see `accounts`).
+        #[arg(long, value_name = "NAME")]
+        account: Option<String>,
+        /// Add another account with this name and sign it in.
+        #[arg(long, value_name = "NAME", conflicts_with = "account")]
+        add: Option<String>,
     },
     /// Check for the agent CLIs (claude, codex, gh).
     Probe,
@@ -93,16 +100,51 @@ enum LoginTarget {
     Gh,
 }
 
-/// Runs the CLI's own login in this terminal: the same program search and
-/// environment as a login started from a paired app, but the CLI talks to
-/// the user directly (its link, its code prompt).
-fn login_here(target: LoginTarget) -> ExitCode {
-    use aitvaras_agents::login::{self, LoginCli};
-    let cli = match target {
-        LoginTarget::Claude => LoginCli::ClaudeCode,
-        LoginTarget::Codex => LoginCli::Codex,
-        LoginTarget::Gh => LoginCli::GitHub,
+/// Signs an account of an agent in through the service
+/// ([`aitvarasd::accounts`]).
+fn login(
+    state_dir: &Path,
+    cli: LoginTarget,
+    account: Option<String>,
+    add: Option<String>,
+) -> ExitCode {
+    use aitvaras_viewmodels::ChatAgent;
+    use aitvarasd::accounts::Which;
+    let agent = match cli {
+        LoginTarget::Claude => ChatAgent::ClaudeCode,
+        LoginTarget::Codex => ChatAgent::Codex,
+        LoginTarget::Gh if account.is_none() && add.is_none() => return github_login(),
+        LoginTarget::Gh => {
+            eprintln!("The GitHub CLI has no accounts here.");
+            return ExitCode::FAILURE;
+        }
     };
+    let which = match (account, add) {
+        (Some(name), _) => Which::Named(name),
+        (None, Some(name)) => Which::New(name),
+        (None, None) => Which::Only,
+    };
+    let input = BufReader::new(std::io::stdin());
+    let result = connect(state_dir).and_then(|stream| {
+        aitvarasd::accounts::in_terminal(stream, agent, which, input, &mut std::io::stdout())
+    });
+    match result {
+        Ok(account) => {
+            println!("{account} is signed in.");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs the GitHub CLI's own login in this terminal, with the environment
+/// the service gives it.
+fn github_login() -> ExitCode {
+    use aitvaras_agents::login::{self, LoginCli};
+    let cli = LoginCli::GitHub;
     let parent: Vec<(String, String)> = std::env::vars().collect();
     let path = std::env::var("PATH").ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -189,14 +231,19 @@ fn update_source() -> (Option<UpdateKey>, Feed) {
     (UpdateKey::built_in(), Feed::github())
 }
 
-fn control(state_dir: &Path, command: &Control) -> Result<ControlReply, String> {
+fn connect(state_dir: &Path) -> Result<UnixStream, String> {
     let state = StateDir::open(state_dir).map_err(|e| e.to_string())?;
-    let mut stream = UnixStream::connect(state.control_socket()).map_err(|_| {
+    UnixStream::connect(state.control_socket()).map_err(|_| {
         "aitvarasd isn't running for this user (start it with: systemctl --user start aitvarasd)"
             .to_owned()
-    })?;
+    })
+}
+
+fn control(state_dir: &Path, command: &Control) -> Result<ControlReply, String> {
+    let mut stream = connect(state_dir)?;
+    // Listing the accounts asks each CLI first.
     stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .map_err(|e| e.to_string())?;
     let mut line = serde_json::to_vec(command).map_err(|e| e.to_string())?;
     line.push(b'\n');
@@ -309,7 +356,14 @@ fn main() -> ExitCode {
             }
             other => fail(other),
         },
-        Command::Login { cli } => login_here(cli),
+        Command::Login { cli, account, add } => login(&state_dir, cli, account, add),
+        Command::Accounts => match control(&state_dir, &Control::Accounts) {
+            Ok(ControlReply::Accounts { accounts }) => {
+                println!("{}", aitvarasd::accounts::render(&accounts));
+                ExitCode::SUCCESS
+            }
+            other => fail(other),
+        },
         Command::Unpair { device } => match control(&state_dir, &Control::Unpair { device }) {
             Ok(ControlReply::Unpaired) => {
                 println!("Unpaired.");

@@ -4220,6 +4220,11 @@ public struct ActivityEntry: Equatable, Hashable {
      */
     public var text: String
     /**
+     * The files a Read or an edit names, one each: a name may hold ", ",
+     * so nothing splits `text` again.
+     */
+    public var files: [String]
+    /**
      * A call's state.
      */
     public var state: ToolRowState?
@@ -4245,6 +4250,10 @@ public struct ActivityEntry: Equatable, Hashable {
          * The command, file or query; or the sentence.
          */text: String, 
         /**
+         * The files a Read or an edit names, one each: a name may hold ", ",
+         * so nothing splits `text` again.
+         */files: [String], 
+        /**
          * A call's state.
          */state: ToolRowState?, 
         /**
@@ -4256,6 +4265,7 @@ public struct ActivityEntry: Equatable, Hashable {
         self.kind = kind
         self.name = name
         self.text = text
+        self.files = files
         self.state = state
         self.detail = detail
     }
@@ -4281,6 +4291,7 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
                 kind: FfiConverterTypeActivityKind.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
+                files: FfiConverterSequenceString.read(from: &buf), 
                 state: FfiConverterOptionTypeToolRowState.read(from: &buf), 
                 detail: FfiConverterString.read(from: &buf)
         )
@@ -4292,6 +4303,7 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
         FfiConverterTypeActivityKind.write(value.kind, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterString.write(value.text, into: &buf)
+        FfiConverterSequenceString.write(value.files, into: &buf)
         FfiConverterOptionTypeToolRowState.write(value.state, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
     }

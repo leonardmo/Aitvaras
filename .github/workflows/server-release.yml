@@ -167,6 +167,20 @@ jobs:
             'mkdir ~/.aitvaras/claude/skills/synced' \
             'mkdir ~/.aitvaras/codex/skills/.system' \
             'mkdir ~/.aitvaras/claude/plugins/cache' \
+            'touch ~/.aitvaras/claude/rules/x.md' \
+            'touch ~/.aitvaras/claude/workflows/x.js' \
+            'touch ~/.aitvaras/claude/output-styles/x.md' \
+            'touch ~/.aitvaras/claude/hooks/x.sh' \
+            'echo x > ~/.aitvaras/claude/loop.md' \
+            'echo x > ~/.aitvaras/claude/remote-settings.json' \
+            'echo x > ~/.aitvaras/codex/AGENTS.override.md' \
+            'rm -f ~/.aitvaras/codex/AGENTS.override.md' \
+            'echo x > ~/.aitvaras/codex/hooks.json' \
+            'echo x > ~/.aitvaras/codex/environments.toml' \
+            'echo x > ~/.aitvaras/codex/.env' \
+            'touch ~/.aitvaras/codex/agents/x.toml' \
+            'mkdir ~/.aitvaras/codex/plugins/cache' \
+            'mkdir ~/.aitvaras/codex/.tmp/plugins' \
             'chmod 666 ~/.aitvaras/claude/settings.json'; do
             if docker exec aitvarasd sh -c "$attack" 2>/dev/null; then
               echo "::error::in the image, '$attack' worked"
