@@ -5,16 +5,18 @@ name: Server release
 #
 # - A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, tests the
 #   image by pairing a test peer with it, signs the update manifest and
-#   uploads everything to the release; the image goes to ghcr.io.
+#   uploads everything to the tag's draft release. The release goes public
+#   once the Mac app's files are there too (scripts/publish-release.sh).
+#   The image goes to ghcr.io.
 # - A manual run builds and tests the same way, then keeps the files as
-#   workflow artifacts. Nothing is published.
+#   workflow artifacts. Nothing is published, also when it runs on a tag.
 # Never runs on pull requests.
 #
 # Update signing (D32, #148): the repository variable
 # AITVARASD_UPDATE_PUBLIC_KEY (base64 raw Ed25519 public key) is built into
 # the binary, and the secret UPDATE_SIGNING_KEY (PEM private key) signs the
-# manifest. Without them the binaries can't update themselves and the
-# release carries no manifest.
+# manifest. Without them the binaries can't update themselves, the release
+# carries no manifest and stays a draft.
 
 on:
   push:
@@ -42,24 +44,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # The version of a manual run counts commits since the last tag.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Version
         id: version
         env:
-          REF_TYPE: ${{ github.ref_type }}
+          EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          # One version per release for every platform: the tag's. Manual
-          # runs use the crate version.
-          if [ "$REF_TYPE" = tag ]; then
+          # One version per release for every platform: the tag's. A manual
+          # run says how far past the last release it is (0.1.0+7).
+          number='(0|[1-9][0-9]{0,8})'
+          if [ "$EVENT" = push ]; then
             version=${REF_NAME#v}
+            commits=
           else
-            version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/bins/aitvarasd/Cargo.toml | head -1)
+            version=$(scripts/server-version.sh)
+            commits='(\+[1-9][0-9]*)?'
           fi
           # Release versions only (D32): no pre-release suffix, the same
           # rule as mac-release.yml, so a mistaken tag publishes nothing.
-          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'; then
+          if ! printf '%s' "$version" | grep -Eq "^$number\.$number\.$number$commits\$"; then
             echo "::error::not a release version: $version"
             exit 1
           fi
@@ -121,9 +128,10 @@ jobs:
           set -euo pipefail
           ctx=$(mktemp -d)
           cp core/target/release/aitvarasd core/target/release/aitvaras-sandbox "$ctx/"
-          docker build -f deploy/docker/Dockerfile -t "aitvarasd:$VERSION-$ARCH" "$ctx"
+          image="aitvarasd:${VERSION/+/-}-$ARCH" # a tag can't hold a +
+          docker build -f deploy/docker/Dockerfile -t "$image" "$ctx"
           docker run -d --name aitvarasd --network host \
-            -v aitvarasd-test:/var/lib/aitvarasd "aitvarasd:$VERSION-$ARCH"
+            -v aitvarasd-test:/var/lib/aitvarasd "$image"
           trap 'docker logs aitvarasd; docker rm -f aitvarasd; docker volume rm aitvarasd-test' EXIT
           for _ in $(seq 50); do
             docker exec aitvarasd test -S /var/lib/aitvarasd/state/control.sock && break
@@ -171,7 +179,7 @@ jobs:
           peer=$(mktemp -d)
           core/target/release/aitvaras-mesh-demo join "$peer" "$link" | tee "$peer/out"
           grep -q PAIRED "$peer/out"
-          docker save "aitvarasd:$VERSION-$ARCH" | gzip > "dist/aitvarasd-image-$ARCH.tar.gz"
+          docker save "$image" | gzip > "dist/aitvarasd-image-$ARCH.tar.gz"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -182,12 +190,16 @@ jobs:
   publish:
     name: Publish
     needs: build
-    if: github.ref_type == 'tag'
+    # Only the push of a tag: a manual run on a tag has the same ref.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Shared with mac-release.yml, so only one of them touches the draft.
+    concurrency:
+      group: publish-release-${{ github.ref_name }}
+      cancel-in-progress: false
     permissions:
       contents: write
-      packages: write
     env:
       HAS_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
     steps:
@@ -235,20 +247,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          NOTES: "What changed: https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md"
+          COMMIT: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           files=(artifacts/aitvarasd-*-linux-*.tar.gz artifacts/*.deb)
           if [ "$HAS_SIGNING_KEY" = true ]; then
             files+=(artifacts/aitvarasd-update.json artifacts/aitvarasd-update.json.sig)
           fi
-          # This workflow and mac-release.yml each create the release if it
-          # doesn't exist yet. If both try at once, one create fails and the
-          # release the other made is there, so look again.
-          gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --verify-tag --title "$TAG" --notes "$NOTES" \
-            || gh release view "$TAG" >/dev/null
-          gh release upload "$TAG" --clobber "${files[@]}"
+          scripts/publish-release.sh "${files[@]}"
+
+  # After the release's files, so a draft that is refused stops the image too.
+  image:
+    name: Image
+    needs: publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # One at a time, so an older tag can't move :latest back.
+    concurrency:
+      group: publish-image
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
 
       - name: Push the image
         env:
@@ -256,6 +286,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           version=${TAG#v}
@@ -266,5 +297,8 @@ jobs:
             docker tag "$loaded" "$image:$version-$arch"
             docker push "$image:$version-$arch"
           done
-          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+          tags=(-t "$image:$version")
+          newest=$(scripts/publish-release.sh --is-newest)
+          if [ "$newest" = true ]; then tags+=(-t "$image:latest"); fi
+          docker buildx imagetools create "${tags[@]}" \
             "$image:$version-amd64" "$image:$version-arm64"

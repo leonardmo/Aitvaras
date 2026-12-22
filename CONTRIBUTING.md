@@ -58,9 +58,17 @@ depends on the protocol version (D9), not on these numbers. From v0.1.0 on,
 every release must update cleanly from every release since v0.1.0: a
 pinned device can skip several.
 
-A tag runs the `Mac release` and `Server release` workflows below; the
-first one to upload creates the GitHub Release. The frozen Swift app is no
-longer released.
+A tag runs the `Mac release` and `Server release` workflows below. The
+first one to upload creates a **draft** release, and the last one publishes
+it once the Mac app's and the server's files are all there
+(`scripts/publish-release.sh`), because every device reads its updates from
+the latest release. If the release stays a draft, a job failed or a signing
+secret is missing: the last lines of the upload step name the missing files,
+and rerunning the failed jobs publishes it. Don't publish it by hand. A
+draft for the tag that the workflows didn't make is refused: delete it and
+rerun. The container image follows the server's files, not the release, so
+it can be out while the release is still a draft; `:latest` moves only to
+the highest version. The frozen Swift app is no longer released.
 
 ### Mac updates
 

@@ -144,14 +144,18 @@ dedicated one), not root. It needs `git`, a C compiler (`gcc`), Rust
 
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git
-cd Aitvaras/core
-cargo build --release --locked -p aitvarasd -p aitvaras-sandbox
-cd ..
-scripts/build-server-release.sh 0.1.0 core/target/release/aitvarasd
+cd Aitvaras
+export AITVARASD_VERSION=$(scripts/server-version.sh)
+(cd core && cargo build --release --locked -p aitvarasd -p aitvaras-sandbox)
+scripts/build-server-release.sh "$AITVARASD_VERSION" core/target/release/aitvarasd
 mkdir ~/aitvarasd-install
-tar xzf dist/aitvarasd-0.1.0-linux-$(uname -m).tar.gz -C ~/aitvarasd-install
+tar xzf "dist/aitvarasd-$AITVARASD_VERSION-linux-$(uname -m).tar.gz" -C ~/aitvarasd-install
 ~/aitvarasd-install/install.sh
 ```
+
+The version is the last release's plus the commits since (0.1.0+7 seven
+commits after v0.1.0), so it can't be mistaken for the release. Built
+without the variable, the server reports 0.1.0+dev.
 
 `install.sh` installs into `~/.local/lib/aitvarasd`, links
 `~/.local/bin/aitvarasd`, and starts the `aitvarasd` user unit. It prints
@@ -177,7 +181,7 @@ Logs: `journalctl --user -u aitvarasd`.
 git clone https://github.com/leonardmo/Aitvaras.git
 cd Aitvaras
 docker run --rm -v "$PWD":/src -v aitvarasd-cargo:/usr/local/cargo/registry \
-  -w /src/core rust:1-trixie \
+  -e AITVARASD_VERSION="$(scripts/server-version.sh)" -w /src/core rust:1-trixie \
   cargo build --release --locked -p aitvarasd -p aitvaras-sandbox
 mkdir -p dist/image
 cp core/target/release/aitvarasd core/target/release/aitvaras-sandbox dist/image/
