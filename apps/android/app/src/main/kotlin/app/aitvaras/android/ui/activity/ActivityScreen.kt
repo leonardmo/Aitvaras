@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.EmptyState
@@ -46,6 +47,16 @@ import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ActivityOutcome
 import uniffi.aitvaras_viewmodels.ActivityRow
 import uniffi.aitvaras_viewmodels.ActivitySearch
+import uniffi.aitvaras_viewmodels.ApprovalCardView
+
+/** One waiting approval, answered on the device that asks. */
+@Composable
+fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardView, inputs: CardInputs) = RequestCard(
+    RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title),
+    listOfNotNull(card.projectName, "on ${device.row.name}").joinToString(" "), card.canAllowForProject, inputs, conversation = card.conversation,
+    deny = { session.act { device.core.deny(card.id, null) } },
+    approve = { forProject -> session.act { device.core.approve(card.id, forProject) } },
+)
 
 /**
  * What waits for the user on any device, then this phone's own log, newest
@@ -89,13 +100,7 @@ fun ActivityScreen(session: Session) {
             item(key = "waiting") { GroupTitle("Waiting for you") }
             items(waiting, key = { "card ${it.device.id} ${it.card.id}" }) { (device, card) ->
                 Box(Modifier.padding(horizontal = T.Space.lg, vertical = T.Space.sm)) {
-                    RequestCard(
-                        RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title),
-                        listOfNotNull(card.projectName, "on ${device.row.name}").joinToString(" "), card.canAllowForProject,
-                        inputs.getOrPut("${device.id} ${card.id}") { CardInputs() }, conversation = card.conversation,
-                        deny = { session.act { device.core.deny(card.id, null) } },
-                        approve = { forProject -> session.act { device.core.approve(card.id, forProject) } },
-                    )
+                    WaitingCardView(session, device, card, inputs.getOrPut("${device.id} ${card.id}") { CardInputs() })
                 }
             }
         }

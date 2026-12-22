@@ -52,6 +52,8 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
             if (text.isEmpty()) session.drafts.remove(id) else session.drafts[id] = text
         }
 
+    val attachments = session.attachments(id)
+
     /** A message is on its way; the field keeps its text until it arrived. */
     var sending by mutableStateOf(false)
         private set
@@ -59,11 +61,13 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     fun send() {
         val core = device?.core ?: return
         val text = draft.trim()
-        if (text.isEmpty() || sending) return
+        val files = attachments.ready.map { it.id }
+        if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending) return
         sending = true
         session.act {
             try {
-                core.sendMessage(id, text)
+                if (files.isEmpty()) core.sendMessage(id, text) else core.sendMessageWith(id, text, files)
+                attachments.sent(files.toSet())
                 // What was typed meanwhile stays.
                 if (draft.trim() == text) draft = ""
                 transcript.toEnd()

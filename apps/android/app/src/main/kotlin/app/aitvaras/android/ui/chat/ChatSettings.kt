@@ -88,11 +88,11 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
 
 /** The composer's one settings control: it shows the agent and the mode, and opens the sheet. */
 @Composable
-fun SettingsPill(settings: RunSettings) {
+fun SettingsPill(settings: RunSettings, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     val risky = settings.mode == ChatMode.FULL_ACCESS
     Row(
-        Modifier.clip(RoundedCornerShape(T.Radius.full)).background(if (risky) T.Color.Risk.fill() else T.Color.Fill.secondary())
+        modifier.clip(RoundedCornerShape(T.Radius.full)).background(if (risky) T.Color.Risk.fill() else T.Color.Fill.secondary())
             .clickable(onClickLabel = "Change the chat's settings", role = Role.Button) { open = true }
             .heightIn(min = T.Control.touch).padding(horizontal = T.Space.md),
         horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,

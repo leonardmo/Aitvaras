@@ -82,6 +82,8 @@ fun Composer(session: Session, chat: OpenChat) {
                 AitvarasButton("Resume", kind = ButtonKind.Plain) { turn(TurnAction.Resume) }
             }
         }
+        live?.handover?.takeIf { it.card == null }?.let { QuietLine(R.drawable.sym_swap_horiz, HandoverWords.line(it), wraps = true) }
+        StagedFiles(chat.attachments)
         BasicTextField(
             chat.draft, { chat.draft = it },
             Modifier.fillMaxWidth().heightIn(min = T.Control.touch, max = 200.dp).padding(vertical = T.Space.sm).semantics { contentDescription = "Message" },
@@ -94,11 +96,16 @@ fun Composer(session: Session, chat: OpenChat) {
             },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-            runSettings(session, chat)?.let { SettingsPill(it) }
-            Spacer(Modifier.weight(1f))
+            AttachButton(session, chat.attachments)
+            runSettings(session, chat)?.let { SettingsPill(it, Modifier.weight(1f, fill = false)) }
+            val summary = chat.summary
+            UsagePill(device.details?.usage?.firstOrNull { it.agent == summary?.agent && it.account == summary?.account }, live?.context)
+            Spacer(Modifier.weight(0.01f))
             if (runs) AitvarasButton("Stop") { session.act { device.core.stopChat(chat.id) } }
-            if (!runs || chat.draft.isNotBlank()) {
-                AitvarasButton(if (runs) "Queue" else "Send", kind = ButtonKind.Primary, enabled = chat.draft.isNotBlank() && !chat.sending) { chat.send() }
+            val files = chat.attachments
+            val something = (chat.draft.isNotBlank() || files.ready.isNotEmpty()) && !files.adding
+            if (!runs || something) {
+                AitvarasButton(if (runs) "Queue" else "Send", kind = ButtonKind.Primary, enabled = something && !chat.sending) { chat.send() }
             }
         }
     }

@@ -60,20 +60,24 @@ interface RowActions {
     fun cancelMessage(id: String)
     fun undoMemory(change: MemoryUndoView)
     fun openMemory()
+    fun openFile(seq: ULong, file: AttachmentView)
+
+    /** Where the files of a copy stay; none while the chat is live. */
+    val filesStayOn: String?
 }
 
 @Composable
 fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, actions: RowActions) {
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-        if (!row.grouped) Item(row.item, inputs, actions)
+        if (!row.grouped) Item(row.seq, row.item, inputs, actions)
         row.activity?.let { TurnPanel(it) }
     }
 }
 
 @Composable
-private fun Item(item: TranscriptItem, inputs: (String) -> CardInputs, actions: RowActions) {
+private fun Item(seq: ULong, item: TranscriptItem, inputs: (String) -> CardInputs, actions: RowActions) {
     when (item) {
-        is TranscriptItem.User -> UserBubble(item)
+        is TranscriptItem.User -> UserBubble(seq, item, actions)
         is TranscriptItem.Assistant -> SelectionContainer {
             MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary())
         }
@@ -110,14 +114,20 @@ private fun Item(item: TranscriptItem, inputs: (String) -> CardInputs, actions: 
 }
 
 @Composable
-private fun UserBubble(item: TranscriptItem.User) {
+private fun UserBubble(seq: ULong, item: TranscriptItem.User, actions: RowActions) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(
             Modifier.widthIn(max = maxWidth * 0.86f).clip(RoundedCornerShape(T.Radius.lg)).background(T.Color.Surface.userBubble())
                 .padding(horizontal = T.Space.md, vertical = T.Space.sm),
             verticalArrangement = Arrangement.spacedBy(T.Space.s),
         ) {
-            for (attachment in item.attachments) AttachmentLine(attachment)
+            for (file in item.attachments) {
+                val away = actions.filesStayOn
+                FileChip(
+                    file.name, away?.let { "On $it" } ?: fileDetail(file), fileSymbol(file.kind),
+                    open = if (away == null) ({ actions.openFile(seq, file) }) else null,
+                )
+            }
             if (item.text.isNotEmpty() || item.attachments.isEmpty()) {
                 SelectionContainer {
                     Text(item.text, color = if (item.accepted) T.Color.Text.primary() else T.Color.Text.secondary(), style = chatText())
@@ -126,16 +136,6 @@ private fun UserBubble(item: TranscriptItem.User) {
         }
     }
 }
-
-@Composable
-private fun AttachmentLine(attachment: AttachmentView) = QuietLine(
-    when {
-        attachment.mediaType.startsWith("image/") -> R.drawable.sym_image
-        attachment.mediaType == "application/pdf" -> R.drawable.sym_picture_as_pdf
-        else -> R.drawable.sym_description
-    },
-    attachment.name,
-)
 
 @Composable
 private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInputs, actions: RowActions) {

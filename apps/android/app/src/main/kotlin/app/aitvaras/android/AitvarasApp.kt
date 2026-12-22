@@ -5,18 +5,23 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
 import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.words
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /** Owns the one core of this process; activities come and go. */
@@ -30,14 +35,26 @@ class AitvarasApp : Application() {
     var problem by mutableStateOf<String?>(null)
         private set
 
+    /**
+     * Settings > Appearance. The core keeps it; the copy here only gives the
+     * first frame the right look before the core is open.
+     */
+    val look: Look
+        get() {
+            val setting = session?.settings?.rows?.firstOrNull { it.id == "appearance.mode" } ?: return Look.of(remembered.getString(LOOK, null))
+            return Look.of(SettingValues.string(setting.valueJson))
+        }
+    private val remembered by lazy { getSharedPreferences("look", MODE_PRIVATE) }
+
     override fun onCreate() {
         super.onCreate()
         // No backup copy ever leaves the phone, also from a tool that ignores the manifest.
         val state = File(noBackupFilesDir, "state")
         main.launch {
             try {
-                val opened = Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this@AitvarasApp), main)
+                val opened = Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this@AitvarasApp), SharedFiles(this@AitvarasApp), main)
                 session = opened
+                main.launch { rememberLook() }
                 ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                     override fun onStart(owner: LifecycleOwner) {
                         opened.inFront = true
@@ -60,6 +77,9 @@ class AitvarasApp : Application() {
         }
     }
 
+    private suspend fun rememberLook() = snapshotFlow { if (session?.settings?.hasLoaded == true) look else null }.filterNotNull().distinctUntilChanged()
+        .collect { remembered.edit().putString(LOOK, it.name.lowercase()).apply() }
+
     /** From a tapped notification, also before the core is open. */
     fun open(device: String, chat: String) {
         val session = session
@@ -67,4 +87,17 @@ class AitvarasApp : Application() {
     }
 
     private var wanted: Pair<String, String>? = null
+
+    private companion object {
+        const val LOOK = "mode"
+    }
+}
+
+enum class Look {
+    System, Light, Dark;
+
+    companion object {
+        /** A value from a newer version follows the system. */
+        fun of(value: String?) = entries.firstOrNull { it.name.lowercase() == value } ?: System
+    }
 }

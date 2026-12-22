@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,7 @@ import app.aitvaras.android.ui.drawable
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_ffi.RemoteCore
+import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
@@ -62,12 +64,16 @@ fun ChatScreen(session: Session, chat: OpenChat) {
         if (summary?.unseen == true) chat.device?.let { session.act { it.core.markChatSeen(chat.id) } }
     }
     val actions = remember(chat) { Actions(session, chat) }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+    val half = maxHeight * 0.5f
+    Column(Modifier.fillMaxSize()) {
         Header(session, chat)
         if (chat.finds) FindBar(chat)
         HorizontalDivider(color = T.Color.Line.separator())
         Box(Modifier.weight(1f)) { Rows(chat, actions) }
+        chat.device?.let { DecisionCards(session, it, chat.id, chat.transcript.live, half) }
         Composer(session, chat)
+    }
     }
 }
 
@@ -230,6 +236,13 @@ private class Actions(private val session: Session, private val chat: OpenChat) 
     // Memories are synced, so this phone takes the change back itself.
     override fun undoMemory(change: MemoryUndoView) = session.act { session.core.undoMemoryChange(change.memoryId, change.changeId) }
     override fun openMemory() = session.show(Place.Memory)
+
+    override val filesStayOn get() = if (chat.device == null) session.copy(chat.id)?.ownerName?.ifEmpty { null } ?: "another device" else null
+
+    override fun openFile(seq: ULong, file: AttachmentView) = ask {
+        val path = it.openAttachment(chat.id, seq, file.id)
+        if (!session.files.open(path, file.name, file.mediaType)) session.lastError = "No app on this phone opens ${file.name}."
+    }
 }
 
 val ChatState.runs get() = this == ChatState.RUNNING || this == ChatState.NEEDS_YOU

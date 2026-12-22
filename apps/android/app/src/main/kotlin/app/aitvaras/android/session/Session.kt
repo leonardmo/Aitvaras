@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.DeviceChats
 import app.aitvaras.android.ui.chats.mergedChats
@@ -65,7 +66,9 @@ enum class Place { Chats, Memory, Activity, Settings }
  * the core calls its listeners on its own threads, and [main] runs in order,
  * so batches arrive in order.
  */
-class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, private val main: CoroutineScope) {
+class Session(
+    val core: AitvarasCore, private val notifier: PhoneNotifier, val files: SharedFiles, private val main: CoroutineScope,
+) {
     val projects = KeyedList<ProjectRow>()
 
     var group by mutableStateOf(GroupView(GroupState.Alone, emptyList(), false))
@@ -113,6 +116,17 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
 
     /** Messages that aren't sent yet, by chat. */
     val drafts = mutableStateMapOf<String, String>()
+
+    private val attachments = mutableMapOf<String, Attachments>()
+
+    /** The files of [chat]'s next message. Like its text, they outlive the open chat. */
+    fun attachments(chat: String): Attachments = attachments.getOrPut(chat) {
+        val stage = object : FileStage {
+            override suspend fun stage(path: String) = core.stageAttachment(path)
+            override suspend fun discard(id: String) = core.discardAttachment(id)
+        }
+        Attachments(stage, files, main)
+    }
 
     /** Other devices' chats kept on this phone, read-only. */
     val copies = KeyedList<MirroredChat>()
@@ -335,13 +349,14 @@ class Session(val core: AitvarasCore, private val notifier: PhoneNotifier, priva
         private const val AWAY_MS = 4_000L
 
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
-        suspend fun open(database: File, notifier: PhoneNotifier, main: CoroutineScope): Session {
+        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, main: CoroutineScope): Session {
             val core = withContext(Dispatchers.IO) {
                 database.parentFile?.mkdirs()
+                files.clear()
                 // No agents on the phone until the Android spike (#110).
                 AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifier)
             }
-            return Session(core, notifier, main)
+            return Session(core, notifier, files, main)
         }
     }
 }

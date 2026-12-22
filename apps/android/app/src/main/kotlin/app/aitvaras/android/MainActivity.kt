@@ -2,8 +2,11 @@ package app.aitvaras.android
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.ui.AitvarasTheme
@@ -16,7 +19,18 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         val app = application as AitvarasApp
         setContent {
-            AitvarasTheme { Root(app.session, app.problem) }
+            val dark = when (app.look) {
+                Look.Light -> false
+                Look.Dark -> true
+                Look.System -> isSystemInDarkTheme()
+            }
+            // The system's own icons over the content follow the app's look, not the phone's.
+            DisposableEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(SystemBarStyle.auto(clear, clear) { dark }, SystemBarStyle.auto(clear, clear) { dark })
+                onDispose {}
+            }
+            AitvarasTheme(dark) { Root(app.session, app.problem) }
         }
         // Not again after a rotation: the user may have left the chat since.
         if (savedInstanceState == null) openFrom(intent)
