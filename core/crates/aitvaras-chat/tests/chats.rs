@@ -2622,6 +2622,58 @@ async fn a_waiting_mode_applies_at_the_turns_end_and_can_be_taken_back() {
     assert!(s.chat(chat).full_access_until_ms.is_some());
 }
 
+/// An Ask chat's first turn runs, the user picks Full access, and the
+/// turn ends with `outcome`. Returns whether the next turn ran sandboxed.
+async fn next_turn_sandboxed_after(outcome: aitvaras_agents::TurnOutcome) -> bool {
+    use aitvaras_model::Mode;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    fake.latest().emit(AgentEvent::TurnEnded {
+        inputs: vec![],
+        outcome,
+        without_answer: false,
+        fork_point: None,
+    });
+    s.wait_until("the choice is settled", |s| {
+        let record = s.chat(chat);
+        (!record.status.is_active() && record.mode_next.is_none()).then_some(())
+    })
+    .await;
+    let before = fake.launched();
+    s.service.send(chat, "after").await.unwrap();
+    s.wait_until("the message", |_| {
+        (fake.launched() > before || fake.latest().sent().len() > 1).then_some(())
+    })
+    .await;
+    let sandboxed = fake.modes.lock().unwrap().last().unwrap().sandboxed();
+    assert_eq!(s.chat(chat).mode == Mode::FullAccess, !sandboxed);
+    sandboxed
+}
+
+/// A usage limit ends the turn, but not as the user expected: the waiting
+/// Full access is dropped (auto-continue could start the next turn alone).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_full_access_is_dropped_at_a_usage_limit() {
+    use aitvaras_agents::TurnOutcome;
+    assert!(next_turn_sandboxed_after(TurnOutcome::UsageLimit { resets_at: None }).await);
+}
+
+/// Done or stopped by the user: the Full access they chose applies (D14).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_full_access_applies_after_a_completed_or_stopped_turn() {
+    use aitvaras_agents::TurnOutcome;
+    assert!(!next_turn_sandboxed_after(TurnOutcome::Interrupted).await);
+    assert!(!next_turn_sandboxed_after(TurnOutcome::Completed).await);
+}
+
 /// Full access chosen during a turn that then crashed doesn't start later
 /// on its own: the next turn stays in the sandbox and the choice is gone.
 #[tokio::test(flavor = "multi_thread")]
