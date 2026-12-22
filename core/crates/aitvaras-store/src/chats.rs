@@ -530,6 +530,20 @@ pub fn set_mode_next(
     Ok(())
 }
 
+/// Drops a Full access that waits ([`set_mode_next`]): its turn ended in a
+/// way that doesn't apply it, so no app says it comes next. Another
+/// waiting mode stays.
+pub fn drop_waiting_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    let dropped = ctx.conn().execute(
+        "UPDATE chats SET mode_next = NULL WHERE id = ?1 AND mode_next = ?2",
+        params![id.as_bytes().as_slice(), Mode::FullAccess.as_str()],
+    )?;
+    if dropped > 0 {
+        ctx.changed(Change::Chats);
+    }
+    Ok(())
+}
+
 /// How long Full access lasts, from the setting.
 pub fn full_access_ms(conn: &Connection) -> Result<u64, StoreError> {
     let minutes = crate::settings::value(
