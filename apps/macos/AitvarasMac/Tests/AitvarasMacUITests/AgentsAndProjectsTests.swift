@@ -10,12 +10,14 @@ import XCTest
 final class AgentsAndProjectsTests: XCTestCase {
     private var directory: URL!
     private var session: AppSession!
+    private var clis: StandInCLIs!
 
     override func setUp() async throws {
         _ = NSApplication.shared
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("aitvaras-projects-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        clis = try StandInCLIs(in: directory)
         session = try await AppSession.open(
             database: directory.appendingPathComponent("core.sqlite"),
             notifier: MacNotifier(enabled: false), agentsEnabled: false)
@@ -27,6 +29,7 @@ final class AgentsAndProjectsTests: XCTestCase {
     override func tearDown() async throws {
         await session.close()
         session = nil
+        clis.remove()
         try? FileManager.default.removeItem(at: directory)
     }
 
@@ -92,6 +95,13 @@ final class AgentsAndProjectsTests: XCTestCase {
         try await until("its new name") {
             session.accounts(on: .mac)?.contains { $0.id == work.id && $0.name == "Office" } == true
         }
+
+        // Agents are off here, as in any isolated profile: removing the
+        // first account leaves the machine's own login alone.
+        try await session.core.removeAgent(account: ChatAgent.claudeCode.backend)
+        XCTAssertFalse(clis.log.contains("logout"), clis.log)
+        try await session.core.removeAgent(account: work.id)
+        XCTAssertTrue(clis.log.contains("claude auth logout"), "its own accounts do sign out")
     }
 
     func testThePickerListsEachAccountWithItsOwnModels() {

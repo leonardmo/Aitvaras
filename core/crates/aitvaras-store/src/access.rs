@@ -43,10 +43,11 @@ pub fn list(conn: &Connection, me: &str) -> Result<Vec<Access>, StoreError> {
     Ok(out)
 }
 
-/// Whether `by` may let `device` use this one (or no longer), as D9 lets a
-/// device in: the user says it on a device with a screen, and a device
-/// speaks for itself only when no other one could. `by` is `None` for the
-/// user at this device.
+/// Whether `by` may let `device` use this one (or no longer): the user says
+/// it on a device with a screen. A device speaks for itself only if there
+/// was never another one with a screen: any device can remove the others,
+/// so a removed one still counts. `by` is `None` for the user at this
+/// device.
 pub fn may_change(
     conn: &Connection,
     by: Option<&str>,
@@ -68,7 +69,7 @@ pub fn may_change(
     if !allow || !by.eq_ignore_ascii_case(device) {
         return Ok(true);
     }
-    Ok(!group.iter().any(|other| {
+    Ok(!accepted::rows(conn)?.iter().any(|other| {
         !other.mesh_id.eq_ignore_ascii_case(by) && other.role != Some(DeviceRole::Server)
     }))
 }
@@ -90,7 +91,7 @@ impl WriteCtx<'_> {
         }
         if !may_change(self.conn(), by, &id, allow)? {
             return Err(StoreError::Refused(
-                "another of your devices with a screen has to allow this",
+                "allow it on that device itself, or on another one with a screen",
             ));
         }
         let changed = if allow {

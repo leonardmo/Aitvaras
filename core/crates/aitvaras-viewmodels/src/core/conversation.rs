@@ -156,8 +156,8 @@ impl Tool for SendMessage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Offer {
     id: Uuid,
-    source: ChatId,
-    target: ChatId,
+    pub(super) source: ChatId,
+    pub(super) target: ChatId,
     project: ProjectId,
     permission: String,
 }

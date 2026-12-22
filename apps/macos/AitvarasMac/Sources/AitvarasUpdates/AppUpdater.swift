@@ -37,6 +37,8 @@ public final class AppUpdater: NSObject {
     /// A staged version is being thrown away: the user turned "Update on
     /// its own" off or keeps this version.
     private var discarding = false
+    /// The cycle that throws it away has started.
+    private var discardStarted = false
 
     /// `bundle` is the app to update (the running app's main bundle).
     /// `feedOverride` exists for the update tests, which serve a feed on
@@ -106,17 +108,33 @@ public final class AppUpdater: NSObject {
     }
 
     /// Whether updates may install when the app quits. Turning it off also
-    /// throws away one that already waits for that.
+    /// throws away one that already waits for that, and one still on its way.
     public func setAutomatic(_ on: Bool) {
-        if !on { discardStaged() }
+        guard !on else { return }
+        if atQuit, case .downloading(let version) = state {
+            // Sparkle asks once more when it is downloaded, and gets a no.
+            gate.finish()
+            atQuit = false
+            if startAfterCycle {
+                startAfterCycle = false
+                state = .available(version)
+            }
+        }
+        discardStaged()
     }
 
     private func discardStaged() {
         guard let updater, staged != nil, !discarding else { return }
         discarding = true
+        discardStarted = false
         gate.finish()
         // Only a cycle reaches the staged update; a running one ends first.
-        if !updater.sessionInProgress { updater.checkForUpdates() }
+        if !updater.sessionInProgress { startDiscard(updater) }
+    }
+
+    private func startDiscard(_ updater: SPUUpdater) {
+        discardStarted = true
+        updater.checkForUpdates()
     }
 
     /// Installs `version` after the user approved it. Sparkle checks the
@@ -174,6 +192,12 @@ extension AppUpdater: SPUUserDriver {
         }
         let allowed = !appcastItem.isInformationOnlyUpdate && gate.mayInstall(version)
         let choice = Self.choice(allowed: allowed, staged: userState.stage == .installing)
+        if choice == .skip, version == staged {
+            // A check came by while it waits for the quit: it keeps waiting.
+            reply(.dismiss)
+            state = .ready(version)
+            return
+        }
         if choice != .install {
             // A newer offer than the approved one, or no approval at all:
             // show it and wait for the user's OK.
@@ -345,12 +369,13 @@ extension AppUpdater: SPUUpdaterDelegate {
 extension AppUpdater {
     private func cycleEnded(installing: Bool, error: String?, notFound: Bool) {
         if discarding {
-            // The cycle that just ended wasn't the one that throws it away.
-            if installing, let error, !notFound {
+            if discardStarted {
+                // Nothing was staged any more, and nothing is offered.
                 discarded(offered: nil)
-                fail(error)
+                if let error, !notFound { fail(error) }
             } else if let updater {
-                updater.checkForUpdates()
+                // The cycle that just ended wasn't the one that throws it away.
+                startDiscard(updater)
             }
             return
         }

@@ -243,6 +243,7 @@ impl Tool for AccountsTool {
                     .write(move |ctx| accounts::remove(ctx, &id))
                     .await
                     .map_err(failed)?;
+                self.logins.end_for(&account).await;
                 if !self.logins.sign_out(&account).await {
                     detail = Some(format!(
                         "{title} couldn't be signed out. Its sign-in stays in the CLI's folder \

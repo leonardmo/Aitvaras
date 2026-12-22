@@ -9,6 +9,7 @@ import XCTest
 final class SessionTests: XCTestCase {
     private var directory: URL!
     private var session: AppSession!
+    private var clis: StandInCLIs!
     private var window: NSWindow!
 
     override func setUp() async throws {
@@ -16,6 +17,7 @@ final class SessionTests: XCTestCase {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("aitvaras-session-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        clis = try StandInCLIs(in: directory)
         session = try await AppSession.open(
             database: directory.appendingPathComponent("core.sqlite"),
             notifier: MacNotifier(enabled: false), agentsEnabled: false)
@@ -30,6 +32,7 @@ final class SessionTests: XCTestCase {
     override func tearDown() async throws {
         await session.close()
         session = nil
+        clis.remove()
         try? FileManager.default.removeItem(at: directory)
     }
 

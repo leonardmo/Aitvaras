@@ -393,6 +393,11 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
 
     // Attack: an unpaired (revoked) device is cut off.
     let b_id = b.mesh.local_id().to_hex();
+    // The user at the server can let a device use it (D35), only a paired one.
+    let (ok, out) = env.cli(&["allow", &b_id]);
+    assert!(ok, "{out}");
+    let (ok, out) = env.cli(&["allow", &"ab".repeat(32)]);
+    assert!(!ok, "{out}");
     let (ok, out) = env.cli(&["unpair", &b_id]);
     assert!(ok, "{out}");
     let err = b_to_server.start_update().await.expect_err("revoked");

@@ -1126,15 +1126,18 @@ background process, or a job that runs on a schedule or a trigger.
   switches on **May use this device** for it, on the used device's page. The
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
-- **Who can switch it on:** the user at the device itself, or on another
-  device with a screen, after Touch ID or the password there. A device can do
-  it for itself only while no other device has a screen, the same rule as
-  letting one in (D9), so a hacked device can't help itself. A server never
-  can. Any device with a screen can switch it off.
+- **Who can switch it on:** the user at the device itself (`aitvarasd allow
+  <device id>` on a server), or on another device with a screen, after Touch
+  ID or the password there. A device can do it for itself only if there was
+  never another one with a screen. Any device can remove the others, so a
+  removed one still counts here, which is stricter than letting one in (D9):
+  a hacked device can't help itself. A server never can. Any device with a
+  screen can switch it off.
 - **The used device decides.** It keeps the list in its own database, never in
   the synced log, and checks it for every request. What a device without the
-  yes still gets is a short list in one place in the code; everything else,
-  also what is added later, is refused. Changes pass the policy and are
+  yes still gets is a short list in one place in the code, plus the reports
+  of a worker the user started there to the chat that started it; everything
+  else, also what is added later, is refused. Changes pass the policy and are
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it
   started go on; Stop is on the used device.

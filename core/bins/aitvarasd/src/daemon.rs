@@ -434,6 +434,10 @@ pub enum Control {
     Unpair {
         device: String,
     },
+    /// "May use this device" (D35), said by the user at this one.
+    Allow {
+        device: String,
+    },
     /// Stop waiting for the user's OK, on this device only.
     StopWaiting,
 }
@@ -461,6 +465,7 @@ pub enum ControlReply {
         report: Box<StatusReport>,
     },
     Unpaired,
+    Allowed,
     StoppedWaiting,
     Error {
         message: String,
@@ -567,6 +572,12 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
             }
             _ => ControlReply::Error {
                 message: "no paired device with that id".into(),
+            },
+        },
+        Control::Allow { device } => match core.set_device_access(&device, true, None).await {
+            Ok(()) => ControlReply::Allowed,
+            Err(error) => ControlReply::Error {
+                message: error.to_string(),
             },
         },
         Control::StopWaiting => match core.stop_waiting().await {

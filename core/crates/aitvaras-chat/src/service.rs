@@ -2200,18 +2200,17 @@ impl ChatService {
         let account = self
             .read(move |store| store.read(|conn| aitvaras_store::accounts::get(conn, &name)))
             .await?;
-        let usable = match account {
-            Some(account) => !account.removed,
-            None => backend.account().is_none(),
+        let gone = match account {
+            Some(account) if !account.removed => return Ok(()),
+            None if backend.account().is_none() => return Ok(()),
+            Some(_) => "was removed",
+            // A chat that moved here from the device that has it.
+            None => "isn't set up on this device",
         };
-        if usable {
-            Ok(())
-        } else {
-            Err(ChatError::Invalid(format!(
-                "This {} account was removed. Pick another agent to continue.",
-                agent_title(backend.kind)
-            )))
-        }
+        Err(ChatError::Invalid(format!(
+            "This {} account {gone}. Pick another agent to continue.",
+            agent_title(backend.kind)
+        )))
     }
 
     /// What the user tells agents in this project. Unreadable counts as

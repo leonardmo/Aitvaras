@@ -271,6 +271,35 @@ fn general() -> String {
     aitvaras_model::ProjectId::GENERAL.to_string()
 }
 
+/// Switching "May use this device" off ends what that device watches there
+/// at once, not at its next request (D35).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_access_off_ends_what_a_device_watches() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let first = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Seen")
+        .await
+        .unwrap();
+    chats.deliveries.until(|| chats.get(&first).is_some()).await;
+
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    let after = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Not for the Mac")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(chats.get(&after).is_none(), "it still watched");
+}
+
 struct DeviceFeed {
     details: Arc<Mutex<Option<DeviceDetails>>>,
     tx: mpsc::UnboundedSender<()>,

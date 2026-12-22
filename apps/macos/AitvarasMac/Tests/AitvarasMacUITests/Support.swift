@@ -1,5 +1,6 @@
 import AitvarasCore
 import AppKit
+import Foundation
 @testable import AitvarasMacUI
 
 func row(_ seq: UInt64) -> ActivityRow {
@@ -74,5 +75,41 @@ final class ListHarness {
     var firstVisibleSeq: UInt64? {
         let index = table.row(at: NSPoint(x: 0, y: viewport.minY))
         return index >= 0 ? controller.window.rows[index].seq : nil
+    }
+}
+
+/// Stand-ins for the Claude Code and Codex CLIs in a home folder of their
+/// own, for a core opened after `init`. Tests with agents need them: CI has
+/// no CLI installed, and on a developer's Mac the real ones would act on
+/// the real logins.
+final class StandInCLIs {
+    private let saved: [(name: String, value: String?)]
+    private let calls: URL
+
+    init(in directory: URL) throws {
+        let home = directory.appendingPathComponent("home", isDirectory: true)
+        let bin = home.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        calls = home.appendingPathComponent("calls")
+        for cli in ["claude", "codex"] {
+            let url = bin.appendingPathComponent(cli)
+            try "#!/bin/sh\necho \"\(cli) $*\" >> \"$HOME/calls\"\nexit 1\n"
+                .write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        let environment = ProcessInfo.processInfo.environment
+        saved = ["PATH", "HOME"].map { ($0, environment[$0]) }
+        setenv("PATH", "\(bin.path):/usr/bin:/bin", 1)
+        setenv("HOME", home.path, 1)
+    }
+
+    /// Every call so far, one per line.
+    var log: String { (try? String(contentsOf: calls, encoding: .utf8)) ?? "" }
+
+    /// Puts the environment back.
+    func remove() {
+        for (name, value) in saved {
+            if let value { setenv(name, value, 1) } else { unsetenv(name) }
+        }
     }
 }

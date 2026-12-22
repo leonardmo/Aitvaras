@@ -164,7 +164,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
   run, change or answer anything there. The composer's device menu shows a
   device that doesn't allow this one greyed out, "Not allowed", with
   **Allow…**, which opens the switch. When only another device can say yes,
-  the switch says so.
+  the switch says so. On a server, `aitvarasd allow <device id>` does the
+  same; it is the way in when the only other device with a screen is gone.
+  A worker the user started on a device still reports back to its chat here,
+  also when that device may not use this one.
 
 ## Capabilities and the mesh
 
