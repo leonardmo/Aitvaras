@@ -29,6 +29,9 @@ Notable changes per release. The format follows
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
 - Codex asked for a sign-in while its status was still being read.
+- **Security:** an agent on macOS could swap a folder it may write for a link,
+  or, with the home folder as its project, move the folder above a denied file,
+  and read or write what the sandbox denies.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.
 - A server built from a checkout says so in its version (0.1.0+7) instead of

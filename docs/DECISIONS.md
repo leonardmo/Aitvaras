@@ -612,6 +612,9 @@ command comes with something they can judge.
   it may write, only what's inside: a link in its place would open wherever
   it leads to the next launch. Not in container mode for a writable folder
   inside another one.
+  On macOS the folders above a denied path stay in place too, when the
+  project is a folder around them, such as the home folder: moved, the file
+  could be read under its new name.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it.
