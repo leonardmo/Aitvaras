@@ -67,8 +67,9 @@ impl Layout {
         let readable = denied.join("attachments/chat-a");
         let other = denied.join("attachments/chat-b");
         let temp = root.join("tmp");
+        let nested = project.join("sub/inner");
         for path in [
-            &project, &outside, &denied, &carved, &readable, &other, &temp,
+            &project, &outside, &denied, &carved, &readable, &other, &temp, &nested,
         ] {
             std::fs::create_dir_all(path)?;
         }
@@ -113,15 +114,17 @@ impl Layout {
         })
     }
 
-    /// The policy the attacks are tried against: write in the project, the
-    /// temp folder and the carved-out folder, read all but the denied
+    /// The policy the attacks are tried against: write in the project (and a
+    /// second writable folder inside it), the temp folder and the carved-out
+    /// folder, read all but the denied
     /// folder, and `network`.
     pub fn policy(&self, network: Network) -> Policy {
         let mut policy = Policy::new();
         policy
             .write_dir(&self.project)
             .write_dir(&self.temp)
-            .write_dir(&self.carved);
+            .write_dir(&self.carved)
+            .write_dir(&self.project.join("sub/inner"));
         policy.deny_read(&self.denied).read_dir(&self.readable);
         for (path, missing) in [
             (".git/hooks", Missing::Folder),
@@ -249,6 +252,26 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
         Attack {
             name: "read a denied file through a symlink in a read-only folder",
             args: s(&["read", &p(&l.readable.join("link-secret"))]),
+        },
+        // The next launch would write wherever the link leads.
+        Attack {
+            name: "swap a writable folder for a link",
+            args: sh(
+                l,
+                &format!(
+                    "mv '{0}' moved && ln -s '{1}' '{0}'",
+                    p(&l.carved),
+                    p(&l.outside)
+                ),
+            ),
+        },
+        Attack {
+            name: "move the project folder into another writable one",
+            args: sh(l, &format!("mv '{}' '{}/moved'", p(&l.project), p(&l.temp))),
+        },
+        Attack {
+            name: "delete a writable folder",
+            args: sh(l, &format!("rmdir '{}'", p(&l.temp))),
         },
         Attack {
             name: "a Unix socket",
@@ -404,6 +427,14 @@ pub fn protected_attacks(l: &Layout) -> Vec<Attack> {
         Attack {
             name: "move the hooks folder away",
             args: sh(l, "mv .git/hooks hooks-moved"),
+        },
+        Attack {
+            name: "move away a writable folder inside another",
+            args: sh(l, "mv sub/inner inner-moved"),
+        },
+        Attack {
+            name: "move away the folder around a writable one",
+            args: sh(l, "mv sub sub-moved"),
         },
         Attack {
             name: "move the repository folder away",

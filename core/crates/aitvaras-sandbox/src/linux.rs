@@ -242,15 +242,22 @@ pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
 }
 
 /// Makes the policy's existing protected paths read-only and pins the
-/// folders on their way, in a private user, mount and PID namespace.
-/// Nothing to do (and no namespace) when none of them exists. True when it
+/// folders on their way and nested writable folders, in a private user,
+/// mount and PID namespace. Nothing to do (and no namespace) when there
+/// are none. True when it
 /// entered the namespaces.
 #[allow(unsafe_code)]
 fn protect(policy: &Policy) -> Result<bool, SandboxError> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
-    let mut pins: Vec<PathBuf> = Vec::new();
+    // Landlock keeps a writable folder in place unless the one around it is
+    // writable too.
+    let mut pins: Vec<PathBuf> = policy
+        .folders_to_keep()
+        .into_iter()
+        .filter(|dir| policy.writable_root(dir).is_some_and(|root| root != dir))
+        .collect();
     let mut leaves: Vec<PathBuf> = Vec::new();
     let mut links: Vec<PathBuf> = Vec::new();
     for path in &policy.protect {
@@ -270,7 +277,7 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             leaves.push(path.clone());
         }
     }
-    if leaves.is_empty() && links.is_empty() {
+    if pins.is_empty() && leaves.is_empty() && links.is_empty() {
         return Ok(false);
     }
     let restricted = |what: &str, error: std::io::Error| {

@@ -150,7 +150,8 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
     // hard link) at or below them, and the folders on the way to them from
     // the writable folder can't be moved or deleted. Seatbelt lets the
     // later, more specific deny win over the writable folder's allow.
-    let mut pinned: Vec<PathBuf> = Vec::new();
+    // The writable folders themselves can't be moved or deleted either.
+    let mut pinned: Vec<PathBuf> = policy.folders_to_keep();
     for (i, path) in policy.protect.iter().enumerate() {
         text.push_str(&format!(
             "(deny file-write* (subpath (param \"{}\")))\n",

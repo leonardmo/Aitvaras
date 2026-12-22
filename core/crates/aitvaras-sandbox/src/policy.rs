@@ -284,6 +284,21 @@ impl Policy {
         pins
     }
 
+    /// Every writable folder, and the folders between it and the writable
+    /// one around it. Whoever moves one away can put a link in its place,
+    /// and the next launch would be allowed to write where that leads.
+    pub fn folders_to_keep(&self) -> Vec<PathBuf> {
+        let mut keep: Vec<PathBuf> = Vec::new();
+        for dir in &self.write_dirs {
+            for dir in self.ancestors_to_pin(dir).into_iter().chain([dir.clone()]) {
+                if !keep.contains(&dir) {
+                    keep.push(dir);
+                }
+            }
+        }
+        keep
+    }
+
     /// Whether `path` (resolved) is denied for reading.
     pub fn is_read_denied(&self, path: &Path) -> bool {
         self.deny_read.iter().any(|denied| {
