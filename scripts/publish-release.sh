@@ -19,10 +19,12 @@
 # (made by hand, or left over from a tag that was moved) fails the job: it
 # would swallow the files or mix two builds. Delete it and rerun.
 #
-#   TAG=v1.2.3 REPOSITORY=… scripts/publish-release.sh --is-newest
+#   TAG=v1.2.3 REPOSITORY=… scripts/publish-release.sh --image-tags
 #
-# Prints true if no published release has a higher version than TAG, else
-# false: then neither "latest" nor the image's :latest may move to it.
+# Prints the tags the container image gets, one per line: the version, and
+# "latest" unless a higher version is tagged. Published releases don't
+# decide that: an image can be out while its release is still a draft, and
+# servers that pulled it must not get an older one after it.
 set -euo pipefail
 
 die() { echo "::error::$1" >&2; exit 1; }
@@ -40,16 +42,19 @@ releases() {
         --jq '.[] | "\(.id) \(.draft) \(.tag_name)"'
 }
 
-is_newest() {
-    local all highest
-    all=$(releases) || return 2
-    highest=$({ echo "$version"; awk '$2 == "false" { print $3 }' <<< "$all" | sed -nE "/$release_tag/s/^v//p"; } \
+# Whether none of the tags on stdin, one per line, is a higher release.
+is_highest() {
+    local highest
+    highest=$({ echo "$version"; sed -nE "/$release_tag/s/^v//p"; } \
         | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
-    if [ "$highest" = "$version" ]; then echo true; else echo false; fi
+    [ "$highest" = "$version" ]
 }
 
-if [ "${1:-}" = --is-newest ]; then
-    is_newest || die "can't list the releases"
+if [ "${1:-}" = --image-tags ]; then
+    tags=$(gh api --paginate "repos/$REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")') \
+        || die "can't list the tags"
+    echo "$version"
+    if is_highest <<< "$tags"; then echo latest; fi
     exit 0
 fi
 
@@ -111,6 +116,9 @@ if [ "${#missing[@]}" -gt 0 ]; then
     exit 0
 fi
 
-latest=$(is_newest) || die "can't list the releases"
+# "Latest" unless a higher version is already public.
+all=$(releases) || die "can't list the releases"
+latest=false
+if awk '$2 == "false" { print $3 }' <<< "$all" | is_highest; then latest=true; fi
 gh api --method PATCH "repos/$REPOSITORY/releases/$id" -F draft=false -f make_latest="$latest" --silent
 echo "::notice::$TAG is complete and published (latest: $latest)."

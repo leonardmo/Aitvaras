@@ -7,7 +7,7 @@ name: Server release
 #   image by pairing a test peer with it, signs the update manifest and
 #   uploads everything to the tag's draft release. The release goes public
 #   once the Mac app's files are there too (scripts/publish-release.sh).
-#   The image goes to ghcr.io.
+#   Before that, the image goes to ghcr.io.
 # - A manual run builds and tests the same way, then keeps the files as
 #   workflow artifacts. Nothing is published, also when it runs on a tag.
 # Never runs on pull requests.
@@ -187,9 +187,56 @@ jobs:
           path: dist/
           retention-days: 14
 
+  # Before the release's files, so a public release always has its image.
+  image:
+    name: Image
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # One at a time, so an older tag can't move :latest back.
+    concurrency:
+      group: publish-image
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          image="ghcr.io/${OWNER,,}/aitvarasd"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            loaded=$(gunzip -c "artifacts/aitvarasd-image-$arch.tar.gz" | docker load | sed -n 's/^Loaded image: //p')
+            docker tag "$loaded" "$image:$version-$arch"
+            docker push "$image:$version-$arch"
+          done
+          # The version, and "latest" unless a higher version exists.
+          names=$(scripts/publish-release.sh --image-tags)
+          tags=()
+          for name in $names; do tags+=(-t "$image:$name"); done
+          docker buildx imagetools create "${tags[@]}" \
+            "$image:$version-amd64" "$image:$version-arm64"
+
   publish:
     name: Publish
-    needs: build
+    needs: [build, image]
     # Only the push of a tag: a manual run on a tag has the same ref.
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
@@ -256,49 +303,3 @@ jobs:
             files+=(artifacts/aitvarasd-update.json artifacts/aitvarasd-update.json.sig)
           fi
           scripts/publish-release.sh "${files[@]}"
-
-  # After the release's files, so a draft that is refused stops the image too.
-  image:
-    name: Image
-    needs: publish
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # One at a time, so an older tag can't move :latest back.
-    concurrency:
-      group: publish-image
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Push the image
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          ACTOR: ${{ github.actor }}
-          OWNER: ${{ github.repository_owner }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          version=${TAG#v}
-          image="ghcr.io/${OWNER,,}/aitvarasd"
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          for arch in amd64 arm64; do
-            loaded=$(gunzip -c "artifacts/aitvarasd-image-$arch.tar.gz" | docker load | sed -n 's/^Loaded image: //p')
-            docker tag "$loaded" "$image:$version-$arch"
-            docker push "$image:$version-$arch"
-          done
-          tags=(-t "$image:$version")
-          newest=$(scripts/publish-release.sh --is-newest)
-          if [ "$newest" = true ]; then tags+=(-t "$image:latest"); fi
-          docker buildx imagetools create "${tags[@]}" \
-            "$image:$version-amd64" "$image:$version-arm64"

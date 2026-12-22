@@ -49,6 +49,8 @@ while args:
 url = url.removeprefix("repos/owner/repo/").split("?")[0]
 if m := re.fullmatch(r"commits/tags/(.+)", url):
     out = {"sha": state["tags"][m[1]]}
+elif url == "git/matching-refs/tags/v":
+    out = [{"ref": "refs/tags/" + t} for t in state["tags"]]
 elif url == "releases" and method == "POST":
     assert fields["draft"] is True
     out = dict(fields, id=max([r["id"] for r in state["releases"]], default=0) + 1, assets=[])
@@ -145,15 +147,21 @@ files 0.1.1
 run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"
 is "an older version is published" "$(of v0.1.1 .draft)" false
 is "but not as latest" "$(of v0.1.1 .make_latest)" false
-newest() { TAG=$1 "$root/scripts/publish-release.sh" --is-newest 2>&1 || echo "failed"; }
-is "newest: a higher version" "$(newest v0.10.0)" true
-is "newest: the highest itself" "$(newest v0.2.0)" true
-is "newest: a lower version" "$(newest v0.1.9)" false
-reset "$first" "$(release 2 v0.9.0 true)"
-is "newest: a draft doesn't count" "$(newest v0.2.0)" true
-reset
-is "newest: the first release" "$(newest v0.1.0)" true
-[[ "$(FAIL=releases newest v0.2.0)" == *failed ]] && ok "newest: an error isn't an answer" || wrong "newest: an error isn't an answer"
+reset "$first" "$(release 2 v0.2.0 true)"
+run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"
+is "latest although a higher version is still a draft" "$(state .latest)" v0.1.1
+
+echo "image tags"
+image() { # <tag> <all tags>
+    jq -n --arg t "$2" '{releases: [], tags: ($t / " " | map({(.): "x"}) | add)}' > "$STATE"
+    TAG=$1 "$root/scripts/publish-release.sh" --image-tags 2>&1 | paste -sd ' ' - || echo failed
+}
+is "the first version" "$(image v0.1.0 "v0.1.0")" "0.1.0 latest"
+is "the highest version" "$(image v0.10.0 "v0.1.0 v0.9.0 v0.10.0")" "0.10.0 latest"
+is "an older version, the higher one maybe only a draft" "$(image v0.1.1 "v0.1.0 v0.1.1 v0.2.0")" 0.1.1
+is "a tag that isn't a release doesn't count" "$(image v0.1.0 "v0.1.0 v2 v0.2.0-beta.1")" "0.1.0 latest"
+[[ "$(FAIL=matching-refs image v0.1.0 v0.1.0)" == *"can't list the tags"*failed ]] \
+    && ok "an error isn't an answer" || wrong "an error isn't an answer"
 
 echo "refused"
 files 0.2.0
@@ -219,6 +227,9 @@ for file in "$root"/.github/workflows/{mac,server}-release.yml; do
         on && /^      [a-z-]+: write/ { writes = "yes" }
         END { out() }' "$file")
 done
+workflow=$(sed 's/#.*//' "$root/.github/workflows/server-release.yml")
+is "server-release.yml: :latest comes only from --image-tags" "$(grep -c -- '--image-tags' <<< "$workflow") $(grep -c 'latest"\|:latest' <<< "$workflow" || true)" "1 0"
+is "server-release.yml: the files wait for the image" "$(awk '/^  publish:/ { on = 1 } on && /^    needs:/ { print; exit }' <<< "$workflow")" "    needs: [build, image]"
 is "mac-release.yml has no manual run" "$(sed 's/#.*//' "$root/.github/workflows/mac-release.yml" | grep -c workflow_dispatch || true)" 0
 
 [ "$FAILED" -eq 0 ] && echo "✓ release publishing tests passed"

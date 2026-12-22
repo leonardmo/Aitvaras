@@ -62,13 +62,18 @@ A tag runs the `Mac release` and `Server release` workflows below. The
 first one to upload creates a **draft** release, and the last one publishes
 it once the Mac app's and the server's files are all there
 (`scripts/publish-release.sh`), because every device reads its updates from
-the latest release. If the release stays a draft, a job failed or a signing
-secret is missing: the last lines of the upload step name the missing files,
-and rerunning the failed jobs publishes it. Don't publish it by hand. A
-draft for the tag that the workflows didn't make is refused: delete it and
-rerun. The container image follows the server's files, not the release, so
-it can be out while the release is still a draft; `:latest` moves only to
-the highest version. The frozen Swift app is no longer released.
+the latest release. If it stays a draft, the last lines of the upload step
+name the missing files:
+
+- a job failed: rerun the failed jobs, and the last one publishes it;
+- a signing secret or variable was missing, or more than a day has passed
+  (the signed Mac build is kept that long): add what's missing and rerun
+  **all** jobs of **both** workflows, so nothing built without the key ships.
+
+Don't publish it by hand. A draft for the tag that the workflows didn't make
+is refused: delete it and rerun. The container image is pushed before the
+server's files, so it can be out while the release is still a draft;
+`:latest` moves only to the highest version tagged. The frozen Swift app is no longer released.
 
 ### Mac updates
 
