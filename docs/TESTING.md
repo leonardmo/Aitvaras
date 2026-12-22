@@ -251,12 +251,11 @@ cargo-deny`) to run exactly what CI runs.
   the login keychain or brings up a macOS prompt. `make rules` refuses a
   `security` call in a test script that doesn't name the script's own
   keychain, and the usual Keychain APIs (`security` item commands,
-  `SecItem*`, `SecKeychain*`, `security-framework`, `SystemKeychain`) in
+  `SecItem*`, `SecKeychain*`, `security-framework`, `SystemKeychain`, the frozen app's `KeychainStore`) in
   test scripts, fixtures, the Swift and Mac package tests and the core's
   `tests/` folders; `scripts/rules-regression.sh` tests these checks in CI.
   A text scan can be got around, so this catches slips, not intent. It
-  doesn't see Rust unit tests in `src/` or the frozen app's
-  `KeychainStore`. MCP secrets go through the app's device key store (a
+  doesn't see Rust unit tests in `src/`. MCP secrets go through the app's device key store (a
   stub or memory in tests), never a Keychain item of the core's own.
   `KeychainKeyStore` has no default backend, so every test passes a stub. That an updated
   self-signed build's quiet read is refused (-25293), not "not found", was
