@@ -2237,7 +2237,7 @@ impl ChatService {
         *lock(&session.launched) = Some(mode);
         *lock(&session.launched_model) = Some(record.running_model());
         *lock(&session.launched_instructions) = instructions;
-        *lock(&session.cwd) = Some(cwd.clone());
+        *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
         let service = Arc::clone(self);

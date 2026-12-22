@@ -296,6 +296,28 @@ fn fingerprint(path: &Path, meta: &std::fs::Metadata) -> String {
 mod tests {
     use super::*;
 
+    /// A hooks folder in another project counts as that project's under
+    /// either of its paths (#389).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_hooks_folder_below_the_data_volume_is_its_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        let hooks = project.join("hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let on_data =
+            |path: &Path| Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap());
+        for root in [project.clone(), on_data(&project)] {
+            for path in [hooks.clone(), on_data(&hooks)] {
+                let policy = classify_hooks(path.clone(), std::slice::from_ref(&root), None);
+                assert!(
+                    matches!(policy, HookPolicy::Skip(_)),
+                    "{path:?} in {root:?}: {policy:?}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_full_subfolder_never_hides_a_top_level_hook() {
         let dir = tempfile::tempdir().unwrap();

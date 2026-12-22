@@ -176,10 +176,11 @@ pub fn ignore_signals() {
 }
 
 /// For the same tests: a shell script that prints the name of each signal
-/// of [`ignore_signals`] that is still ignored in it, on one line.
+/// of [`ignore_signals`] that is still ignored in it, on one line, and
+/// nothing else (dash reports each killed command on stderr).
 #[cfg(any(test, feature = "testing"))]
-pub const IGNORED_SCRIPT: &str = "for s in HUP INT QUIT TERM USR1; do \
-     (/bin/sh -c 'kill -s \"$0\" $$; printf \"%s \" \"$0\"' $s) 2>/dev/null; done; true";
+pub const IGNORED_SCRIPT: &str = "{ for s in HUP INT QUIT TERM USR1; do \
+     /bin/sh -c 'kill -s \"$0\" $$; printf \"%s \" \"$0\"' $s; done; } 2>/dev/null; true";
 
 /// Starts `command`. On macOS, disclaimed (see the module docs).
 pub fn spawn(command: &Command) -> io::Result<Child> {
