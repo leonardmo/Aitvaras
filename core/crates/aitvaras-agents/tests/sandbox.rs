@@ -1310,6 +1310,53 @@ async fn a_denied_file_replaced_during_setup_doesnt_stop_a_launch() {
     assert!(failed.is_empty(), "{}: {}", failed.len(), failed[0]);
 }
 
+/// Two chats in one project, through the real launcher: the second one's
+/// sandbox is decided while the first runs, and the first ends first. What
+/// is missing in the project stays protected.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_ends_leaves_the_other_ones_protection() {
+    use_test_helper();
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let launch = |script: &str| {
+        let sandbox = sandbox::for_launch(
+            AgentKind::Claude,
+            &spec(&layout, PermissionPolicy::Auto),
+            &home.host(&layout),
+        )
+        .expect("sandboxed");
+        Prepared::new(&ProcessSpec {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), script.into()],
+            cwd: layout.project.clone(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            sandbox: Some(sandbox),
+        })
+        .expect("prepare")
+    };
+    let first = launch("true");
+    let second = launch(
+        "n=0; while [ ! -e ended ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; \
+         for path in .mcp.json .claude/settings.json .codex/config.toml .agents/skills/x; do \
+         (mkdir -p $(dirname $path); echo x > $path) 2>/dev/null && echo WROTE $path; \
+         done; echo ran",
+    );
+    let mut child = spawn::spawn(&second.command).expect("spawn");
+    drop(first);
+    std::fs::write(layout.project.join("ended"), "").expect("ended");
+    let mut out = String::new();
+    let mut stdout = child.stdout.take().expect("stdout");
+    stdout.read_to_string(&mut out).await.expect("read");
+    child.wait().await.expect("wait");
+    assert_eq!(out, "ran\n");
+    drop(second);
+    for path in [".mcp.json", ".claude/settings.json", ".codex", ".agents"] {
+        let path = layout.project.join(path);
+        assert!(!path.exists(), "{} was left behind", path.display());
+    }
+}
+
 /// Other file systems mounted at or below a denied folder are closed like
 /// it, whatever options they have.
 #[cfg(target_os = "linux")]
