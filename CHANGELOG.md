@@ -29,6 +29,10 @@ Notable changes per release. The format follows
   "Connection lost" with Retry, and a silent one counts up "No output for".
 - A message sent while a card waits no longer cancels the card.
 - Codex asked for a sign-in while its status was still being read.
+- A release becomes the latest one only when both the Mac app and the server
+  are uploaded, so update checks can't fail on half a release.
+- A server built from a checkout says so in its version (0.1.0+7) instead of
+  reporting the release's.
 
 ## [0.1.0] - 2026-12-21
 

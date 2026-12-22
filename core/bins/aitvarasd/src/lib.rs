@@ -11,8 +11,10 @@ pub mod updater;
 
 /// This build's version. The release workflow sets `AITVARASD_VERSION` to
 /// the release tag, so the server carries the same version as the apps of
-/// that release; local builds use the crate version.
+/// that release. Any other build gets `scripts/server-version.sh`'s number
+/// (0.1.0+7: seven commits after v0.1.0) or, built without the variable,
+/// `+dev`, so it can't pass for the release.
 pub const VERSION: &str = match option_env!("AITVARASD_VERSION") {
     Some(v) => v,
-    None => env!("CARGO_PKG_VERSION"),
+    None => concat!(env!("CARGO_PKG_VERSION"), "+dev"),
 };

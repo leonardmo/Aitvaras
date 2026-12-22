@@ -56,7 +56,8 @@ Jobs run in parallel and each is required:
 1. **Hygiene** (Linux, ~1 min): privacy sweep, hard-rule checks, commit
    metadata. Unchanged from today. Next to it, **Deep review recorded**
    (its own workflow) checks that the PR description names a `review-pr` run
-   that covers the current code (AGENTS.md, "Review grades").
+   that covers the current code at the level the diff needs (AGENTS.md,
+   "Review grades").
 2. **Core** (Linux, cached): `cargo fmt --check`, `clippy -D warnings`,
    `cargo nextest` (unit, property with bounded cases, snapshot, adapters,
    multi-peer), `cargo-deny` (licenses, advisories, duplicate versions).
@@ -316,6 +317,11 @@ cargo-deny`) to run exactly what CI runs.
   card, the activity log and an installer that refuses.
   The live check: `AITVARAS_TEST_UPDATE_FEED=<feed URL>` in a Debug build
   turns updates on in an isolated profile and doesn't relaunch.
+- **Publishing a release** (`scripts/test-publish-release.sh`, in CI): with a
+  stand-in for `gh`, a release stays a draft until both platforms' files are
+  there, an older version doesn't become latest, a leftover draft or a moved
+  tag is refused, and no manual run can publish. Only a real tag shows that
+  GitHub behaves like the stand-in.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

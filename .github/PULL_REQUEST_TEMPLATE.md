@@ -10,8 +10,8 @@
 
 ## Review
 
-<!-- Copy both lines from the review-pr report (full SHA): the first after every round, the second once no Must fix is open. CI checks the second. -->
-Review level: <standard or critical>, round <n>, up to <sha> (<model>), <why>
+<!-- Copy both lines from the review-pr report (full SHA): the first after every round, the second once no Must fix is open. After a new round, delete the old `Reviewed up to` line. CI reads the last of each: same commit, no Must fix open, and `critical` where the review-pr skill requires it. -->
+Review level: <standard or critical>, round <n>, up to <sha>, <n> Must fix open (<model>), <why>
 Reviewed up to <sha>
 
 ## Not verified / follow-ups

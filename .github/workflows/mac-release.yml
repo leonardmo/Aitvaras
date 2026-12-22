@@ -5,7 +5,9 @@ name: Mac release
 # Sparkle feed on the tag's release.
 #
 # A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs and
-# uploads the archive and `aitvaras-mac-appcast.xml` to the release. Only
+# uploads the archive and `aitvaras-mac-appcast.xml` to the tag's draft
+# release, which goes public once the server's files are there too
+# (scripts/publish-release.sh). Without this workflow it stays a draft. Only
 # tags, and no manual run (CI builds the app on every change), so this
 # workflow signs nothing but a release. The secrets themselves are still
 # repository-wide until they move to an environment limited to tags (#357).
@@ -355,9 +357,16 @@ jobs:
     if: github.ref_type == 'tag' && needs.build.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Shared with server-release.yml, so only one of them touches the draft.
+    concurrency:
+      group: publish-release-${{ github.ref_name }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: aitvaras-mac
@@ -366,14 +375,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          NOTES: "What changed: https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md"
+          COMMIT: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # This workflow and server-release.yml each create the release if
-          # it doesn't exist yet. If both try at once, one create fails and
-          # the release the other made is there, so look again.
-          gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$REPOSITORY" --verify-tag --title "$TAG" --notes "$NOTES" \
-            || gh release view "$TAG" --repo "$REPOSITORY" >/dev/null
-          gh release upload "$TAG" --repo "$REPOSITORY" --clobber dist/*.zip dist/aitvaras-mac-appcast.xml
+        run: scripts/publish-release.sh dist/*.zip dist/aitvaras-mac-appcast.xml
