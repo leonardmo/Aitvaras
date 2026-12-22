@@ -24,6 +24,7 @@ actor CodexRun: AgentRun {
     private var compactRequested = false
     private var compactionReported = false
     private var closed = false
+    var isClosed: Bool { closed }
     private var requests: [AgentRequestID: AgentRequest] = [:]
     private struct HookRequest {
         let continuation: CheckedContinuation<JSONValue, Never>

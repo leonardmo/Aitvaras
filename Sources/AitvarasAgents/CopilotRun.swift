@@ -13,6 +13,7 @@ actor CopilotRun: AgentRun {
     private var acknowledged = false
     private var interrupting = false
     private var closed = false
+    var isClosed: Bool { closed }
 
     init(executable: URL, environment: [String: String], workspace: URL, instructions: String) {
         self.workspace = workspace

@@ -36,6 +36,12 @@ public actor AgentActionCoordinator: AgentRun {
     private var terminalReport: AgentFailureReport?
     private var followups: Set<UUID> = []
     private var closed = false
+    public var isClosed: Bool {
+        get async {
+            if closed { return true }
+            return await run.isClosed
+        }
+    }
     private var interrupting = false
     private var changingMode = false
     private var reader: Task<Void, Never>?

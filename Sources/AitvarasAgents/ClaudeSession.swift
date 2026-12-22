@@ -31,6 +31,7 @@ actor ClaudeRun: AgentRun {
     private var assistantFailure: AgentFailure?
     private var usageFailure: AgentFailure?
     private var closed = false
+    var isClosed: Bool { closed }
     private var terminalFailure: AgentFailure?
     private let verifiesResumeIdentity: Bool
     private var modeState: AgentModeState
