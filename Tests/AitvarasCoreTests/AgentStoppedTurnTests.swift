@@ -414,6 +414,32 @@ done()
         try await manager.shutdown()
     }
 
+    /// The CLI dies while a turn runs, or (`atSend`) while `turn/start` waits.
+    @Test(arguments: [("claude", false), ("codex", false), ("codex", true)])
+    func crashedRunIsClosedOnceItsTurnHasEnded(provider: String, atSend: Bool) async throws {
+        let fixture = try BackendExecutableFixture(script: provider == "claude" ? #"""
+claude_init()
+read()
+emit({'type':'system','subtype':'init','apiKeySource':'none','session_id':'crash-session'})
+sys.exit(7)
+"""# : #"""
+codex_init()
+start_thread()
+request=read()
+"""# + (atSend ? "" : "\nemit({'id':request['id'],'result':{'turn':{'id':'crash-turn'}}})") + "\nsys.exit(7)")
+        defer { fixture.remove() }
+        let backend: any AgentBackend = provider == "claude"
+            ? ClaudeBackend(executable: fixture.executable, environment: fixture.environment)
+            : CodexBackend(executable: fixture.executable, environment: fixture.environment)
+        let run = try await backend.start(.init(directory: fixture.directory, model: "test"))
+        #expect(await !run.isClosed)
+        // With `atSend` the send itself fails; the event is what counts here.
+        let send = Task { try? await run.send(.init(text: "Start"), willDeliver: {}) }
+        #expect(await isClosedAtTurnEnd(run) == true)
+        await send.value
+        try? await run.shutdown()
+    }
+
     @Test func codexStructuredQuotaFailureRetainsResetTime() async throws {
         let fixture = try BackendExecutableFixture(script: #"""
 codex_init()

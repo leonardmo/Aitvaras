@@ -75,6 +75,22 @@ def check_session(request):
         return .init(directory: project, resume: resume, model: "auto")
     }
 
+    @Test func crashedRunIsClosedOnceItsTurnHasEnded() async throws {
+        let fixture = try fixture(#"""
+r = request('session/new')
+check_session(r)
+reply(r, {'sessionId':session})
+request('session/prompt')
+sys.exit(7)
+"""#)
+        defer { fixture.remove() }
+        let run = try await backend(fixture).start(configuration(fixture))
+        #expect(await !run.isClosed)
+        try await run.send(.init(text: "Start"), willDeliver: {})
+        #expect(await isClosedAtTurnEnd(run) == true)
+        try? await run.shutdown()
+    }
+
     @Test func missingBinaryReportsNotInstalled() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let backend = CopilotBackend(executable: directory.appendingPathComponent("copilot"),
