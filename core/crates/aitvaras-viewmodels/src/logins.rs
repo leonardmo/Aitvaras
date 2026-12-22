@@ -682,8 +682,17 @@ impl Logins {
             }
         };
         let (control, commands) = mpsc::channel(4);
-        if let Some(entry) = self.lock().entries.get_mut(id) {
-            entry.control = Some(control);
+        // Cancelled while the CLI was starting: nobody could tell it yet.
+        let open = match self.lock().entries.get_mut(id) {
+            Some(entry) if entry.ended_at.is_none() => {
+                entry.control = Some(control);
+                true
+            }
+            _ => false,
+        };
+        if !open {
+            drop(session);
+            return Err("This sign-in was cancelled.".into());
         }
         tokio::spawn(
             self.clone()
@@ -1057,5 +1066,146 @@ mod tests {
         assert!(!matches_callback(&cb(), "/callback?state=abc&state=abc"));
         assert!(!matches_callback(&cb(), "/other?state=abc"));
         assert!(!matches_callback(&cb(), "/callback/../x?state=abc"));
+    }
+
+    /// A runner that stops where a test wants it to.
+    #[derive(Debug)]
+    struct Slow {
+        program: PathBuf,
+        /// `command` says it was reached, then waits.
+        reached: tokio::sync::Semaphore,
+        go_on: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        signed_in: std::sync::atomic::AtomicBool,
+        slow_check: std::sync::atomic::AtomicBool,
+    }
+
+    impl Default for Slow {
+        fn default() -> Self {
+            Slow {
+                program: PathBuf::new(),
+                reached: tokio::sync::Semaphore::new(0),
+                go_on: Mutex::default(),
+                signed_in: Default::default(),
+                slow_check: Default::default(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl LoginRunner for Slow {
+        fn installed(&self, _cli: LoginCli) -> bool {
+            true
+        }
+        fn command(
+            &self,
+            cli: LoginCli,
+            _account: Option<&str>,
+            scratch: PathBuf,
+        ) -> Option<LoginCommand> {
+            self.reached.add_permits(1);
+            let go_on = self.go_on.lock().unwrap().take()?;
+            go_on.recv_timeout(Duration::from_secs(20)).ok()?;
+            Some(LoginCommand {
+                cli,
+                program: self.program.clone(),
+                args: Vec::new(),
+                env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+                scratch,
+            })
+        }
+        async fn check(&self, cli: LoginCli, _account: Option<&str>) -> SignInState {
+            use std::sync::atomic::Ordering::SeqCst;
+            let signed_in = self.signed_in.load(SeqCst);
+            if cli == LoginCli::Codex && self.slow_check.swap(false, SeqCst) {
+                self.reached.add_permits(1);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            if signed_in {
+                SignInState::SignedIn
+            } else {
+                SignInState::SignedOut
+            }
+        }
+        async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> bool {
+            false
+        }
+    }
+
+    fn slow_logins(dir: &std::path::Path, runner: Arc<Slow>) -> Arc<Logins> {
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 2,
+        })
+        .unwrap();
+        Logins::new(store, runner, dir.join("scratch"), LOGIN_WINDOW)
+    }
+
+    /// The terminal or the app goes away while the CLI is only starting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_sign_in_cancelled_while_it_starts_leaves_no_cli_running() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (program, pid) = (dir.path().join("codex"), dir.path().join("pid"));
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 20\n", pid.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (go, go_on) = std::sync::mpsc::channel();
+        let runner = Arc::new(Slow {
+            program,
+            go_on: Mutex::new(Some(go_on)),
+            ..Slow::default()
+        });
+        let logins = slow_logins(dir.path(), runner.clone());
+        logins
+            .request(SignInCli::Codex, None, "me".into(), "l1".into())
+            .unwrap();
+        let starting = tokio::spawn({
+            let logins = logins.clone();
+            async move { logins.begin("l1").await }
+        });
+        let _ = runner.reached.acquire().await.unwrap();
+        logins.cancel("l1", "me").await.unwrap();
+        go.send(()).unwrap();
+        assert!(starting.await.unwrap().is_err());
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let running = std::fs::read_to_string(&pid).is_ok_and(|pid| {
+            std::process::Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        });
+        assert!(!running, "the CLI still runs");
+    }
+
+    /// The first check asks before the sign-in and answers after the second.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_older_check_never_replaces_a_newer_one() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner.slow_check.store(true, SeqCst);
+        let logins = slow_logins(dir.path(), runner.clone());
+        let older = tokio::spawn({
+            let logins = logins.clone();
+            async move { logins.refresh(true).await }
+        });
+        let _ = runner.reached.acquire().await.unwrap();
+        runner.signed_in.store(true, SeqCst);
+        logins.refresh(true).await;
+        older.await.unwrap();
+        let codex = logins
+            .clis()
+            .into_iter()
+            .find(|row| row.cli == SignInCli::Codex)
+            .unwrap();
+        assert_eq!(codex.state, SignInState::SignedIn);
     }
 }

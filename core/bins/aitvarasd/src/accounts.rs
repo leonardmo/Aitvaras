@@ -399,4 +399,32 @@ mod tests {
         assert!(pick(ChatAgent::Codex, &named("")).is_err());
         assert!(choose(&[], ChatAgent::Codex, &Which::Only).is_err());
     }
+
+    /// Claude Code's link to `localhost` works only in a browser on this
+    /// machine: the terminal waits for the page with a code instead.
+    #[test]
+    fn a_link_back_to_this_machine_is_never_shown() {
+        let mut row = LoginRow {
+            id: "l".into(),
+            cli: SignInCli::ClaudeCode,
+            account: None,
+            title: "Claude Code".into(),
+            stage: LoginStage::Waiting,
+            link: Some("https://claude.invalid/callback".into()),
+            link_host: None,
+            fallback_link: None,
+            device_code: None,
+            relays_callback: true,
+            accepts_code: false,
+            callback_port: Some(1),
+            message: None,
+            expires_ms: 0,
+        };
+        assert_eq!(prompt(&row), None);
+        row.fallback_link = Some("https://claude.invalid/paste".into());
+        row.accepts_code = true;
+        let shown = prompt(&row).expect("the page with a code");
+        assert_eq!(shown.link, "https://claude.invalid/paste");
+        assert!(shown.accepts_code);
+    }
 }
