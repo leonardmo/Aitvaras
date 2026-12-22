@@ -177,7 +177,7 @@ pub fn self_test_as(container: bool) -> Result<(), String> {
     policy.protect(&root.join("protected"), Missing::File(""));
     policy.protect(&root.join("missing"), Missing::File(""));
     let _placeholders = if cfg!(target_os = "linux") {
-        Some(placeholder::Placeholders::create(&policy).map_err(|e| e.to_string())?)
+        Some(placeholder::Placeholders::create(&mut policy).map_err(|e| e.to_string())?)
     } else {
         None
     };

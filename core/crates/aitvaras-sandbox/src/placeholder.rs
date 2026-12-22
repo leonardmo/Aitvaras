@@ -69,21 +69,24 @@ struct Made {
 }
 
 impl Placeholders {
-    /// Creates the policy's placeholders that are still missing, or shares
-    /// the ones another running launch made. A path that exists otherwise
-    /// (the user's own, or one that appeared since the policy was made) is
-    /// left alone: the helper protects it as it is. Any other failure is
-    /// an error, and the launch must not start: the path would stay open.
-    pub fn create(policy: &Policy) -> io::Result<Self> {
+    /// Creates the placeholders of the policy's paths that are missing now,
+    /// or shares the ones another running launch made, and notes them in
+    /// the policy: call it before the policy goes to the helper. A path
+    /// that exists otherwise (the user's own, or one that appeared since
+    /// the policy was made) is left alone: the helper protects it as it is.
+    /// Any other failure is an error, and the launch must not start: the
+    /// path would stay open.
+    pub fn create(policy: &mut Policy) -> io::Result<Self> {
         let mut this = Self::default();
         // Nothing mounts them in container mode.
         if policy.container {
             return Ok(this);
         }
-        let mut wanted: Vec<_> = policy.placeholders.iter().collect();
-        wanted.sort_by_key(|p| p.path.components().count());
         let mut guard = held();
         let all = guard.get_or_insert_with(HashMap::new);
+        policy.renew_placeholders(&|path| all.get(path).is_some_and(|h| h.made.unchanged()));
+        let mut wanted: Vec<_> = policy.placeholders.iter().collect();
+        wanted.sort_by_key(|p| p.path.components().count());
         for placeholder in wanted {
             let path = &placeholder.path;
             let shared = all.get(path).is_some_and(|h| h.made.unchanged());
@@ -216,8 +219,8 @@ mod tests {
 
     #[test]
     fn placeholders_exist_for_the_launch_and_go_afterwards() {
-        let (_dir, root, policy) = project();
-        let made = Placeholders::create(&policy).unwrap();
+        let (_dir, root, mut policy) = project();
+        let made = Placeholders::create(&mut policy).unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join(".mcp.json")).unwrap(),
             "{}"
@@ -238,8 +241,8 @@ mod tests {
 
     #[test]
     fn what_the_user_puts_there_during_the_launch_stays() {
-        let (_dir, root, policy) = project();
-        let made = Placeholders::create(&policy).unwrap();
+        let (_dir, root, mut policy) = project();
+        let made = Placeholders::create(&mut policy).unwrap();
         // An IDE opening the project, the user's own CLI saving a setting,
         // a checkout outside the sandbox replacing a file.
         std::fs::write(root.join(".idea/workspace.xml"), "<project/>").unwrap();
@@ -259,11 +262,11 @@ mod tests {
 
     #[test]
     fn a_placeholder_stays_while_another_launch_still_holds_it() {
-        let (_dir, root, policy) = project();
-        let first = Placeholders::create(&policy).unwrap();
+        let (_dir, root, mut policy) = project();
+        let first = Placeholders::create(&mut policy).unwrap();
         // A second launch at the same time protects the same paths (two
         // chats in one project, or any two sharing the CLI's home).
-        let second = Placeholders::create(&policy).unwrap();
+        let second = Placeholders::create(&mut policy).unwrap();
         drop(first);
         for path in [".mcp.json", ".git/commondir", ".claude", ".idea"] {
             assert!(
@@ -277,11 +280,69 @@ mod tests {
         }
     }
 
+    /// The second launch's policy is made while the first one's
+    /// placeholders exist.
+    #[test]
+    fn a_launch_holds_the_placeholders_it_found() {
+        let (_dir, root, mut policy) = project();
+        let first = Placeholders::create(&mut policy).unwrap();
+        let mut later = Policy::new();
+        later.write_dir(&root);
+        later.protect(&root.join(".mcp.json"), Missing::File("{}"));
+        later.protect(&root.join(".claude/settings.json"), Missing::File("{}"));
+        later.protect(&root.join(".claude/skills"), Missing::Folder);
+        let second = Placeholders::create(&mut later).unwrap();
+        assert!(later.protect.contains(&root.join(".claude")));
+        drop(first);
+        assert!(root.join(".mcp.json").exists());
+        assert!(root.join(".claude").exists());
+        assert!(!root.join(".idea").exists(), "only the first one's");
+        drop(second);
+        for path in [".mcp.json", ".claude"] {
+            assert!(!root.join(path).exists(), "{path} was left behind");
+        }
+    }
+
+    /// The first launch ends between the second one's policy and its start.
+    #[test]
+    fn a_placeholder_that_went_before_the_start_is_made_again() {
+        let (_dir, root, mut policy) = project();
+        let first = Placeholders::create(&mut policy).unwrap();
+        let mut later = Policy::new();
+        later.write_dir(&root);
+        later.protect(&root.join(".claude/settings.json"), Missing::File("{}"));
+        drop(first);
+        assert!(!root.join(".claude").exists());
+        let second = Placeholders::create(&mut later).unwrap();
+        assert!(root.join(".claude").is_dir());
+        assert!(later.protect.contains(&root.join(".claude")));
+        drop(second);
+        assert!(!root.join(".claude").exists());
+    }
+
+    /// What the user put into another launch's placeholder is theirs: the
+    /// folder is no placeholder any more.
+    #[test]
+    fn a_placeholder_the_user_filled_counts_as_there() {
+        let (_dir, root, mut policy) = project();
+        let first = Placeholders::create(&mut policy).unwrap();
+        std::fs::write(root.join(".claude/notes.md"), "mine").unwrap();
+        let mut later = Policy::new();
+        later.write_dir(&root);
+        later.protect(&root.join(".claude/settings.json"), Missing::File("{}"));
+        let second = Placeholders::create(&mut later).unwrap();
+        drop(first);
+        assert!(root.join(".claude/settings.json").exists());
+        drop(second);
+        assert!(!root.join(".claude/settings.json").exists());
+        assert!(root.join(".claude/notes.md").exists());
+    }
+
     #[test]
     fn a_path_that_appeared_meanwhile_is_left_alone() {
-        let (_dir, root, policy) = project();
+        let (_dir, root, mut policy) = project();
         std::fs::write(root.join(".mcp.json"), "{}").unwrap();
-        let made = Placeholders::create(&policy).unwrap();
+        let made = Placeholders::create(&mut policy).unwrap();
         assert!(made.paths().all(|p| p != &root.join(".mcp.json")));
         drop(made);
         assert!(
@@ -292,11 +353,11 @@ mod tests {
 
     #[test]
     fn a_placeholder_that_cant_be_made_refuses_the_launch() {
-        let (_dir, root, policy) = project();
+        let (_dir, root, mut policy) = project();
         // `.git` turned into a file: `.git/commondir` can't be created.
         std::fs::remove_dir(root.join(".git")).unwrap();
         std::fs::write(root.join(".git"), "gitdir: elsewhere").unwrap();
-        let error = Placeholders::create(&policy).unwrap_err();
+        let error = Placeholders::create(&mut policy).unwrap_err();
         assert!(error.to_string().contains("commondir"), "{error}");
         // What was made before the failure is removed again.
         assert!(!root.join(".mcp.json").exists());

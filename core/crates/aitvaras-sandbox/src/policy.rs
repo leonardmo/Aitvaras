@@ -58,6 +58,11 @@ pub struct Policy {
     /// ([`crate::placeholder::Placeholders`]).
     #[serde(default)]
     pub placeholders: Vec<Placeholder>,
+    /// Every path given to [`Policy::protect`], its folder resolved, and
+    /// what it would be: which of them are missing is decided again when the
+    /// launch starts.
+    #[serde(skip)]
+    wanted: Vec<(PathBuf, Missing)>,
     /// Inside a container whose own confinement is the outer wall (the
     /// server image sets `AITVARAS_SANDBOX=container`, [`container_mode`]):
     /// Linux skips the user, mount and PID namespace, which a container
@@ -141,6 +146,7 @@ impl Policy {
             read_dirs: Vec::new(),
             protect: Vec::new(),
             placeholders: Vec::new(),
+            wanted: Vec::new(),
             container: container_mode(),
             locked: Vec::new(),
             on_the_way: Vec::new(),
@@ -242,30 +248,57 @@ impl Policy {
             .map(|(parent, name)| parent.join(name))
             .unwrap_or_else(|| real_or_later(path));
         let real = resolve_leaf(path);
+        let wanted = link.clone();
         let mut entries: Vec<PathBuf> = std::iter::once(link).chain(real).collect();
-        let target = match std::fs::read_link(path) {
-            Ok(to) => path.parent().map(|parent| parent.join(to)),
-            Err(_) => Some(path.to_path_buf()),
-        };
-        if let Some((first, is_target)) = target.as_deref().and_then(first_missing) {
-            let contents = match missing {
-                Missing::File(text) if is_target => Some(text.to_owned()),
-                _ => None,
-            };
-            if !self.placeholders.iter().any(|p| p.path == first) {
-                self.placeholders.push(Placeholder {
-                    path: first.clone(),
-                    contents,
-                });
-            }
-            entries.push(first);
-        }
+        entries.extend(self.stand_in(path, missing, &|_| false));
         for entry in entries {
             if !self.protect.contains(&entry) {
                 self.protect.push(entry);
             }
         }
+        self.wanted.push((wanted, missing));
         self
+    }
+
+    /// Adds the placeholder of `path` if it is missing, and returns the
+    /// placeholder's path. What `made` says yes to counts as missing.
+    fn stand_in(
+        &mut self,
+        path: &Path,
+        missing: Missing,
+        made: &dyn Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        let target = match std::fs::read_link(path) {
+            Ok(to) => path.parent()?.join(to),
+            Err(_) => path.to_path_buf(),
+        };
+        let (first, is_target) = first_made(&target, made).or_else(|| first_missing(&target))?;
+        let contents = match missing {
+            Missing::File(text) if is_target => Some(text.to_owned()),
+            _ => None,
+        };
+        if !self.placeholders.iter().any(|p| p.path == first) {
+            self.placeholders.push(Placeholder {
+                path: first.clone(),
+                contents,
+            });
+        }
+        Some(first)
+    }
+
+    /// Decides again, when the launch starts, which protected paths are
+    /// missing. One that exists only as the placeholder another running
+    /// launch made (`made`) is missing: it goes with that launch, unless
+    /// this one holds it too.
+    pub(crate) fn renew_placeholders(&mut self, made: &dyn Fn(&Path) -> bool) {
+        self.placeholders.clear();
+        for (path, missing) in self.wanted.clone() {
+            if let Some(first) = self.stand_in(&path, missing, made)
+                && !self.protect.contains(&first)
+            {
+                self.protect.push(first);
+            }
+        }
     }
 
     /// [`Policy::protect`], and in container mode a launch is refused
@@ -412,6 +445,16 @@ fn first_missing(path: &Path) -> Option<(PathBuf, bool)> {
         missing = dir;
     }
     None
+}
+
+/// The outermost part of `path` that `made` says yes to, with the folder
+/// before it resolved, and whether that part is `path` itself.
+fn first_made(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, bool)> {
+    let parts: Vec<&Path> = path.ancestors().collect();
+    parts.into_iter().rev().find_map(|part| {
+        let real = real_path(part.parent()?)?.join(part.file_name()?);
+        made(&real).then_some((real, part == path))
+    })
 }
 
 /// The real path of `path` whose last part may not exist yet: its folder

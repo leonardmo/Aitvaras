@@ -16,6 +16,8 @@ Notable changes per release. The format follows
 
 - A device that lost its access while its files were on their way could still
   send them with a message to a chat here.
+- Linux: protected settings files stay protected when several chats run in one
+  project, and an agent can't change the permissions of files it may not read.
 
 ### Fixed
 
