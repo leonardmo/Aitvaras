@@ -235,11 +235,8 @@
 .ph-orb::before { background: var(--color-fill-secondary); }
 .ph-orb::after { background: linear-gradient(135deg, var(--color-accent-primary)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--palette-neutral-0) 35%, transparent); transition: opacity var(--fade); }
 .ph-orb > span { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; opacity: 0; transition: opacity var(--duration-fast) var(--easing-out); }
-.o-new .dmask { background: linear-gradient(135deg, var(--backdrop-ember)); }
-/* The other idea: the dragon is a hole in the button, with the bar's glass in it. */
-.is-cut .o-new .dmask { visibility: hidden; }
-.is-cut .ph-orb::before { background: var(--color-surface-glass); -webkit-backdrop-filter: blur(var(--material-glass-blur)); backdrop-filter: blur(var(--material-glass-blur)); }
-.is-cut .ph-orb::after { mask: url(assets/dragon/headCut.svg) center / 34px 34px no-repeat, linear-gradient(currentColor, currentColor); mask-composite: exclude; }
+/* The button's own gradient, nearly white: the white thins out towards the snout. */
+.o-new .dmask { background: linear-gradient(135deg, var(--color-text-on-accent), color-mix(in srgb, var(--color-text-on-accent) 60%, transparent)); }
 [data-view="home"] .o-new, :is([data-view="chat"], [data-view="start"]):not([data-running]) .o-send, :is([data-view="chat"], [data-view="start"])[data-running][data-text] .o-send, :is([data-view="chat"], [data-view="start"])[data-running]:not([data-text]) .o-stop { opacity: 1; }
 :is([data-view="chat"], [data-view="start"]) .ph-orb { right: calc(var(--edge) + 6px); bottom: calc(var(--dock-b) + 6px); width: var(--control-touch); height: var(--control-touch); box-shadow: 0 0 0 transparent; }
 :is([data-view="chat"], [data-view="start"]):not([data-text]) .ph-orb { color: var(--color-text-tertiary) !important; } :is([data-view="chat"], [data-view="start"]):not([data-text]) .ph-orb::after { opacity: 0; }

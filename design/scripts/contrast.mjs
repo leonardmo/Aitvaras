@@ -41,7 +41,6 @@ export function ratio(a, b) {
 // TEXT = 4.5 (body text), ICON = 3 (icons, badges, large text).
 const TEXT = 4.5;
 const ICON = 3;
-const MARK = 2.5;
 const BLURRED_TEXT_COVER = 0.35;
 
 function pairs(get, mode) {
@@ -108,14 +107,13 @@ function pairs(get, mode) {
   for (const [i, s] of get('color.accent.primary').entries()) {
     list.push([`text.onAccent on accent.primary stop ${i}`, get('color.text.onAccent'), [content, s.color], TEXT]);
   }
-  // The dragon on the phone's round button wears the Ember backdrop's colors.
-  // Both gradients run the same way; the round mark covers 15% to 85% of its
-  // own and the middle 40% of the button's. MARK is lower than ICON because
-  // the shape is large and the button also has a name and a fixed place.
+  // The dragon on the phone's round button: white that thins out to 60% along
+  // the button's own gradient. The round mark covers 15% to 85% of its
+  // gradient and the middle 40% of the button's.
   const mix = (a, b, t) => { const [x, y] = [parseColor(a), parseColor(b)]; return `rgba(${x.map((v, i) => v + (y[i] - v) * t).join(',')})`; };
-  const [mark, fill] = ['backdrop.ember', 'color.accent.primary'].map((k) => get(k).map((s) => s.color));
+  const fill = get('color.accent.primary').map((s) => s.color);
   for (const [name, t] of [['start', 0], ['middle', 0.5], ['end', 1]]) {
-    list.push([`backdrop.ember mark, ${name}, on accent.primary`, mix(mark[0], mark.at(-1), 0.15 + 0.7 * t), [content, mix(fill[0], fill.at(-1), 0.3 + 0.4 * t)], MARK]);
+    list.push([`dragon on accent.primary, ${name}`, withAlpha(get('color.text.onAccent'), 1 - 0.4 * (0.15 + 0.7 * t)), [content, mix(fill[0], fill.at(-1), 0.3 + 0.4 * t)], ICON]);
   }
   for (const state of ['running', 'needsYou', 'finished', 'failed', 'stopped']) {
     list.push([`state.${state} on surface.content`, get(`color.state.${state}`), [content], ICON]);
