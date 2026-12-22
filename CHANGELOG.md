@@ -7,6 +7,8 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - **Agents per device:** add, rename and remove agents and several accounts of
@@ -30,6 +32,38 @@ Notable changes per release. The format follows
   Files planted before the update stay: look through `~/.aitvaras/claude` and
   `~/.aitvaras/codex`. An existing server volume must also be prepared once
   ([deploy/README.md](deploy/README.md)).
+- Closed ways for an agent, on macOS and on Linux servers, to read or write
+  what the sandbox denies. 0.1.0 is affected; update. The update can't undo a
+  read: if agents worked on content you don't trust, replace keys and tokens
+  that were stored as files anywhere in your home folder, such as the GitHub
+  CLI's, Cargo's and Docker's, and SSH keys without a passphrase.
+  That includes the agents' own sign-ins below `~/.aitvaras`. On a Mac, or a
+  server without Docker, remove each agent under Devices, which signs it out,
+  and add it again; its earlier chats then ask you to pick an agent. In the
+  Docker image, don't remove one: adding it again fails there for now. Sign in
+  again with `aitvarasd login` instead; the old sign-in may stay valid.
+  If a chat on a server used the home folder as its project, also give the
+  server a new device key: remove it from your devices, then pair it again
+  with `aitvarasd pair --new-key`.
+- With the home folder as the project, an agent can't change macOS's
+  `LaunchAgents`, Linux's autostart and systemd user units, or fish's
+  startup files. If a chat used the home folder as its project before, look
+  through them for entries you don't know.
+- "Always allow" pressed just after Stop no longer stores a permission for a
+  call that never ran.
+- A Codex MCP server of the user's own named `aitvaras` no longer stays on
+  outside Aitvaras's rules.
+
+### Changed
+
+- **Full access ends by itself:** after the time in Settings, and the chat goes
+  back to the mode it had. A chat left in Full access by 0.1.0 goes back to
+  Auto after the update.
+- The Mac app is now called **Aitvaras** instead of "Aitvaras Next" and keeps
+  its data. After an update from inside the app, its file may still be called
+  `Aitvaras Next.app`; keep only one copy. The earlier Swift app has the same
+  name as the new one: see [docs/INSTALL.md](docs/INSTALL.md) before you
+  replace it.
 
 ### Fixed
 
@@ -54,11 +88,6 @@ Notable changes per release. The format follows
   its own outside the sandbox after the user had left Full access or its time
   was over.
 - Codex asked for a sign-in while its status was still being read.
-- **Security:** closed ways for an agent, on macOS and on Linux servers, to
-  read or write what the sandbox denies. 0.1.0 is affected; update.
-- With the home folder as the project, an agent can't change macOS's
-  `LaunchAgents`, Linux's autostart and systemd user units, or fish's
-  startup files.
 - A project opened below `/System/Volumes/Data` can be written in the sandbox.
 - A release becomes the latest one only when both the Mac app and the server
   are uploaded, so update checks can't fail on half a release.
