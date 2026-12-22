@@ -1,9 +1,12 @@
 package app.aitvaras.android.ui.pairing
 
+import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
@@ -54,7 +57,10 @@ fun ScanScreen(back: () -> Unit, found: (String) -> Unit) {
         try {
             camera = ProcessCameraProvider.awaitInstance(context)
             val preview = Preview.Builder().build().apply { surfaceProvider = view.surfaceProvider }
-            val reader = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+            // A pairing link makes a dense code: CameraX's usual 640 x 480 is too coarse for it.
+            val fine = ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+            val reader = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(fine).build()).build()
             var done = false
             reader.setAnalyzer(worker) { image ->
                 image.use {

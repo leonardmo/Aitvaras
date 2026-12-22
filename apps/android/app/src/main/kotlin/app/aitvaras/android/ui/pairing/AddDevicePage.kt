@@ -55,10 +55,10 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.PairingOffer
 
-/** Settings > Add device: scan or paste another device's link, or show one from this phone. */
+/** Settings > Add device: scan or paste another device's link, or show one from this phone. Paired, it goes [back] to the devices. */
 @Composable
 fun AddDevicePage(session: Session, back: () -> Unit) {
-    val form = rememberPairForm(session)
+    val form = rememberPairForm(session, paired = back)
     Scanning(form) {
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
             ScreenTitle("Add device", back = back)

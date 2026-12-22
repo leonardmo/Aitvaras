@@ -32,7 +32,7 @@ import uniffi.aitvaras_viewmodels.CoreException
 
 /** Pairing with a device that shows a link. Kept by the screen, so it outlives the camera on top of it. */
 @Stable
-class PairForm(private val session: Session, private val activity: FragmentActivity?) {
+class PairForm(private val session: Session, private val activity: FragmentActivity?, private val paired: () -> Unit) {
     /** A one-time secret: it leaves the field once it was used. */
     var link by mutableStateOf("")
     var typing by mutableStateOf(false)
@@ -55,7 +55,9 @@ class PairForm(private val session: Session, private val activity: FragmentActiv
         busy = true
         session.act {
             try {
-                if (pairNow(link.trim())) this.link = ""
+                if (!pairNow(link.trim())) return@act
+                this.link = ""
+                paired()
             } finally {
                 busy = false
             }
@@ -87,9 +89,9 @@ class PairForm(private val session: Session, private val activity: FragmentActiv
 }
 
 @Composable
-fun rememberPairForm(session: Session): PairForm {
+fun rememberPairForm(session: Session, paired: () -> Unit = {}): PairForm {
     val activity = LocalActivity.current as? FragmentActivity
-    return remember(session, activity) { PairForm(session, activity) }
+    return remember(session, activity) { PairForm(session, activity, paired) }
 }
 
 /** The camera while [form] scans, else [content]. */
