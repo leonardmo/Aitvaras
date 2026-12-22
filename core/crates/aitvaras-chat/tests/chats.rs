@@ -2347,7 +2347,12 @@ async fn find_omits_thinking_around_redacted_calls_and_approvals() {
             commentary: false,
         });
         agent.end_turn();
-        s.finish_turn(chat, None).await;
+        // The end is already on its way and cancels the card: answering it
+        // would race with that.
+        s.wait_until("the turn to end", |s| {
+            (!s.chat(chat).status.is_active()).then_some(())
+        })
+        .await;
         s.store
             .read(|conn| {
                 let rows = chats::range(conn, chat, 1, i64::MAX as u64)?;
