@@ -167,6 +167,7 @@ pub trait LoginRunner: Send + Sync + std::fmt::Debug {
 pub struct InstalledLogins {
     parent_env: Vec<(String, String)>,
     home: Option<PathBuf>,
+    keep_first: bool,
 }
 
 impl InstalledLogins {
@@ -174,12 +175,25 @@ impl InstalledLogins {
         InstalledLogins {
             parent_env: std::env::vars().collect(),
             home: std::env::var_os("HOME").map(PathBuf::from),
+            keep_first: false,
         }
     }
 
     /// The CLIs found with this environment (its `PATH`) and home.
     pub fn with_env(parent_env: Vec<(String, String)>, home: Option<PathBuf>) -> Self {
-        InstalledLogins { parent_env, home }
+        InstalledLogins {
+            parent_env,
+            home,
+            keep_first: false,
+        }
+    }
+
+    /// Never signs a CLI's first account out: that is the user's own login
+    /// for the whole machine, and an isolated profile (agents off) must not
+    /// touch it. Accounts the profile added itself still sign out.
+    pub fn keeping_first_accounts(mut self) -> Self {
+        self.keep_first = true;
+        self
     }
 
     fn program(&self, cli: LoginCli) -> Option<PathBuf> {
@@ -225,6 +239,9 @@ impl LoginRunner for InstalledLogins {
     }
 
     async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> bool {
+        if self.keep_first && account.is_none() {
+            return false;
+        }
         let (Some(program), Some(args), Some(env)) =
             (self.program(cli), cli.logout_args(), self.env(cli, account))
         else {
@@ -920,6 +937,32 @@ mod tests {
             logins.check(LoginCli::GitHub, None).await,
             SignInState::SignedOut
         );
+    }
+
+    /// An isolated profile must not sign the user's own CLI out.
+    #[tokio::test]
+    async fn a_profile_without_agents_leaves_the_machines_login_alone() {
+        let (dir, _) = fake_clis(&[]);
+        let calls = dir.path().join("calls");
+        let cli = dir.path().join("codex");
+        std::fs::write(
+            &cli,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\n", calls.display()),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let env = vec![("PATH".to_owned(), dir.path().to_string_lossy().into_owned())];
+        let logins = InstalledLogins::with_env(env, Some(dir.path().to_owned()));
+        let isolated = logins.clone().keeping_first_accounts();
+
+        assert!(!isolated.sign_out(LoginCli::Codex, None).await);
+        assert!(!calls.exists(), "the CLI wasn't even started");
+        assert!(isolated.sign_out(LoginCli::Codex, Some("work1")).await);
+        assert!(logins.sign_out(LoginCli::Codex, None).await);
+        assert_eq!(std::fs::read_to_string(&calls).unwrap(), "logout\nlogout\n");
     }
 
     /// `codex login status` answers on stderr (seen live).

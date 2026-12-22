@@ -436,9 +436,15 @@ impl Core {
         tools.register(SetFolderTool::new(store.clone()));
         tools.register(crate::settings::SetSettingTool::new(store.clone()));
         tools.register(crate::permissions::RemoveGrantTool::new(store.clone()));
-        let runner = config
-            .logins
-            .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
+        let agents_off = matches!(&config.agents, AgentSource::Disabled);
+        let runner = config.logins.unwrap_or_else(|| {
+            let installed = InstalledLogins::from_environment();
+            Arc::new(if agents_off {
+                installed.keeping_first_accounts()
+            } else {
+                installed
+            })
+        });
         let logins = Logins::new(store.clone(), runner, scratch, config.login_window);
         tools.register(LoginTool::new(logins.clone()));
         tools.register(crate::access::AccessTool::new(store.clone()));
