@@ -2385,7 +2385,7 @@ async fn a_replayed_start_with_files_starts_nothing() {
         )
         .await
         .unwrap();
-    assert_eq!(server.launcher.launched(), 1);
+    eventually("the first launch", || server.launcher.launched() == 1).await;
 
     let start = requests
         .lock()

@@ -135,12 +135,25 @@ private fun Kind(kind: MdBlockKind, color: Color) {
     }
 }
 
+/** Compose can't lay out what is wider or higher than about 260,000 pixels, and crashes. */
+private const val WIDEST = 60_000
+private const val MOST_LINES = 1_500
+
+internal fun shortened(code: String): String {
+    var end = -1
+    repeat(MOST_LINES) {
+        end = code.indexOf('\n', end + 1)
+        if (end < 0) return code
+    }
+    return code.take(end) + "\n…"
+}
+
 /** Code never wraps: it scrolls sideways in its own block. */
 @Composable
 fun CodeBlock(code: String, modifier: Modifier = Modifier, color: Color = T.Color.Text.primary()) {
     val shape = RoundedCornerShape(T.Radius.lg)
     Box(modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.code()).border(1.dp, T.Color.Line.separator(), shape).horizontalScroll(rememberScrollState())) {
-        Text(code.removeSuffix("\n"), Modifier.padding(horizontal = 14.dp, vertical = T.Space.md), color = color, style = monoText(CODE), softWrap = false)
+        Text(shortened(code.removeSuffix("\n")), Modifier.padding(horizontal = 14.dp, vertical = T.Space.md), color = color, style = monoText(CODE), softWrap = false)
     }
 }
 
@@ -167,7 +180,7 @@ private fun Table(table: MdBlockKind.Table) {
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).drawBehind { for (y in lines) drawRect(line, Offset(0f, y), Size(size.width, 1.dp.toPx())) },
     ) { cells, constraints ->
         val room = constraints.minWidth
-        val needs = List(columns) { column -> rows.indices.maxOf { cells[it * columns + column].maxIntrinsicWidth(Constraints.Infinity) } }
+        val needs = List(columns) { column -> rows.indices.maxOf { cells[it * columns + column].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(WIDEST) }
         val spare = (room - needs.sum()).coerceAtLeast(0)
         val widths = needs.map { it + (spare.toLong() * it / needs.sum().coerceAtLeast(1)).toInt() }
         val placed = cells.mapIndexed { index, cell -> cell.measure(Constraints.fixedWidth(widths[index % columns])) }.chunked(columns)

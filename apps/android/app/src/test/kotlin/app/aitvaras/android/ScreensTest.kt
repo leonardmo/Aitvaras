@@ -25,16 +25,19 @@ import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.BackLayer
 import app.aitvaras.android.ui.DockState
 import app.aitvaras.android.ui.LocalDock
+import app.aitvaras.android.ui.SendThenStop
 import app.aitvaras.android.ui.chat.MarkdownView
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.cardRoom
+import app.aitvaras.android.ui.chat.shortened
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -127,6 +130,29 @@ class ScreensTest {
         // What is left of the width is shared out, so a small table fills it.
         val right = compose.onAllNodes(hasText("Size")).fetchSemanticsNodes().first().boundsInRoot.right
         assertTrue("ends at $right", right / compose.density.density > 300)
+    }
+
+    /** Compose crashes on what is higher or wider than it can lay out. */
+    @Test
+    fun veryLongCodeAndCellsShow() {
+        val table = MdBlockKind.Table(listOf(ColumnAlignment.LEFT), listOf(span("Name")), listOf(listOf(span("x".repeat(20_000)))))
+        val code = MdBlockKind.Code(null, List(8_000) { "line $it" }.joinToString("\n"), false)
+        compose.setContent { AitvarasTheme(dark = false) { Column(Modifier.verticalScroll(rememberScrollState())) { MarkdownView(listOf(MdBlock(0u, 0u, null, table), MdBlock(0u, 0u, null, code)), T.Color.Text.primary()) } } }
+        compose.onNodeWithText("Name").assertExists()
+        assertEquals("a\nb", shortened("a\nb"))
+        assertEquals(1_501, shortened(List(8_000) { "x" }.joinToString("\n")).lines().size)
+    }
+
+    @Test
+    fun aDoubleTapOnSendDoesNotStop() {
+        var now = 10L
+        val presses = SendThenStop { now }
+        assertTrue(presses.mayStop())
+        presses.sent()
+        now += 200
+        assertFalse(presses.mayStop())
+        now += 400
+        assertTrue(presses.mayStop())
     }
 
     @Test

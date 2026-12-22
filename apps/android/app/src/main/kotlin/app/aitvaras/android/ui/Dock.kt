@@ -301,15 +301,23 @@ internal fun PlacesBar(current: Place, waiting: Int, show: (Place) -> Unit) = Bo
     }
 }
 
-private const val DOUBLE_TAP = 500L
+/** Stop takes Send's place, so the second press of a double tap would end what the first one started. */
+internal class SendThenStop(private val now: () -> Long = SystemClock::uptimeMillis) {
+    private var sentAt: Long? = null
+
+    fun sent() {
+        sentAt = now()
+    }
+
+    fun mayStop() = sentAt.let { it == null || now() - it > 500 }
+}
 
 /** The Aitvaras button. It opens the start page; where something is written it is Send, and Stop while an agent runs. */
 @Composable
 private fun Orb(session: Session, state: DockState, face: DockFace, modifier: Modifier) {
     val send = sendOf(face, session)
     val stops = send != null && send.runs && !send.ready
-    // Stop takes Send's place, so the second press of a double tap would end what the first one started.
-    val sent = remember { longArrayOf(0) }
+    val presses = remember { SendThenStop() }
     val lit by animateFloatAsState(if (send == null || send.ready) 1f else 0f, Motion.fade(), label = "lit")
     val label = when {
         send == null -> "Aitvaras: start something"
@@ -327,9 +335,9 @@ private fun Orb(session: Session, state: DockState, face: DockFace, modifier: Mo
             .clickable(send == null || send.ready || stops, onClickLabel = label, role = Role.Button) {
                 when {
                     send == null -> session.startNewChat()
-                    stops -> if (SystemClock.uptimeMillis() - sent[0] > DOUBLE_TAP) send.stop()
+                    stops -> if (presses.mayStop()) send.stop()
                     else -> {
-                        sent[0] = SystemClock.uptimeMillis()
+                        presses.sent()
                         send.send()
                     }
                 }
