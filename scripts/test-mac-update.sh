@@ -64,6 +64,7 @@ openssl genpkey -algorithm ed25519 -out "$work/evil.pem"
 public=$("$root/scripts/update-key.sh" public < "$work/good.pem")
 good_seed=$("$root/scripts/update-key.sh" seed < "$work/good.pem")
 evil_seed=$("$root/scripts/update-key.sh" seed < "$work/evil.pem")
+evil_public=$("$root/scripts/update-key.sh" public < "$work/evil.pem")
 umask 022
 
 say "Throwaway signing certificates in their own keychain"
@@ -145,9 +146,12 @@ zip_app "$work/v2/Update Test.app" good.zip
 zip_app "$work/v2b/Update Test.app" othercert.zip
 zip_app "$work/old/Update Test.app" old.zip
 zip_app "$work/v1/Update Test.app" same.zip
-# feed <name> <version> <zip> <seed> [bundle id]
+# feed <name> <version> <zip> <seed> [bundle id]; the attacker checks the
+# feed against a public key of their own.
 feed() {
-    SPARKLE_ED_KEY=$4 "$root/scripts/mac-appcast.sh" "$2" "$www/$3" "$base/$3" "${5:-$bundle_id}" "$www/$1.xml"
+    local half=$public
+    [ "$4" = "$evil_seed" ] && half=$evil_public
+    SPARKLE_ED_KEY=$4 UPDATE_PUBLIC_KEY=$half "$root/scripts/mac-appcast.sh" "$2" "$www/$3" "$base/$3" "${5:-$bundle_id}" "$www/$1.xml"
 }
 feed good 1.1.0 good.zip "$good_seed"
 feed old 0.9.0 old.zip "$good_seed"

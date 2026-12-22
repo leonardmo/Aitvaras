@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Stands in for Sparkle's sign_update in scripts/test-update-signature.sh, so
+# the feed script runs without a download and on Linux. The key comes on
+# stdin as there; $OPENSSL signs.
+#   sign_update --ed-key-file - <file>              prints signature and length
+#   sign_update --ed-key-file - <file> <flag>       marks the feed as signed
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# The seed as DER: the fixed header for an Ed25519 private key, then 32 bytes.
+{ printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20'; base64 --decode; } > "$work/key"
+"${OPENSSL:?}" pkeyutl -sign -rawin -keyform DER -inkey "$work/key" -in "$3" -out "$work/raw"
+if [ $# -gt 3 ]; then
+    echo '<!-- signed -->' >> "$3"
+else
+    printf 'sparkle:edSignature="%s" length="%s"\n' \
+        "$(base64 < "$work/raw" | tr -d '\n')" "$(wc -c < "$3" | tr -d ' ')"
+fi

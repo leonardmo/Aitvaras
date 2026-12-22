@@ -38,6 +38,8 @@ jobs:
         run: scripts/test-core-select.py
       - name: Release publishing regression tests
         run: scripts/test-publish-release.sh
+      - name: Update signature regression tests
+        run: scripts/test-update-signature.sh
       - name: Hard rules
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before || 'origin/main' }}

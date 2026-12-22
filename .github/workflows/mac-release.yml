@@ -326,6 +326,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
