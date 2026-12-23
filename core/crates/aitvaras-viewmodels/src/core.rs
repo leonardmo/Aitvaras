@@ -342,6 +342,28 @@ impl MeshLink {
     fn show_pairing(&self, open: bool) {
         self.group.send_modify(|g| g.pairing_open = open);
     }
+
+    /// Drops what goes with the paired devices, which knew this device's
+    /// old key: copies, screens, and the file of pairings.
+    fn forget_pairings(&self) -> Result<(), CoreError> {
+        self.mirrorer.forget_all();
+        if let Some(host) = &self.host {
+            host.forget_all();
+        }
+        self.client.forget_all()
+    }
+
+    /// The old key doesn't count any more, but the mesh couldn't take the
+    /// new one yet. With the old key's pairings still in memory, the
+    /// server's next save would write them back to the file (#333).
+    fn drop_pairings(&self) {
+        self.network.close_pairing();
+        for id in [self.network.pinned(), self.network.waiting()].concat() {
+            self.network.revoke(&id);
+        }
+        // The next try empties the file too.
+        let _ = self.forget_pairings();
+    }
 }
 
 impl Drop for MeshLink {
@@ -986,6 +1008,19 @@ impl Core {
     /// [`Core::apply_devices`] for a caller that holds `pairing`.
     async fn apply_accepted(&self) -> Result<Vec<DeviceId>, CoreError> {
         let mesh = self.mesh_link()?;
+        // Where it answers doesn't depend on its key.
+        let reach = self.apply_network(mesh.network.as_ref());
+        // A change of keys that broke off: the accepted keys are already
+        // the new key's, and the mesh still has the old one, which belongs
+        // to nobody. The next pairing or start finishes it.
+        let me = mesh.network.local_id().to_hex();
+        if self
+            .store
+            .read(move |conn| accepted::other_key(conn, &me))?
+            .is_some()
+        {
+            return reach.map(|()| Vec::new());
+        }
         let settled = mesh.joiner.settle().await.map_err(CoreError::from);
         // Read before they are trusted: those hear of it at once.
         let waiting = mesh.network.waiting();
@@ -994,7 +1029,6 @@ impl Core {
             let _trusting = self.trusting.lock().await;
             trust_paired(&self.store, mesh.network.as_ref(), &mesh.client)
         };
-        let reach = self.apply_network(mesh.network.as_ref());
         let listens = self.listen_if_needed().await;
         let told = self.tell_addrs().await;
         let said = self.announce_devices().await;
@@ -1382,7 +1416,7 @@ impl Core {
                 settled.map(|()| identity)
             })
         };
-        let mut identity = settled().await?;
+        let identity = settled().await?;
         // Another ID here is an earlier change of keys that broke off
         // before the mesh took the new one: that one is used.
         if identity.id() == me {
@@ -1390,17 +1424,28 @@ impl Core {
                 return Ok(false);
             }
             rekey::replace(&self.store, secrets.clone(), mesh.network.clone(), identity).await?;
-            identity = settled().await?;
         }
-        mesh.network.remove(&me);
-        mesh.network
-            .replace_identity(identity)
-            .map_err(rekey::failed)?;
-        mesh.mirrorer.forget_all();
-        if let Some(host) = &mesh.host {
-            host.forget_all();
-        }
-        mesh.client.forget_all()?;
+        let taken = async {
+            let identity = settled().await?;
+            // Not a key this device changed to, but one it found in the
+            // secret store: the earlier one was lost, so it starts over,
+            // like at a start (`attach_mesh`).
+            let (hex, role) = (identity.id().to_hex(), mesh.joiner.role);
+            self.store
+                .write(move |ctx| {
+                    if accepted::other_key(ctx.conn(), &hex)?.is_some() {
+                        ctx.start_accepting(&hex, role, &[])?;
+                    }
+                    Ok(())
+                })
+                .await?;
+            mesh.network.remove(&me);
+            mesh.network
+                .replace_identity(identity)
+                .map_err(rekey::failed)
+        };
+        taken.await.inspect_err(|_| mesh.drop_pairings())?;
+        mesh.forget_pairings()?;
         mesh.group.send_modify(|g| g.turn += 1);
         Ok(true)
     }

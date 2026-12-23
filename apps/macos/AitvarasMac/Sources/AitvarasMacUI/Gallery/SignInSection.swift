@@ -14,7 +14,7 @@ struct SignInSection: View {
         }
         SettingsGroup(title: "On Home server, waiting for your OK, then the site") {
             row("Codex", .signedOut, AccountSignIn(login: login(.approval)))
-            row("Claude Code", .signedOut, AccountSignIn(login: login(.starting)))
+            row("Claude Code", .signedOut, AccountSignIn(login: login(.starting, title: "Claude Code")))
             row("Claude Code (Work)", .signedOut, AccountSignIn(login: login(.waiting, relays: true)))
             row("Codex (Work)", .signedOut, AccountSignIn(login: login(.waiting, code: "WDJB-MJHT")))
         }
@@ -41,7 +41,7 @@ struct SignInSection: View {
                     request: RequestContent(
                         tool: "Sign in an agent CLI", title: "Sign in an agent CLI",
                         summary: "Sign in Codex on this device", detail: "", warnings: []),
-                    place: "on Home server",
+                    place: "Home server",
                     buttons: [
                         RowButton(title: "Deny", kind: .normal) {}, RowButton(title: "Allow once", kind: .primary) {},
                     ]),
@@ -49,9 +49,9 @@ struct SignInSection: View {
         }
     }
 
-    private func login(_ stage: LoginStage, relays: Bool = false, code: String? = nil) -> LoginRow {
+    private func login(_ stage: LoginStage, relays: Bool = false, title: String? = nil, code: String? = nil) -> LoginRow {
         LoginRow(
-            id: "sample", cli: relays ? .claudeCode : .codex, title: relays ? "Claude Code" : "Codex", stage: stage,
+            id: "sample", cli: relays ? .claudeCode : .codex, title: title ?? (relays ? "Claude Code" : "Codex"), stage: stage,
             link: stage == .waiting ? "https://auth.example.com" : nil,
             linkHost: stage == .waiting ? "auth.example.com" : nil,
             fallbackLink: relays ? "https://auth.example.com/code" : nil, deviceCode: code, relaysCallback: relays,

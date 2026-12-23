@@ -428,6 +428,20 @@ struct Inner {
     checked: Option<Instant>,
 }
 
+impl Inner {
+    /// Whether a sign-in of this account (`None` is the CLI's first) has
+    /// worked since `then`.
+    fn signed_in_since(&self, then: Instant, cli: SignInCli, own: Option<&str>) -> bool {
+        self.entries.values().any(|entry| {
+            let account = entry.row.account.as_deref().and_then(Backend::parse);
+            entry.row.stage == LoginStage::SignedIn
+                && entry.row.cli == cli
+                && account.as_ref().and_then(Backend::account) == own
+                && entry.ended_at.is_some_and(|at| at >= then)
+        })
+    }
+}
+
 /// Every CLI login on this peer.
 pub struct Logins {
     store: Store,
@@ -622,6 +636,7 @@ impl Logins {
             let own = backend.account()?.to_owned();
             Some((crate::accounts::sign_in_cli(backend), Some(own)))
         }));
+        let started = Instant::now();
         // Ends with this call, and the CLIs it started with it.
         let mut checks = tokio::task::JoinSet::new();
         for (cli, own) in asked {
@@ -636,6 +651,11 @@ impl Logins {
                 continue;
             };
             let mut inner = self.lock();
+            // It asked before a sign-in that has worked since: the check
+            // after that sign-in answers.
+            if inner.signed_in_since(started, cli, own.as_deref()) {
+                continue;
+            }
             if own.is_none()
                 && let Some(row) = inner.clis.iter_mut().find(|row| row.cli == cli)
             {
@@ -1591,5 +1611,73 @@ mod tests {
                 SignInState::SignedOut
             ]
         );
+    }
+
+    /// A further account's sign-in says nothing about the first one.
+    #[tokio::test]
+    async fn a_further_accounts_sign_in_leaves_the_first_ones_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let logins = slow_logins(dir.path(), Arc::new(Slow::default()));
+        logins
+            .store
+            .write(|ctx| {
+                aitvaras_store::accounts::add(ctx, "codex", "", "a1")?;
+                aitvaras_store::accounts::add(ctx, "codex", "Work", "work")
+            })
+            .await
+            .unwrap();
+        logins.refresh(true).await;
+        let work = Account {
+            id: "codex@work".into(),
+            kind: "codex".into(),
+            name: "Work".into(),
+            removed: false,
+        };
+        logins
+            .request(SignInCli::Codex, Some(work), "me".into(), "l1".into())
+            .unwrap();
+        logins.end("l1", LoginStage::SignedIn, None);
+        assert_eq!(logins.account_state("codex@work"), SignInState::Unknown);
+        assert_eq!(logins.account_state("codex"), SignInState::SignedOut);
+        assert!(
+            logins
+                .clis()
+                .iter()
+                .all(|row| row.state == SignInState::SignedOut)
+        );
+    }
+
+    /// A check that asked before the sign-in worked answers after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_check_from_before_a_sign_in_never_shows_signed_out() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner.slow_check.store(true, SeqCst);
+        let logins = slow_logins(dir.path(), runner.clone());
+        logins
+            .store
+            .write(|ctx| {
+                aitvaras_store::accounts::add(ctx, "codex", "", "a1")?;
+                aitvaras_store::accounts::add(ctx, "codex", "Work", "a2")
+            })
+            .await
+            .unwrap();
+        logins
+            .request(SignInCli::Codex, None, "me".into(), "l1".into())
+            .unwrap();
+        let older = tokio::spawn({
+            let logins = logins.clone();
+            async move { logins.refresh(true).await }
+        });
+        let _ = runner.reached.acquire().await.unwrap();
+        logins.end("l1", LoginStage::SignedIn, None);
+        older.await.unwrap();
+        assert_ne!(logins.account_state("codex"), SignInState::SignedOut);
+        // The other account's answer still counts.
+        assert_eq!(logins.account_state("codex@a2"), SignInState::SignedOut);
+        runner.signed_in.store(true, SeqCst);
+        logins.refresh(true).await;
+        assert_eq!(logins.account_state("codex"), SignInState::SignedIn);
     }
 }

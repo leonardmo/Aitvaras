@@ -21,6 +21,18 @@ struct SignInSpot: Hashable {
     }
 }
 
+/// What went wrong outside the CLI's own sign-in: the device didn't answer,
+/// a code was refused.
+struct SignInProblem: Equatable {
+    let text: String
+    /// The sign-in it is about; `nil` when none could start. It has nothing
+    /// to say once that one ended.
+    var login: String?
+    /// The account's last sign-in when starting one failed. A newer one came
+    /// through after all, and speaks for itself.
+    var after: String?
+}
+
 /// What an account's row shows about signing in: the sign-in in progress, or
 /// why the last one didn't work. How older ones went is nobody's business
 /// (devices-and-sign-in.md, "Signing in an agent").
@@ -33,16 +45,17 @@ struct AccountSignIn: Equatable {
         self.problem = problem
     }
 
-    /// `problem` is what went wrong here, before or outside the CLI's own
-    /// sign-in: the device didn't answer, a code was refused.
-    init(_ spot: SignInSpot, state: SignInState, logins: [LoginRow], problem: String?) {
+    init(_ spot: SignInSpot, state: SignInState, logins: [LoginRow], problem: SignInProblem?) {
         let own = logins.filter(spot.isSigned(by:))
         if let open = own.last(where: { !$0.stage.ended }) {
-            self.init(login: open, problem: problem)
+            self.init(login: open, problem: problem?.login == open.id ? problem?.text : nil)
         } else if state == .signedIn {
             self.init()
         } else {
-            self.init(problem: problem ?? own.last.flatMap(Self.failure))
+            let couldntStart = problem.flatMap { problem in
+                problem.login == nil && (own.isEmpty || own.last?.id == problem.after) ? problem.text : nil
+            }
+            self.init(problem: couldntStart ?? own.last.flatMap(Self.failure))
         }
     }
 
@@ -197,7 +210,7 @@ struct SignInSteps<Approval: View>: View {
 
     @ViewBuilder private var waiting: some View {
         if let problem = layout.problem { ProblemLine(text: problem) }
-        if let host = login.linkHost, login.link != nil {
+        if let host = login.site(forCode: usesCode) {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 Text(host)
                     .font(.system(size: AitvarasTokens.Text.title2, weight: .semibold))
@@ -317,6 +330,14 @@ struct SignInCardLayout: Equatable {
         problem = failed ? relayProblem : nil
         offersBrowser = !blocked
         codeOpen = blocked
+    }
+}
+
+extension LoginRow {
+    /// Where the button leads: the page for the code can be another site.
+    func site(forCode: Bool) -> String? {
+        if forCode, let page = fallbackLink { return URL(string: page)?.host() }
+        return link == nil ? nil : linkHost
     }
 }
 

@@ -37,7 +37,7 @@ public final class AppSession {
     private var lastChat: SidebarSelection = .newChat(project: nil)
     /// What went wrong with an account's sign-in on this side: its device
     /// didn't answer, or a code was refused.
-    private(set) var signInProblems: [SignInSpot: String] = [:]
+    private(set) var signInProblems: [SignInSpot: SignInProblem] = [:]
     /// Sign-ins asked for whose row hasn't come yet.
     private(set) var signInsStarting: Set<SignInSpot> = []
     /// The selected chat's transcript, while a chat is selected.
@@ -1294,6 +1294,11 @@ public final class AppSession {
         }
     }
 
+    /// The sign-ins `place` keeps, oldest first.
+    func logins(on place: Place) -> [LoginRow] {
+        place.deviceId == nil ? agents?.logins ?? [] : place.deviceId.flatMap(device)?.details?.logins ?? []
+    }
+
     /// Signs an account of `cli` in on `place`. On another device its
     /// approval card shows in its row; nothing runs there until it's
     /// approved. What goes wrong shows in that row, too.
@@ -1303,6 +1308,7 @@ public final class AppSession {
         signInProblems[spot] = nil
         let core = core
         let device = place.deviceId.flatMap(device)
+        let last = logins(on: place).last(where: spot.isSigned(by:))?.id
         Task {
             defer { signInsStarting.remove(spot) }
             do {
@@ -1312,7 +1318,7 @@ public final class AppSession {
                     _ = try await core.startLogin(cli: cli, account: account)
                 }
             } catch {
-                signInProblems[spot] = Self.describe(error)
+                signInProblems[spot] = SignInProblem(text: Self.describe(error), after: last)
             }
         }
     }
@@ -1357,7 +1363,7 @@ public final class AppSession {
                 try await core.pasteLoginCode(login: login.id, code: code)
             }
         } catch {
-            signInProblems[spot] = Self.describe(error)
+            signInProblems[spot] = SignInProblem(text: Self.describe(error), login: login.id)
         }
     }
 
@@ -1366,7 +1372,7 @@ public final class AppSession {
         signInProblems[spot] = nil
         Task {
             do { try await target.cancelLogin(login.id) } catch {
-                signInProblems[spot] = Self.describe(error)
+                signInProblems[spot] = SignInProblem(text: Self.describe(error), login: login.id)
             }
         }
     }

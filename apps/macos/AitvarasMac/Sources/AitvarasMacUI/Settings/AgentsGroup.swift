@@ -14,7 +14,7 @@ struct AgentsGroup: View {
 
     private var device: PairedDevice? { place.deviceId.flatMap(session.device) }
     private var accounts: [AgentAccount] { session.accounts(on: place) ?? [] }
-    private var logins: [LoginRow] { device.map { $0.details?.logins ?? [] } ?? session.agents?.logins ?? [] }
+    private var logins: [LoginRow] { session.logins(on: place) }
     private var gitHub: CliRow? { session.clis(on: place).first { $0.cli == .gitHub } }
 
     var body: some View {
