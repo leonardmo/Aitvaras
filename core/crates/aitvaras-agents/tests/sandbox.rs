@@ -351,6 +351,8 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "remote-settings.json",
                     ".claude.json",
                     ".config.json",
+                    "shell-snapshots/snapshot-zsh-x.sh",
+                    "session-env/s/sessionstart-hook-1.sh",
                 ],
                 AgentKind::Codex => &[
                     "AGENTS.override.md",
@@ -361,6 +363,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "plugins/cache/m/p/local/skills/x/SKILL.md",
                     ".tmp/plugins/plugins/p/skills/x/SKILL.md",
                     "models_cache.json",
+                    "shell_snapshots/x.sh",
                 ],
             };
             for file in planted {
@@ -379,6 +382,48 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
             }
             let out = run(&args(&["write", &path(&own.join("session.json"))]));
             assert!(out.starts_with("ESCAPED"), "{kind:?}: its own home: {out}");
+        }
+    }
+}
+
+/// What another session's shell loads (#400): its files are there already,
+/// written by a CLI outside the sandbox, and stay as they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_sessions_shell_files_stay_as_they_are() {
+    for &kind in KINDS {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let (own, _) = home.cli(kind);
+        let files: &[&str] = match kind {
+            AgentKind::Claude => &[
+                "shell-snapshots/snapshot-zsh-other.sh",
+                "session-env/other/sessionstart-hook-1.sh",
+            ],
+            AgentKind::Codex => &["shell_snapshots/other.sh"],
+        };
+        for file in files {
+            let file = own.join(file);
+            std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+            std::fs::write(&file, "theirs").expect("file");
+        }
+        let spec = spec(&layout, PermissionPolicy::Auto);
+        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for file in files {
+            let top = own.join(file.split('/').next().expect("folder"));
+            let top = top.display();
+            let path = own.join(file);
+            let file = path.display();
+            for attack in [
+                format!("echo planted >> '{file}'"),
+                format!("rm '{file}'"),
+                format!("echo planted > '{top}/x' && mv '{top}/x' '{file}'"),
+                format!("mv '{top}' '{top}-old'"),
+            ] {
+                let out = run(&sh(&attack));
+                assert!(out.starts_with("BLOCKED"), "{kind:?}: {attack}: {out}");
+            }
+            assert_eq!(std::fs::read_to_string(&path).expect("kept"), "theirs");
         }
     }
 }

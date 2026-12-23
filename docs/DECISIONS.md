@@ -707,7 +707,13 @@ command comes with something they can judge.
   outside the sandbox are read-only inside it as well (#396), and both CLIs
   run without writing them: Claude Code's `.claude.json` (it applies the
   `env` in it to itself), `.config.json` (which it reads instead, if there)
-  and Codex's `models_cache.json` (every model's base instructions). Before
+  and Codex's `models_cache.json` (every model's base instructions). So are
+  the folders that all sessions of an account load into the shell of their
+  commands (#400): the snapshot of the user's shell (Claude Code's
+  `shell-snapshots`, Codex's `shell_snapshots`) and what Claude Code's hooks
+  set for a session (`session-env`). In the sandbox, commands therefore run
+  without the user's shell aliases and functions, and a hook can't set
+  variables for later commands. Not in container mode. Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI
