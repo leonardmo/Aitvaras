@@ -177,14 +177,17 @@ struct ChatPane: View {
     /// The composer, or what stands in for it.
     @ViewBuilder private var bottomBar: some View {
         if projectUnavailable {
-            Text("This project is unavailable. You can still read this chat.")
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .composerBar()
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                KeptMessages(session: session)
+                Text("This project is unavailable. You can still read this chat.")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .composerBar()
         } else if let mirror = openMirror {
             MirrorBar(session: session, mirror: mirror)
         } else if summary?.archived == true, let chat = session.openChat {
-            ArchivedBar(keptWorktree: session.keptWorktrees[chat.id]) {
+            ArchivedBar(session: session, keptWorktree: session.keptWorktrees[chat.id]) {
                 session.setArchived(false, for: chat.id, on: chat.place)
             } removeWorktree: {
                 session.removeWorktree(of: chat.id)
@@ -421,12 +424,21 @@ struct StartBar: View {
 
 /// In place of the composer for an archived chat.
 private struct ArchivedBar: View {
+    let session: AppSession
     /// Why its worktree stayed, when archiving couldn't remove it.
     let keptWorktree: String?
     let unarchive: () -> Void
     let removeWorktree: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            KeptMessages(session: session, archived: true)
+            line
+        }
+        .composerBar()
+    }
+
+    private var line: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "archivebox")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
@@ -450,7 +462,6 @@ private struct ArchivedBar: View {
             Button("Unarchive", action: unarchive)
                 .buttonStyle(.aitvaras(.secondary))
         }
-        .composerBar()
     }
 }
 

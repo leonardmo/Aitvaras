@@ -10188,6 +10188,12 @@ public struct QueuedMessage: Equatable, Hashable {
      * that device's name ("Queued, delivers when ‹device› is online").
      */
     public var waitingOn: String?
+    /**
+     * Kept on this device, but it won't go out any more: the device that
+     * runs the chat answered that the chat's project was deleted. Only
+     * Delete works on it.
+     */
+    public var undelivered: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10198,11 +10204,17 @@ public struct QueuedMessage: Equatable, Hashable {
         /**
          * Kept on this device while the device that runs the chat is offline:
          * that device's name ("Queued, delivers when ‹device› is online").
-         */waitingOn: String?) {
+         */waitingOn: String?, 
+        /**
+         * Kept on this device, but it won't go out any more: the device that
+         * runs the chat answered that the chat's project was deleted. Only
+         * Delete works on it.
+         */undelivered: Bool = false) {
         self.id = id
         self.text = text
         self.held = held
         self.waitingOn = waitingOn
+        self.undelivered = undelivered
     }
 
     
@@ -10224,7 +10236,8 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
                 held: FfiConverterBool.read(from: &buf), 
-                waitingOn: FfiConverterOptionString.read(from: &buf)
+                waitingOn: FfiConverterOptionString.read(from: &buf), 
+                undelivered: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -10233,6 +10246,7 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterBool.write(value.held, into: &buf)
         FfiConverterOptionString.write(value.waitingOn, into: &buf)
+        FfiConverterBool.write(value.undelivered, into: &buf)
     }
 }
 

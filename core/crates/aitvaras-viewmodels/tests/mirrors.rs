@@ -2672,6 +2672,230 @@ async fn offline_attachment_waits_behind_the_outbox_and_delivers_on_reconnect() 
     assert_eq!(order, ["First", "Second"]);
 }
 
+/// #345: messages kept here for a chat whose project was deleted on its
+/// device meanwhile. They stay as not delivered, with and without a file,
+/// aren't sent again, and can be deleted. Another chat's still go out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_for_a_deleted_project_ends_as_not_delivered() {
+    deleted_project_ends_messages(false).await;
+}
+
+/// The same when the chat was archived first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_for_an_archived_chat_of_a_deleted_project_ends_too() {
+    deleted_project_ends_messages(true).await;
+}
+
+async fn deleted_project_ends_messages(archived: bool) {
+    use aitvaras_store::turns;
+    use aitvaras_viewmodels::{CoreError, TurnAction};
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![user("Hi")]).await;
+    let general = ProjectId::GENERAL.to_string();
+    // Messages go out chat by chat, the older chat first.
+    let deleted = server.chat(&general, "Deleted", vec![user("Hi")]).await;
+    let other = server.chat(&general, "Other", vec![user("Hi")]).await;
+    let server_id = server.id();
+    let remote = mac.core.on(&server_id).unwrap();
+    let screen = common::chat::TranscriptMirror::new();
+    let _open = remote.subscribe_transcript(
+        &chat.to_string(),
+        aitvaras_viewmodels::WindowRequest::Tail { rows: 50 },
+        screen.clone(),
+    );
+    screen.deliveries.until(|| screen.window().total >= 1).await;
+
+    net.set_online(server.mesh.local_id(), false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = remote.send_message(&chat.to_string(), "First").await {
+        assert!(matches!(error, CoreError::Unreachable { .. }), "{error}");
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
+    }
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"kept".to_vec())
+        .await
+        .unwrap();
+    remote
+        .send_message_with(&chat.to_string(), "Second", std::slice::from_ref(&file.id))
+        .await
+        .unwrap();
+    // Refused for another reason: that chat itself is deleted.
+    remote
+        .send_message(&deleted.to_string(), "No chat")
+        .await
+        .unwrap();
+    server
+        .store()
+        .write(move |ctx| mirrors::delete_own(ctx, deleted))
+        .await
+        .unwrap();
+    // One given up before, in a chat that would take it.
+    for text in ["Given up", "Elsewhere"] {
+        remote.send_message(&other.to_string(), text).await.unwrap();
+    }
+    let kept = |chat: ChatId| {
+        mac.store()
+            .read(|conn| turns::outbox(conn, &server_id, Some(chat)))
+            .unwrap()
+    };
+    assert_eq!((kept(chat).len(), kept(other).len()), (2, 2));
+    let given_up = kept(other)[0].id;
+    mac.store()
+        .write(move |ctx| turns::outbox_give_up(ctx, other, given_up))
+        .await
+        .unwrap();
+
+    let gone: ProjectId = project.parse().unwrap();
+    if archived {
+        server
+            .core
+            .set_chat_archived(&chat.to_string(), true)
+            .await
+            .unwrap();
+    }
+    server
+        .store()
+        .write(move |ctx| ctx.delete_project(gone))
+        .await
+        .unwrap();
+    net.bring_back(server.mesh.local_id());
+    // Any contact sees the server back and sends what waited.
+    mac.core
+        .set_project_mirrors(&general, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    eventually(|| kept(chat).iter().all(|message| message.undelivered)).await;
+    // The one behind it went out, so it was passed over, not only late.
+    eventually(|| kept(other).len() == 1).await;
+    assert_eq!(kept(other)[0].text, "Given up");
+    // Only a deleted project ends a message as one. This one was tried
+    // before "Elsewhere", whose chat is newer.
+    assert!(!kept(deleted)[0].undelivered);
+    let left = kept(chat);
+    let texts: Vec<&str> = left.iter().map(|message| message.text.as_str()).collect();
+    assert_eq!(texts, ["First", "Second"], "nothing is lost");
+    let files = mac
+        .dir
+        .path()
+        .join("attachments/outbox")
+        .join(left[1].id.to_string());
+    assert!(files.is_dir(), "its file stays with it");
+
+    // The screen says so, and only Delete works.
+    let shown = || screen.window().live.map(|l| l.queue).unwrap_or_default();
+    screen
+        .deliveries
+        .until(|| shown().len() == 2 && shown().iter().all(|message| message.undelivered))
+        .await;
+    let id = left[0].id.to_string();
+    let Err(CoreError::Invalid { message }) = remote
+        .turn_action(&chat.to_string(), TurnAction::HoldQueued { id })
+        .await
+    else {
+        panic!("a message that isn't delivered can't be edited");
+    };
+    assert!(message.contains("project was deleted"), "{message}");
+
+    // A new message isn't lined up behind them: it is refused at once.
+    let refused = remote.send_message(&chat.to_string(), "Third").await;
+    assert!(
+        matches!(refused, Err(CoreError::NotFound { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(kept(chat).len(), 2);
+
+    for message in left {
+        let id = message.id.to_string();
+        remote
+            .turn_action(&chat.to_string(), TurnAction::DeleteQueued { id })
+            .await
+            .unwrap();
+    }
+    assert!(kept(chat).is_empty());
+    assert!(!files.exists());
+    screen.deliveries.until(|| shown().is_empty()).await;
+}
+
+/// A message arrived, but its answer was lost: the device that sent it
+/// sends it again and hears that it arrived, with and without a file, even
+/// when the chat was archived, its project deleted or the chat deleted
+/// meanwhile. It would show as not delivered otherwise.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_that_arrived_is_never_answered_as_undelivered() {
+    use aitvaras_viewmodels::remote::wire::{
+        Action, AppMessage, OfferedAttachment, PartInfo, Reply,
+    };
+    let (server, mac, _phone, _net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![user("Hi")]).await;
+    let again = async |action: &Action| {
+        let message = AppMessage::Action {
+            action: action.clone(),
+        };
+        let client = aitvaras_peer::PeerClient::new(
+            Arc::new(mac.mesh.clone()),
+            server.mesh.local_id(),
+            Duration::from_secs(2),
+        );
+        let reply = client.app(serde_json::to_value(message).unwrap()).await;
+        matches!(
+            reply.map(|reply| serde_json::from_value(reply).unwrap()),
+            Ok(Reply::Done)
+        )
+    };
+    let text = Action::DeliverQueued {
+        chat: chat.to_string(),
+        id: uuid::Uuid::from_u128(7).to_string(),
+        text: "First".into(),
+    };
+    assert!(again(&text).await);
+    let staged = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    let file = Action::SendMessageWithAttachments {
+        live_send: false,
+        chat: chat.to_string(),
+        text: "Second".into(),
+        transfer: uuid::Uuid::new_v4(),
+        attachments: vec![OfferedAttachment {
+            id: staged.id.parse().unwrap(),
+            name: "notes.txt".into(),
+            info: PartInfo {
+                bytes: 5,
+                sha256: String::new(),
+            },
+        }],
+    };
+    mac.core
+        .on(&server.id())
+        .unwrap()
+        .send_message_with(&chat.to_string(), "Second", &[staged.id])
+        .await
+        .unwrap();
+
+    server
+        .core
+        .set_chat_archived(&chat.to_string(), true)
+        .await
+        .unwrap();
+    assert!(again(&text).await && again(&file).await, "archived");
+    let gone: ProjectId = project.parse().unwrap();
+    server
+        .store()
+        .write(move |ctx| ctx.delete_project(gone))
+        .await
+        .unwrap();
+    assert!(again(&text).await && again(&file).await, "project deleted");
+    server
+        .store()
+        .write(move |ctx| mirrors::delete_own(ctx, chat))
+        .await
+        .unwrap();
+    assert!(again(&text).await && again(&file).await, "chat deleted");
+}
+
 fn assert_attachment_log(peer: &Peer, other: &Peer, chat: ChatId, action: &str, succeeded: bool) {
     use aitvaras_model::Outcome;
     use aitvaras_store::activity;

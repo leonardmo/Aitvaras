@@ -693,6 +693,8 @@ pub struct Outgoing {
     pub chat: ChatId,
     pub text: String,
     pub attachments: Vec<Uuid>,
+    /// That device can't take it any more, so it isn't sent again.
+    pub undelivered: bool,
 }
 
 /// Puts a message for `chat` on `device` (its hex ID) at the end of its
@@ -755,7 +757,7 @@ pub fn outbox(
     chat: Option<ChatId>,
 ) -> Result<Vec<Outgoing>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, chat, text, attachments FROM remote_outbox \
+        "SELECT id, chat, text, attachments, undelivered FROM remote_outbox \
          WHERE device = ?1 AND (?2 IS NULL OR chat = ?2) ORDER BY chat, pos",
     )?;
     let chat = chat.map(|c| c.as_bytes().to_vec());
@@ -769,9 +771,20 @@ pub fn outbox(
             chat: chat_id(&chat)?,
             text: row.get(2)?,
             attachments: serde_json::from_str(&row.get::<_, String>(3)?)?,
+            undelivered: row.get(4)?,
         });
     }
     Ok(out)
+}
+
+/// The message can't be delivered any more: it stays, and isn't sent again.
+pub fn outbox_give_up(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE remote_outbox SET undelivered = 1 WHERE id = ?1 AND chat = ?2",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+    )?;
+    ctx.changed(Change::Chat(chat));
+    Ok(())
 }
 
 /// Removes a message from the outbox: delivered, or deleted by the user.

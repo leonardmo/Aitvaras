@@ -205,7 +205,8 @@ expression: later
           "id": "00000000-0000-0000-0000-000000000009",
           "text": "Then the tests",
           "held": false,
-          "waitingOn": "server"
+          "waitingOn": "server",
+          "undelivered": true
         }
       ],
       "proposals": [

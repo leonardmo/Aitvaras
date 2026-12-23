@@ -32,6 +32,12 @@ pub struct QueuedMessage {
     /// that device's name ("Queued, delivers when ‹device› is online").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<String>,
+    /// Kept on this device, but it won't go out any more: the device that
+    /// runs the chat answered that the chat's project was deleted. Only
+    /// Delete works on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub undelivered: bool,
 }
 
 /// What the stopped row offers. Present only while the chat's last row is
@@ -163,6 +169,7 @@ pub(crate) fn load(conn: &Connection, record: Option<&ChatRecord>) -> Result<Loa
             text: q.text,
             held: q.held,
             waiting_on: None,
+            undelivered: false,
         })
         .collect();
     // Stopped or failed, or idle after a turn the agent started there.

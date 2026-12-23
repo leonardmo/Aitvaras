@@ -216,6 +216,7 @@ async fn chat_patches_as_json() {
                     text: "Then the tests".into(),
                     held: false,
                     waiting_on: Some("server".into()),
+                    undelivered: true,
                 }],
                 worker: None,
                 proposals: vec![aitvaras_viewmodels::proposals::ProposalView {
