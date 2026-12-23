@@ -908,7 +908,7 @@ async fn shut_down(agent: &FakeAgent) -> bool {
 
 /// Sweeps until it ended the agent. The sweep skips a chat whose send is
 /// still returning, and the card shows just before that, so the first one
-/// may come too early. The app sweeps again too, once a minute.
+/// may come too early. The app sweeps again too.
 async fn swept(s: &Setup, agent: &FakeAgent) -> bool {
     for _ in 0..500 {
         s.service.end_full_access_sweep().await;
