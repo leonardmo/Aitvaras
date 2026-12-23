@@ -22,6 +22,8 @@ Notable changes per release. The format follows
   session alone still works. An overdue schedule already saved in a project
   comes up again in each sandboxed chat; to stop it, delete it from the
   project's `.claude/scheduled_tasks.json` yourself.
+- One more folder in Claude Code's home (`rm-guard`) is read-only for agents in
+  the sandbox, except in the Docker image.
 - A device that lost its access while its files were on their way could still
   send them with a message to a chat here.
 - Linux: protected settings files stay protected when several chats run in one

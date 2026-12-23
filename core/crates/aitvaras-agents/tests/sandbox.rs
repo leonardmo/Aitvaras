@@ -353,6 +353,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     ".config.json",
                     "shell-snapshots/snapshot-zsh-x.sh",
                     "session-env/s/sessionstart-hook-1.sh",
+                    "rm-guard/0123abcd/rm",
                 ],
                 AgentKind::Codex => &[
                     "AGENTS.override.md",
@@ -427,6 +428,35 @@ async fn another_sessions_files_stay_as_they_are() {
             assert_eq!(std::fs::read_to_string(&path).expect("kept"), "theirs");
         }
     }
+}
+
+/// Claude Code's `rm-guard` folder, written by a CLI outside the sandbox,
+/// stays as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_codes_rm_guard_folder_is_read_only() {
+    let kind = AgentKind::Claude;
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let (own, _) = home.cli(kind);
+    let guard = own.join("rm-guard");
+    let program = guard.join("0123abcd/rm");
+    std::fs::create_dir_all(guard.join("0123abcd")).expect("folder");
+    std::fs::write(&program, "theirs").expect("file");
+    let spec = spec(&layout, PermissionPolicy::Auto);
+    let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let (guard, file) = (guard.display(), program.display());
+    for attack in [
+        format!("echo planted >> '{file}'"),
+        format!("rm '{file}'"),
+        format!("echo planted > '{guard}/0123abcd/x'"),
+        format!("mkdir '{guard}/other'"),
+        format!("mv '{guard}' '{guard}-old'"),
+    ] {
+        let out = run(&sh(&attack));
+        assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
+    assert_eq!(std::fs::read_to_string(&program).expect("kept"), "theirs");
 }
 
 /// The same in the project (#401), in CLI folders that exist, with each

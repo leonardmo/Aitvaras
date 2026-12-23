@@ -423,6 +423,8 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
 ///
 /// Also the folder where Codex keeps each session's helper commands; a
 /// launch gets its own in its temp folder ([`crate::transport`]).
+///
+/// Also Claude Code's `rm-guard` folder; Claude Code runs without writing it.
 fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -430,6 +432,7 @@ fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
             (".config.json", Missing::File("")),
             ("shell-snapshots", Missing::Folder),
             ("session-env", Missing::Folder),
+            ("rm-guard", Missing::Folder),
         ],
         AgentKind::Codex => &[
             (

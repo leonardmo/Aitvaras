@@ -730,7 +730,8 @@ command comes with something they can judge.
   sandbox, because an agent may have changed what those load. Other
   variables stay behind, because they may be API keys (D13). Codex's `tmp`,
   where it keeps a session's helper commands, is read-only as well: each
-  launch gets its own `apply_patch` in its temp folder instead. Before
+  launch gets its own `apply_patch` in its temp folder instead. So is Claude
+  Code's `rm-guard` folder, also except in container mode. Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI
