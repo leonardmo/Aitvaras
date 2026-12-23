@@ -1422,3 +1422,42 @@ async fn an_approval_while_stop_waits_for_the_store_doesnt_count() {
     );
     stop.await.unwrap().unwrap();
 }
+
+/// The store can't take Stop's pause (a full disk, say). Stop reports it,
+/// and the turn ends all the same: its waiting calls are gone, so it could
+/// not go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_the_turn_when_the_pause_cant_be_stored() {
+    use aitvaras_agents::{RequestId, RequestKind};
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "go").await;
+    agent.emit(AgentEvent::Request {
+        id: RequestId("r".into()),
+        call: None,
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: serde_json::json!({"command": "make"}),
+        },
+    });
+    s.pending_card().await;
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TRIGGER full BEFORE UPDATE OF automation_paused ON chats
+                 BEGIN SELECT RAISE(ABORT, 'full'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    assert!(s.service.stop(chat).await.is_err());
+    assert!(agent.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    agent.emit(turn_ended(TurnOutcome::Interrupted));
+    s.wait_until("the turn to end", |s| {
+        (s.chat(chat).status == ChatStatus::Stopped).then_some(())
+    })
+    .await;
+}

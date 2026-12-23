@@ -1386,22 +1386,29 @@ impl ChatService {
             .write(move |ctx| turns::pause_automation(ctx, chat, true))
             .await;
         self.end_cancelled(cancelled).await;
-        paused?;
+        // Its waiting calls are gone, so the turn is stopped also when the
+        // pause couldn't be stored.
+        self.stop_turn(chat, &session).await?;
+        Ok(paused?)
+    }
+
+    /// Stops the chat's turn, if one runs.
+    async fn stop_turn(&self, chat: ChatId, session: &Arc<Session>) -> Result<(), ChatError> {
         // At the turn boundary the handoff holds the sending lock while the
         // chat is idle. Cancel the queued command even during that handoff.
-        if self.stop_compaction(&session) && !self.record(chat).await?.status.is_active() {
+        if self.stop_compaction(session) && !self.record(chat).await?.status.is_active() {
             return Ok(());
         }
         let stopped = {
             let _sending = session.sending.lock().await;
-            self.stop_compaction(&session);
+            self.stop_compaction(session);
             if !self.record(chat).await?.status.is_active() {
                 return Ok(());
             }
             let stopped = session.cancel_turn();
             // What came since, or in a turn that was only starting.
             session.stop_tool_calls();
-            self.stop_approvals(&session, None).await;
+            self.stop_approvals(session, None).await;
             let _ = self
                 .store
                 .write(move |ctx| chats::revoke_title(ctx, chat))
@@ -1420,7 +1427,7 @@ impl ChatService {
             let _sending = session.sending.lock().await;
             if session.is_current(stopped) && self.record(chat).await?.status.is_active() {
                 self.end_turn(
-                    &session,
+                    session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
                     ChatStatus::Stopped,
                 )
