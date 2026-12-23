@@ -6,7 +6,7 @@
 //! server) is reached only over a connection it opened. It is never used
 //! between real devices.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,7 +19,8 @@ use crate::mesh::check_size;
 use crate::offline::OfflineTracker;
 use crate::pairing::{PairingState, Role, proof, verify_proof};
 use crate::{
-    DeviceId, Dismissal, Farewell, Incoming, Mesh, MeshError, PairingError, PairingLink, TrustStore,
+    DeviceId, Dismissal, Farewell, Incoming, Mesh, MeshError, PairingError, PairingLink,
+    TrustStore, VersionCheck,
 };
 
 const INBOX: usize = 64;
@@ -37,13 +38,18 @@ struct Node {
     farewell: watch::Sender<Farewell>,
 }
 
+/// An open connection: whether each side checked the other's version.
+#[derive(Default)]
+struct Link {
+    opener: VersionCheck,
+    other: VersionCheck,
+}
+
 #[derive(Clone, Default)]
 pub struct MemoryNetwork {
     nodes: Arc<Mutex<HashMap<DeviceId, Node>>>,
     /// Open connections, as (opened by, to). Either side uses one.
-    links: Arc<Mutex<HashSet<(DeviceId, DeviceId)>>>,
-    /// Versions checked, as (by, of), until either goes offline.
-    checked: Arc<Mutex<HashSet<(DeviceId, DeviceId)>>>,
+    links: Arc<Mutex<HashMap<(DeviceId, DeviceId), Link>>>,
 }
 
 impl std::fmt::Debug for MemoryNetwork {
@@ -151,10 +157,7 @@ impl MemoryNetwork {
 
     fn drop_links(&self, id: &DeviceId) {
         if let Ok(mut links) = self.links.lock() {
-            links.retain(|(a, b)| a != id && b != id);
-        }
-        if let Ok(mut checked) = self.checked.lock() {
-            checked.retain(|(a, b)| a != id && b != id);
+            links.retain(|(a, b), _| a != id && b != id);
         }
     }
 
@@ -168,19 +171,29 @@ impl MemoryNetwork {
             .and_then(|nodes| nodes.get(to).map(|n| n.listens))
             .unwrap_or(false);
         listens
-            || self
-                .links
-                .lock()
-                .is_ok_and(|links| links.contains(&(*to, *from)) || links.contains(&(*from, *to)))
+            || self.links.lock().is_ok_and(|links| {
+                links.contains_key(&(*to, *from)) || links.contains_key(&(*from, *to))
+            })
     }
 
-    /// `from` connected to `to`, unless `to` already has a connection to it.
-    fn open_link(&self, from: &DeviceId, to: &DeviceId) {
-        if let Ok(mut links) = self.links.lock()
-            && !links.contains(&(*to, *from))
-        {
-            links.insert((*from, *to));
+    /// `from` connects to `to`, unless they already have a connection.
+    /// Returns `from`'s note on it.
+    fn open_link(&self, from: &DeviceId, to: &DeviceId) -> VersionCheck {
+        if let Some(check) = self.check(from, to) {
+            return check;
         }
+        let Ok(mut links) = self.links.lock() else {
+            return VersionCheck::default();
+        };
+        links.entry((*from, *to)).or_default().opener.clone()
+    }
+
+    /// `by`'s note on its open connection with `of`.
+    fn check(&self, by: &DeviceId, of: &DeviceId) -> Option<VersionCheck> {
+        let links = self.links.lock().ok()?;
+        let link = links.get(&(*by, *of)).map(|link| &link.opener);
+        link.or_else(|| links.get(&(*of, *by)).map(|link| &link.other))
+            .cloned()
     }
 
     /// Brings a device back online, reachable at once: no other device
@@ -265,11 +278,10 @@ impl MemoryMesh {
     /// Like `QuicMesh::dismiss`.
     pub fn dismiss(&self, id: &DeviceId, by: &str) {
         let me = self.id();
-        let connected = self
-            .net
-            .links
-            .lock()
-            .is_ok_and(|links| links.contains(&(me, *id)) || links.contains(&(*id, me)));
+        let connected =
+            self.net.links.lock().is_ok_and(|links| {
+                links.contains_key(&(me, *id)) || links.contains_key(&(*id, me))
+            });
         self.trust.remove(id);
         if connected
             && let Ok(nodes) = self.net.nodes.lock()
@@ -349,7 +361,7 @@ impl MemoryMesh {
         body: Vec<u8>,
         deadline: Duration,
         want_reply: bool,
-    ) -> Result<Vec<u8>, MeshError> {
+    ) -> Result<(Vec<u8>, VersionCheck), MeshError> {
         check_size(&body)?;
         let me = self.id();
         if !self.trust.may_connect(&to) {
@@ -372,7 +384,7 @@ impl MemoryMesh {
         if !their_trust.may_connect(&me) {
             return Err(MeshError::NotPaired(to));
         }
-        self.net.open_link(&me, &to);
+        let check = self.net.open_link(&me, &to);
         self.net.reached(&me, &to);
         let (tx, rx) = oneshot::channel();
         let msg = Incoming {
@@ -383,13 +395,13 @@ impl MemoryMesh {
         tokio::time::timeout(deadline, async move {
             inbox.send(msg).await.map_err(|_| MeshError::Offline(to))?;
             if !want_reply {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), check));
             }
             let reply = rx
                 .await
                 .map_err(|_| MeshError::Protocol("request dropped".into()))?;
             check_size(&reply)?;
-            Ok(reply)
+            Ok((reply, check))
         })
         .await
         .map_err(|_| MeshError::Timeout)?
@@ -404,15 +416,8 @@ impl Mesh for MemoryMesh {
 
     fn is_checked(&self, to: &DeviceId) -> bool {
         self.net
-            .checked
-            .lock()
-            .is_ok_and(|checked| checked.contains(&(self.id(), *to)))
-    }
-
-    fn mark_checked(&self, to: &DeviceId) {
-        if let Ok(mut checked) = self.net.checked.lock() {
-            checked.insert((self.id(), *to));
-        }
+            .check(&self.id(), to)
+            .is_some_and(|check| check.is_marked())
     }
 
     fn sign(&self, message: &[u8]) -> Option<crate::Signature> {
@@ -423,12 +428,12 @@ impl Mesh for MemoryMesh {
         })
     }
 
-    async fn request(
+    async fn request_with_check(
         &self,
         to: DeviceId,
         body: Vec<u8>,
         deadline: Duration,
-    ) -> Result<Vec<u8>, MeshError> {
+    ) -> Result<(Vec<u8>, VersionCheck), MeshError> {
         self.call(to, body, deadline, true).await
     }
 

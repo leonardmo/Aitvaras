@@ -12,7 +12,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh, MeshError, PairingLink};
+use aitvaras_mesh::{
+    DeviceId, MemoryMesh, MemoryNetwork, Mesh, MeshError, PairingLink, VersionCheck,
+};
 use aitvaras_model::ChatId;
 use aitvaras_peer::protocol::{Envelope, Request, Response};
 use aitvaras_peer::{PeerHost, StatusReport};
@@ -116,12 +118,12 @@ impl Mesh for Faulty {
     fn local_id(&self) -> DeviceId {
         self.inner.local_id()
     }
-    async fn request(
+    async fn request_with_check(
         &self,
         to: DeviceId,
         body: Vec<u8>,
         deadline: Duration,
-    ) -> Result<Vec<u8>, MeshError> {
+    ) -> Result<(Vec<u8>, VersionCheck), MeshError> {
         if let Ok(Envelope {
             body: Request::App { body: app },
             ..
@@ -150,15 +152,15 @@ impl Mesh for Faulty {
             .push(String::from_utf8_lossy(&body).into_owned());
         match self.hit(&body) {
             None => {
-                let mut reply = self.inner.request(to, body, deadline).await;
+                let mut reply = self.inner.request_with_check(to, body, deadline).await;
                 if self.forge.load(std::sync::atomic::Ordering::Relaxed)
-                    && let Ok(bytes) = &reply
+                    && let Ok((bytes, _)) = &mut reply
                 {
                     let text =
                         String::from_utf8_lossy(bytes).replace("\"sig\":\"", "\"sig\":\"AAAA");
-                    reply = Ok(text.into_bytes());
+                    *bytes = text.into_bytes();
                 }
-                if let Ok(reply) = &reply {
+                if let Ok((reply, _)) = &reply {
                     self.seen
                         .lock()
                         .unwrap()
@@ -178,9 +180,6 @@ impl Mesh for Faulty {
     }
     fn is_checked(&self, to: &DeviceId) -> bool {
         self.inner.is_checked(to)
-    }
-    fn mark_checked(&self, to: &DeviceId) {
-        self.inner.mark_checked(to);
     }
     fn sign(&self, message: &[u8]) -> Option<aitvaras_mesh::Signature> {
         self.inner.sign(message)
