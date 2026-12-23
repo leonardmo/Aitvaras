@@ -291,6 +291,8 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     tokio::time::sleep(Duration::from_millis(200)).await;
     core.shutdown().await;
     mesh.close().await;
+    // Again, for a device that was let in or removed since.
+    save_peers(&state, &mesh, &core).await;
     tracing::info!(?exit, "aitvarasd stopped");
     drop(lock);
     Ok(exit)

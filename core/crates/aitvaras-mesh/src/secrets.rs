@@ -121,7 +121,13 @@ impl SecretStore for FileSecretStore {
             .map_err(err)?;
         file.write_all(value).map_err(err)?;
         file.sync_all().map_err(err)?;
-        std::fs::rename(&tmp, self.dir.join(name)).map_err(err)
+        std::fs::rename(&tmp, self.dir.join(name)).map_err(err)?;
+        // Without this a power loss can undo the rename. Not every file
+        // system can; the file is written either way.
+        if let Ok(dir) = std::fs::File::open(&self.dir) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
     }
 }
 

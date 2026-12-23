@@ -635,6 +635,68 @@ async fn a_key_swap_that_breaks_off_is_finished_later() {
     }
 }
 
+/// Broken off after the database took the new key, while the mesh still
+/// runs the old one (#333): the old pairings are gone from memory, so
+/// nothing can write them back to the file. This device's own new key is no
+/// other device either: it isn't trusted, listed or announced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_change_that_breaks_off_keeps_no_old_pairing() {
+    let (server, mac, _phone, _net, _project) = three().await;
+    let (old, link) = (mac.id(), server.link());
+    assert!(!mac.mesh.trust().pinned().is_empty());
+    mac.keys.fail_from(2);
+    mac.core.prepare_pairing(true).await.unwrap_err();
+    let new = mac.store().read(devices::key_in_use).unwrap().unwrap();
+    assert_eq!(mac.id(), old, "the mesh has the old key");
+    let none_left = || {
+        assert_eq!(mac.mesh.trust().pinned(), []);
+        assert_eq!(mac.mesh.trust().waiting(), []);
+        let saved = aitvaras_peer::Peers::load(&mac.peers_file());
+        assert_eq!(saved, aitvaras_peer::Peers::default());
+        let told = mac.store().read(aitvaras_store::accepted::announced);
+        assert!(
+            !told.unwrap().unwrap().contains(&new),
+            "its own key is news"
+        );
+    };
+    none_left();
+    // The change of the devices brings the mesh in line right after. Too
+    // little time can only miss a mistake.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    none_left();
+
+    // The next pairing goes on with that key.
+    mac.keys.fail_from(0);
+    mac.core.pair(&link).await.unwrap();
+    assert_eq!(mac.id(), new);
+}
+
+/// The new key counts, and the start that should finish the change can't:
+/// something else reads the database, so it stops before the saved pairings
+/// go. They are the old key's, and the new one trusts none of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_that_cant_finish_the_change_trusts_no_old_pairing() {
+    let (_server, mac, _phone, net, _project) = three().await;
+    let old = mac.id();
+    let pinned_before = std::fs::read(mac.peers_file()).unwrap();
+    mac.keys.fail_from(2);
+    mac.core.prepare_pairing(true).await.unwrap_err();
+    mac.keys.fail_from(0);
+    let reader = rusqlite::Connection::open(mac.dir.path().join("core.sqlite")).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM meta;")
+        .unwrap();
+    // Newer than what the reader sees, so the reader is in the way.
+    mac.core.create_project("Later").await.unwrap();
+    std::fs::write(mac.peers_file(), pinned_before).unwrap();
+    let mac = mac.restart(&net).await;
+    assert!(!mac.keys.holds_one_key(), "the start finished the change");
+    assert_ne!(mac.id(), old);
+    assert_eq!(mac.mesh.trust().pinned(), []);
+    let saved = aitvaras_peer::Peers::load(&mac.peers_file());
+    assert_eq!(saved, aitvaras_peer::Peers::default());
+}
+
 /// Broken off between the Keychain and the database: the new key was
 /// never used, so the old one counts and the new one goes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
