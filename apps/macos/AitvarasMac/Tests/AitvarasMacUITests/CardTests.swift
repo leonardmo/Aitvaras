@@ -223,6 +223,30 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(parts(.succeeded, open: true), 2)
     }
 
+    /// Finding 6: a search reads "Searched the web: …" wherever it shows.
+    func testACallShowsItsPlainWords() throws {
+        func text(_ item: TranscriptItem) throws -> String {
+            let layout = TranscriptLayouts.layout(item, actions: TranscriptActions())
+            guard case .line(let line) = try XCTUnwrap(layout.parts.first) else { return "" }
+            return line.text.string
+        }
+        let row = try text(.tool(
+            name: "WebSearch", summary: "tomatoes", state: .succeeded, reason: nil, output: "", outputCut: false,
+            warnings: [], label: "Searched the web"))
+        XCTAssertTrue(row.contains("Searched the web") && row.contains("tomatoes"), row)
+        XCTAssertFalse(row.contains("WebSearch"), row)
+        let answered = try text(.approval(
+            request: "r", cardId: nil, tool: "WebSearch", summary: "tomatoes", detail: "{}", warnings: [],
+            canAllowForProject: false, answered: true, actionable: false, reviewing: nil, blocked: nil,
+            label: "Search the web"))
+        XCTAssertTrue(answered.contains("Search the web: tomatoes"), answered)
+        var entry = GallerySample.call(1, .search, "WebSearch", "tomatoes")
+        entry.label = "Searched the web"
+        XCTAssertEqual(entry.title, "Searched the web: tomatoes")
+        entry.label = nil
+        XCTAssertFalse(entry.title.isEmpty, "a core without the words still has the name")
+    }
+
     func testALongNoteWrapsInFull() {
         let layout = TranscriptLayouts.layout(
             .marker(text: String(repeating: "a long note ", count: 40), tone: .warning), actions: TranscriptActions())

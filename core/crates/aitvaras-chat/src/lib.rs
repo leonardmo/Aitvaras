@@ -27,6 +27,7 @@ mod gateway;
 pub mod git;
 pub mod handover;
 mod launcher;
+pub mod plain;
 mod review;
 mod service;
 mod title;

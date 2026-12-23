@@ -40,7 +40,7 @@ public final class TranscriptListController: NSObject {
     static let edgeRows = 40
 
     public let scrollView: NSScrollView
-    let tableView: NSTableView
+    let tableView: TranscriptTableView
     public let state = TranscriptFollowState()
     public private(set) var window = TranscriptWindow()
     var actions = TranscriptActions()
@@ -110,7 +110,7 @@ public final class TranscriptListController: NSObject {
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         tableView = table
 
-        let scroll = NSScrollView()
+        let scroll = TranscriptScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
@@ -129,13 +129,11 @@ public final class TranscriptListController: NSObject {
         table.delegate = self
         table.onUserKey = { [weak self] in self?.userScrolled() }
         table.seqOfRow = { [weak self] row in
-            guard let self, row >= 0, row < window.rows.count else { return nil }
-            return window.rows[row].seq
+            self?.seq(ofRow: row)
         }
-        table.rowOfSeq = { [weak self] seq in self?.window.index(of: seq) }
-        table.textOfRow = { [weak self] seq in
-            guard let self, let row = window.index(of: seq) else { return nil }
-            return layout(ofRow: row).plainText
+        table.fieldsOfRow = { [weak self] seq in
+            guard let self, let row = self.row(ofSeq: seq) else { return nil }
+            return layout(ofRow: row).fields
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(boundsChanged),
@@ -153,8 +151,21 @@ public final class TranscriptListController: NSObject {
     /// Rows the table shows: the window, plus streaming text at the end.
     var tableRowCount: Int { window.rows.count + (window.streaming == nil ? 0 : 1) }
 
+    /// Streaming text has the number its message will be stored under, so a
+    /// selection in it stays.
+    private func seq(ofRow row: Int) -> UInt64? {
+        guard row >= 0, row < tableRowCount else { return nil }
+        return row < window.rows.count ? window.rows[row].seq : (window.rows.last?.seq ?? 0) + 1
+    }
+
+    private func row(ofSeq seq: UInt64) -> Int? {
+        window.index(of: seq) ?? (self.seq(ofRow: window.rows.count) == seq ? window.rows.count : nil)
+    }
+
     /// Applies one batch from the core.
     public func apply(_ patches: [TranscriptPatch]) {
+        defer { tableView.showSelection() }
+        keepSelectedRows(leavingWith: patches)
         let anchor = state.isFollowing ? nil : captureAnchor()
         let before = window.rows.count
         let rowsBefore = window.rows
@@ -255,6 +266,28 @@ public final class TranscriptListController: NSObject {
         }
     }
 
+    /// A selection reaches further than the window: rows that leave it are
+    /// copied from what they said.
+    private func keepSelectedRows(leavingWith patches: [TranscriptPatch]) {
+        let selection = tableView.selection
+        func keep(_ rows: Range<Int>, above: Bool) {
+            for row in rows.clamped(to: window.rows.indices) {
+                let seq = window.rows[row].seq
+                if selection.needs(seq, leavingAbove: above) { selection.keep(seq, layout(ofRow: row).fields) }
+            }
+        }
+        let count = window.rows.count
+        for patch in patches {
+            switch patch {
+            case .trimFront(let gone): keep(0..<Int(gone), above: true)
+            case .trimBack(let gone): keep(max(0, count - Int(gone))..<count, above: false)
+            case .reset:
+                for row in 0..<count where selection.covers(window.rows[row].seq) { keep(row..<row + 1, above: true) }
+            default: break
+            }
+        }
+    }
+
     // MARK: Activity panels
 
     private func updatePanels() {
@@ -302,15 +335,17 @@ public final class TranscriptListController: NSObject {
         }
     }
 
-    /// Most rows a tail grows to, to fill the window.
-    static let mostTailRows: UInt32 = 1_200
+    /// Most rows a tail grows to by itself, to fill the window.
+    static let mostTailRows: UInt32 = 5_000
 
     /// Rows inside panels take no room, so a long turn's last rows may not
     /// fill the window, and then nobody could scroll to the ones before.
+    /// Early enough that a working turn's calls never push rows off the
+    /// screen before more are there.
     private func fillViewport() {
         guard case .tail(let rows) = lastRequest, rows < Self.mostTailRows,
               let first = window.rows.first, first.seq > 1, window.rows.count >= rows,
-              tableView.frame.height < scrollView.contentView.bounds.height + 200
+              contentHeight < scrollView.contentView.bounds.height + margin
         else { return }
         send(.tail(rows: min(rows * 2, Self.mostTailRows)))
     }
@@ -404,7 +439,7 @@ public final class TranscriptListController: NSObject {
         adjust { setTop(tableView.rect(ofRow: index).minY) }
         state.isFollowing = isAtBottom && window.reachesEnd
         if state.isFollowing {
-            send(.tail(rows: Self.tailRows))
+            requestTail()
         } else {
             send(.around(seq: seq, before: Self.span, after: Self.span))
         }
@@ -498,6 +533,7 @@ public final class TranscriptListController: NSObject {
         if adjusting == 0 {
             userScrolled()
         }
+        tableView.showSelection()
     }
 
     /// The user moved the list: follow if they're at the very end,
@@ -507,7 +543,7 @@ public final class TranscriptListController: NSObject {
         if follow != state.isFollowing {
             state.isFollowing = follow
             if follow {
-                send(.tail(rows: Self.tailRows))
+                requestTail()
             } else if let seq = firstVisibleSeq {
                 requestAround(seq)
             }
@@ -517,33 +553,80 @@ public final class TranscriptListController: NSObject {
         }
     }
 
+    /// Points kept loaded beyond the viewport on each side. Rows inside
+    /// panels take no room, so a count of rows alone says little about how
+    /// far the user can scroll.
+    private var margin: CGFloat { max(2_000, 2 * scrollView.contentView.bounds.height) }
+
     private func loadMoreIfNearEdge() {
-        let visible = tableView.rows(in: scrollView.contentView.bounds)
-        guard visible.length > 0, !window.rows.isEmpty else { return }
-        let firstSeq = window.rows[0].seq
-        let nearTop = visible.location < Self.edgeRows && firstSeq > 1
-        let nearBottom = visible.location + visible.length > window.rows.count - Self.edgeRows
-            && !window.reachesEnd
-        guard nearTop || nearBottom else { return }
-        let middle = min(visible.location + visible.length / 2, window.rows.count - 1)
-        let center = window.rows[middle].seq
-        if case .around(let seq, _, _) = lastRequest,
-           seq.distance(to: center).magnitude < UInt64(Self.edgeRows) {
-            return
-        }
-        requestAround(center)
+        let visible = visibleRows
+        guard !visible.isEmpty, let first = window.rows.first?.seq, let last = window.rows.last?.seq else { return }
+        let bounds = scrollView.contentView.bounds
+        let nearTop = first > 1 && (visible.lowerBound < Self.edgeRows || bounds.minY < margin)
+        let nearBottom = !window.reachesEnd
+            && (visible.upperBound > window.rows.count - Self.edgeRows
+                || contentHeight - bottomInset - bounds.maxY < margin)
+        // What was asked for already is on its way.
+        let asked = askedRange
+        guard nearTop && asked.lowerBound >= first || nearBottom && asked.upperBound <= last else { return }
+        requestAround(window.rows[visible.lowerBound + visible.count / 2].seq, up: nearTop, down: nearBottom)
     }
 
-    /// The rows around `seq`, always with all that are visible: hidden rows
-    /// take no room, so hundreds can lie between the first and the last.
-    private func requestAround(_ seq: UInt64) {
-        let visible = tableView.rows(in: scrollView.contentView.bounds)
-        let rows = window.rows.indices.clamped(to: visible.location..<(visible.location + visible.length))
-        let first = rows.isEmpty ? seq : min(seq, window.rows[rows.lowerBound].seq)
-        let last = rows.isEmpty ? seq : max(seq, window.rows[rows.upperBound - 1].seq)
+    /// The rows the last request covers.
+    private var askedRange: ClosedRange<UInt64> {
+        switch lastRequest {
+        case .tail(let rows):
+            return (state.total > UInt64(rows) ? state.total - UInt64(rows) + 1 : 1)...max(1, state.total)
+        case .around(let seq, let before, let after):
+            return (seq > UInt64(before) ? seq - UInt64(before) : 1)...(seq + UInt64(after))
+        }
+    }
+
+    private var visibleRows: Range<Int> {
+        let rows = tableView.rows(in: scrollView.contentView.bounds)
+        return (rows.location..<NSMaxRange(rows)).clamped(to: window.rows.indices)
+    }
+
+    /// The rows around `seq`: all that are visible, `span` more than the
+    /// window has where it ends too soon (`up`, `down`), and elsewhere what
+    /// is enough of it.
+    private func requestAround(_ seq: UInt64, up: Bool = false, down: Bool = false) {
+        guard let first = window.rows.first?.seq, let last = window.rows.last?.seq, !visibleRows.isEmpty else {
+            return send(.around(seq: seq, before: Self.span, after: Self.span))
+        }
+        let span = UInt64(Self.span)
+        let from = up ? (first > span ? first - span : 1) : firstNeeded
+        let to = down ? last + span : lastNeeded
         send(.around(
-            seq: seq, before: Self.span + UInt32(clamping: seq - first),
-            after: Self.span + UInt32(clamping: last - seq)))
+            seq: seq, before: UInt32(clamping: max(span, seq > from ? seq - from : 0)),
+            after: UInt32(clamping: max(span, to > seq ? to - seq : 0))))
+    }
+
+    /// The last row that has `margin` points and `edgeRows` rows between it
+    /// and the viewport's top, or the window's first.
+    private var firstNeeded: UInt64 {
+        let top = scrollView.contentView.bounds.minY - 2 * margin
+        guard top > 0 else { return window.rows.first?.seq ?? 1 }
+        let row = min(tableView.row(at: NSPoint(x: 0, y: top)), visibleRows.lowerBound - 2 * Self.edgeRows)
+        return window.rows.indices.contains(row) ? window.rows[row].seq : window.rows.first?.seq ?? 1
+    }
+
+    /// The same below the viewport.
+    private var lastNeeded: UInt64 {
+        let bottom = scrollView.contentView.bounds.maxY + 2 * margin
+        let found = tableView.row(at: NSPoint(x: 0, y: bottom))
+        guard found >= 0 else { return window.rows.last?.seq ?? 1 }
+        let row = max(found, visibleRows.upperBound + 2 * Self.edgeRows)
+        return window.rows.indices.contains(row) ? window.rows[row].seq : window.rows.last?.seq ?? 1
+    }
+
+    /// Follows the end with the rows on screen, however many of those at
+    /// the end take no room: a smaller window would pull them away.
+    private func requestTail() {
+        guard window.reachesEnd, !window.rows.isEmpty, let last = window.rows.last?.seq else {
+            return send(.tail(rows: Self.tailRows))
+        }
+        send(.tail(rows: max(Self.tailRows, UInt32(clamping: last + 1 - min(last, firstNeeded)))))
     }
 
     private func send(_ window: WindowRequest) {
@@ -576,7 +659,7 @@ public final class TranscriptListController: NSObject {
 
     /// The rows and the room below them. The table itself is at least as
     /// high as the view, so a short chat's is higher than this.
-    private var contentHeight: CGFloat {
+    var contentHeight: CGFloat {
         let rows = tableView.numberOfRows
         return (rows > 0 ? tableView.rect(ofRow: rows - 1).maxY : 0) + bottomInset
     }
@@ -696,115 +779,5 @@ extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
         }
         view.show(layout(ofRow: row))
         return view
-    }
-}
-
-/// Reports keyboard scrolling as the user's, and selects text across rows
-/// (T1, `TranscriptSelection`).
-final class TranscriptTableView: NSTableView {
-    var onUserKey: (() -> Void)?
-    /// The row's `seq`, and the row of a `seq`.
-    var seqOfRow: (Int) -> UInt64? = { _ in nil }
-    var rowOfSeq: (UInt64) -> Int? = { _ in nil }
-    /// A row's text, for copying it while it's out of view.
-    var textOfRow: (UInt64) -> String? = { _ in nil }
-    let selection = TranscriptSelection()
-
-    override func keyDown(with event: NSEvent) {
-        super.keyDown(with: event)
-        onUserKey?()
-    }
-
-    // MARK: Selecting text
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, event.clickCount == 1,
-              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-              let field = hit as? NSTextField, field.isSelectable, !field.isEditable,
-              field.isDescendant(of: self),
-              !TranscriptSelection.hasLink(in: field, at: field.convert(point, from: superview))
-        else { return hit }
-        return self
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard let start = position(at: point, clamped: false) else {
-            selection.clear()
-            super.mouseDown(with: event)
-            return
-        }
-        window?.makeFirstResponder(self)
-        selection.start(at: start)
-        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            if next.type == .leftMouseUp { break }
-            autoscroll(with: next)
-            if let focus = position(at: convert(next.locationInWindow, from: nil), clamped: true) {
-                selection.extend(to: focus)
-                selection.apply(visibleFields(), rowIndex: rowOfSeq)
-            }
-        }
-    }
-
-    @objc func copy(_ sender: Any?) {
-        guard !selection.isEmpty, let (start, end) = selection.ordered(rowIndex: rowOfSeq),
-              let first = rowOfSeq(start.seq), let last = rowOfSeq(end.seq) else { return }
-        let seqs = (first...last).compactMap(seqOfRow)
-        let text = selection.text(rows: seqs, rowIndex: rowOfSeq, whole: textOfRow)
-        guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(copy(_:)) { return !selection.isEmpty }
-        return super.validateUserInterfaceItem(item)
-    }
-
-    /// The visible rows' text fields, in reading order.
-    private func visibleFields() -> [(seq: UInt64, row: Int, fields: [NSTextField])] {
-        let rows = self.rows(in: visibleRect)
-        guard rows.length > 0 else { return [] }
-        return (rows.location..<(rows.location + rows.length)).compactMap { row in
-            guard let seq = seqOfRow(row), let cell = view(atColumn: 0, row: row, makeIfNecessary: false) else {
-                return nil
-            }
-            return (seq, row, Self.fields(in: cell).sorted { a, b in
-                let fa = convert(a.bounds, from: a), fb = convert(b.bounds, from: b)
-                return (fa.minY, fa.minX) < (fb.minY, fb.minX)
-            })
-        }
-    }
-
-    private static func fields(in view: NSView) -> [NSTextField] {
-        view.subviews.flatMap { sub -> [NSTextField] in
-            if let field = sub as? NSTextField, field.isSelectable, !field.isEditable, !field.isHidden {
-                return [field]
-            }
-            return fields(in: sub)
-        }
-    }
-
-    /// Where `point` (in the table) falls in the text. Clamped, a point
-    /// between or beside fields lands on the nearest edge in reading order.
-    private func position(at point: NSPoint, clamped: Bool) -> TranscriptSelection.Position? {
-        let rows = visibleFields()
-        var last: TranscriptSelection.Position?
-        for entry in rows {
-            for (ordinal, field) in entry.fields.enumerated() {
-                let frame = convert(field.bounds, from: field)
-                if point.y < frame.minY {
-                    return clamped ? TranscriptSelection.Position(seq: entry.seq, field: ordinal, index: 0) : nil
-                }
-                if point.y <= frame.maxY, clamped || frame.contains(point) {
-                    let index = TranscriptSelection.index(in: field, at: field.convert(point, from: self))
-                    return TranscriptSelection.Position(seq: entry.seq, field: ordinal, index: index)
-                }
-                last = TranscriptSelection.Position(
-                    seq: entry.seq, field: ordinal, index: field.attributedStringValue.length)
-            }
-        }
-        return clamped ? last : nil
     }
 }

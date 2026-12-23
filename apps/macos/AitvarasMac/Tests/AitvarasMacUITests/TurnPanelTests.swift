@@ -1,5 +1,6 @@
 import AitvarasCore
 import AitvarasTokens
+import SwiftUI
 import XCTest
 @testable import AitvarasMacUI
 
@@ -108,6 +109,32 @@ final class TurnPanelTests: XCTestCase {
         let model = model(small)
         model.toggle()
         XCTAssertFalse(model.isOpen)
+    }
+
+    /// Finding 5: only a turn that needs the user says so.
+    func testOnlyAWaitingTurnSaysItWaits() {
+        for phase: TurnPhase in [.working, .waiting, .finished, .stopped, .failed] {
+            let title = model(GallerySample.activity(phase, entries: [], narration: nil)).title
+            XCTAssertEqual(title == "Waiting for you", phase == .waiting, title)
+        }
+    }
+
+    /// Finding 5: the compact card fills the width, and its button stays at
+    /// the trailing edge, whatever the sentence.
+    func testThePillFillsTheWidthWhateverItSays() throws {
+        for narration in [nil, "Go.", String(repeating: "A long sentence. ", count: 20)] {
+            let model = model(GallerySample.activity(
+                .finished, entries: [call(1, .succeeded)], narration: narration))
+            for width: CGFloat in [360, 900] {
+                let image = try Snapshots.render(
+                    TurnPanel(model: model).frame(height: model.height), width: width, dark: false)
+                let edge = try Snapshots.render(
+                    Color.white.frame(height: model.height), width: width, dark: false)
+                // The capsule's middle line, close to its trailing end.
+                let y = image.pixelsHigh / 2, x = image.pixelsWide - 12
+                XCTAssertNotEqual(image.colorAt(x: x, y: y), edge.colorAt(x: x, y: y), "\(width) \(narration ?? "-")")
+            }
+        }
     }
 
     func testTheTimerLeavesOutWaiting() {

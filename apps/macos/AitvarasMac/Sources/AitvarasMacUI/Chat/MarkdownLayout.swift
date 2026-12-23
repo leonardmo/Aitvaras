@@ -86,6 +86,11 @@ struct MarkdownPart {
         RowStyle.caption("… the rest of this code block is too long to show", color: AitvarasTokens.Color.Text.tertiary)
     }
 
+    /// A drawn formula in a selection: one character that copies as LaTeX.
+    static func formula(_ tex: String) -> NSAttributedString {
+        NSAttributedString(string: " ", attributes: [.font: RowStyle.bodyFont, .copiesAs: "$$\(tex)$$"])
+    }
+
     static func mathSource(_ tex: String) -> NSAttributedString {
         RowStyle.mono(tex, color: AitvarasTokens.Color.Text.secondary)
     }
@@ -234,6 +239,7 @@ enum Inline {
                 if let math = MathImage.render(span.text, size: font.pointSize, display: false, color: color) {
                     let attachment = NSTextAttachment()
                     attachment.image = math.image
+                    attributes[.copiesAs] = "$\(span.text)$"
                     attachment.bounds = CGRect(
                         x: 0, y: -math.descent, width: math.size.width, height: math.size.height)
                     let piece = NSMutableAttributedString(attachment: attachment)

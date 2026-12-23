@@ -216,6 +216,7 @@ extension TranscriptListController {
             }
             restoreAfterReveal(anchor)
         }
+        tableView.showSelection()
         if !needsFrames { stopFrames() }
     }
 
