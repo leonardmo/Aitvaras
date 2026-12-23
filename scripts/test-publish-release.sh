@@ -183,6 +183,11 @@ is "a server upload leaves the Mac files" "$(of v0.2.0 '[.assets[].name | select
 build two; FAIL="--method DELETE" run v0.2.0 "${server[@]:0:4}"
 refused "an old file that can't be removed" "of an earlier run"
 is "and nothing new went in" "$(builds)" one
+reset "$first"
+build one; run v0.2.0 "${server[@]}"
+build two; FAIL='\(.id) \(.name)' run v0.2.0 "${server[@]:0:4}" # only the first listing of the files
+refused "old files that can't be listed" "can't list the draft's files"
+is "and nothing changed" "$(of v0.2.0 '.assets | length') $(builds)" "6 one"
 # What the script refuses to touch loses nothing either.
 for held in "false" "true made by hand" "true <!-- release-commit: $B -->"; do
     reset "$first" "$(release 2 v0.2.0 "${held%% *}" "${held#* }" | jq -c '.assets = [{id: 1, name: "aitvarasd-update.json", state: "uploaded", build: "old"}]')"
