@@ -18,6 +18,10 @@ Notable changes per release. The format follows
   send them with a message to a chat here.
 - Linux: protected settings files stay protected when several chats run in one
   project, and an agent can't change the permissions of files it may not read.
+- Agents can no longer read passwords for package registries in pip's and
+  Gradle's settings. If Aitvaras was started with a variable that moves the
+  credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`
+  folder, they stay hidden there too.
 
 ### Fixed
 

@@ -598,11 +598,21 @@ command comes with something they can judge.
 
   Reads are allowed everywhere except keys and credentials (`~/.ssh`,
   `~/.gnupg`, cloud CLIs, `.netrc`, keyrings, package registries' tokens
-  such as `.npmrc`, `.pypirc` and `~/.cargo/credentials.toml`), browser profiles, mail and
+  such as `.npmrc`, `.pypirc`, `pip.conf`, `~/.gradle/gradle.properties` and
+  `~/.cargo/credentials.toml`, also where a variable such as `CARGO_HOME`
+  in the account's settings or in Aitvaras's own environment moves them;
+  `XDG_CONFIG_HOME` moves everything listed in `~/.config`), browser
+  profiles, mail and
   messages, Aitvaras's own state folder and the other agents' homes. A
   project folder inside a denied one (General's, inside the state folder)
   is carved out of it, and the rest stays denied; a denied path inside a
   project (`~/.ssh` when the project is the home folder) stays denied.
+  A registry's file is denied only if the tool's builds go on without it.
+  Not denied, because an agent's build would fail: Maven's
+  `~/.m2/settings.xml` and Yarn's `~/.yarnrc.yml` (#261). Nor are the files
+  of tools not checked yet: uv, Bundler, Poetry, Composer and NuGet. A
+  variable set only in the shell's startup files is unknown to an app opened
+  from the Dock, so a file moved by it stays readable.
   A chat's own attachments (`<state>/attachments/<chat>`) are carved out
   for reading only: its agent reads them, never writes them, and no
   other chat's agent reaches them. So a file no agent may read is never
