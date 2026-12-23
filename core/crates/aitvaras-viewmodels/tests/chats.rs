@@ -927,6 +927,51 @@ async fn a_chat_in_general_names_its_files_without_a_chosen_folder() {
         row && panel
     };
     mirror.deliveries.until(|| named(&mirror)).await;
+
+    // Quick Look finds the file in General's own folder.
+    let folder = c.h.dir.path().join("projects/general");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.md"), "text").unwrap();
+    let file = folder.canonicalize().unwrap().join("a.md");
+    assert_eq!(
+        core.chat_file(&chat, "a.md").await.unwrap(),
+        Some(file.to_string_lossy().into_owned())
+    );
+
+    // A rename that failed didn't happen: its row keeps the old name. One
+    // that succeeded names the new one.
+    let rename = serde_json::json!({
+        "changes": [{"path": "old.rs", "kind": {"type": "update", "move_path": "new.rs"}}]
+    });
+    for (call, status, want, name) in [
+        ("c2", ToolStatus::Failed, ToolRowState::Failed, "old.rs"),
+        (
+            "c3",
+            ToolStatus::Succeeded,
+            ToolRowState::Succeeded,
+            "new.rs",
+        ),
+    ] {
+        agent.emit(AgentEvent::ToolStarted {
+            call: call.into(),
+            name: "edit".into(),
+            input: rename.clone(),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: call.into(),
+            status,
+            output: serde_json::json!(""),
+        });
+        mirror
+            .deliveries
+            .until(|| {
+                mirror.window().rows.iter().any(|row| {
+                    matches!(&row.item, TranscriptItem::Tool { name: tool, files, state, .. }
+                        if tool == "edit" && *state == want && files == &[name.to_owned()])
+                })
+            })
+            .await;
+    }
     core.shutdown().await;
 }
 

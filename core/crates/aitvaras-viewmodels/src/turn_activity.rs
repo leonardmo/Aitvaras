@@ -147,8 +147,9 @@ struct Call {
     detail: String,
     /// The files a Read or an edit names.
     files: Vec<String>,
-    /// The files an edit counts as changed.
-    counted: Vec<String>,
+    /// The files an edit counts as changed, each with the name it was
+    /// renamed to, if it was.
+    counted: Vec<(String, Option<String>)>,
     /// Stays a row of its own: a warning (D30) or a memory operation.
     visible: bool,
 }
@@ -440,6 +441,7 @@ impl Turn<'_> {
         let mut grouped = BTreeSet::new();
         let mut entries = Vec::new();
         let mut files = BTreeSet::new();
+        let mut renamed: BTreeMap<&str, &str> = BTreeMap::new();
         let mut narration = None;
         let mut waited = 0;
         let mut waiting_since = None;
@@ -474,7 +476,15 @@ impl Turn<'_> {
                         grouped.insert(*seq);
                     }
                     if call.kind == ActivityKind::Edit && call.state == ToolRowState::Succeeded {
-                        files.extend(call.counted.iter().map(String::as_str));
+                        // A renamed file stays the one file it was, whether
+                        // it was edited before the rename or after it.
+                        for (path, moved) in &call.counted {
+                            let first = *renamed.get(path.as_str()).unwrap_or(&path.as_str());
+                            files.insert(first);
+                            if let Some(moved) = moved {
+                                renamed.insert(moved.as_str(), first);
+                            }
+                        }
                     }
                     entries.push(ActivityEntry {
                         seq: *seq,
@@ -632,13 +642,21 @@ fn brief(row: Row) -> Brief {
                 }
             };
             let files = call_files(&name, &input, state == ToolRowState::Succeeded);
-            // What the edit count goes by: a file edited and then renamed
-            // is one file, under the name the edits found it by.
             let changed = changed_paths(&input, false);
             let (text, counted) = if kind == ActivityKind::Edit && !changed.is_empty() {
-                (files.join(", "), changed)
+                let moved = files.iter().map(|to| Some(to.clone()));
+                let counted = changed
+                    .into_iter()
+                    .zip(moved)
+                    .map(|(path, to)| {
+                        let to = to.filter(|to| *to != path);
+                        (path, to)
+                    })
+                    .collect();
+                (files.join(", "), counted)
             } else {
-                (one_line(&name, &input), files.clone())
+                let counted = files.iter().map(|path| (path.clone(), None)).collect();
+                (one_line(&name, &input), counted)
             };
             Brief::Call(Call {
                 kind,
@@ -958,6 +976,17 @@ mod tests {
         assert_eq!(files[4], ["kept.rs"]);
         assert_eq!(files[5], ["kept.rs"]);
         assert_eq!(panel.files, 2, "old.rs and kept.rs: a rename adds no file");
+
+        // One file, whether it is edited before its rename or after it.
+        let renames = edit(json!({"path": "old.rs", "kind": {"move_path": "new.rs"}}));
+        let edits = |path: &str| edit(json!({"path": path, "diff": "+x"}));
+        for rows in [
+            [user(), edits("old.rs"), renames.clone(), edits("new.rs")],
+            [user(), renames.clone(), edits("new.rs"), edits("new.rs")],
+        ] {
+            let panel = place(&rows, false)[&1].activity.clone().unwrap();
+            assert_eq!(panel.files, 1);
+        }
 
         // A rename that was denied or failed didn't happen: the old name.
         let rename = json!({"changes": [{"path": "old.rs", "kind": {"move_path": "new.rs"}}]});
