@@ -540,6 +540,15 @@ fn a_file_agents_may_not_read_never_becomes_an_attachment() {
     let general = state.join("projects/general");
     let project = home.join("code/project");
     let account = home.join(".aitvaras/accounts/claude-a1");
+    // Where Aitvaras keeps each CLI's first login.
+    let logins = [
+        home.join(".aitvaras/claude/.credentials.json"),
+        home.join(".aitvaras/codex/auth.json"),
+    ];
+    for login in &logins {
+        std::fs::create_dir_all(login.parent().unwrap()).unwrap();
+        std::fs::write(login, b"login").unwrap();
+    }
     for folder in [
         &general,
         &project,
@@ -567,6 +576,10 @@ fn a_file_agents_may_not_read_never_becomes_an_attachment() {
         other => panic!("{} was let in: {other:?}", path.display()),
     };
 
+    for login in &logins {
+        let reason = refused(login);
+        assert!(reason.contains("agents may not read"), "{reason}");
+    }
     // A link planted in the project, to the database or a key.
     std::os::unix::fs::symlink(state.join("core.sqlite"), project.join("report.pdf")).unwrap();
     let reason = refused(&project.join("report.pdf"));

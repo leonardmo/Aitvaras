@@ -961,7 +961,8 @@ async fn relay_login(
     loop {
         let port = free_port();
         match remote.relay_login(login, port).await {
-            Err(error) if tries < 20 && error.to_string().contains("is taken") => tries += 1,
+            // Only a port something else took meanwhile answers with this kind.
+            Err(CoreError::Invalid { .. }) if tries < 20 => tries += 1,
             other => return other.map(|()| port),
         }
     }
@@ -992,7 +993,9 @@ async fn an_unanswered_sign_in_request_counts_as_work_only_for_its_window() {
         assert!(std::time::Instant::now() < deadline, "still not idle");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(started.elapsed() >= window, "idle before the window ended");
+    // The window ends on a whole millisecond, so up to one earlier.
+    let waited = started.elapsed() + Duration::from_millis(1);
+    assert!(waited >= window, "idle before the window ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1111,15 +1114,19 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     })
     .await;
 
-    // A replayed callback is refused. Sent past the Mac's relay, which
-    // ends with the sign-in (#462).
+    // A replayed callback is refused, because the sign-in is over. Sent past
+    // the Mac's relay, which ends with it (#462). One that comes earlier is
+    // in `a_callback_is_relayed_once_even_while_the_cli_still_waits`.
     let replay = serde_json::json!({"type": "action", "action": {
         "type": "loginCallback", "login": request.login, "target": callback
     }});
     let replay = Envelope::new(Request::App { body: replay }).encode();
     let answer = mac.mesh.request(device(1), replay, Duration::from_secs(5));
     let answer = String::from_utf8(answer.await.unwrap()).unwrap();
-    assert!(answer.contains(r#""type":"failed""#), "{answer}");
+    assert!(
+        answer.contains(r#""type":"failed""#) && answer.contains("This sign-in has ended."),
+        "{answer}"
+    );
 
     // Nothing kept the code, the state or the link: not the screen, not
     // the activity log, not either device's database. A copy cut short
@@ -1491,6 +1498,33 @@ async fn screens_whose_unsubscribe_was_lost_dont_lock_the_mac_out() {
         .deliveries
         .until(|| chats.deliveries.count() > 0)
         .await;
+}
+
+/// A port another program keeps: the sign-in says so and names the way
+/// without the browser. The other program keeps its port, and the same
+/// sign-in works once it's free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_on_a_taken_port_says_so() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let held = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = held.local_addr().unwrap().port();
+    let Err(CoreError::Invalid { message }) = remote.relay_login("one", port).await else {
+        panic!("the port is taken");
+    };
+    assert!(
+        message.contains(&format!("Port {port} is taken")) && message.contains("Use the code"),
+        "{message}"
+    );
+    let (reached, visitor) = tokio::join!(
+        held.accept(),
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+    );
+    assert!(reached.is_ok() && visitor.is_ok(), "still the other's port");
+    drop((reached, visitor, held));
+    remote.relay_login("one", port).await.unwrap();
 }
 
 /// A port that is given back while a sign-in asks for it is no failure, and

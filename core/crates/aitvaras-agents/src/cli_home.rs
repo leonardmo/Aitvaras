@@ -57,8 +57,9 @@ const MAX_STATE_BYTES: u64 = 64 * 1024 * 1024;
 /// Cleans the homes `env` names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). The
 /// user's own `~/.claude` and `~/.codex` are never touched.
 pub fn clean(env: &[(String, String)]) -> io::Result<()> {
-    clean_for(AgentKind::Claude, env)?;
-    clean_for(AgentKind::Codex, env)
+    AgentKind::ALL
+        .iter()
+        .try_for_each(|&kind| clean_for(kind, env))
 }
 
 /// [`clean`] for the CLI that is about to start only, where `env` names

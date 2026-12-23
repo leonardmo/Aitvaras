@@ -18,7 +18,7 @@ async fn main() -> ExitCode {
     let agents: Vec<AgentKind> = match args.first().map(String::as_str) {
         Some("claude") => vec![AgentKind::Claude],
         Some("codex") => vec![AgentKind::Codex],
-        Some("all") => vec![AgentKind::Claude, AgentKind::Codex],
+        Some("all") => AgentKind::ALL.to_vec(),
         _ => {
             let _ = writeln!(
                 std::io::stderr(),
