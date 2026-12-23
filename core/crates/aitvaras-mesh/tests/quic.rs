@@ -908,6 +908,90 @@ async fn two_devices_that_dial_at_once_end_up_with_one_connection() {
     assert!(crossed > 0, "they never dialed at once");
 }
 
+/// A relay to `target` that holds back what the dialing side sends once the
+/// target answered its handshake, until it's released.
+async fn stalling_relay(
+    target: SocketAddr,
+) -> (
+    SocketAddr,
+    Arc<AtomicBool>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let sock = UdpSocket::bind(loopback()).await.expect("relay");
+    let addr = sock.local_addr().expect("addr");
+    let stalled = Arc::new(AtomicBool::new(false));
+    let (release, mut released) = tokio::sync::oneshot::channel();
+    let holds = stalled.clone();
+    tokio::spawn(async move {
+        let (mut client, mut open) = (None, false);
+        let mut held: Vec<Vec<u8>> = Vec::new();
+        let mut buf = vec![0u8; 65_536];
+        loop {
+            tokio::select! {
+                _ = &mut released, if !open => {
+                    open = true;
+                    for data in held.drain(..) {
+                        let _ = sock.send_to(&data, target).await;
+                    }
+                }
+                got = sock.recv_from(&mut buf) => {
+                    let Ok((n, from)) = got else { return };
+                    if from != target {
+                        client = Some(from);
+                        if !open && holds.load(Ordering::SeqCst) {
+                            held.push(buf[..n].to_vec());
+                        } else {
+                            let _ = sock.send_to(&buf[..n], target).await;
+                        }
+                    } else if let Some(to) = client {
+                        // Its part of the handshake, not the small packet
+                        // that checks the address.
+                        if n >= 1000 {
+                            holds.store(true, Ordering::SeqCst);
+                        }
+                        let _ = sock.send_to(&buf[..n], to).await;
+                    }
+                }
+            }
+        }
+    });
+    (addr, stalled, release)
+}
+
+/// A device connects in, and this one gets a new key and pins the device
+/// again before the handshake ends: the connection was made with the old
+/// key, so it doesn't count and nothing sent over it arrives.
+#[tokio::test]
+async fn a_handshake_with_the_old_key_doesnt_count_once_it_ends() {
+    let (me, rx) = listener().await;
+    let seen = echo(rx);
+    let (device, _rx) = phone().await;
+    let (at, stalled, release) = stalling_relay(me.local_addr().expect("addr")).await;
+    let old = me.local_id();
+    me.trust().pin(device.local_id());
+    device.trust().pin(old);
+    device.set_peer_addrs(old, vec![at]);
+    let request = tokio::spawn({
+        let device = device.clone();
+        async move { ask(&device, old).await }
+    });
+    until("it stalls", || stalled.load(Ordering::SeqCst)).await;
+    me.replace_identity(DeviceIdentity::generate().expect("identity"))
+        .expect("new key");
+    me.trust().pin(device.local_id());
+    release.send(()).expect("relay");
+    assert_eq!(
+        request.await.expect("join"),
+        Err(MeshError::NotPaired(old)),
+        "refused, not lost on the way"
+    );
+    assert_eq!(count(&seen), 0);
+    assert_eq!(me.stats().connections, 0);
+    for mesh in [&me, &device] {
+        mesh.close().await;
+    }
+}
+
 /// A UDP relay between the phone and the server. Records what the phone
 /// sends (for replay) and everything in both directions (to look for
 /// plaintext).
