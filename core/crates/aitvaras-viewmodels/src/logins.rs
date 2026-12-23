@@ -104,7 +104,7 @@ pub enum LoginStage {
 }
 
 impl LoginStage {
-    fn ended(self) -> bool {
+    pub(crate) fn ended(self) -> bool {
         matches!(
             self,
             LoginStage::SignedIn | LoginStage::Failed | LoginStage::Expired | LoginStage::Cancelled

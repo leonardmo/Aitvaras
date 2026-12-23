@@ -1117,9 +1117,15 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     })
     .await;
 
-    // A replayed callback is refused.
-    let replay = remote.core_replay(&request.login, &callback).await;
-    assert!(replay.is_err());
+    // A replayed callback is refused. Sent past the Mac's relay, which
+    // ends with the sign-in (#462).
+    let replay = serde_json::json!({"type": "action", "action": {
+        "type": "loginCallback", "login": request.login, "target": callback
+    }});
+    let replay = Envelope::new(Request::App { body: replay }).encode();
+    let answer = mac.mesh.request(device(1), replay, Duration::from_secs(5));
+    let answer = String::from_utf8(answer.await.unwrap()).unwrap();
+    assert!(answer.contains(r#""type":"failed""#), "{answer}");
 
     // Nothing kept the code, the state or the link: not the screen, not
     // the activity log, not either device's database. A copy cut short
@@ -1493,6 +1499,79 @@ async fn screens_whose_unsubscribe_was_lost_dont_lock_the_mac_out() {
         .await;
 }
 
+/// #462: once a sign-in is over, this device stops listening for it, and
+/// the next one can use the port. Another one's listener stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_that_is_over_gives_its_port_back() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (cli, _task) = cli_port_marking(None).await;
+    let (runner, done) = fake_login(scratch.path(), cli);
+    let (_server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let is = |login: &str, stage: LoginStage| {
+        let details = details.lock().unwrap();
+        let rows = details.as_ref().map(|d| d.logins.as_slice());
+        let mut rows = rows.unwrap_or_default().iter();
+        rows.any(|row| row.id == login && row.stage == stage)
+    };
+    let listens = |port: u16| std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+    // Below the range `free_port` gets its ports from: a parallel test must
+    // not take one that was given back, or be reached by the check above.
+    let start = 20_000 + u16::try_from(std::process::id() % 10_000).unwrap();
+    let mut ports = (start..).filter(|port| {
+        let port = *port;
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+    });
+
+    // Two at once, on ports of their own.
+    let mut logins = Vec::new();
+    for cli in [SignInCli::ClaudeCode, SignInCli::Codex] {
+        let request = remote.start_login(cli, None).await.unwrap();
+        remote.approve(&request.card, false).await.unwrap();
+        wait_on(&mut rx, || is(&request.login, LoginStage::Waiting)).await;
+        let port = ports.next().unwrap();
+        remote.relay_login(&request.login, port).await.unwrap();
+        assert!(listens(port));
+        logins.push((request.login, port));
+    }
+    let [(cancelled, first), (finished, second)] = logins.try_into().unwrap();
+
+    // Another device doesn't know these sign-ins: its list ends none.
+    let other = peer(&net, 3, true, None, Duration::from_secs(60)).await;
+    let link = other.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&other.core, &mac.core]).await;
+    let (tx, mut seen) = mpsc::unbounded_channel();
+    let others = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let feed = DeviceFeed {
+        details: others.clone(),
+        tx,
+    };
+    let there = mac.core.on(&device(3).to_hex()).unwrap();
+    let _other = there.subscribe_device(Arc::new(feed));
+    wait_on(&mut seen, || others.lock().unwrap().is_some()).await;
+    assert!(listens(first) && listens(second));
+
+    // Cancelled here: the next one can have the port at once.
+    remote.cancel_login(&cancelled).await.unwrap();
+    assert!(listens(second), "the other sign-in goes on");
+    remote.relay_login(&finished, first).await.unwrap();
+    eventually("one listener per sign-in", || !listens(second)).await;
+    // Its link opened a second time.
+    remote.relay_login(&finished, first).await.unwrap();
+
+    // Finished without the callback, as with a pasted code.
+    std::fs::write(&done, "").unwrap();
+    wait_on(&mut rx, || is(&finished, LoginStage::SignedIn)).await;
+    remote.relay_login("the next one", first).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1505,7 +1584,10 @@ async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
     let request = remote.start_login(SignInCli::Codex, None).await.unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
 
+    // Without the device's page open, too, its port is free again (#462).
+    let port = relay_login(&remote, &request.login).await.unwrap();
     remote.cancel_login(&request.login).await.unwrap();
+    remote.relay_login("the next one", port).await.unwrap();
     // Cards never time out (D14), so a stale one would wait forever.
     cards.deliveries.until(|| cards.cards().is_empty()).await;
     assert!(

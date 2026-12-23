@@ -168,7 +168,7 @@ The server (or any peer) signs its CLIs in without anyone typing on it
 
   | CLI | Command | How it finishes |
   |---|---|---|
-  | Claude Code | `claude auth login` | Opens `BROWSER` with a link whose `redirect_uri` is `http://localhost:<port>/callback` and listens there. The device the user is at listens on the same port on its loopback and relays the callback over the mesh. The CLI also prints a page that shows a code to paste: the fallback when the port is taken. |
+  | Claude Code | `claude auth login` | Opens `BROWSER` with a link whose `redirect_uri` is `http://localhost:<port>/callback` and listens there. The device the user is at listens on the same port on its loopback and relays the callback over the mesh. It stops listening when the sign-in is over. The CLI also prints a page that shows a code to paste: the fallback when the port is taken. |
   | Codex | `codex login --device-auth` | Prints a link and a one-time code; the login finishes in the browser. |
   | GitHub CLI | `gh auth login --web` | The same, with its device code. |
 

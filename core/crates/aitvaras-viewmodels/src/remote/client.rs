@@ -20,12 +20,12 @@ use aitvaras_store::{Change, Store};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::activity::WindowRequest;
 use crate::error::CoreError;
-use crate::logins::LOGIN_WINDOW;
+use crate::logins::{LOGIN_WINDOW, LoginRow};
 use crate::remote::devices::{DeviceLink, DeviceRow, UNNAMED};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::subscription::Subscription;
@@ -78,6 +78,23 @@ struct Route {
     tx: mpsc::Sender<Event>,
 }
 
+/// How long a sign-in waits for its callback port to become free.
+const PORT_PATIENCE: Duration = Duration::from_millis(500);
+
+/// A listener for one sign-in's callback.
+struct Relay {
+    /// Dropped to end it; `None` once it was.
+    stop: Option<oneshot::Sender<()>>,
+    ended: tokio::task::JoinHandle<()>,
+}
+
+impl Relay {
+    async fn end(self) {
+        drop(self.stop);
+        let _ = self.ended.await;
+    }
+}
+
 /// The remote half of this device's core.
 pub struct RemoteClient {
     pub(super) core: Weak<crate::Core>,
@@ -91,6 +108,8 @@ pub struct RemoteClient {
     /// Starts of chats whose answer never came: a hash of what was sent,
     /// with its attempt and when (ms).
     unanswered: Mutex<HashMap<[u8; 32], (uuid::Uuid, u64)>>,
+    /// By device and sign-in.
+    relays: Mutex<HashMap<(DeviceId, String), Relay>>,
     next_sub: AtomicU64,
     devices: watch::Sender<Vec<DeviceRow>>,
     /// What each device last said about itself: OS and agent CLIs found.
@@ -141,6 +160,7 @@ impl RemoteClient {
             peers: Mutex::new(peers),
             routes: Mutex::new(HashMap::new()),
             unanswered: Mutex::default(),
+            relays: Mutex::default(),
             next_sub: AtomicU64::new(1),
             devices: watch::channel(rows).0,
             reports: Mutex::new(HashMap::new()),
@@ -691,8 +711,12 @@ impl RemoteClient {
         }
     }
 
+    fn relays(&self) -> std::sync::MutexGuard<'_, HashMap<(DeviceId, String), Relay>> {
+        self.relays.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Relays the browser's callback for `login` on `device`: listens on
-    /// this device's loopback at `port` while the login's window is open,
+    /// this device's loopback at `port` until the sign-in is over there,
     /// takes the first request that carries a `state`, hands it over and
     /// closes. Other requests get a 404 and go nowhere.
     pub(crate) async fn relay_login(
@@ -701,18 +725,45 @@ impl RemoteClient {
         login: String,
         port: u16,
     ) -> Result<(), CoreError> {
+        // Those that are over give their ports back before this one binds.
+        let over: Vec<Relay> = self
+            .relays()
+            .extract_if(|key, relay| {
+                relay.stop.is_none()
+                    || relay.ended.is_finished()
+                    || (key.0 == device && key.1 == login)
+            })
+            .map(|(_, relay)| relay)
+            .collect();
+        for relay in over {
+            relay.end().await;
+        }
         let busy = || CoreError::Invalid {
             message: format!(
                 "Port {port} is taken on this device, so the browser can't hand the sign-in back \
                  here. Use the code below instead."
             ),
         };
-        let v4 = tokio::net::TcpListener::bind(("127.0.0.1", port))
-            .await
-            .map_err(|_| busy())?;
+        // A port just given back can stay taken for some milliseconds: a
+        // program starting right then holds this one's sockets until it runs.
+        let patience = Instant::now() + PORT_PATIENCE;
+        let v4 = loop {
+            match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => break listener,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AddrInUse
+                        && Instant::now() < patience =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(_) => return Err(busy()),
+            }
+        };
         // Browsers may try `localhost` as ::1 first.
         let v6 = tokio::net::TcpListener::bind(("::1", port)).await.ok();
-        tokio::spawn(async move {
+        let (stop, mut stopped) = oneshot::channel::<()>();
+        let (client, id) = (self.clone(), login.clone());
+        let ended = tokio::spawn(async move {
             let deadline = Instant::now() + LOGIN_WINDOW;
             loop {
                 let accepted = tokio::select! {
@@ -720,15 +771,48 @@ impl RemoteClient {
                     a = async {
                         match &v6 { Some(l) => l.accept().await, None => std::future::pending().await }
                     } => a,
+                    _ = &mut stopped => return,
                     () = tokio::time::sleep_until(deadline) => return,
                 };
                 let Ok((stream, _)) = accepted else { continue };
-                if self.answer_callback(stream, device, &login).await {
-                    return;
+                // A task of its own: the browser gets its answer also when
+                // the sign-in ends, and the port goes, before it's written.
+                let (client, id) = (client.clone(), id.clone());
+                let answer =
+                    tokio::spawn(async move { client.answer_callback(stream, device, &id).await });
+                tokio::select! {
+                    relayed = answer => if relayed.unwrap_or(false) { return },
+                    _ = &mut stopped => return,
                 }
             }
         });
+        let relay = Relay {
+            stop: Some(stop),
+            ended,
+        };
+        self.relays().insert((device, login), relay);
         Ok(())
+    }
+
+    /// Ends the relay of a cancelled sign-in: it takes no callback afterwards.
+    pub(crate) async fn stop_relay(&self, device: DeviceId, login: &str) {
+        let relay = self.relays().remove(&(device, login.to_owned()));
+        if let Some(relay) = relay {
+            relay.end().await;
+        }
+    }
+
+    /// Ends the relays of `device`'s sign-ins that are over according to
+    /// `logins`, its current list.
+    pub(crate) fn stop_ended_relays(&self, device: DeviceId, logins: &[LoginRow]) {
+        for ((on, login), relay) in self.relays().iter_mut() {
+            let open = logins
+                .iter()
+                .any(|row| row.id == *login && !row.stage.ended());
+            if *on == device && !open {
+                relay.stop = None;
+            }
+        }
     }
 
     /// One browser request; true when the sign-in was relayed.
