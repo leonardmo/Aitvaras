@@ -349,6 +349,10 @@ pub struct FakeLauncher {
     pub review: Mutex<Says>,
     /// The prompt each review run got.
     pub prompts: Arc<Mutex<Vec<String>>>,
+    /// What a run asked to name a chat answers; empty: nothing usable.
+    pub name: Arc<Mutex<String>>,
+    /// The prompt each of those runs got.
+    pub name_prompts: Arc<Mutex<Vec<String>>>,
     /// Once set ([`FakeLauncher::hold_reviews`]), each review run waits
     /// for a permit ([`FakeLauncher::release_review`]) before it answers.
     pub held: Arc<Mutex<Option<Arc<tokio::sync::Semaphore>>>>,
@@ -475,8 +479,10 @@ impl Launcher for FakeLauncher {
         }
         let prompts = Arc::clone(&self.prompts);
         let held = self.held.lock().unwrap().clone();
+        let (name, name_prompts) = (Arc::clone(&self.name), Arc::clone(&self.name_prompts));
         Some(Box::new(move || {
             let (says, prompts, held) = (says.clone(), Arc::clone(&prompts), held.clone());
+            let (name, name_prompts) = (Arc::clone(&name), Arc::clone(&name_prompts));
             Box::pin(async move {
                 let agent = FakeAgent::new();
                 let run = agent.clone();
@@ -487,7 +493,9 @@ impl Launcher for FakeLauncher {
                         }
                         tokio::time::sleep(Duration::from_millis(1)).await;
                     };
-                    prompts.lock().unwrap().push(prompt.clone());
+                    let naming = prompt.starts_with("Name a chat");
+                    let kept = if naming { &name_prompts } else { &prompts };
+                    kept.lock().unwrap().push(prompt.clone());
                     if let Some(held) = held {
                         held.acquire().await.unwrap().forget();
                     }
@@ -498,6 +506,7 @@ impl Launcher for FakeLauncher {
                         .unwrap_or_default()
                         .to_owned();
                     let text = match says {
+                        _ if naming => name.lock().unwrap().clone(),
                         Says::Allow => format!("ALLOW {fence}"),
                         Says::Unclear => "I am not sure.".to_owned(),
                         _ => format!("Not asked for.\nVERDICT {fence}: BLOCK: {BLOCK_REASON}"),

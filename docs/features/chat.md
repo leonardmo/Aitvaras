@@ -165,12 +165,20 @@ issues from that app that are still wanted.
 - **Titles.** On first Send, a placeholder from the first meaningful words
   appears. The chat's own model replaces it: its first turn's instructions
   ask it to call the gateway tool `aitvaras_set_title` once, with a 2–4 word
-  title and a glyph name (`design/components/shell-and-sidebar.md`). No
-  separate model runs for titles, local or cloud.
+  title and a glyph name (`design/components/shell-and-sidebar.md`).
+  - **An agent can skip the call,** so after a turn that left the chat
+    unnamed Aitvaras names it, by what it turned out to be about: it asks the
+    chat's own agent once more, in a run without tools that gets only the
+    messages as data. Without a usable answer (offline, a limit, a small local
+    model) the words used most name the chat, with no model at all. This is
+    the only separate run for titles, and a chat that has a name never
+    causes one.
   - The call needs no card; it changes only the chat's own label.
   - The tool is scoped to the chat and the first meaningful user message.
     A command or attachment alone leaves the title at "New chat" until
-    there is text to use. If the agent never calls it, the placeholder stays.
+    there is text to use. After a turn that failed, the next one asks again.
+  - A title or glyph the user sets while the chat is being named stays.
+  - No chat has the folder glyph, which would look like a project.
   - Once set, title and glyph don't change on their own. A rename by the user
     always wins. The user can rename from the sidebar or send
     `/rename <request>` to let the agent choose a new title and glyph.

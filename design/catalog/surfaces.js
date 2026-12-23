@@ -69,7 +69,7 @@ const mainWindow = (content, { height = 560, rows = null, notice = '', waiting =
 const header = (inner) => `<div class="header">${inner}</div>`;
 const plainRow = (title, name, { state = null, meta = '', marks = '', dim = false, selected = false, renaming = false } = {}) => `<div class="chat-row ${state === 'needs' ? 'needs-row' : ''} ${selected ? 'selected' : ''} ${dim ? 's-dim' : ''}">${d.glyph(name, state)}${renaming ? `<span class="s-field grow focus">${title}</span>` : `<span class="title">${title}</span>`}${marks}${meta ? `<span class="meta">${meta}</span>` : ''}</div>`;
 const rowMark = (name, title) => `<span class="s-mark" title="${title}">${ic(name, 12)}</span>`;
-const folderRow = (name, { open = true, hover = false, marks = '' } = {}) => `<div class="folder-head ${hover ? 's-hover' : ''}">${d.icon(open ? 'chevronDown' : 'chevronRight', { size: 14, cls: 'chev' })}${ic('folder')}<span>${name}</span>${marks}${hover ? `<span class="s-tools"><button class="btn plain icon-only sm" title="Project options">${ic('ellipsis', 14)}</button><button class="btn plain icon-only sm" title="New chat in ${name}">${ic('compose', 14)}</button></span>` : ''}</div>`;
+const folderRow = (name, { open = true, hover = false, marks = '' } = {}) => `<div class="folder-head ${hover ? 's-hover' : ''}">${d.glyph('globe')}<span>${name}</span>${marks}${hover ? `<span class="s-tools"><button class="btn plain icon-only sm" title="Project options">${ic('ellipsis', 14)}</button><button class="btn plain icon-only sm" title="New chat in ${name}">${ic('compose', 14)}</button></span>` : ''}${d.icon(open ? 'chevronDown' : 'chevronRight', { size: 14, cls: 'chev agg' })}</div>`;
 const sideBox = (inner) => `<div class="window s-sidebox"><div class="backdrop"></div><div class="sidebar-area" style="width:auto"><div class="sidebar" style="padding:8px">${inner}</div></div></div>`;
 
 // ---------- starting up ----------
@@ -266,18 +266,18 @@ export function addSurfaces(helpers) {
     ${two(() => launchViews[ui.launch]())}`);
 
   section('rows', 'Sidebar in detail', 'The marks a chat row can carry, and the menus. Rename and New project happen in the row itself: type, Return keeps it, Escape doesn’t. The menu and + of a project show on hover.', () => two(() => h`<div class="s-duo">
-    <div>${sideBox(h`${folderRow('Website', { hover: true })}
+    <div>${sideBox(h`<div class="project-box">${folderRow('Website', { hover: true, marks: '<span class="active-count" title="2 running">2</span>' })}
       ${plainRow('Fix flaky sync test', 'bug', { state: 'running', selected: true })}
       ${plainRow('Nightly import', 'server', { state: 'running', marks: rowMark('server', 'Runs on Home server') })}
       ${plainRow('Recipe photos', 'image', { marks: rowMark('copy', 'A copy; its device is offline'), dim: true })}
       ${plainRow('Draft release notes', 'doc', { marks: rowMark('moveTo', 'Moving to Home server') })}
       ${plainRow('Usage chart', 'chart', { state: 'stopped', marks: rowMark('cup', 'Keeping this Mac awake until 16:00') })}
       ${plainRow('Plan the trip', 'calendar', { renaming: true })}
-      <div class="show-more">Show more (4)</div><div class="show-more">${icon('chevronRight', { size: 11 })}Archived (12)</div>
+      <div class="show-more">Show more (4)</div><div class="show-more">${icon('chevronRight', { size: 11 })}Archived (12)</div></div>
       <div class="folder-head">${icon('folderPlus', { size: 15 })}${field('', 'Project name', 'grow focus')}</div>`)}
       ${lbl('From the top: hover on a project; a chat on another device; a copy whose device is offline; moving; keeping the Mac awake; renaming; a new project.')}</div>
     <div class="s-menus">${lbl('A chat')}${menu([{ label: 'Rename', icon: 'pencil' }, { label: 'Choose Glyph…', icon: 'sparkle' }, { label: 'Move to', icon: 'moveTo', end: '›' }, { label: 'Archive', icon: 'archive' }, '-', { label: 'Delete…', icon: 'trash', danger: true }], { width: 190 })}
-      ${lbl('A project')}${menu([{ label: 'New Chat', icon: 'compose' }, { label: 'Rename', icon: 'pencil' }, { label: 'Project Settings…', icon: 'settings' }, { label: 'Show in Finder', icon: 'folder' }], { width: 190 })}
+      ${lbl('A project')}${menu([{ label: 'New Chat', icon: 'compose' }, { label: 'Rename', icon: 'pencil' }, { label: 'Choose Icon…', icon: 'sparkle' }, { label: 'Project Settings…', icon: 'settings' }, { label: 'Show in Finder', icon: 'folder' }], { width: 190 })}
       ${lbl('A copy of a chat')}${menu([{ label: 'Continue Here', icon: 'arrowRight' }], { width: 190 })}</div>
   </div>`));
 

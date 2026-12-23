@@ -2097,6 +2097,51 @@ async fn the_helper_works_inside_the_agents_sandbox() {
     }
 }
 
+/// The agent that names a chat also picks its project's icon, but only
+/// where the name fits none and nobody picked one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_picks_a_projects_icon_only_where_none_fits() {
+    use aitvaras_store::chats::{self, ChatStatus, NewChat};
+    use aitvaras_tools::{glyphs, title::SET_TITLE};
+
+    let s = setup().await;
+    let named = async |project: &'static str, set: Option<&'static str>| {
+        let chat = ChatId::new(s.store.ids().as_ref());
+        let project = s
+            .store
+            .write(move |ctx| {
+                let project = ctx.create_project(project)?;
+                if let Some(glyph) = set {
+                    ctx.set_project_glyph(project.id, glyph)?;
+                }
+                chats::create(ctx, &NewChat::by_user(chat, project.id, "claude", "Hello"))?;
+                chats::set_status(ctx, chat, ChatStatus::Running, None)?;
+                chats::request_initial_title(ctx, chat)?;
+                chats::offer_title(ctx, chat, "turn-1", "Hello", false, 0)?;
+                Ok(project)
+            })
+            .await
+            .unwrap();
+        let launch = s.connect_title(chat, "turn-1", Some("turn-1")).await;
+        {
+            let input = json!({"title": "First steps", "glyph": "code", "project_glyph": "phone"});
+            let result = call(&launch.client, SET_TITLE, input).await;
+            assert_ne!(result.is_error, Some(true));
+        }
+        s.store
+            .read(|conn| glyphs::of_project(conn, &project))
+            .unwrap()
+    };
+    let picked = named("Zephyr", None).await;
+    assert_eq!(
+        (picked.name, picked.chosen, picked.open),
+        ("phone", false, false)
+    );
+    assert_eq!(named("Recipes", None).await.name, "food");
+    let own = named("Zephyr two", Some("star")).await;
+    assert_eq!((own.name, own.chosen), ("star", true));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn title_calls_are_bound_to_the_launch_and_the_user_input() {
     use aitvaras_store::chats::{self, ChatStatus, NewChat};
@@ -2164,7 +2209,8 @@ async fn title_calls_are_bound_to_the_launch_and_the_user_input() {
     let updated = call(&launch.client, SET_TITLE, input).await;
     assert_ne!(updated.is_error, Some(true));
     assert_eq!(record(chat).title, "Build failure");
-    assert_eq!(record(chat).glyph, "chat");
+    // A name outside the set: the title's words decide.
+    assert_eq!(record(chat).glyph, "code");
     assert_eq!(record(other).title, "Placeholder title");
 
     let title = json!({"title": "Task planning", "glyph": "calendar"});

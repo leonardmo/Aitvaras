@@ -1,5 +1,5 @@
 {
-  "$comment": "The fixed glyph set for chats, services and MCP servers (design/components/shell-and-sidebar.md, \"Chat glyph\"). Each platform draws its own symbol: sf = SF Symbols (Apple platforms only), material = Material Symbols Outlined (Android, web/desktop), web = the Lucide icon the catalog uses (lucide-static). Outlined, monochrome. Edit here; make tokens regenerates the code.",
+  "$comment": "The fixed glyph set for chats, services and MCP servers (design/components/shell-and-sidebar.md, \"Chat glyph\"). Each platform draws its own symbol: sf = SF Symbols (Apple platforms only), material = Material Symbols Outlined (Android, web/desktop), web = the Lucide icon the catalog uses (lucide-static). Outlined, monochrome. words = more words, English and German, that Aitvaras picks a glyph by when no agent did. Edit here; make tokens regenerates the code.",
   "fallback": "chat",
   "categories": [
     {
@@ -64,6 +64,7 @@
       "name": "bug",
       "category": "code",
       "use": "A bug or a failing test",
+      "words": "debug crash error fix fehler absturz",
       "sf": "ladybug",
       "material": "bug_report",
       "web": "bug"
@@ -72,6 +73,7 @@
       "name": "code",
       "category": "code",
       "use": "Writing or changing code",
+      "words": "coding programming develop developer refactor app software programmieren entwicklung compiler rust swift kotlin python java javascript typescript build",
       "sf": "chevron.left.forwardslash.chevron.right",
       "material": "code",
       "web": "code"
@@ -80,6 +82,7 @@
       "name": "terminal",
       "category": "code",
       "use": "Commands, scripts, the shell",
+      "words": "shell cli command script bash zsh console befehl skript",
       "sf": "terminal",
       "material": "terminal",
       "web": "terminal"
@@ -88,6 +91,7 @@
       "name": "database",
       "category": "code",
       "use": "Databases, queries, schemas",
+      "words": "sql sqlite postgres db schema query migration datenbank",
       "sf": "cylinder",
       "material": "database",
       "web": "database"
@@ -96,6 +100,7 @@
       "name": "package",
       "category": "code",
       "use": "Dependencies, packages, builds",
+      "words": "dependency npm cargo library paket bibliothek installer",
       "sf": "shippingbox",
       "material": "package_2",
       "web": "package"
@@ -104,6 +109,7 @@
       "name": "test",
       "category": "code",
       "use": "Experiments and test runs",
+      "words": "testing experiment lab trial spec versuch",
       "sf": "flask",
       "material": "science",
       "web": "flask-conical"
@@ -112,6 +118,7 @@
       "name": "branch",
       "category": "git",
       "use": "Branches",
+      "words": "worktree fork",
       "sf": "arrow.triangle.branch",
       "material": "fork_right",
       "web": "git-branch"
@@ -120,6 +127,7 @@
       "name": "commit",
       "category": "git",
       "use": "Commits and history",
+      "words": "history rebase",
       "sf": "smallcircle.filled.circle",
       "material": "commit",
       "web": "git-commit-horizontal"
@@ -128,6 +136,7 @@
       "name": "pullRequest",
       "category": "git",
       "use": "Pull requests",
+      "words": "pr",
       "sf": "point.topleft.down.to.point.bottomright.curvepath",
       "material": "merge_type",
       "web": "git-pull-request"
@@ -136,6 +145,7 @@
       "name": "merge",
       "category": "git",
       "use": "Merging and conflicts",
+      "words": "conflict",
       "sf": "arrow.triangle.merge",
       "material": "merge",
       "web": "git-merge"
@@ -144,6 +154,7 @@
       "name": "issue",
       "category": "git",
       "use": "Issues and tickets",
+      "words": "ticket backlog",
       "sf": "exclamationmark.circle",
       "material": "error",
       "web": "circle-dot"
@@ -152,6 +163,7 @@
       "name": "review",
       "category": "git",
       "use": "Code review and diffs",
+      "words": "diff feedback",
       "sf": "text.magnifyingglass",
       "material": "difference",
       "web": "git-compare"
@@ -160,6 +172,7 @@
       "name": "release",
       "category": "git",
       "use": "Releases, tags, versions",
+      "words": "version changelog deploy deployment launch veröffentlichung",
       "sf": "tag",
       "material": "sell",
       "web": "tag"
@@ -168,6 +181,7 @@
       "name": "ci",
       "category": "git",
       "use": "CI checks and workflows",
+      "words": "workflow pipeline actions",
       "sf": "checkmark.seal",
       "material": "verified",
       "web": "badge-check"
@@ -176,6 +190,7 @@
       "name": "document",
       "category": "writing",
       "use": "Documents, reports, drafts",
+      "words": "doc docs report paper thesis draft file pdf letter cv resume dokument bericht arbeit datei brief bewerbung",
       "sf": "doc.text",
       "material": "description",
       "web": "file-text"
@@ -184,6 +199,7 @@
       "name": "note",
       "category": "writing",
       "use": "Notes and quick thoughts",
+      "words": "notes notiz notizen memo journal diary tagebuch obsidian",
       "sf": "note.text",
       "material": "sticky_note_2",
       "web": "sticky-note"
@@ -192,6 +208,7 @@
       "name": "pen",
       "category": "writing",
       "use": "Writing and editing text",
+      "words": "write writing essay blog text edit schreiben artikel article",
       "sf": "pencil",
       "material": "edit",
       "web": "pencil"
@@ -200,6 +217,7 @@
       "name": "book",
       "category": "writing",
       "use": "Reading, books, manuals",
+      "words": "read reading manual novel library buch lesen",
       "sf": "book",
       "material": "menu_book",
       "web": "book-open"
@@ -208,6 +226,7 @@
       "name": "translate",
       "category": "writing",
       "use": "Languages and translation",
+      "words": "translation language languages übersetzung sprache englisch deutsch french spanish",
       "sf": "character.bubble",
       "material": "translate",
       "web": "languages"
@@ -216,6 +235,7 @@
       "name": "calendar",
       "category": "planning",
       "use": "Dates, events, scheduling",
+      "words": "date event schedule appointment week termin kalender woche",
       "sf": "calendar",
       "material": "calendar_today",
       "web": "calendar"
@@ -224,6 +244,7 @@
       "name": "checklist",
       "category": "planning",
       "use": "To-dos and checklists",
+      "words": "todo task tasks list plan planning planner aufgabe aufgaben liste",
       "sf": "checklist",
       "material": "checklist",
       "web": "list-checks"
@@ -232,6 +253,7 @@
       "name": "clock",
       "category": "planning",
       "use": "Time, reminders, deadlines",
+      "words": "time timer reminder deadline zeit wecker frist",
       "sf": "clock",
       "material": "schedule",
       "web": "clock"
@@ -240,6 +262,7 @@
       "name": "flag",
       "category": "planning",
       "use": "Milestones and priorities",
+      "words": "goal milestone ziel",
       "sf": "flag",
       "material": "flag",
       "web": "flag"
@@ -248,6 +271,7 @@
       "name": "target",
       "category": "planning",
       "use": "Goals",
+      "words": "focus okr strategy strategie",
       "sf": "scope",
       "material": "target",
       "web": "target"
@@ -256,6 +280,7 @@
       "name": "search",
       "category": "research",
       "use": "Looking something up",
+      "words": "find lookup research recherche suche suchen",
       "sf": "magnifyingglass",
       "material": "search",
       "web": "search"
@@ -264,6 +289,7 @@
       "name": "chart",
       "category": "research",
       "use": "Charts, numbers, analysis",
+      "words": "analysis analytics statistics stats dashboard metrics statistik analyse data daten",
       "sf": "chart.bar",
       "material": "bar_chart",
       "web": "chart-column"
@@ -272,6 +298,7 @@
       "name": "table",
       "category": "research",
       "use": "Tables and spreadsheets",
+      "words": "spreadsheet excel csv tabelle",
       "sf": "tablecells",
       "material": "table",
       "web": "table"
@@ -280,6 +307,7 @@
       "name": "globe",
       "category": "research",
       "use": "The web, websites",
+      "words": "web website site browser internet webseite homepage url",
       "sf": "globe",
       "material": "language",
       "web": "globe"
@@ -288,6 +316,7 @@
       "name": "school",
       "category": "learning",
       "use": "Courses, studying, exams",
+      "words": "study studies university course lecture exam studium uni vorlesung kurs klausur seminar lernen",
       "sf": "graduationcap",
       "material": "school",
       "web": "graduation-cap"
@@ -296,6 +325,7 @@
       "name": "idea",
       "category": "learning",
       "use": "Ideas and explanations",
+      "words": "brainstorm concept inspiration idee ideen",
       "sf": "lightbulb",
       "material": "lightbulb",
       "web": "lightbulb"
@@ -304,6 +334,7 @@
       "name": "flashcards",
       "category": "learning",
       "use": "Flashcards and practice",
+      "words": "anki vocabulary vokabeln karteikarten",
       "sf": "rectangle.on.rectangle",
       "material": "style",
       "web": "copy"
@@ -312,6 +343,7 @@
       "name": "math",
       "category": "learning",
       "use": "Math and formulas",
+      "words": "mathematics algebra calculus formula equation mathe mathematik",
       "sf": "function",
       "material": "functions",
       "web": "sigma"
@@ -320,6 +352,7 @@
       "name": "house",
       "category": "home",
       "use": "Home and household",
+      "words": "home apartment smarthome haus wohnung zuhause garden garten furniture möbel",
       "sf": "house",
       "material": "home",
       "web": "house"
@@ -328,6 +361,7 @@
       "name": "server",
       "category": "home",
       "use": "Servers and self-hosting",
+      "words": "homelab nas docker linux hosting backup cluster ubuntu debian vm",
       "sf": "externaldrive",
       "material": "hard_drive",
       "web": "hard-drive"
@@ -336,6 +370,7 @@
       "name": "network",
       "category": "home",
       "use": "Networks and Wi-Fi",
+      "words": "wifi vpn dns router netzwerk wlan sync",
       "sf": "wifi",
       "material": "wifi",
       "web": "wifi"
@@ -344,6 +379,7 @@
       "name": "laptop",
       "category": "home",
       "use": "Computers and setup",
+      "words": "mac macbook pc computer desktop windows",
       "sf": "laptopcomputer",
       "material": "laptop_mac",
       "web": "laptop"
@@ -352,6 +388,7 @@
       "name": "phone",
       "category": "home",
       "use": "Phones and mobile apps",
+      "words": "android iphone ios mobile handy smartphone launcher",
       "sf": "iphone.gen3",
       "material": "mobile",
       "web": "smartphone"
@@ -360,6 +397,7 @@
       "name": "key",
       "category": "home",
       "use": "Keys, passwords, access",
+      "words": "login password security secret auth token passwort anmeldung sicherheit",
       "sf": "key",
       "material": "key",
       "web": "key-round"
@@ -376,6 +414,7 @@
       "name": "person",
       "category": "people",
       "use": "A person, a contact",
+      "words": "profile contact profil",
       "sf": "person",
       "material": "person",
       "web": "user"
@@ -384,6 +423,7 @@
       "name": "group",
       "category": "people",
       "use": "A group, a team, a family",
+      "words": "team people meeting family friends familie freunde verein",
       "sf": "person.2",
       "material": "group",
       "web": "users"
@@ -392,6 +432,7 @@
       "name": "mail",
       "category": "people",
       "use": "Mail and messages",
+      "words": "email inbox newsletter post",
       "sf": "envelope",
       "material": "mail",
       "web": "mail"
@@ -400,6 +441,7 @@
       "name": "wallet",
       "category": "money",
       "use": "Money, budget, bills",
+      "words": "money budget finance tax taxes bank invest geld finanzen steuer steuern konto",
       "sf": "wallet.bifold",
       "material": "account_balance_wallet",
       "web": "wallet"
@@ -408,6 +450,7 @@
       "name": "cart",
       "category": "money",
       "use": "Shopping",
+      "words": "shop shopping buy order einkauf einkaufen kaufen",
       "sf": "cart",
       "material": "shopping_cart",
       "web": "shopping-cart"
@@ -416,6 +459,7 @@
       "name": "gift",
       "category": "money",
       "use": "Gifts and occasions",
+      "words": "present birthday christmas geschenk geburtstag weihnachten",
       "sf": "gift",
       "material": "redeem",
       "web": "gift"
@@ -424,6 +468,7 @@
       "name": "trip",
       "category": "travel",
       "use": "Trips and travel",
+      "words": "travel vacation flight holiday reise urlaub flug",
       "sf": "suitcase",
       "material": "luggage",
       "web": "luggage"
@@ -432,6 +477,7 @@
       "name": "map",
       "category": "travel",
       "use": "Maps and routes",
+      "words": "route navigation karte",
       "sf": "map",
       "material": "map",
       "web": "map"
@@ -440,6 +486,7 @@
       "name": "pin",
       "category": "travel",
       "use": "Places and addresses",
+      "words": "place location ort restaurant",
       "sf": "mappin.and.ellipse",
       "material": "location_on",
       "web": "map-pin"
@@ -448,6 +495,7 @@
       "name": "hiking",
       "category": "outdoor",
       "use": "Hiking and the outdoors",
+      "words": "hike mountain trail wandern wanderung berg",
       "sf": "figure.hiking",
       "material": "hiking",
       "web": "mountain-snow"
@@ -456,6 +504,7 @@
       "name": "bike",
       "category": "outdoor",
       "use": "Cycling",
+      "words": "bicycle cycling fahrrad rad",
       "sf": "bicycle",
       "material": "directions_bike",
       "web": "bike"
@@ -464,6 +513,7 @@
       "name": "running",
       "category": "outdoor",
       "use": "Running and sport",
+      "words": "run jogging marathon laufen",
       "sf": "figure.run",
       "material": "directions_run",
       "web": "footprints"
@@ -472,6 +522,7 @@
       "name": "heart",
       "category": "health",
       "use": "Health and wellbeing",
+      "words": "health doctor medicine gesundheit arzt",
       "sf": "heart",
       "material": "favorite",
       "web": "heart"
@@ -480,6 +531,7 @@
       "name": "food",
       "category": "health",
       "use": "Food, cooking, recipes",
+      "words": "recipe recipes cooking cook meal kitchen rezept rezepte kochen essen",
       "sf": "frying.pan",
       "material": "skillet",
       "web": "cooking-pot"
@@ -488,6 +540,7 @@
       "name": "fitness",
       "category": "health",
       "use": "Training",
+      "words": "gym workout training sport",
       "sf": "dumbbell",
       "material": "fitness_center",
       "web": "dumbbell"
@@ -496,6 +549,7 @@
       "name": "photo",
       "category": "media",
       "use": "Photos and images",
+      "words": "image picture camera foto bild bilder",
       "sf": "camera",
       "material": "photo_camera",
       "web": "camera"
@@ -504,6 +558,7 @@
       "name": "music",
       "category": "media",
       "use": "Music and audio",
+      "words": "song playlist audio podcast musik",
       "sf": "headphones",
       "material": "headphones",
       "web": "headphones"
@@ -512,6 +567,7 @@
       "name": "video",
       "category": "media",
       "use": "Video",
+      "words": "film movie youtube recording",
       "sf": "video",
       "material": "videocam",
       "web": "video"
@@ -520,6 +576,7 @@
       "name": "palette",
       "category": "media",
       "use": "Design and art",
+      "words": "design ui ux theme color logo icon icons farbe gestaltung",
       "sf": "paintbrush.pointed",
       "material": "brush",
       "web": "paintbrush"
@@ -528,6 +585,7 @@
       "name": "star",
       "category": "general",
       "use": "Favorites, anything important",
+      "words": "favorite favourite favorit",
       "sf": "star",
       "material": "star",
       "web": "star"
@@ -544,6 +602,7 @@
       "name": "gear",
       "category": "general",
       "use": "Settings and configuration",
+      "words": "settings config configuration setup einstellungen konfiguration",
       "sf": "gearshape",
       "material": "settings",
       "web": "settings"
@@ -552,6 +611,7 @@
       "name": "puzzle",
       "category": "general",
       "use": "Extensions and plugins",
+      "words": "plugin extension game integration spiel",
       "sf": "puzzlepiece",
       "material": "extension",
       "web": "puzzle"

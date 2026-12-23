@@ -46,9 +46,14 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    sits on the Activity icon.
 2. **New chat** (plain button) and a **search** icon button, which opens the
    quick-input capsule (the same one ⌘⇧F opens).
-3. **Projects as folders.** Several can be open; a collapsed folder shows the
-   loudest state inside it (needs you > failed > running > finished). Each
-   folder shows its recent chats, then "Show more".
+3. **Projects as boxes.** Each project is a box of its own
+   (`surface.sidebarBox`, `space.sm` apart), so the list reads as projects
+   and not as one block of text. On top its heading: the project's icon, its
+   name in semibold and, next to it, how many chats run or wait (amber when
+   one waits for the user). The chats below are indented: their glyphs start
+   where the project's name does. Several can be open; a press on the heading
+   folds the box, which then also shows a failed or finished chat's state.
+   Each box shows its recent chats, then "Show more".
 4. **Bottom icon row:** Memory, Activity, spacer, appearance (sun/moon), New
    project, Settings. Plain icon buttons with tooltips. Every icon button in the sidebar, the
    header's two included, is `control.heightMd` with the same glyph size. Memory, Activity and
@@ -93,7 +98,7 @@ Return keeps the text, Escape drops it. No pop-up.
 
 **Menus.** A chat: Rename, Choose Glyph…, Move to, Archive, Delete… (an approval
 card asks first). A copy: Continue Here. A project, from its "…" on hover: New
-Chat, Rename, Project Settings…, Show in Finder; its + starts a chat. Archived
+Chat, Rename, Choose Icon…, Project Settings…, Show in Finder; its + starts a chat. Archived
 chats are the collapsed "Archived (n)" row at the end of their project.
 
 ## Chat header
@@ -121,14 +126,22 @@ Catalog: section "Chat glyphs". No emoji in the interface.
   UI), `web` (the Lucide icon the catalog shows). Nothing is drawn by us.
   Generated: `AitvarasGlyph` (Swift, with `sfSymbol`), the catalog data.
 - **Fallback:** `chat` (a plain chat bubble), shown before a glyph is picked
-  and for any name outside the set.
+  and for any name outside the set. No agent can pick it, nor `folder`, which
+  no chat has: it is a project's.
 - **Picking** (`scripts/glyph-pick.mjs`, tested): in its first turn the
   chat's own agent calls `aitvaras_set_title` with a title and one name from
   the list (`pickInstruction`: every name with its use), so title and glyph
-  come in one call and no separate model runs. Names outside the set become the
-  fallback. **Once set, a glyph never changes on its own**, even when the
+  come in one call. If it doesn't, Aitvaras names the chat after the turn
+  (`docs/features/chat.md`, "Titles"). For a name outside the set, the words
+  of the title decide: `words` in `glyphs.json` lists some for each glyph, in
+  English and German. **Once set, a glyph never changes on its own**, even when the
   topic drifts, so a chat stays recognizable. It changes only when the user
   picks another or asks the agent for one.
+- **Projects** have a glyph from the same set. Aitvaras picks it: one whose
+  words the project's name uses, else the one the agent that names the
+  project's next chat picks along with it (no run of its own), else `folder`.
+  The user changes it with Choose Icon… or on the project page, and Automatic
+  goes back. The user's choice always wins, on every device.
 - **Picker:** a glass popover with a search field and the set as a grid grouped
   by category (34 pt cells, selected: selection tint and focus ring). Search
   matches the beginnings of words in the name, use and category ("hike" finds

@@ -1615,7 +1615,9 @@ impl Mover {
             project,
             agent: offer.agent.clone(),
             title: offer.title.chars().take(500).collect(),
-            glyph: aitvaras_tools::title::glyph_name(&offer.glyph).to_owned(),
+            glyph: aitvaras_tools::glyphs::known(&offer.glyph)
+                .unwrap_or_else(aitvaras_tools::glyphs::fallback)
+                .to_owned(),
             archived: offer.archived,
             automation_paused: offer.automation_paused,
             title_pending: offer.title_pending,
