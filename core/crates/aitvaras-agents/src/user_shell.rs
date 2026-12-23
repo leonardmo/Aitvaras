@@ -4,8 +4,8 @@
 //! Both CLIs take these from a snapshot of the shell, which the sandbox
 //! doesn't let them write ([`crate::sandbox`]). So each launch reads them
 //! first, inside its own sandbox and without network: nothing runs outside
-//! it that an agent may have changed (a script `.zshrc` loads, when the
-//! project is the home folder), and one launch can't set them for another.
+//! it that an agent may have changed. The values are only as good as the
+//! user's shell files and what those load.
 //!
 //! Only these variables, never all of them: the shell files may export API
 //! keys, which no launch gets by itself (D13).
@@ -75,7 +75,7 @@ async fn run(env: &[(String, String)], sandbox: &SandboxSpec) -> Option<Vec<(Str
             r#"[ -r "${ZDOTDIR:-$HOME}/.zshrc" ] && . "${ZDOTDIR:-$HOME}/.zshrc" </dev/null >/dev/null 2>&1"#
         }
         "bash" => r#"[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc" </dev/null >/dev/null 2>&1"#,
-        // Loads its files by itself.
+        // Loads its files by itself. Not tried with a real fish yet.
         "fish" => "",
         _ => return None,
     };

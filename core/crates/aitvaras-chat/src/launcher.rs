@@ -556,11 +556,7 @@ impl CliLauncher {
         let path = first_in_path(shell, &self.child_path(&program));
         env.retain(|(key, _)| key != "PATH");
         env.push(("PATH".to_owned(), path));
-        for (key, value) in shell {
-            if !env.iter().any(|(set, _)| set == key) {
-                env.push((key.clone(), value.clone()));
-            }
-        }
+        add_unset(&mut env, shell);
         let sandbox = sandbox::for_launch(kind, spec, host);
         if let Some(sandbox) = &sandbox {
             sandbox::program_reachable(sandbox, &program).map_err(|reason| {
@@ -669,6 +665,15 @@ impl CliLauncher {
             connection,
             missing_tools,
         })
+    }
+}
+
+/// Adds what the user's shell files set, except what the launch sets.
+fn add_unset(env: &mut Vec<(String, String)>, shell: &[(String, String)]) {
+    for (key, value) in shell {
+        if !env.iter().any(|(set, _)| set == key) {
+            env.push((key.clone(), value.clone()));
+        }
     }
 }
 
@@ -804,6 +809,17 @@ mod tests {
         assert_eq!(launcher.review_spec().unwrap().cwd, spec.cwd);
         std::fs::write(spec.cwd.join("left-behind"), "").unwrap();
         assert!(launcher.review_spec().is_err());
+    }
+
+    #[test]
+    fn the_shell_files_dont_replace_what_the_launch_sets() {
+        let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+        let mut env = vec![pair("JAVA_HOME", "/profile")];
+        add_unset(
+            &mut env,
+            &[pair("JAVA_HOME", "/shell"), pair("GOPATH", "/go")],
+        );
+        assert_eq!(env, [pair("JAVA_HOME", "/profile"), pair("GOPATH", "/go")]);
     }
 
     #[test]

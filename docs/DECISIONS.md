@@ -723,10 +723,12 @@ command comes with something they can judge.
   `shell-snapshots`, Codex's `shell_snapshots`) and what Claude Code's hooks
   set for a session (`session-env`). In the sandbox, commands therefore run
   without the user's shell aliases and functions, and a hook can't set
-  variables for later commands (`CLAUDE_ENV_FILE`). Not in container mode.
+  variables for later commands (`CLAUDE_ENV_FILE`); what a hook prints is
+  lost as well if it fails because of that. Not in container mode.
   They still get the user's `PATH` and a fixed list of tool folders
   (`JAVA_HOME`, `ANDROID_HOME` and the like): each launch reads them from the
-  user's shell files first (zsh, bash and fish, at most 5 s), inside its own
+  user's shell files first (zsh and bash; fish is untested; at most 5 s, then
+  without them), inside its own
   sandbox, because an agent may have changed what those load. Other
   variables stay behind, because they may be API keys (D13). Codex's `tmp`,
   where it keeps a session's helper commands, is read-only as well: each
