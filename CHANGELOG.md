@@ -65,6 +65,8 @@ Notable changes per release. The format follows
   next one within ten minutes could say that its port was taken.
 - A device that got a new key could lose copies of other devices' chats that it
   was set to keep. Nothing brought back those of a device that was gone.
+- Deleting a chat left the messages that still waited in its queue in the
+  database. They go with it now, and the update removes older ones.
 
 ## [0.2.0] - 2026-12-22
 
