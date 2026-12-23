@@ -1499,6 +1499,27 @@ async fn screens_whose_unsubscribe_was_lost_dont_lock_the_mac_out() {
         .await;
 }
 
+/// A port that is given back while a sign-in asks for it is no failure, and
+/// a device that is removed takes its listeners along.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_waits_for_its_port_and_ends_with_the_device() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let id = device(1).to_hex();
+    let remote = mac.core.on(&id).unwrap();
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = held.local_addr().unwrap().port();
+    let (taken, ()) = tokio::join!(remote.relay_login("one", port), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(held);
+    });
+    taken.unwrap();
+    mac.core.unpair(&id).await.unwrap();
+    eventually("the listener ends", || {
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+    })
+    .await;
+}
+
 /// #462: once a sign-in is over, this device stops listening for it, and
 /// the next one can use the port. Another one's listener stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1577,15 +1598,21 @@ async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
     let scratch = tempfile::tempdir().unwrap();
     let (port, _cli) = cli_port_marking(None).await;
     let (runner, _) = fake_login(scratch.path(), port);
-    let (server, mac, _net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let (server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let cards = ApprovalsMirror::new();
     let _cards = remote.subscribe_approvals(cards.clone());
     let request = remote.start_login(SignInCli::Codex, None).await.unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
 
-    // Without the device's page open, too, its port is free again (#462).
     let port = relay_login(&remote, &request.login).await.unwrap();
+    // A cancel that doesn't get there leaves the sign-in as it was.
+    let listens = || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+    net.set_online(device(1), false);
+    remote.cancel_login(&request.login).await.unwrap_err();
+    assert!(listens(), "the sign-in is still open there");
+    net.bring_back(device(1));
+    // Without the device's page open, too, its port is free again (#462).
     remote.cancel_login(&request.login).await.unwrap();
     remote.relay_login("the next one", port).await.unwrap();
     // Cards never time out (D14), so a stale one would wait forever.

@@ -4715,11 +4715,13 @@ impl RemoteDevice {
     }
 
     pub async fn cancel_login(&self, login: &str) -> Result<(), CoreError> {
-        self.client.stop_relay(self.device, login).await;
         self.done(Action::CancelLogin {
             login: login.to_owned(),
         })
-        .await
+        .await?;
+        // Not before: a cancel that didn't get there leaves the sign-in open.
+        self.client.stop_relay(self.device, login).await;
+        Ok(())
     }
 }
 

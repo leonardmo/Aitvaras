@@ -332,6 +332,7 @@ impl RemoteClient {
                 message: e.to_string(),
             })?;
         drop(peers);
+        self.stop_ended_relays(*id, &[]);
         self.devices
             .send_modify(|rows| rows.retain(|r| r.id != hex));
         let routes: Vec<u64> = self
@@ -353,6 +354,8 @@ impl RemoteClient {
         *peers = Peers::default();
         let saved = peers.save(&self.peers_file);
         drop(peers);
+        // Dropping them ends them.
+        self.relays().clear();
         self.devices.send_modify(Vec::clear);
         self.routes().clear();
         if let Ok(mut reports) = self.reports.lock() {
@@ -836,8 +839,8 @@ impl RemoteClient {
                 true
             }
             Err(error) => {
-                // The host decides; this listener only stops on success or
-                // when the login's window closes.
+                // The host decides; a refused callback doesn't end this
+                // listener.
                 respond(&mut stream, 400, &error.to_string()).await;
                 false
             }
