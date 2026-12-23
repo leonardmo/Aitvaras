@@ -76,8 +76,15 @@ public enum UpdateConfig {
         for (name, wanted) in Self.required where (info[name] as? Bool) != wanted {
             return "This build's update settings are incomplete (\(name))."
         }
+        // The feed's signature is required always: 0, not absent.
+        guard (info[Self.feedAlwaysSigned] as? NSNumber)?.doubleValue == 0 else {
+            return "This build's update settings are incomplete (\(Self.feedAlwaysSigned))."
+        }
         return nil
     }
+
+    /// 0 in every update-capable build, next to ``required``.
+    public static let feedAlwaysSigned = "SUSignedFeedFailureExpirationInterval"
 
     /// The Info.plist values every update-capable build has.
     public static let required: [(String, Bool)] = [

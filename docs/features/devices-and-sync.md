@@ -238,8 +238,9 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   update key, the feed must name this app, and the version must be newer
   than the running one. Anything else installs nothing and says why: a
   tampered or re-signed archive or feed, a feed without a signature, an
-  older or the same version, garbage. Sparkle does these checks
-  (`SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`, key rotation
+  older or the same version, garbage. The feed's signature is always
+  required, whatever earlier checks found. Sparkle does these checks
+  (`SURequireSignedFeed`, `SUSignedFeedFailureExpirationInterval` 0, `SUVerifyUpdateBeforeExtraction`, key rotation
   and package installs off); the app refuses to update when any of these
   settings is missing.
 - **Signing.** Every release is signed with one stable identity, so an

@@ -53,6 +53,7 @@ targets:
         # Each closes a way around the signature; UpdateConfig refuses to
         # update when one is missing.
         SURequireSignedFeed: true
+        SUSignedFeedFailureExpirationInterval: 0
         SURequireFeedBundleIdentifier: true
         SUVerifyUpdateBeforeExtraction: true
         SUAllowsKeyRotationBeforeExtraction: false
