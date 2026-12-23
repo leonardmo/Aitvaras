@@ -2823,6 +2823,7 @@ async fn deleted_project_ends_messages(archived: bool) {
 /// meanwhile. It would show as not delivered otherwise.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_that_arrived_is_never_answered_as_undelivered() {
+    use aitvaras_viewmodels::CoreError;
     use aitvaras_viewmodels::remote::wire::{
         Action, AppMessage, OfferedAttachment, PartInfo, Reply,
     };
@@ -2875,11 +2876,15 @@ async fn a_message_that_arrived_is_never_answered_as_undelivered() {
         .await
         .unwrap();
 
-    server
-        .core
-        .set_chat_archived(&chat.to_string(), true)
-        .await
-        .unwrap();
+    // Refused while the turns those messages started still run.
+    eventually_async(
+        async || match server.core.set_chat_archived(&chat.to_string(), true).await {
+            Ok(()) => true,
+            Err(CoreError::Invalid { message }) if message.contains("still working") => false,
+            Err(error) => panic!("{error}"),
+        },
+    )
+    .await;
     assert!(again(&text).await && again(&file).await, "archived");
     let gone: ProjectId = project.parse().unwrap();
     server
