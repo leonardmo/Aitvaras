@@ -557,15 +557,11 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     let mut created = ruleset.create().map_err(|e| fail(&e))?;
 
     // Every rule as (path, access). Rules only ever add access, and each
-    // covers everything below its path. A path with a denied one below it
-    // was a file when it got full rules: whatever it is by now, it gets
-    // only a file's.
-    let is_folder =
-        |path: &Path| path.is_dir() && !policy.deny_read.iter().any(|d| d.starts_with(path));
+    // covers everything below its path.
     let mut rules: Vec<(PathBuf, landlock::BitFlags<AccessFs>)> = Vec::new();
     let (readable, listable) = read_rules(Path::new("/"), &policy.deny_read);
     for path in readable {
-        let access = if is_folder(&path) { read } else { read & file };
+        let access = full_access(&path, &policy.deny_read, read);
         rules.push((path, access));
     }
     for path in listable {
@@ -588,7 +584,7 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
             .collect();
         let (writable, listable) = read_rules(dir, &inside);
         for path in writable {
-            let access = if is_folder(&path) { all } else { all & file };
+            let access = full_access(&path, &policy.deny_read, all);
             rules.push((path, access));
         }
         // Listed only: a rule covers everything below, the denied too.
@@ -626,6 +622,21 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
         ));
     }
     Ok(())
+}
+
+/// What a path from [`read_rules`] that isn't only listed gets of `access`.
+/// One with a denied path below it was a file when that was decided:
+/// whatever it is by now, it gets only a file's part.
+fn full_access(
+    path: &Path,
+    deny: &[PathBuf],
+    access: landlock::BitFlags<AccessFs>,
+) -> landlock::BitFlags<AccessFs> {
+    if path.is_dir() && !deny.iter().any(|d| d.starts_with(path)) {
+        access
+    } else {
+        access & AccessFs::from_file(MIN_ABI)
+    }
 }
 
 /// Opens `path` for a rule, but only if no link is on its way. The policy's
@@ -878,6 +889,23 @@ mod tests {
             listable,
             vec![root.clone(), root.join("home"), root.join("home/.config")]
         );
+    }
+
+    /// `.docker` was a file when the rules were split up, and is a folder
+    /// with something denied in it by now.
+    #[test]
+    fn a_folder_with_something_denied_gets_only_a_files_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (docker, other) = (root.join(".docker"), root.join("other"));
+        std::fs::create_dir(&docker).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let deny = [docker.join("config.json")];
+        for access in [AccessFs::from_read(MIN_ABI), AccessFs::from_all(MIN_ABI)] {
+            assert_eq!(full_access(&other, &deny, access), access);
+            let docker = full_access(&docker, &deny, access);
+            assert!(!docker.contains(AccessFs::ReadDir), "{docker:?}");
+        }
     }
 
     /// A rule was decided for a file or a folder: what took its place since
