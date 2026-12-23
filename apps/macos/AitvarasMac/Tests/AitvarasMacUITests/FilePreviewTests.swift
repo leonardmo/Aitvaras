@@ -33,6 +33,13 @@ final class FilePreviewTests: XCTestCase {
         XCTAssertEqual(link.scheme, FilePreview.scheme)
         XCTAssertEqual(FilePreview.path(in: link), path)
         XCTAssertEqual(FilePreview.path(in: link.absoluteString), path)
+        // A name may hold what a link reads as a fragment, a query or an
+        // escape (#402): the path comes back as it went in.
+        for marked in ["notes #2.md", "C#/notes.md", "what?.md", "50%25.md", "a%20b.md"] {
+            let link = try XCTUnwrap(FilePreview.link(marked))
+            XCTAssertEqual(FilePreview.path(in: link), marked)
+            XCTAssertEqual(FilePreview.path(in: link.absoluteString), marked)
+        }
         XCTAssertEqual(FilePreview.path(in: "src/a.rs:12"), nil)
         XCTAssertNil(FilePreview.path(in: URL(string: "https://example.org/a.rs")!))
         XCTAssertNil(FilePreview.path(in: URL(fileURLWithPath: path)))
@@ -63,17 +70,45 @@ final class FilePreviewTests: XCTestCase {
         }
     }
 
-    func testReadEditAndWriteTargetsAreFileLinks() {
-        for tool in ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"] {
-            XCTAssertTrue(TranscriptLayouts.names(file: tool), tool)
-        }
-        for tool in ["Bash", "Grep", "WebFetch", "Task"] {
-            XCTAssertFalse(TranscriptLayouts.names(file: tool), tool)
-        }
-        let read = QuietLine.tool("Read", "src/a.rs", file: true)
+    /// A tool row links the files its call names (#402): the path as the
+    /// call has it, however the row's line shortens it. Without files (a
+    /// command, or a chat whose files are on another device, #403) the
+    /// target is plain text.
+    func testAToolRowLinksTheFilesOfItsCall() {
+        let read = QuietLine.tool("Read", "src/a.rs", files: ["src/a.rs"])
         XCTAssertEqual(links(read), [FilePreview.link("src/a.rs")!])
         XCTAssertEqual(read.string, "Read  src/a.rs")
         XCTAssertEqual(links(QuietLine.tool("Bash", "cat src/a.rs")), [])
+        XCTAssertEqual(links(QuietLine.tool("Read", "src/a.rs")), [], "no file here")
+
+        // The line collapses spaces and is cut; the link isn't.
+        let long = "docs/" + String(repeating: "long ", count: 60) + "name  with  spaces.md"
+        let cut = QuietLine.tool("Edit", "docs/long long…", files: [long])
+        XCTAssertEqual(links(cut), [FilePreview.link(long)!])
+        XCTAssertEqual(cut.string, "Edit  docs/long long…")
+
+        // Several files: each name is its own link, in order.
+        let several = QuietLine.tool("edit", "a.rs, b, c.rs, a.rs", files: ["a.rs", "b, c.rs", "a.rs"])
+        XCTAssertEqual(links(several), ["a.rs", "b, c.rs", "a.rs"].map { FilePreview.link($0)! })
+        let hidden = QuietLine.tool("edit", "a.rs, …", files: ["a.rs", "gone.rs"])
+        XCTAssertEqual(links(hidden), [FilePreview.link("a.rs")!], "a name the line doesn't show has no link")
+    }
+
+    /// The transcript row passes the core's files on: a Read in a chat on
+    /// this Mac links, the same row in a copy of another device's chat
+    /// (the core sends no files) is text.
+    func testATranscriptToolRowLinksOnlyWithFiles() throws {
+        func row(_ files: [String]) -> NSAttributedString? {
+            let item = TranscriptItem.tool(
+                name: "Read", summary: "src/a b.rs", state: .succeeded, reason: nil, output: "",
+                outputCut: false, warnings: [], files: files)
+            for part in TranscriptLayouts.layout(item, actions: TranscriptActions()).parts {
+                if case .line(let line) = part { return line.text }
+            }
+            return nil
+        }
+        XCTAssertEqual(links(try XCTUnwrap(row(["src/a  b.rs"]))), [FilePreview.link("src/a  b.rs")!])
+        XCTAssertEqual(links(try XCTUnwrap(row([]))), [])
     }
 
     func testAClickOnAFileLinkPreviewsAndNeverOpensIt() throws {

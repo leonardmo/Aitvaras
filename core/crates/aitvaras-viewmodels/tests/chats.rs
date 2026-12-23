@@ -887,6 +887,163 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
         })
         .await;
 }
+/// Review of #403: General has a folder of its own without one being
+/// chosen, and its chats' files are there. A Read in such a chat names its
+/// file in the row and in the turn panel, and Quick Look finds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_in_general_names_its_files_without_a_chosen_folder() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Read".into(),
+        input: serde_json::json!({ "file_path": "a.md" }),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "c1".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::json!("text"),
+    });
+    let named = |mirror: &TranscriptMirror| {
+        let rows = mirror.window().rows;
+        let row = rows.iter().any(|row| {
+            matches!(&row.item, TranscriptItem::Tool { files, state: ToolRowState::Succeeded, .. }
+                if files == &["a.md".to_owned()])
+        });
+        let panel = rows
+            .iter()
+            .filter_map(|row| row.activity.as_ref())
+            .flat_map(|activity| activity.entries.iter())
+            .any(|entry| entry.files == ["a.md".to_owned()]);
+        row && panel
+    };
+    mirror.deliveries.until(|| named(&mirror)).await;
+
+    // Quick Look finds the file in General's own folder.
+    let folder = c.h.dir.path().join("projects/general");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.md"), "text").unwrap();
+    let file = folder.canonicalize().unwrap().join("a.md");
+    assert_eq!(
+        core.chat_file(&chat, "a.md").await.unwrap(),
+        Some(file.to_string_lossy().into_owned())
+    );
+
+    // A rename that failed didn't happen: its row keeps the old name. One
+    // that succeeded names the new one.
+    let rename = serde_json::json!({
+        "changes": [{"path": "old.rs", "kind": {"type": "update", "move_path": "new.rs"}}]
+    });
+    for (call, status, want, name) in [
+        ("c2", ToolStatus::Failed, ToolRowState::Failed, "old.rs"),
+        (
+            "c3",
+            ToolStatus::Succeeded,
+            ToolRowState::Succeeded,
+            "new.rs",
+        ),
+    ] {
+        agent.emit(AgentEvent::ToolStarted {
+            call: call.into(),
+            name: "edit".into(),
+            input: rename.clone(),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: call.into(),
+            status,
+            output: serde_json::json!(""),
+        });
+        mirror
+            .deliveries
+            .until(|| {
+                mirror.window().rows.iter().any(|row| {
+                    matches!(&row.item, TranscriptItem::Tool { name: tool, files, state, .. }
+                        if tool == "edit" && *state == want && files == &[name.to_owned()])
+                })
+            })
+            .await;
+    }
+    core.shutdown().await;
+}
+
+/// #402: a file's name may hold `#`, `?` or `%`. A path is tried as it is
+/// written before it is read as a link target, so such files open; a link
+/// with a fragment, a query or `%20` still finds its file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_files_with_marks_in_their_names_are_found() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("project");
+    std::fs::create_dir_all(folder.join("C#")).unwrap();
+    for name in [
+        "notes #2.md",
+        "C#/notes.md",
+        "what?.md",
+        "50%25.md",
+        "a b.md",
+        "plain.md",
+        "plain.md#top",
+    ] {
+        std::fs::write(folder.join(name), name).unwrap();
+    }
+    core.set_project_folder(&general(), Some(folder.to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let full = |name: &str| Some(folder.join(name).to_string_lossy().into_owned());
+
+    for (asked, found) in [
+        ("notes #2.md", "notes #2.md"),
+        ("C#/notes.md", "C#/notes.md"),
+        ("what?.md", "what?.md"),
+        ("what?.md:12", "what?.md"),
+        ("50%25.md", "50%25.md"),
+        // As a link target: decoded, and without a fragment or query.
+        ("a%20b.md", "a b.md"),
+        ("plain.md?raw=1", "plain.md"),
+        ("plain.md#L10", "plain.md"),
+        ("notes%20%232.md", "notes #2.md"),
+        // The file of that very name wins over the link reading.
+        ("plain.md#top", "plain.md#top"),
+    ] {
+        assert_eq!(
+            core.chat_file(&chat, asked).await.unwrap(),
+            full(found),
+            "{asked}"
+        );
+    }
+    // Outside the folder stays outside, however it is spelled or reached.
+    std::fs::write(root.path().join("secret.md"), "x").unwrap();
+    std::os::unix::fs::symlink(root.path().join("secret.md"), folder.join("out #1.md")).unwrap();
+    for asked in [
+        "gone #2.md",
+        "C#/../../secret.md",
+        "%2e%2e/secret.md",
+        "..%2fsecret.md",
+        "out #1.md",
+        "out%20%231.md",
+        "#",
+        "?",
+    ] {
+        assert_eq!(core.chat_file(&chat, asked).await.unwrap(), None, "{asked}");
+    }
+    core.shutdown().await;
+}
+
 /// Quick Look gets a file a chat names only when it is an existing file in
 /// the chat's folder; other paths, and unknown chats, get nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

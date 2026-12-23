@@ -41,6 +41,11 @@ Notable changes per release. The format follows
   click on a button sent two answers.
 - When two devices connected to each other at the same moment, the first request
   could fail if it took longer than two seconds.
+- Quick Look on the Mac opens files whose names hold `#`, `?` or `%`, files
+  with long paths or double spaces from a tool's row, and a file Codex
+  renamed under its new name. In copies of chats from other devices and in
+  chats that run elsewhere, files no longer look clickable in tool rows
+  and in the turn panel.
 - Chats of a device that took back "May use this device" kept looking live on
   the other device: a running chat seemed to run and its approvals stayed
   listed. They are now greyed out like an offline device's, and the approvals
@@ -67,6 +72,8 @@ Notable changes per release. The format follows
   next one within ten minutes could say that its port was taken.
 - A device that got a new key could lose copies of other devices' chats that it
   was set to keep. Nothing brought back those of a device that was gone.
+- Deleting a chat left the messages that still waited in its queue in the
+  database. They go with it now, and the update removes older ones.
 
 ## [0.2.0] - 2026-12-22
 
