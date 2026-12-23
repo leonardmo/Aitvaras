@@ -26,11 +26,11 @@ enum DeviceReach: Equatable {
         self = link != .online ? .offline : mayUse == false ? .notAllowed : .current
     }
 
-    /// The waiting cards to show of the ones it sent last. None of a device
-    /// that doesn't let this Mac in: they can't be answered from here, and
-    /// nothing says whether they still wait.
-    func waiting(_ cards: [ApprovalCardView]) -> [ApprovalCardView] {
-        self == .notAllowed ? [] : cards
+    /// The waiting cards to show of the ones a device sent last. None of a
+    /// device that doesn't let this Mac in, online or not: they can't be
+    /// answered from here, and nothing says whether they still wait.
+    static func waiting(_ cards: [ApprovalCardView], mayUse: Bool?) -> [ApprovalCardView] {
+        mayUse == false ? [] : cards
     }
 }
 
@@ -108,7 +108,9 @@ public final class PairedDevice {
     /// Its chats and cards here are what it shows now, not what it sent last.
     var isCurrent: Bool { reach == .current }
     /// Its waiting cards, as far as this Mac may see them.
-    public var waitingCards: [ApprovalCardView] { reach.waiting(approvals.rows) }
+    public var waitingCards: [ApprovalCardView] {
+        DeviceReach.waiting(approvals.rows, mayUse: row.mayUse ?? details?.mayUse)
+    }
     /// It says that this Mac may not use it. Its page can say so a moment
     /// before its row does.
     var isBlocked: Bool { (row.mayUse ?? details?.mayUse) == false }

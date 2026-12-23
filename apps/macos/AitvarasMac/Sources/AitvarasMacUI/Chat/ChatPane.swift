@@ -363,7 +363,12 @@ private struct MirrorBar: View {
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .lineLimit(1)
             Spacer()
-            if online, session.summary(of: mirror.chat.id, on: .device(mirror.owner)) != nil {
+            if reach == .notAllowed {
+                // Neither opening it there nor continuing here works until
+                // that device says yes: the button leads to its switch.
+                Button("Allow…") { session.showDevice(.device(mirror.owner)) }
+                    .buttonStyle(.aitvaras(.primary))
+            } else if online, session.summary(of: mirror.chat.id, on: .device(mirror.owner)) != nil {
                 Button("Open on \(owner)") {
                     session.select(.chat(mirror.chat.id, on: .device(mirror.owner)))
                 }

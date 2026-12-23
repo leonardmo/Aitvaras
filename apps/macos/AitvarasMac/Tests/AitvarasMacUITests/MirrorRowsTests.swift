@@ -64,9 +64,10 @@ final class MirrorRowsTests: XCTestCase {
         XCTAssertEqual(RowMarks().help(title: "a"), "a")
 
         // Its waiting cards are gone, and back with the permission.
-        XCTAssertEqual(DeviceReach.notAllowed.waiting([card("1")]).map(\.id), [])
-        XCTAssertEqual(DeviceReach.current.waiting([card("1")]).map(\.id), ["1"])
-        XCTAssertEqual(DeviceReach.offline.waiting([card("1")]).map(\.id), ["1"], "unchanged for an offline device")
+        // Also when the device goes offline before it gives it back.
+        XCTAssertEqual(DeviceReach.waiting([card("1")], mayUse: false).map(\.id), [])
+        XCTAssertEqual(DeviceReach.waiting([card("1")], mayUse: true).map(\.id), ["1"])
+        XCTAssertEqual(DeviceReach.waiting([card("1")], mayUse: nil).map(\.id), ["1"])
     }
 
     /// The open chat goes to its copy, as when its device goes offline.

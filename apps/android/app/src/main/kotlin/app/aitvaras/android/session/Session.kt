@@ -498,7 +498,7 @@ class PairedDevice(
     val isCurrent get() = reach == Reach.CURRENT
 
     /** Its waiting cards, as far as this phone may see them. */
-    val waitingCards: List<ApprovalCardView> get() = reach.waiting(approvals.rows)
+    val waitingCards: List<ApprovalCardView> get() = Reach.waiting(approvals.rows, row.mayUse ?: details?.mayUse)
 
     private val subscriptions = listOf(
         core.subscribeDevice(object : DeviceListener {

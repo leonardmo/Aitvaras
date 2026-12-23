@@ -4,6 +4,7 @@ import app.aitvaras.android.ui.chats.DeviceChats
 import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.chatFolders
+import app.aitvaras.android.ui.chats.line
 import app.aitvaras.android.ui.chats.mergedChats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -70,9 +71,15 @@ class ChatFoldersTest {
             id = "c", title = "Write a file", summary = "notes.txt", detail = "", projectName = null, canAllowForProject = true,
             conversation = false, createdMs = 0uL, chat = "1",
         )
-        assertEquals(emptyList<ApprovalCardView>(), Reach.NOT_ALLOWED.waiting(listOf(card)))
-        assertEquals(listOf(card), Reach.CURRENT.waiting(listOf(card)))
-        assertEquals(listOf(card), Reach.OFFLINE.waiting(listOf(card)))
+        assertEquals(emptyList<ApprovalCardView>(), Reach.waiting(listOf(card), mayUse = false))
+        assertEquals(listOf(card), Reach.waiting(listOf(card), mayUse = true))
+        assertEquals(listOf(card), Reach.waiting(listOf(card), mayUse = null))
+
+        // The row says why it is grey, and not that the device is offline.
+        assertEquals("Mac doesn't allow this phone", mergedChats(listOf(withdrawn), emptyList()).single().line)
+        assertEquals("Running on Mac", mergedChats(listOf(allowed), emptyList()).single().line)
+        val offline = DeviceChats("mac", "Mac", running, Reach.of(DeviceLink.OFFLINE, false))
+        assertEquals("Mac is offline", mergedChats(listOf(offline), emptyList()).single().line)
     }
 
     @Test
