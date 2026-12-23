@@ -176,6 +176,7 @@ private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolea
 fun RequestBody(request: RequestContent) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
         request.stopped?.let { RiskLine(R.drawable.sym_visibility, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
+        request.unreviewed?.let { NoteLine(R.drawable.sym_visibility, it) }
         val terminal = request.command != null
         val well = if (terminal) Modifier.background(terminalGround()) else Modifier.background(T.Color.Surface.cardWell())
         if (terminal || request.detail != null) {
@@ -207,6 +208,18 @@ fun terminalGround(): Brush {
 fun command(line: String) = buildAnnotatedString {
     withStyle(SpanStyle(color = T.Palette.Dusk.light)) { append("$ ") }
     withStyle(SpanStyle(color = Color.White, fontWeight = T.FontWeight.semibold)) { append(line) }
+}
+
+@Composable
+private fun NoteLine(@DrawableRes symbol: Int, text: String) {
+    Row(
+        Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()).padding(horizontal = T.Space.md, vertical = T.Space.sm)
+            .semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(T.Space.sm),
+    ) {
+        Symbol(symbol, Modifier.padding(top = 1.dp), tint = T.Color.Text.secondary(), size = T.Icon.frameSm)
+        Text(text, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+    }
 }
 
 @Composable

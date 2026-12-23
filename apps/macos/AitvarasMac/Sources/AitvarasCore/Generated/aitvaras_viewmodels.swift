@@ -5178,6 +5178,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      * the policy asked for on its own.
      */
     public var blocked: String?
+    /**
+     * Why the Auto reviewer couldn't judge this call at all, such as one
+     * too long for it. A calm note for the user, not a warning.
+     */
+    public var unreviewed: String?
     public var createdMs: UInt64
     /**
      * The chat that has to show this card itself: one of its agent's calls
@@ -5209,7 +5214,11 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
-         */blocked: String? = nil, createdMs: UInt64, 
+         */blocked: String? = nil, 
+        /**
+         * Why the Auto reviewer couldn't judge this call at all, such as one
+         * too long for it. A calm note for the user, not a warning.
+         */unreviewed: String? = nil, createdMs: UInt64, 
         /**
          * The chat that has to show this card itself: one of its agent's calls
          * to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -5224,6 +5233,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.canAllowForProject = canAllowForProject
         self.conversation = conversation
         self.blocked = blocked
+        self.unreviewed = unreviewed
         self.createdMs = createdMs
         self.chat = chat
     }
@@ -5253,6 +5263,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
                 conversation: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
+                unreviewed: FfiConverterOptionString.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 chat: FfiConverterOptionString.read(from: &buf)
         )
@@ -5268,6 +5279,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
         FfiConverterBool.write(value.conversation, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
+        FfiConverterOptionString.write(value.unreviewed, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.chat, into: &buf)
     }
@@ -18065,6 +18077,10 @@ public enum TranscriptItem: Equatable, Hashable {
          * Why the Auto reviewer stopped the call, on its card (D33).
          */blocked: String?, 
         /**
+         * Why it couldn't judge the call at all, such as one too long for
+         * it: a calm note, not a warning.
+         */unreviewed: String? = nil, 
+        /**
          * As on a tool row: "Search the web".
          */label: String? = nil
     )
@@ -18123,7 +18139,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
+        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 7: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -18188,7 +18204,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked,label):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked,unreviewed,label):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
@@ -18201,6 +18217,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(actionable, into: &buf)
             FfiConverterOptionTypeReviewingView.write(reviewing, into: &buf)
             FfiConverterOptionString.write(blocked, into: &buf)
+            FfiConverterOptionString.write(unreviewed, into: &buf)
             FfiConverterOptionString.write(label, into: &buf)
             
         
