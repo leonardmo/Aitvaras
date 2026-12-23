@@ -600,8 +600,9 @@ command comes with something they can judge.
   `~/.gnupg`, cloud CLIs, `.netrc`, keyrings, package registries' tokens
   such as `.npmrc`, `.pypirc`, `pip.conf`, `~/.gradle/gradle.properties` and
   `~/.cargo/credentials.toml`, also where a variable such as `CARGO_HOME`
-  in the account's settings or in Aitvaras's own environment moves them),
-  browser profiles, mail and
+  in the account's settings or in Aitvaras's own environment moves them;
+  `XDG_CONFIG_HOME` moves everything listed in `~/.config`), browser
+  profiles, mail and
   messages, Aitvaras's own state folder and the other agents' homes. A
   project folder inside a denied one (General's, inside the state folder)
   is carved out of it, and the rest stays denied; a denied path inside a

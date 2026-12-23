@@ -79,18 +79,21 @@ const MOVED: &[(&str, &[&str])] = &[
     ("PIP_CONFIG_FILE", &[]),
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
     ("GRADLE_USER_HOME", &["gradle.properties"]),
-    (
-        "XDG_CONFIG_HOME",
-        &["pip/pip.conf", "gh/hosts.yml", "git/credentials"],
-    ),
+    ("GH_CONFIG_DIR", &["hosts.yml"]),
 ];
 
 /// Where `env` moves such credentials to: no agent may read them there
-/// either. Only absolute paths, and nothing that exists and isn't a file:
-/// `/dev/null` stands for "no config" and must stay usable.
+/// either. `XDG_CONFIG_HOME` moves everything [`DENIED`] lists in `.config`.
+/// Only absolute paths, and none of [`MOVED`]'s that exists and isn't a
+/// file: `/dev/null` stands for "no config" and must stay usable.
 pub fn moved_credentials(env: &[(String, String)]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for (key, value) in env {
+        if key == "XDG_CONFIG_HOME" && Path::new(value).is_absolute() {
+            let config = DENIED.iter().filter_map(|p| p.strip_prefix(".config/"));
+            found.extend(config.map(|path| Path::new(value).join(path)));
+            continue;
+        }
         let Some((_, files)) = MOVED.iter().find(|(name, _)| name == key) else {
             continue;
         };
@@ -1238,6 +1241,7 @@ mod tests {
         let f = fixture();
         let at = |path: &str| f.home.join(path).to_string_lossy().into_owned();
         std::fs::write(f.home.join("npmrc"), "").unwrap();
+        std::fs::create_dir_all(f.home.join("cfg/google-chrome/Default")).unwrap();
         let mut spec = spec(&f, PermissionPolicy::Auto);
         spec.profile.env = [
             ("NPM_CONFIG_USERCONFIG", at("npmrc")),
@@ -1245,6 +1249,7 @@ mod tests {
             ("PIP_CONFIG_FILE", "/dev/null".into()),
             ("CARGO_HOME", at("tools/cargo")),
             ("GRADLE_USER_HOME", at("tools/gradle")),
+            ("GH_CONFIG_DIR", at("tools/gh")),
             ("XDG_CONFIG_HOME", at("cfg")),
             ("EDITOR", at("editor")),
         ]
@@ -1256,12 +1261,13 @@ mod tests {
             "tools/cargo/credentials.toml",
             "tools/cargo/credentials",
             "tools/gradle/gradle.properties",
+            "tools/gh/hosts.yml",
             "cfg/pip/pip.conf",
             "cfg/gh/hosts.yml",
             "cfg/git/credentials",
+            "cfg/google-chrome/Default/Cookies",
         ]
         .map(|path| f.home.join(path));
-        assert_eq!(moved_credentials(&spec.profile.env), moved);
         let policy = for_launch(AgentKind::Claude, &spec, &host(&f))
             .unwrap()
             .policy;

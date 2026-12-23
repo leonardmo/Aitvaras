@@ -798,6 +798,62 @@ mod tests {
         );
     }
 
+    /// A chat and a review run really launch with what [`CliLauncher::host`]
+    /// denies. The CLI is a script that tries to read a moved credential
+    /// and leaves what it got in its own home.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn no_launch_reads_moved_credentials() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, cargo, home, project] = ["bin", "cargo", "home", "project"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let secret = cargo.join("credentials.toml");
+        std::fs::write(&secret, "secret").unwrap();
+        let claude = bin.join("claude");
+        let script = format!(
+            "#!/bin/sh\n/bin/cat '{}' > '{}'/got-\"${{PWD##*/}}\" 2>&1\n",
+            secret.display(),
+            home.display()
+        );
+        std::fs::write(&claude, script).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Without the variable the script can read it, so it does try.
+        for moved in [true, false] {
+            let mut launcher = CliLauncher::from_environment();
+            launcher.home = Some(home.clone());
+            launcher.profile.home = Some(home.clone());
+            launcher.parent_env = vec![("PATH".into(), format!("{}:/bin", bin.display()))];
+            if moved {
+                let at = cargo.to_string_lossy().into_owned();
+                launcher.parent_env.push(("CARGO_HOME".into(), at));
+            }
+            let review = launcher.review_dir().unwrap();
+            // The script ends without a word, so neither start succeeds.
+            let mode = LaunchMode {
+                mode: Mode::Auto,
+                user_started: true,
+            };
+            let chat = launcher.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
+            assert!(chat.await.is_err());
+            let agent = launcher.review_agent(AgentKind::Claude).unwrap();
+            let _ = agent.start(SessionStart::New).await;
+            agent.shutdown().await;
+            for folder in [&project, &review] {
+                let name = folder.file_name().unwrap().to_string_lossy();
+                let got = std::fs::read_to_string(home.join(format!("got-{name}")))
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+                assert_eq!(got == "secret", !moved, "{}: {got}", folder.display());
+            }
+        }
+    }
+
     #[test]
     fn credentials_moved_by_the_environment_are_denied() {
         let mut launcher = CliLauncher::from_environment();
