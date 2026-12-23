@@ -74,6 +74,8 @@ private final class WheelChat {
         let event = CGEvent(
             scrollWheelEvent2Source: nil, units: points == 0 && lines != 0 ? .line : .pixel, wheelCount: 1,
             wheel1: lines + points, wheel2: 0, wheel3: 0)!
+        // A ⇧ held on this Mac would turn it sideways.
+        event.flags = []
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
         h.controller.scrollView.scrollWheel(with: NSEvent(cgEvent: event)!)

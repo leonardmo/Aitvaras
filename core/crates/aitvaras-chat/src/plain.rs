@@ -169,6 +169,21 @@ mod tests {
         assert_eq!(label("Bash", Tense::Done), None);
     }
 
+    /// Their text is never part of a row (D20, D16).
+    #[test]
+    fn memories_and_proposals_say_nothing() {
+        let memory = json!({"text": "secret"});
+        assert_eq!(target("mcp__aitvaras__aitvaras_memory_save", &memory), "");
+        let through =
+            json!({"server": "aitvaras", "name": "aitvaras_memory_save", "arguments": "secret"});
+        assert_eq!(target("mcp__aitvaras__call_tool", &through), "");
+        let proposal = json!({"changes": "secret"});
+        assert_eq!(
+            target("mcp__aitvaras__aitvaras_propose_configuration", &proposal),
+            ""
+        );
+    }
+
     #[test]
     fn no_input_shows_as_json() {
         assert_eq!(

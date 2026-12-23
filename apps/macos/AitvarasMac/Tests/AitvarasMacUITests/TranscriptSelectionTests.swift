@@ -267,4 +267,72 @@ final class TranscriptSelectionTests: XCTestCase {
         XCTAssertEqual(opened, ["src/main.rs"], "a drag opens nothing")
         XCTAssertEqual(copied(h), "Read  src/main.rs")
     }
+
+    /// Only the link itself opens: the field is as wide as the column.
+    func testAClickBesideOrBelowALinkOpensNothing() throws {
+        var opened: [String] = []
+        let before = FilePreview.open
+        defer { FilePreview.open = before }
+        FilePreview.open = { opened.append($0) }
+        let h = TranscriptHarness(width: 700)
+        show([
+            TranscriptRow(seq: 1, item: .tool(
+                name: "Read", summary: "src/main.rs", state: .succeeded, reason: nil, output: "", outputCut: false,
+                warnings: [], files: ["src/main.rs"])),
+            answer(2, "See [the docs](https://example.com/a)"),
+        ], in: h)
+        let file = try XCTUnwrap(fields(h, 1).first)
+        drag(h, from: point(file, x: file.bounds.width - 5), to: [])
+        XCTAssertEqual(opened, [])
+        let web = try XCTUnwrap(fields(h, 2).first)
+        func link(_ x: CGFloat, _ y: CGFloat) -> Any? { TranscriptSelection.link(in: web, at: NSPoint(x: x, y: y)) }
+        XCTAssertNotNil(link(50, web.bounds.midY))
+        XCTAssertNil(link(10, web.bounds.midY), "the words before it")
+        XCTAssertNil(link(web.bounds.width - 5, web.bounds.midY))
+        // A field taller than its text, as a row with a tall neighbor.
+        web.setFrameSize(NSSize(width: web.bounds.width, height: web.bounds.height + 60))
+        XCTAssertNil(link(50, web.isFlipped ? web.bounds.height - 4 : 4), "below the last line")
+    }
+
+    /// ⇧ click goes from where the last click was, and never leaves out
+    /// what lies between.
+    func testShiftClickSelectsFromTheLastClickAndSkipsNothing() throws {
+        let h = TranscriptHarness(width: 700)
+        show((1...6).map { answer($0, "Row \($0).") }, in: h)
+        drag(h, from: point(try XCTUnwrap(fields(h, 1).first), x: 0), to: [])
+        XCTAssertNil(copied(h))
+        // Rows the click never touched leave the window.
+        h.apply([.trimFront(count: 3)])
+        drag(h, from: point(try XCTUnwrap(fields(h, 5).first), x: 500), to: [], modifiers: .shift)
+        XCTAssertEqual(copied(h), (1...5).map { "Row \($0)." }.joined(separator: "\n\n"))
+        // Jumped somewhere else: the rows between were never here.
+        h.apply([.reset(
+            rows: (40...45).map { answer($0, "Row \($0).") }, total: 45, newer: 0, live: TranscriptLive(state: .seen),
+            streaming: nil)])
+        drag(h, from: point(try XCTUnwrap(fields(h, 41).first), x: 500), to: [], modifiers: .shift)
+        XCTAssertNil(copied(h))
+        drag(h, from: point(try XCTUnwrap(fields(h, 42).first), x: 500), to: [], modifiers: .shift)
+        XCTAssertEqual(copied(h), "Row 42.")
+    }
+
+    func testSpacePreviewsTheSelectedFileLink() throws {
+        var opened: [String] = []
+        let before = FilePreview.open
+        defer { FilePreview.open = before }
+        FilePreview.open = { opened.append($0) }
+        let h = TranscriptHarness(width: 700)
+        show([TranscriptRow(seq: 1, item: .tool(
+            name: "Read", summary: "src/main.rs", state: .succeeded, reason: nil, output: "", outputCut: false,
+            warnings: [], files: ["src/main.rs"]))], in: h)
+        let field = try XCTUnwrap(fields(h, 1).first)
+        let space = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: h.window.windowNumber,
+            context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        drag(h, from: point(field, x: 5), to: [], clicks: 2)
+        table(h).keyDown(with: space)
+        XCTAssertEqual(opened, [], "not on the link")
+        drag(h, from: point(field, x: 60), to: [], clicks: 2)
+        table(h).keyDown(with: space)
+        XCTAssertEqual(opened, ["src/main.rs"])
+    }
 }

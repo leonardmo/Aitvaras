@@ -12,6 +12,12 @@ final class TranscriptTableView: NSTableView {
     var pasteboard = NSPasteboard.general
 
     override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " ",
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           let caret = selection.caret, let fields = fieldsOfRow(caret.seq), fields.indices.contains(caret.field),
+           let path = FilePreview.path(in: fields[caret.field].text, at: caret.index) {
+            return FilePreview.open(path)
+        }
         super.keyDown(with: event)
         onUserKey?()
     }
@@ -31,7 +37,7 @@ final class TranscriptTableView: NSTableView {
 
     /// A click clears the selection, a drag selects from the nearest text,
     /// also when it starts beside it. Two clicks take the word, three the
-    /// paragraph; ⇧ moves the nearest end. A click on a link opens it.
+    /// paragraph; ⇧ selects from the last click. A click on a link opens it.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
@@ -41,8 +47,8 @@ final class TranscriptTableView: NSTableView {
         default: .field
         }
         guard let start = place(at: point, unit: unit) else { return selection.clear() }
-        if event.modifierFlags.contains(.shift), !selection.isEmpty {
-            selection.move(to: start.start)
+        if event.modifierFlags.contains(.shift) {
+            selection.move(to: start.start) { fieldsOfRow($0) != nil }
         } else {
             selection.start(at: start.start, to: start.end)
         }

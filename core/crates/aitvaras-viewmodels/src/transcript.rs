@@ -964,11 +964,11 @@ fn missing_picture(item: &TranscriptItem) -> bool {
     })
 }
 
-/// The command, path or query in one line; the tool's name when the input
-/// says nothing.
+/// The command, path or query in one line. When the input says nothing: the
+/// tool's name, or nothing if the call has plain words of its own.
 pub(crate) fn one_line(tool: &str, input: &serde_json::Value) -> String {
     let line = plain::target(tool, input);
-    if line.is_empty() {
+    if line.is_empty() && plain::label(tool, plain::Tense::Plain).is_none() {
         tool.to_owned()
     } else {
         line
@@ -1569,6 +1569,9 @@ mod tests {
         assert_eq!(one_line("Bash", &serde_json::Value::Null), "Bash");
         let search = serde_json::json!({"mode": "standard", "query": "tomatoes"});
         assert_eq!(one_line("WebSearch", &search), "tomatoes");
+        // A search that just started has no query yet.
+        let empty = serde_json::json!({"query": ""});
+        assert_eq!(one_line("web_search", &empty), "");
     }
 
     #[test]

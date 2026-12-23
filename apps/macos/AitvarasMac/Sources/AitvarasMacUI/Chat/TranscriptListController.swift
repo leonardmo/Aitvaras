@@ -269,16 +269,22 @@ public final class TranscriptListController: NSObject {
     /// A selection reaches further than the window: rows that leave it are
     /// copied from what they said.
     private func keepSelectedRows(leavingWith patches: [TranscriptPatch]) {
-        guard !tableView.selection.isEmpty else { return }
-        let leaves = patches.contains { patch in
-            switch patch {
-            case .reset, .trimFront, .trimBack: true
-            default: false
+        let selection = tableView.selection
+        func keep(_ rows: Range<Int>, above: Bool) {
+            for row in rows.clamped(to: window.rows.indices) {
+                let seq = window.rows[row].seq
+                if selection.needs(seq, leavingAbove: above) { selection.keep(seq, layout(ofRow: row).fields) }
             }
         }
-        guard leaves else { return }
-        for (row, entry) in window.rows.enumerated() where tableView.selection.covers(entry.seq) {
-            tableView.selection.keep(entry.seq, layout(ofRow: row).fields)
+        let count = window.rows.count
+        for patch in patches {
+            switch patch {
+            case .trimFront(let gone): keep(0..<Int(gone), above: true)
+            case .trimBack(let gone): keep(max(0, count - Int(gone))..<count, above: false)
+            case .reset:
+                for row in 0..<count where selection.covers(window.rows[row].seq) { keep(row..<row + 1, above: true) }
+            default: break
+            }
         }
     }
 

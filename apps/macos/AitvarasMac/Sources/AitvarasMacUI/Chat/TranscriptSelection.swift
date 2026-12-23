@@ -61,10 +61,14 @@ final class TranscriptSelection {
         focus = (start, end ?? start)
     }
 
-    /// ⇧ click: the end nearest to the click moves there.
-    func move(to position: Position) {
-        guard let ends else { return start(at: position) }
-        let fixed = position < ends.start ? ends.end : ends.start
+    /// ⇧ click: selects from the last click, or moves the nearest end.
+    /// Starts anew when the text of a row in between isn't here (`has`): a
+    /// copy never leaves rows out without a word.
+    func move(to position: Position, has: (UInt64) -> Bool) {
+        guard let from = ends ?? origin else { return start(at: position) }
+        let fixed = position < from.start ? from.end : from.start
+        let rows = min(fixed.seq, position.seq)...max(fixed.seq, position.seq)
+        guard rows.allSatisfy({ has($0) || kept[$0] != nil }) else { return start(at: position) }
         origin = (fixed, fixed)
         focus = (position, position)
     }
@@ -80,10 +84,19 @@ final class TranscriptSelection {
         ends.map { $0.start.seq <= seq && seq <= $0.end.seq } ?? false
     }
 
-    /// Keeps the text of a selected row that leaves the window.
-    func keep(_ seq: UInt64, _ fields: [Field]) {
-        if covers(seq) { kept[seq] = fields }
+    /// Whether a row that leaves the window is still needed: it's selected,
+    /// or between the last click and the rows that stay, where ⇧ click may
+    /// select it.
+    func needs(_ seq: UInt64, leavingAbove: Bool) -> Bool {
+        guard let from = ends ?? origin else { return false }
+        return leavingAbove ? seq >= from.start.seq : seq <= from.end.seq
     }
+
+    /// Keeps the text of a row that leaves the window.
+    func keep(_ seq: UInt64, _ fields: [Field]) { kept[seq] = fields }
+
+    /// Where a click left the caret, or the selection's start.
+    var caret: Position? { (ends ?? origin)?.start }
 
     /// Highlights the selected part of `rows`' fields (the visible ones, in
     /// order) and nothing else. Cheap when nothing changed.
@@ -169,9 +182,13 @@ final class TranscriptSelection {
 
     /// The character at `point` (in the field's coordinates), between
     /// characters as a caret would land.
-    static func index(in field: NSTextField, at point: NSPoint) -> Int {
+    static func index(in field: NSTextField, at point: NSPoint) -> Int { hit(in: field, at: point).caret }
+
+    /// Where a caret lands for `point`, and the character drawn under it,
+    /// if there is one.
+    private static func hit(in field: NSTextField, at point: NSPoint) -> (caret: Int, character: Int?) {
         let text = field.attributedStringValue
-        guard text.length > 0 else { return 0 }
+        guard text.length > 0 else { return (0, nil) }
         let inset: CGFloat = 2
         let storage = NSTextStorage(attributedString: text)
         let layout = NSLayoutManager()
@@ -185,25 +202,23 @@ final class TranscriptSelection {
         layout.ensureLayout(for: container)
         let y = field.isFlipped ? point.y : field.bounds.height - point.y
         let used = layout.usedRect(for: container)
-        if y < 0 { return 0 }
-        if y > used.maxY { return text.length }
+        if y < 0 { return (0, nil) }
+        if y > used.maxY { return (text.length, nil) }
         var fraction: CGFloat = 0
-        let glyph = layout.glyphIndex(
-            for: NSPoint(x: point.x - inset, y: y), in: container, fractionOfDistanceThroughGlyph: &fraction)
-        var index = layout.characterIndexForGlyph(at: glyph)
-        if fraction > 0.5 { index += 1 }
-        return min(max(0, index), text.length)
+        let place = NSPoint(x: point.x - inset, y: y)
+        let glyph = layout.glyphIndex(for: place, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        let index = layout.characterIndexForGlyph(at: glyph)
+        let drawn = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        return (
+            min(max(0, fraction > 0.5 ? index + 1 : index), text.length),
+            drawn.contains(place) && index < text.length ? index : nil)
     }
 
-    /// The link under `point` (in the field's coordinates).
+    /// The link drawn under `point` (in the field's coordinates), not one
+    /// that is merely the nearest text.
     static func link(in field: NSTextField, at point: NSPoint) -> Any? {
-        guard field.bounds.contains(point) else { return nil }
-        let text = field.attributedStringValue
-        let index = Self.index(in: field, at: point)
-        return [index, index - 1].lazy
-            .filter { $0 >= 0 && $0 < text.length }
-            .compactMap { text.attribute(.link, at: $0, effectiveRange: nil) }
-            .first
+        guard field.bounds.contains(point), let character = hit(in: field, at: point).character else { return nil }
+        return field.attributedStringValue.attribute(.link, at: character, effectiveRange: nil)
     }
 }
 
