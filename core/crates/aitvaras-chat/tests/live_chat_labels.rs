@@ -16,7 +16,9 @@ use aitvaras_testkit::ManualClock;
 use aitvaras_testkit::record::{CLAUDE_MODEL, CODEX_MODEL, profile_home};
 use aitvaras_tools::{Gateway, MemorySecrets};
 
-async fn live_title(kind: AgentKind, model: &str) {
+/// `offered`: the agent has the tool that names its chat. Without it Aitvaras
+/// asks once the turn has ended.
+async fn live_title(kind: AgentKind, model: &str, offered: bool) {
     let dir = tempfile::tempdir().unwrap();
     let profile = Profile {
         name: "recording".into(),
@@ -54,8 +56,12 @@ async fn live_title(kind: AgentKind, model: &str) {
     ));
     let launcher = CliLauncher::from_environment()
         .with_denied(vec![dir.path().to_path_buf()])
-        .with_profile(profile, model)
-        .with_gateway(gateway);
+        .with_profile(profile, model);
+    let launcher = if offered {
+        launcher.with_gateway(gateway)
+    } else {
+        launcher
+    };
     let service = ChatService::new(
         store.clone(),
         engine,
@@ -83,7 +89,7 @@ async fn live_title(kind: AgentKind, model: &str) {
                 "Unexpected approvals: {:?}",
                 cards.iter().map(|card| &card.tool).collect::<Vec<_>>()
             );
-            if !chat.status.is_active() {
+            if !chat.status.is_active() && (offered || !chat.title_pending) {
                 break chat;
             }
             changes.recv().await.unwrap();
@@ -110,22 +116,42 @@ async fn live_title(kind: AgentKind, model: &str) {
         .read(|conn| activity::range(conn, 1, u64::MAX >> 2))
         .unwrap();
     assert!(entries.iter().any(|entry| {
-        entry.tool == aitvaras_agents::launch::SET_CHAT_TITLE_TOOL
+        entry.tool
+            == if offered {
+                aitvaras_agents::launch::SET_CHAT_TITLE_TOOL
+            } else {
+                "chat.name"
+            }
             && entry.provenance.chat == Some(id)
             && matches!(entry.outcome, aitvaras_model::Outcome::Succeeded { .. })
     }));
     assert_ne!(chat.title, "Explain how to prune basil in");
-    assert!((2..=4).contains(&chat.title.split_whitespace().count()));
+    let words = 2..=if offered { 4 } else { 5 };
+    assert!(words.contains(&chat.title.split_whitespace().count()));
+    println!("{}: {}", chat.title, chat.glyph);
+    assert!(!["chat", "folder"].contains(&chat.glyph.as_str()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "live: uses a signed-in Claude Code profile"]
 async fn claude_titles_its_own_chat() {
-    live_title(AgentKind::Claude, CLAUDE_MODEL).await;
+    live_title(AgentKind::Claude, CLAUDE_MODEL, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "live: uses a signed-in Claude Code profile"]
+async fn a_claude_chat_its_agent_didnt_name_gets_a_name() {
+    live_title(AgentKind::Claude, CLAUDE_MODEL, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "live: uses a signed-in Codex profile"]
 async fn codex_titles_its_own_chat() {
-    live_title(AgentKind::Codex, CODEX_MODEL).await;
+    live_title(AgentKind::Codex, CODEX_MODEL, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "live: uses a signed-in Codex profile"]
+async fn a_codex_chat_its_agent_didnt_name_gets_a_name() {
+    live_title(AgentKind::Codex, CODEX_MODEL, false).await;
 }

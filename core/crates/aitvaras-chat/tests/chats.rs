@@ -2147,10 +2147,14 @@ async fn a_name_or_glyph_the_user_set_meanwhile_stays() {
         let (s, chat) = unnamed(&launcher, LAUNCHER_ANSWER).await;
         launcher.latest().end_turn();
         s.finish_turn(chat, None).await;
-        s.wait_until("the question", |_| {
-            (launcher.name_prompts.lock().unwrap().len() == 1).then_some(())
+        // Asking changes nothing in the store.
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while launcher.name_prompts.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
         })
-        .await;
+        .await
+        .expect("the question");
         s.service.set_glyph(chat, "star").await.unwrap();
         if rename {
             s.service.rename(chat, "Mine").await.unwrap();
