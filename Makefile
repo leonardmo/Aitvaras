@@ -75,7 +75,7 @@ live: ## Live provider checks against the installed CLIs
 # How agents find the gateway's tools changes with their versions. AGENT=claude|codex|all,
 # RUNS=<n>. After a CLI update and before a release.
 live-gateway: ## Real Claude Code and Codex chats use Aitvaras's tools (cheapest models)
-	scripts/live-gateway.sh $(or $(AGENT),all) $(or $(RUNS),1)
+	scripts/live-gateway.sh $(or $(AGENT),all) $(or $(RUNS),1) $(or $(PART),tools)
 
 release: project ## Release app build into .build/DerivedData
 	$(call xcodebuild_logged,Release,.build/DerivedData)

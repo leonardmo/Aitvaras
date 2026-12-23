@@ -639,6 +639,15 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
+        if chat.is_some()
+            && let Some(instructions) = &mut spec.instructions
+        {
+            instructions.push_str("\n\n");
+            instructions.push_str(match connection {
+                Some(_) => SETUP,
+                None => SETUP_WITHOUT_TOOLS,
+            });
+        }
         // Outside the sandbox both CLIs read the shell files themselves.
         let shell = match sandbox::for_launch(kind, &spec, &host) {
             Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
@@ -720,6 +729,31 @@ starting with \"Finished:\" that says what changed.
 Entries are plain text only: no Markdown, no emoji, no lists, no filler such as \"Let me\" or \
 \"I'll now\". Use the user's language. Keep names exact. Narration is a progress \
 report, not the answer: the answer still goes into your normal reply.";
+
+/// Where servers, settings and permissions are changed, for a chat that has
+/// Aitvaras's tools (settings-and-proposals.md). The CLIs' own prompts name
+/// their own setup, which never reaches these chats (`--strict-mcp-config`,
+/// D13). What a tool can do now belongs in its description, not here: a
+/// resumed Codex thread may keep the text it started with.
+pub const SETUP: &str = "\
+You run inside Aitvaras, not in your own CLI's terminal. MCP servers, settings and permissions \
+change only through Aitvaras: read them with the aitvaras MCP server's tool \
+aitvaras_read_settings and propose changes with its aitvaras_propose_configuration, which \
+shows a card in this chat for the user to approve. Asked to connect a service or add an MCP \
+server, find its address and propose it yourself in the same turn.
+
+Your CLI's own setup doesn't reach Aitvaras chats: slash commands such as /mcp, /config and \
+/permissions, `claude mcp add`, `codex mcp`, and the CLI's config files. Never send the user to \
+a terminal or a slash command to connect a server, sign in to one or change a setting, and \
+don't edit those files for it.";
+
+/// [`SETUP`] for a chat that has to run without Aitvaras's tools.
+pub const SETUP_WITHOUT_TOOLS: &str = "\
+You run inside Aitvaras, not in your own CLI's terminal. MCP servers, settings and permissions \
+change only through Aitvaras, and its tools aren't available in this chat right now, so say \
+that instead of trying. Your CLI's own setup doesn't reach Aitvaras chats: slash commands such \
+as /mcp, /config and /permissions, `claude mcp add`, `codex mcp`, and the CLI's config files. \
+Never send the user to a terminal or a slash command for it, and don't edit those files for it.";
 
 /// The user's instructions for the project, for the agent (projects.md).
 fn project_note(instructions: &str) -> Option<String> {
@@ -900,6 +934,103 @@ mod tests {
         }
     }
 
+    /// A chat is told how servers and settings change in Aitvaras, naming
+    /// the tools only when it has them. A launch that isn't a chat's isn't.
+    #[cfg(target_os = "macos")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chat_is_told_where_servers_and_settings_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let script = |path: &Path, body: String| {
+            std::fs::write(path, body).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        // Short, for the socket's path.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, home, project] = ["bin", "home", "project"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let got = home.join("got");
+        script(
+            &bin.join("claude"),
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", got.display()),
+        );
+        script(&bin.join("helper"), "#!/bin/sh\n".into());
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: root.join("aitvaras.db"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let engine = aitvaras_policy::Engine::new(
+            store.clone(),
+            aitvaras_policy::ToolRegistry::new(),
+            Arc::new(aitvaras_model::NoNotifier),
+        );
+        let gateway = |program: PathBuf| {
+            Arc::new(ChatGateway::new(
+                Arc::new(aitvaras_tools::Gateway::new(
+                    store.clone(),
+                    engine.clone(),
+                    Arc::new(aitvaras_tools::MemorySecrets::new()),
+                )),
+                root.join("s"),
+                crate::gateway::Helper {
+                    program,
+                    args: Vec::new(),
+                },
+            ))
+        };
+        let state = tokio::sync::watch::channel(aitvaras_tools::CallState {
+            mode: Mode::Auto,
+            turn: None,
+        });
+        let chat = ChatLaunch {
+            instructions: String::new(),
+            account: None,
+            edit_hook: None,
+            chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
+            project: ProjectId::GENERAL,
+            state: state.1,
+            title_input: None,
+            reviewer: None,
+            model: String::new(),
+            effort: String::new(),
+        };
+        for (helper, chat, note) in [
+            ("helper", Some(&chat), Some(SETUP)),
+            ("missing", Some(&chat), Some(SETUP_WITHOUT_TOOLS)),
+            ("helper", None, None),
+        ] {
+            let mut launcher =
+                CliLauncher::from_environment().with_gateway(gateway(bin.join(helper)));
+            launcher.home = Some(home.clone());
+            launcher.profile.home = Some(home.clone());
+            launcher.parent_env = vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+            // The script ends without a word, so the start fails.
+            let start = launcher.start(
+                AgentKind::Claude,
+                &project,
+                SessionStart::New,
+                LaunchMode::default(),
+                chat,
+            );
+            assert!(start.await.is_err());
+            let args = std::fs::read_to_string(&got).unwrap();
+            for known in [SETUP, SETUP_WITHOUT_TOOLS] {
+                assert_eq!(
+                    args.contains(known),
+                    note == Some(known),
+                    "{helper}: {args}"
+                );
+            }
+        }
+    }
+
     /// A sandboxed chat's CLI gets the user's shell's `PATH` first and its
     /// tool folders; Full access outside the sandbox reads them by itself.
     #[cfg(target_os = "macos")]
@@ -997,6 +1128,20 @@ mod mode_tests {
         }
         // The parser's math syntax, not the bracket forms it can't see.
         assert!(instructions.contains("not \\(...\\)"));
+    }
+
+    /// A renamed tool must not leave the instructions naming one that
+    /// doesn't exist.
+    #[test]
+    fn the_setup_note_names_real_tools_and_only_where_they_exist() {
+        assert!(SETUP.contains(aitvaras_model::CONFIGURATION_PROPOSAL_TOOL));
+        assert!(SETUP.contains(aitvaras_model::READ_SETTINGS_TOOL));
+        assert!(!SETUP_WITHOUT_TOOLS.contains("aitvaras_"));
+        for note in [SETUP, SETUP_WITHOUT_TOOLS] {
+            for own in ["/mcp", "claude mcp add", "codex mcp", "terminal"] {
+                assert!(note.contains(own), "{own}");
+            }
+        }
     }
 
     #[test]

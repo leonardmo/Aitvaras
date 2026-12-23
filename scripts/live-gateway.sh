@@ -5,16 +5,23 @@
 # notices when one stops finding them. Run it after a CLI update and before a
 # release. Spends a little usage, on the cheapest models.
 #
-# Usage: scripts/live-gateway.sh [claude|codex|all] [runs]
+# Usage: scripts/live-gateway.sh [claude|codex|all] [runs] [tools|setup]
 #
-# Claude Code uses the recording profile (docs/TESTING.md, "Re-recording agent
-# fixtures"), Codex its own login.
+# tools (default): the agents find and call the tools. setup: asked to connect
+# a service, they propose it in Aitvaras and don't send the user to their own
+# CLI's setup; each run's answers stay in its log to read.
+#
+# Both use the recording profile (docs/TESTING.md, "Re-recording agent
+# fixtures").
 set -uo pipefail
 cd "$(dirname "$0")/../core" || exit 1
-which="${1:-all}" runs="${2:-1}"
+which="${1:-all}" runs="${2:-1}" part="${3:-tools}"
 case "$which" in all) agents="claude codex" ;; claude|codex) agents="$which" ;;
     *) echo "unknown agent: $which (claude, codex or all)" >&2; exit 2 ;; esac
 [[ "$runs" =~ ^[1-9][0-9]?$ ]] || { echo "runs must be 1 to 99" >&2; exit 2; }
+
+case "$part" in tools) does=uses_aitvarass_tools ;; setup) does=sets_servers_up_in_aitvaras ;;
+    *) echo "unknown part: $part (tools or setup)" >&2; exit 2 ;; esac
 
 record=crates/aitvaras-testkit/src/record.rs
 model() { sed -n "s/^pub const $1: &str = \"\(.*\)\";/\1/p" "$record"; }
@@ -31,6 +38,7 @@ for agent in $agents; do
             printf 'export CLAUDE_CONFIG_DIR=%q\n' "${AITVARAS_RECORD_HOME:-$HOME/.aitvaras-record}/claude"
             printf 'exec %q "$@" --model %q\n' "$cli" "$claude_model"
         else
+            printf 'export CODEX_HOME=%q\n' "${AITVARAS_RECORD_HOME:-$HOME/.aitvaras-record}/codex"
             printf 'exec %q -c model=%q -c model_reasoning_effort=low "$@"\n' "$cli" "$codex_model"
         fi
     } > "$tmp/$agent"
@@ -44,8 +52,8 @@ bin="${CARGO_TARGET_DIR:-$PWD/target}/debug"
 export PATH="$tmp:$PATH" AITVARAS_LIVE_FAKE="$bin/aitvaras-mcp-fake"
 failed=0 blocked=0
 for agent in $agents; do
-    test=a_codex_chat_uses_aitvarass_tools
-    [[ $agent == claude ]] && test=a_claude_code_chat_uses_aitvarass_tools
+    test=a_codex_chat_$does
+    [[ $agent == claude ]] && test=a_claude_code_chat_$does
     for ((i = 1; i <= runs; i++)); do
         # Both helpers: the Mac app's, then the server's.
         helper="$bin/aitvaras-mcp"
@@ -72,7 +80,7 @@ for agent in $agents; do
 done
 ../scripts/sweep-test-leftovers.sh
 ((failed)) && exit 1
-rm -rf "$tmp"
+[[ $part == setup ]] && echo "answers: $tmp" || rm -rf "$tmp"
 # 3: not a result either way.
 ((blocked)) && exit 3
 exit 0

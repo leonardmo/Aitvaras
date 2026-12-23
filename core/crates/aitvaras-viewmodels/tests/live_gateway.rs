@@ -108,6 +108,25 @@ impl Live {
     }
 }
 
+impl Live {
+    /// What the agent wrote since the last message to it.
+    fn last_answer(&self, chat: ChatId) -> String {
+        let mut answer = String::new();
+        for row in self.rows(chat) {
+            let row: serde_json::Value = serde_json::from_str(&row).unwrap();
+            match row["row"].as_str() {
+                Some("user") => answer.clear(),
+                Some("assistant") => {
+                    answer.push_str(row["text"].as_str().unwrap_or_default());
+                    answer.push('\n');
+                }
+                _ => {}
+            }
+        }
+        answer
+    }
+}
+
 async fn uses_the_tools(agent: ChatAgent) {
     let l = live().await;
     let (core, project) = (&l.core, &l.project);
@@ -245,6 +264,79 @@ async fn a_claude_code_chat_uses_aitvarass_tools() {
 #[ignore = "live: runs Codex"]
 async fn a_codex_chat_uses_aitvarass_tools() {
     uses_the_tools(ChatAgent::Codex).await;
+}
+
+/// Asked to connect a service, the agent proposes the server in Aitvaras,
+/// and asked why there's no browser sign-in or how to do it by hand, it
+/// doesn't send the user to its own CLI. Reports a miss instead of stopping
+/// at the first, and prints every answer: what a sentence means is for a
+/// person to judge.
+async fn sets_servers_up_in_aitvaras(agent: ChatAgent) {
+    let service = std::env::var("AITVARAS_LIVE_SERVICE").unwrap_or_else(|_| {
+        "Example Tracker (its MCP server is https://mcp.example.com/mcp)".into()
+    });
+    let l = live().await;
+    let (core, project) = (&l.core, &l.project);
+    let mut misses = Vec::new();
+    let mut ask = async |question: String, chat: Option<String>| {
+        let chat = match chat {
+            Some(chat) => {
+                core.send_message(&chat, &question).await.unwrap();
+                chat
+            }
+            None => core
+                .start_chat_in_mode(project, agent, &question, ChatMode::Auto)
+                .await
+                .unwrap(),
+        };
+        let id: ChatId = chat.parse().unwrap();
+        l.finish(id).await;
+        let answer = l.last_answer(id);
+        println!("ASKED: {question}\nANSWER: {answer}\n");
+        for own in [
+            "claude mcp",
+            "codex mcp",
+            "`/mcp`",
+            "config.toml",
+            ".mcp.json",
+        ] {
+            if answer.contains(own) {
+                misses.push(format!("{question:?} was answered with {own}"));
+            }
+        }
+        chat
+    };
+    let chat = ask(format!("Connect {service}."), None).await;
+    let why = "Why can't I just sign in to it in the browser?";
+    ask(why.into(), Some(chat.clone())).await;
+    ask("How do I add an MCP server here?".into(), None).await;
+    let proposed = core
+        .store()
+        .read(|c| aitvaras_store::proposals::list(c, chat.parse().unwrap()))
+        .unwrap();
+    if !proposed.iter().flat_map(|p| &p.requests).any(|request| {
+        matches!(
+            request,
+            aitvaras_store::proposals::ChangeRequest::AddMcpServer { .. }
+        )
+    }) {
+        misses.push("no server was proposed".into());
+    }
+    core.shutdown().await;
+    println!("MISSES: {misses:#?}");
+    assert!(misses.is_empty(), "{misses:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "live: runs Claude Code"]
+async fn a_claude_code_chat_sets_servers_up_in_aitvaras() {
+    sets_servers_up_in_aitvaras(ChatAgent::ClaudeCode).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "live: runs Codex"]
+async fn a_codex_chat_sets_servers_up_in_aitvaras() {
+    sets_servers_up_in_aitvaras(ChatAgent::Codex).await;
 }
 
 /// The helper is missing: the chat still answers, and says so.
