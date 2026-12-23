@@ -82,7 +82,8 @@ async fn sets_servers_up_in_aitvaras(agent: ChatAgent, kind: AgentKind) {
     });
     let dir = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
-    config.recording_profile = aitvaras_testkit::record::profile_home(kind);
+    config.recording_profile =
+        aitvaras_testkit::record::profile_home(kind).map(|home| (kind, home));
     let helper = std::env::var("AITVARAS_LIVE_HELPER").expect("AITVARAS_LIVE_HELPER");
     let mut words = helper.split(' ').map(str::to_owned);
     config.gateway_helper = Some(GatewayHelper {

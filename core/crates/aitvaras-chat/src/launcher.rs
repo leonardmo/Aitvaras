@@ -644,7 +644,7 @@ impl CliLauncher {
                 Some(_) => SETUP,
                 None => SETUP_WITHOUT_TOOLS,
             };
-            add_setup(&mut spec, setup, resumed_codex);
+            add_setup(&mut spec, setup);
         }
         // Outside the sandbox both CLIs read the shell files themselves.
         let shell = match sandbox::for_launch(kind, &spec, &host) {
@@ -741,8 +741,8 @@ shows a card in this chat for the user to approve. Asked to connect a service or
 server, find its address and propose it yourself in the same turn.
 
 Your CLI's own setup doesn't reach Aitvaras chats: slash commands such as /mcp, /config and \
-/permissions, `claude mcp add`, `codex mcp`, and the CLI's config files. Never send the user to \
-a terminal or a slash command to connect a server, sign in to one or change a setting, and \
+/permissions, `claude mcp add`, `codex mcp`, and its config files in the home folder. Never send \
+the user to a terminal or a slash command to connect a server, sign in to one or change a setting, and \
 don't edit those files for it.";
 
 /// [`SETUP`] for a chat that has to run without Aitvaras's tools.
@@ -750,27 +750,24 @@ pub const SETUP_WITHOUT_TOOLS: &str = "\
 You run inside Aitvaras, not in your own CLI's terminal. MCP servers, settings and permissions \
 change only through Aitvaras, and its tools aren't available in this chat right now, so say \
 that instead of trying. Your CLI's own setup doesn't reach Aitvaras chats: slash commands such \
-as /mcp, /config and /permissions, `claude mcp add`, `codex mcp`, and the CLI's config files. \
-Never send the user to a terminal or a slash command for it, and don't edit those files for it.";
+as /mcp, /config and /permissions, `claude mcp add`, `codex mcp`, and its config files in the \
+home folder. Never send the user to a terminal or a slash command for it, and don't edit those \
+files for it.";
 
 /// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
 /// keep the instructions it started with, the other one of the two among
-/// them, so it hears it in its first turn too.
-fn add_setup(spec: &mut LaunchSpec, setup: &str, resumed_codex: bool) {
+/// them, so it hears it in its first turn too, like the rest of what
+/// [`CliLauncher::spec`] says there for one.
+fn add_setup(spec: &mut LaunchSpec, setup: &str) {
     if let Some(instructions) = &mut spec.instructions {
         instructions.push_str("\n\n");
         instructions.push_str(setup);
     }
-    if resumed_codex {
-        let earlier = spec
-            .first_turn_context
-            .take()
-            .map(|context| format!("{context}\n\n"))
-            .unwrap_or_default();
-        spec.first_turn_context = Some(format!(
-            "{earlier}About changing servers and settings, in place of anything said earlier: \
-             {setup}"
-        ));
+    if let Some(context) = &mut spec.first_turn_context {
+        context.push_str(
+            "\n\nAbout changing servers and settings, in place of anything said earlier: ",
+        );
+        context.push_str(setup);
     }
 }
 
@@ -1369,13 +1366,13 @@ mod mode_tests {
         };
         for note in [SETUP, SETUP_WITHOUT_TOOLS] {
             let mut new = spec();
-            add_setup(&mut new, note, false);
+            add_setup(&mut new, note);
             assert!(new.instructions.unwrap().ends_with(note));
             assert!(new.first_turn_context.is_none());
 
             let mut resumed = spec();
             resumed.first_turn_context = Some("The project's.".into());
-            add_setup(&mut resumed, note, true);
+            add_setup(&mut resumed, note);
             let context = resumed.first_turn_context.unwrap();
             assert!(context.starts_with("The project's.\n\n") && context.ends_with(note));
         }

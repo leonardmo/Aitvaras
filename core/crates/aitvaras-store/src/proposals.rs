@@ -570,11 +570,13 @@ pub fn stage(
         .as_deref()
         .ok_or(StoreError::Refused("No active turn."))?;
     let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
-    if record.project != project
-        || record.archived
-        || !record.user_started
-        || record.status == ChatStatus::Moving
-    {
+    if !record.user_started {
+        return Err(StoreError::Refused(
+            "Only a chat the user started can propose configuration changes. Tell the user to \
+             ask for it in one of theirs.",
+        ));
+    }
+    if record.project != project || record.archived || record.status == ChatStatus::Moving {
         return Err(StoreError::Refused(
             "This chat cannot propose configuration changes.",
         ));

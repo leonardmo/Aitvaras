@@ -39,8 +39,8 @@ struct Peer {
 async fn peer(net: &MemoryNetwork) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
-    config.recording_profile =
-        Some(aitvaras_testkit::record::profile_home(aitvaras_agents::AgentKind::Codex).unwrap());
+    let kind = aitvaras_agents::AgentKind::Codex;
+    config.recording_profile = Some((kind, aitvaras_testkit::record::profile_home(kind).unwrap()));
     config.gateway_helper = Some(GatewayHelper {
         program: std::env::var("AITVARAS_LIVE_HELPER").unwrap().into(),
         args: vec![],
