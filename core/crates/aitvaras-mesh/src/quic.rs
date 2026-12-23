@@ -604,11 +604,14 @@ impl QuicMesh {
             .then(|| server_config(&identity, &inner.trust, &inner.pairing, &inner.transport))
             .transpose()?;
         inner.pairing.close();
-        inner.trust.unpin_all();
+        // The key first: a device that proved the secret just before, and
+        // is trusted only after everyone was unpinned, then finds another
+        // key here and is dropped again (`serve_pairing`).
         match inner.identity.write() {
             Ok(mut slot) => *slot = Arc::new(identity),
             Err(poisoned) => *poisoned.into_inner() = Arc::new(identity),
         }
+        inner.trust.unpin_all();
         if let Some(server) = server {
             for endpoint in inner.endpoints() {
                 endpoint.set_server_config(Some(server.clone()));
@@ -1286,6 +1289,10 @@ impl Inner {
                 // first request is let in.
                 self.trust.paired(joiner);
                 if self.register(joiner, conn, me, joiner, false).is_none() {
+                    // It paired with a key this device doesn't have any more.
+                    if self.identity().id() != me {
+                        self.trust.revoke(&joiner);
+                    }
                     return;
                 }
                 let _ = timeout(PAIRED_WAIT, send_reply(&mut send, &reply)).await;
@@ -1695,6 +1702,77 @@ mod tests {
         cut.join().expect("cut off");
         assert!(!a.trust().may_connect(&listener));
         assert!(b.inner.cached(&joiner).is_none());
+        a.close().await;
+        b.close().await;
+    }
+
+    /// The listener's side again: this device gets a new key after the
+    /// joiner proved the secret and before it is trusted (#333). It paired
+    /// with the old key, so the new one doesn't trust it, or let it wait.
+    #[tokio::test]
+    async fn a_joiner_that_proved_itself_to_the_old_key_isnt_trusted_by_the_new_one() {
+        for hold in [false, true] {
+            let (a, b, _rx) = two().await;
+            let (joiner, old) = (a.local_id(), b.local_id());
+            let at = b.local_addr().expect("addr");
+            if hold {
+                b.trust().hold_pairings();
+            }
+            let conn = handshake(&b, &a).await;
+            b.replace_identity(DeviceIdentity::generate().expect("identity"))
+                .expect("new key");
+            // As if the proof was checked before the window closed.
+            let link = b.inner.pairing.open(old, vec![at]);
+            let serve = tokio::spawn(b.inner.clone().serve_pairing(conn.clone(), old, joiner));
+            let theirs = timeout(DEADLINE, async {
+                loop {
+                    let open = a.inner.open.lock().expect("open").first().cloned();
+                    match open {
+                        Some((_, conn)) => break conn,
+                        None => tokio::time::sleep(Duration::from_millis(1)).await,
+                    }
+                }
+            });
+            let theirs = theirs.await.expect("connected");
+            let binding = exporter(&theirs).expect("binding");
+            let mine = proof(link.secret(), Role::Joiner, &binding, &joiner, &old);
+            let (mut send, _recv) = theirs.open_bi().await.expect("stream");
+            send.write_all(&[&[KIND_PAIR], &mine[..]].concat())
+                .await
+                .expect("proof");
+            send.finish().expect("sent");
+            serve.await.expect("served");
+            assert!(!b.inner.pairing.is_open(), "the proof counted");
+            assert!(!b.trust().may_connect(&joiner), "hold: {hold}");
+            assert!(conn.close_reason().is_some());
+            a.close().await;
+            b.close().await;
+        }
+    }
+
+    /// While the new key isn't in place, everyone is still trusted: a device
+    /// let in after they are unpinned finds the new key and is dropped.
+    #[tokio::test]
+    async fn everyone_is_unpinned_only_once_the_new_key_is_in_place() {
+        let (a, b, _rx) = two().await;
+        let peer = b.local_id();
+        a.open_pairing(vec![]);
+        let identity = a.inner.identity.read().expect("identity");
+        let replace = std::thread::spawn({
+            let a = a.clone();
+            move || a.replace_identity(DeviceIdentity::generate().expect("identity"))
+        });
+        let until = std::time::Instant::now() + DEADLINE;
+        while a.inner.pairing.is_open() {
+            assert!(std::time::Instant::now() < until, "never started");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Time to get to the key; too little can only miss a mistake.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(a.trust().is_pinned(&peer), "unpinned before the key");
+        drop(identity);
+        replace.join().expect("join").expect("new key");
+        assert!(!a.trust().is_pinned(&peer));
         a.close().await;
         b.close().await;
     }

@@ -85,7 +85,10 @@ impl Env {
                 .expect("spawn"),
         );
         let socket = env.root.path().join("state/control.sock");
-        until("the control socket", || socket.exists());
+        // Its file is there a moment before the server listens.
+        until("the control socket", || {
+            std::os::unix::net::UnixStream::connect(&socket).is_ok()
+        });
         env
     }
 

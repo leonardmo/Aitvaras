@@ -61,14 +61,24 @@ impl Peers {
 }
 
 /// Writes through a temporary file of its own and a rename, 0600. Several
-/// writers at once each succeed, and the last one counts.
+/// writers at once each succeed, and the last one counts. A power loss
+/// doesn't undo it, where the file system can say when a folder is saved.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
     let tmp = PathBuf::from(tmp);
     let written = write_new(&tmp, bytes).and_then(|()| fs::rename(&tmp, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
+    match &written {
+        Ok(()) =>
+        {
+            #[cfg(unix)]
+            if let Some(dir) = path.parent().and_then(|dir| fs::File::open(dir).ok()) {
+                let _ = dir.sync_all();
+            }
+        }
+        Err(_) => {
+            let _ = fs::remove_file(&tmp);
+        }
     }
     written
 }
