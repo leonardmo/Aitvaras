@@ -553,3 +553,53 @@ async fn wait_for(mut done: impl FnMut() -> bool) {
     }
     panic!("condition not reached");
 }
+
+/// The greeting's answer comes only after the server restarted: the new
+/// connection still needs its own version exchange (#350). After that one,
+/// nothing asks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_greeting_answered_after_a_reconnect_doesnt_check_the_new_connection() {
+    let net = MemoryNetwork::new();
+    let (server, mut rx) = node(&net, 1);
+    let (mac, _rx) = node(&net, 2);
+    pair(&mac, &server).await;
+    let peer = Arc::new(PeerServer::new(
+        server.store.clone(),
+        server.engine.clone(),
+        Arc::new(Host),
+    ));
+    let greeting = tokio::spawn({
+        let client = client(&mac, &server);
+        async move { client.hello("1.0.0").await }
+    });
+    let held = tokio::time::timeout(DEADLINE, rx.recv()).await;
+    let held = held.expect("in time").expect("greeting");
+    net.restart(server.mesh.local_id());
+    // Opens the new connection.
+    let to = server.mesh.local_id();
+    mac.mesh.send(to, vec![], DEADLINE).await.expect("send");
+    assert!(!rx.recv().await.expect("message").is_request());
+
+    let reply = peer.handle(held.from, &held.body).await;
+    held.reply(reply);
+    greeting.await.expect("join").expect("hello");
+
+    let hellos = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    tokio::spawn({
+        let hellos = hellos.clone();
+        async move {
+            while let Some(msg) = rx.recv().await {
+                let sent: Envelope<Request> = serde_json::from_slice(&msg.body).expect("request");
+                if matches!(sent.body, Request::Hello { .. }) {
+                    hellos.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let reply = peer.handle(msg.from, &msg.body).await;
+                msg.reply(reply);
+            }
+        }
+    });
+    for _ in 0..3 {
+        client(&mac, &server).status().await.expect("status");
+        assert_eq!(hellos.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}

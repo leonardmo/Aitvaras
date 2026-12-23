@@ -138,11 +138,13 @@ async fn oversized_message_is_refused_before_sending() {
 async fn a_restart_drops_connections_and_version_checks() {
     let net = MemoryNetwork::new();
     let identity = DeviceIdentity::generate().expect("identity");
-    let (a, _rx) = net.join(identity.id());
-    let (b, _rx_b) = net.join(id());
+    let (a, rx) = net.join(identity.id());
+    echo(rx);
+    let (b, rx_b) = net.join(id());
+    echo(rx_b);
     b.pair(&a.open_pairing()).await.expect("pair");
-    b.mark_checked(&a.local_id());
-    a.mark_checked(&b.local_id());
+    check(&b, a.local_id()).await;
+    check(&a, b.local_id()).await;
     drop(a);
 
     let (a, rx) = net.join_offline(identity);
@@ -164,11 +166,12 @@ async fn a_restart_drops_connections_and_version_checks() {
 async fn restart_ends_version_checks_and_keeps_a_listener_reachable() {
     let net = MemoryNetwork::new();
     let (a, rx) = net.join(id());
-    let (b, _rx_b) = net.join(id());
+    let (b, rx_b) = net.join(id());
     echo(rx);
+    echo(rx_b);
     b.pair(&a.open_pairing()).await.expect("pair");
-    b.mark_checked(&a.local_id());
-    a.mark_checked(&b.local_id());
+    check(&b, a.local_id()).await;
+    check(&a, b.local_id()).await;
 
     net.restart(a.local_id());
     // A new connection: versions are checked again, both ways.
@@ -185,4 +188,11 @@ async fn restart_ends_version_checks_and_keeps_a_listener_reachable() {
         b.request(a.local_id(), vec![], DEADLINE).await,
         Err(MeshError::Offline(a.local_id()))
     );
+}
+
+/// Exchanges a message and marks the versions as checked.
+async fn check(mesh: &aitvaras_mesh::MemoryMesh, with: aitvaras_mesh::DeviceId) {
+    let greet = mesh.request_with_check(with, vec![], DEADLINE).await;
+    greet.expect("greet").1.mark();
+    assert!(mesh.is_checked(&with));
 }

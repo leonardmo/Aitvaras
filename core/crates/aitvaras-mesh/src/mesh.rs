@@ -1,4 +1,6 @@
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -28,28 +30,54 @@ pub trait Mesh: Send + Sync + fmt::Debug {
         to: DeviceId,
         body: Vec<u8>,
         deadline: Duration,
-    ) -> Result<Vec<u8>, MeshError>;
+    ) -> Result<Vec<u8>, MeshError> {
+        let (reply, _) = self.request_with_check(to, body, deadline).await?;
+        Ok(reply)
+    }
+
+    /// Like [`Mesh::request`], and returns the note of the connection the
+    /// reply came over, to mark once that reply showed that the versions
+    /// fit.
+    async fn request_with_check(
+        &self,
+        to: DeviceId,
+        body: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<(Vec<u8>, VersionCheck), MeshError>;
 
     /// Delivers a message without a reply. Returns once the other device
     /// has received it.
     async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError>;
 
-    /// Whether [`Mesh::mark_checked`] was called for the connection to `to`
-    /// that is open now: its protocol version was checked. A new
-    /// connection starts unchecked, since the other device may have been
-    /// changed meanwhile. A mesh that keeps no such note is always
-    /// unchecked.
+    /// Whether the protocol version was checked on the connection to `to`
+    /// that is open now ([`VersionCheck::mark`]). A new connection starts
+    /// unchecked, since the other device may have been changed meanwhile.
+    /// A mesh that keeps no such note is always unchecked.
     fn is_checked(&self, _to: &DeviceId) -> bool {
         false
     }
-
-    fn mark_checked(&self, _to: &DeviceId) {}
 
     /// Signs `message` with this device's key, for data other devices pass
     /// on. `None` when this mesh has no key (some test meshes).
     fn sign(&self, message: &[u8]) -> Option<Signature> {
         let _ = message;
         None
+    }
+}
+
+/// One connection's note that its protocol version was checked. It belongs
+/// to that connection alone: marking it says nothing about one that
+/// replaced it meanwhile. Clones share the note.
+#[derive(Clone, Debug, Default)]
+pub struct VersionCheck(Arc<AtomicBool>);
+
+impl VersionCheck {
+    pub fn mark(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_marked(&self) -> bool {
+        self.0.load(Ordering::Acquire)
     }
 }
 

@@ -1736,13 +1736,13 @@ impl Mesh for Gated {
     fn local_id(&self) -> DeviceId {
         self.inner.local_id()
     }
-    async fn request(
+    async fn request_with_check(
         &self,
         to: DeviceId,
         body: Vec<u8>,
         deadline: Duration,
-    ) -> Result<Vec<u8>, aitvaras_mesh::MeshError> {
-        self.inner.request(to, body, deadline).await
+    ) -> Result<(Vec<u8>, aitvaras_mesh::VersionCheck), aitvaras_mesh::MeshError> {
+        self.inner.request_with_check(to, body, deadline).await
     }
     async fn send(
         &self,
@@ -1754,9 +1754,6 @@ impl Mesh for Gated {
     }
     fn is_checked(&self, to: &DeviceId) -> bool {
         self.inner.is_checked(to)
-    }
-    fn mark_checked(&self, to: &DeviceId) {
-        self.inner.mark_checked(to);
     }
     fn sign(&self, message: &[u8]) -> Option<aitvaras_mesh::Signature> {
         self.inner.sign(message)
