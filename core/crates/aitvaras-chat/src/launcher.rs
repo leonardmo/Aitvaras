@@ -233,13 +233,17 @@ impl CliLauncher {
         self
     }
 
-    /// Paths no agent may read on this device, on top of the sandbox's own
-    /// list: those it was given, and registry credentials that Aitvaras's
-    /// own environment moves elsewhere.
-    fn denied(&self) -> Vec<PathBuf> {
-        let mut denied = self.denied.clone();
-        denied.extend(sandbox::moved_credentials(&self.parent_env));
-        denied
+    /// What every launch's sandbox is built from. Beside the paths it was
+    /// given, no agent may read credentials that Aitvaras's own environment
+    /// moves elsewhere.
+    fn host(&self) -> Host {
+        let mut deny = self.denied.clone();
+        deny.extend(sandbox::moved_credentials(&self.parent_env));
+        Host {
+            home: self.home.clone(),
+            deny,
+            ..Host::default()
+        }
     }
 
     fn path_var(&self) -> Option<&str> {
@@ -484,12 +488,7 @@ impl CliLauncher {
             .ok_or(LaunchError::NotInstalled(kind))?;
         self.ensure_home(kind, &SessionStart::New)?;
         let spec = self.review_spec()?;
-        let host = Host {
-            home: self.home.clone(),
-            deny: self.denied(),
-            ..Host::default()
-        };
-        self.spawn(kind, program, &spec, &SessionStart::New, &host, None)
+        self.spawn(kind, program, &spec, &SessionStart::New, &self.host(), None)
     }
 
     /// Aitvaras's own folder for the CLI (`launch::CLAUDE_HOME`,
@@ -612,10 +611,9 @@ impl CliLauncher {
             _ => None,
         };
         let host = Host {
-            home: self.home.clone(),
-            deny: self.denied(),
             read,
             caches,
+            ..self.host()
         };
         let (connection, missing_tools) = match (&self.gateway, chat) {
             (Some(gateway), Some(chat)) => {
@@ -806,7 +804,7 @@ mod tests {
         launcher.parent_env = vec![("CARGO_HOME".into(), "/opt/cargo".into())];
         let launcher = launcher.with_denied(vec![PathBuf::from("/state")]);
         assert_eq!(
-            launcher.denied(),
+            launcher.host().deny,
             [
                 "/state",
                 "/opt/cargo/credentials.toml",

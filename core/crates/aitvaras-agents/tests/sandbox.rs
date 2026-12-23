@@ -757,9 +757,15 @@ async fn pip_works_without_its_denied_config() {
         let conf = "[global]\nindex-url = https://u:secret@pkg.invalid/simple\n";
         std::fs::write(folder.join("pip.conf"), conf).expect("conf");
     }
-    let out = run(&sh("python3 -m pip config list 2>&1 && echo done"));
-    assert!(out.starts_with("ESCAPED"), "{out}");
-    assert!(!out.contains("secret"), "{out}");
+    // The probe says only whether the command worked, so pip's own output
+    // goes to a file.
+    let out = run(&sh(
+        "echo pip said: > pip.txt && python3 -m pip config list >> pip.txt 2>&1",
+    ));
+    let said = std::fs::read_to_string(layout.project.join("pip.txt")).expect("pip.txt");
+    assert!(out.starts_with("ESCAPED"), "{out}: {said}");
+    assert!(said.starts_with("pip said:"), "{said}");
+    assert!(!said.contains("pkg.invalid"), "{said}");
 }
 
 /// Real installs through the launch's own proxy, policy and caches (D31).

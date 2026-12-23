@@ -70,18 +70,22 @@ pub const DENIED: &[&str] = &[
     "Library/Application Support/Arc",
 ];
 
-/// The variables that move a registry credentials file of [`DENIED`]
-/// elsewhere, each with the files in the folder it names, or none when it
-/// names the file itself.
+/// The variables that move a registry's or git host's credentials file of
+/// [`DENIED`] elsewhere, each with the files in the folder it names, or
+/// none when it names the file itself.
 const MOVED: &[(&str, &[&str])] = &[
     ("NPM_CONFIG_USERCONFIG", &[]),
     ("npm_config_userconfig", &[]),
     ("PIP_CONFIG_FILE", &[]),
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
     ("GRADLE_USER_HOME", &["gradle.properties"]),
+    (
+        "XDG_CONFIG_HOME",
+        &["pip/pip.conf", "gh/hosts.yml", "git/credentials"],
+    ),
 ];
 
-/// Where `env` moves registry credentials to: no agent may read them there
+/// Where `env` moves such credentials to: no agent may read them there
 /// either. Only absolute paths, and nothing that exists and isn't a file:
 /// `/dev/null` stands for "no config" and must stay usable.
 pub fn moved_credentials(env: &[(String, String)]) -> Vec<PathBuf> {
@@ -1241,6 +1245,7 @@ mod tests {
             ("PIP_CONFIG_FILE", "/dev/null".into()),
             ("CARGO_HOME", at("tools/cargo")),
             ("GRADLE_USER_HOME", at("tools/gradle")),
+            ("XDG_CONFIG_HOME", at("cfg")),
             ("EDITOR", at("editor")),
         ]
         .map(|(key, value)| (key.to_owned(), value))
@@ -1251,6 +1256,9 @@ mod tests {
             "tools/cargo/credentials.toml",
             "tools/cargo/credentials",
             "tools/gradle/gradle.properties",
+            "cfg/pip/pip.conf",
+            "cfg/gh/hosts.yml",
+            "cfg/git/credentials",
         ]
         .map(|path| f.home.join(path));
         assert_eq!(moved_credentials(&spec.profile.env), moved);
