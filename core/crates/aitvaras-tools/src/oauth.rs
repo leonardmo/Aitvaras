@@ -205,12 +205,10 @@ fn check_metadata(server: &Url, metadata: &AuthorizationMetadata) -> Result<(), 
 
 /// Finds the server's sign-in service and checks it.
 async fn discover(
+    manager: &AuthorizationManager,
     url: &Url,
     challenge: Option<&str>,
-) -> Result<(AuthorizationManager, AuthorizationMetadata), SignInError> {
-    let manager = AuthorizationManager::new(url.clone())
-        .await
-        .map_err(|_| SignInError::Unreachable)?;
+) -> Result<AuthorizationMetadata, SignInError> {
     let found = manager
         .resolve_metadata_from_challenge(challenge)
         .await
@@ -227,7 +225,13 @@ async fn discover(
         return Err(SignInError::Unsupported);
     }
     check_metadata(url, &found.metadata)?;
-    Ok((manager, found.metadata))
+    Ok(found.metadata)
+}
+
+async fn new_manager(url: &Url) -> Result<AuthorizationManager, SignInError> {
+    AuthorizationManager::new(url.clone())
+        .await
+        .map_err(|_| SignInError::Unreachable)
 }
 
 /// One sign-in as the secret store keeps it.
@@ -409,7 +413,8 @@ impl Account {
             return Ok(None);
         };
         let parsed = Url::parse(url).map_err(|_| SignInError::Unreachable)?;
-        let (mut manager, metadata) = discover(&parsed, saved.challenge.as_deref()).await?;
+        let mut manager = new_manager(&parsed).await?;
+        let metadata = discover(&manager, &parsed, saved.challenge.as_deref()).await?;
         manager.set_metadata(metadata);
         manager.set_credential_store(Tokens {
             account: self.clone(),
@@ -603,13 +608,26 @@ impl SignIns {
     }
 
     /// The server refused a request for want of a sign-in. Returns what the
-    /// agent hears.
-    pub(crate) fn needed(&self, server: Uuid, wanted: Wanted) -> UpstreamError {
+    /// agent hears. `used` is the sign-in the request's connection began
+    /// with.
+    pub(crate) fn needed(
+        &self,
+        server: Uuid,
+        url: &str,
+        used: Option<Uuid>,
+        wanted: Wanted,
+    ) -> UpstreamError {
         let account = self.account_of(server);
         // It may have one that can't be read yet.
         let Ok(saved) = account.load() else {
             return UpstreamError::SecretsLocked;
         };
+        // The user signed in again meanwhile: this says nothing about that.
+        if let Some(now) = account.session(url)
+            && used != Some(now)
+        {
+            return UpstreamError::Renewed;
+        }
         if wanted.challenge.is_some() {
             *lock(&account.challenge) = wanted.challenge;
         }
@@ -742,7 +760,7 @@ impl SignIns {
     /// secret store is locked it can't, and says so.
     pub(crate) async fn forget(&self, server: Uuid) -> Result<(), SignInError> {
         let flow = lock(&self.flows).remove(&server);
-        if let Some(flow) = flow {
+        if let Some(flow) = &flow {
             flow.stop.cancel();
         }
         let account = self.account_of(server);
@@ -755,9 +773,16 @@ impl SignIns {
                 Err(error) => Err(error),
             }
         };
-        if result.is_ok() {
-            self.states
-                .send_if_modified(|states| states.remove(&server).is_some());
+        match &result {
+            Ok(()) => {
+                self.states
+                    .send_if_modified(|states| states.remove(&server).is_some());
+            }
+            // Its browser page leads nowhere now.
+            Err(error) if flow.is_some() => {
+                self.set(server, SignInState::Failed(error.clone()));
+            }
+            Err(_) => {}
         }
         result
     }
@@ -802,8 +827,23 @@ async fn prepare(
     stop: &CancellationToken,
 ) -> Result<WaitingForBrowser, SignInError> {
     let server = Url::parse(url).map_err(|_| SignInError::Unreachable)?;
-    let challenge = lock(&account.challenge).clone();
-    let (mut manager, metadata) = discover(&server, challenge.as_deref()).await?;
+    let saved = account.for_url(url);
+    let mut challenge = lock(&account.challenge).clone();
+    let mut manager = new_manager(&server).await?;
+    let mut scopes = Vec::new();
+    let metadata = match discover(&manager, &server, challenge.as_deref()).await {
+        // The last refusal doesn't say where the service is, or there was
+        // none since the app started: the one it was found with does.
+        Err(SignInError::Unsupported | SignInError::Unreachable)
+            if let Some(before) = saved.as_ref().and_then(|saved| saved.challenge.clone()) =>
+        {
+            scopes = manager.select_initial_scopes(&[]).await;
+            let found = discover(&manager, &server, Some(&before)).await?;
+            challenge = Some(before);
+            found
+        }
+        found => found?,
+    };
     if metadata.registration_endpoint.is_none() {
         return Err(SignInError::Unsupported);
     }
@@ -812,12 +852,11 @@ async fn prepare(
     manager.set_credential_store(fresh.clone());
 
     // What it had, plus what the server asks for now.
-    let mut scopes = manager.select_initial_scopes(&[]).await;
-    if let Some(saved) = account.for_url(url) {
-        for scope in saved.credentials.granted_scopes {
-            if !scopes.contains(&scope) {
-                scopes.push(scope);
-            }
+    let found = manager.select_initial_scopes(&[]).await;
+    let granted = saved.map(|saved| saved.credentials.granted_scopes);
+    for scope in found.into_iter().chain(granted.unwrap_or_default()) {
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
         }
     }
     let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();

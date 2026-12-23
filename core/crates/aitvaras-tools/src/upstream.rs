@@ -87,6 +87,8 @@ pub enum UpstreamError {
          for a key or send them to a terminal, and try again once they have"
     )]
     SignIn,
+    #[error("the user signed in to it again while this call waited: try it again")]
+    Renewed,
     #[error("the server couldn't start: {0}")]
     Start(String),
     #[error("the server didn't answer in time")]
@@ -108,6 +110,8 @@ pub(crate) struct Upstream {
     credentials: Vec<Zeroizing<String>>,
     /// The server's browser sign-in, where it can have one.
     account: Option<Arc<Account>>,
+    /// The sign-in it began with.
+    session: Option<Uuid>,
     sign_ins: Arc<SignIns>,
     /// The server no longer takes its sign-in: the next call starts it
     /// again. Calls that run on it go on.
@@ -203,13 +207,14 @@ impl Upstream {
 
     fn failed(&self, error: &(dyn std::error::Error + 'static)) -> UpstreamError {
         if self.account.is_some()
+            && let McpTransport::Http { url, .. } = &self.definition.transport
             && let Some(wanted) = wants_sign_in(error)
         {
             // One tool that wants more says nothing about the others.
             if !wanted.more {
                 self.outdated.store(true, Ordering::Relaxed);
             }
-            return self.sign_ins.needed(self.server, wanted);
+            return self.sign_ins.needed(self.server, url, self.session, wanted);
         }
         self.safe_error(error.to_string())
     }
@@ -488,6 +493,7 @@ struct Environment {
     credentials: Vec<Zeroizing<String>>,
     digest: [u8; 32],
     account: Option<Arc<Account>>,
+    session: Option<Uuid>,
 }
 
 fn environment(
@@ -535,16 +541,18 @@ fn environment(
         vars.push((setting.name.clone(), value));
     }
     let account = sign_ins.account(record);
-    if let (Some(account), McpTransport::Http { url, .. }) =
-        (&account, &record.definition.transport)
-        && let Some(session) = account.session(url)
-    {
+    let session = match (&account, &record.definition.transport) {
+        (Some(account), McpTransport::Http { url, .. }) => account.session(url),
+        _ => None,
+    };
+    if let Some(session) = session {
         // The sign-in, not its tokens: a renewed one keeps the connection.
         digest.update(b"sign-in");
         digest.update(session.as_bytes());
     }
     Ok(Environment {
         account,
+        session,
         vars,
         credentials,
         digest: digest.finalize().into(),
@@ -622,7 +630,7 @@ async fn start(
                         };
                         match wanted {
                             Some(wanted) if environment.account.is_some() => {
-                                Err(sign_ins.needed(record.id, wanted))
+                                Err(sign_ins.needed(record.id, url, environment.session, wanted))
                             }
                             _ => Err(UpstreamError::Start("HTTP negotiation failed".into())),
                         }
@@ -637,6 +645,7 @@ async fn start(
     Ok(Upstream {
         server: record.id,
         account: environment.account,
+        session: environment.session,
         sign_ins: sign_ins.clone(),
         outdated: AtomicBool::new(false),
         name: record.definition.name.clone(),
@@ -813,6 +822,7 @@ mod tests {
         let args = ["-c".to_owned(), format!("({IGNORED_SCRIPT}) > ignored")];
         let environment = Environment {
             account: None,
+            session: None,
             vars: Vec::new(),
             credentials: Vec::new(),
             digest: [0; 32],

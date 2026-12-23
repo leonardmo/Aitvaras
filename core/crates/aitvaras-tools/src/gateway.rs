@@ -823,23 +823,25 @@ impl Inner {
         result
     }
 
-    async fn refresh(&self) {
+    /// True: some removed servers' tokens wait for the secret store.
+    async fn refresh(&self) -> bool {
         let live = self.read(|s| s.read(mcp::list_mcp_servers)).await;
         self.upstreams.retain(&live.unwrap_or_default());
-        self.forget_removed().await;
+        let waiting = self.forget_removed().await;
         self.notify_all().await;
+        waiting
     }
 
     /// A removed server's tokens go with it, however it was removed: here,
     /// by a proposal, or on another device, and also while the app was
-    /// closed. False: some are still there (the secret store is locked).
+    /// closed. True: some wait for the secret store to open.
     async fn forget_removed(&self) -> bool {
         let Ok(gone) = self.read(|s| s.read(mcp::deleted_mcp_servers)).await else {
             return false;
         };
         let mut forgotten = self.forgotten.lock().await;
         forgotten.retain(|server| gone.contains(server));
-        let mut all = true;
+        let mut waiting = false;
         for server in gone {
             if forgotten.contains(&server) {
                 continue;
@@ -848,10 +850,13 @@ impl Inner {
                 Ok(()) => {
                     forgotten.insert(server);
                 }
-                Err(_) => all = false,
+                Err(SignInError::Locked) => waiting = true,
+                // A store that refuses is asked again with the next change or
+                // start: each try can be a question to the user.
+                Err(_) => {}
             }
         }
-        all
+        waiting
     }
 
     async fn notify_all(&self) {
@@ -915,16 +920,18 @@ async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Cha
         Some(inner) => inner.shutdown.clone(),
         None => return,
     };
-    let mut all_forgotten = false;
+    // At once, for what was removed while the app was closed.
+    let mut waiting = true;
     let mut retry = tokio::time::interval(RETRY_FORGET);
+    retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let change = tokio::select! {
             change = changes.recv() => change,
-            _ = retry.tick(), if !all_forgotten => {
+            _ = retry.tick(), if waiting => {
                 let Some(inner) = inner.upgrade() else {
                     return;
                 };
-                all_forgotten = inner.forget_removed().await;
+                waiting = inner.forget_removed().await;
                 continue;
             }
             () = shutdown.cancelled() => return,
@@ -940,8 +947,8 @@ async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Cha
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        inner.refresh().await;
-        all_forgotten = false;
+        waiting = inner.refresh().await;
+        retry.reset();
     }
 }
 

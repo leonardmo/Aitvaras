@@ -12,10 +12,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aitvaras_agents::launch::{LaunchSpec, Profile};
-use aitvaras_model::{McpServerDefinition, McpTransport, Mode, ProjectId, Setting, SettingValue};
+use aitvaras_model::{
+    ApprovalScope, McpServerDefinition, McpTransport, Mode, ProjectId, Setting, SettingValue,
+};
 use aitvaras_policy::{Engine, ToolRegistry};
 use aitvaras_store::mcp::{McpServerRecord, get_mcp_server};
-use aitvaras_store::{Store, StoreConfig};
+use aitvaras_store::{Store, StoreConfig, approvals};
 use aitvaras_testkit::tracker::{Response, Site, World};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
@@ -42,6 +44,7 @@ struct Keys {
     values: Mutex<HashMap<(Uuid, String), String>>,
     closed: Mutex<bool>,
     broken: Mutex<bool>,
+    refused: Mutex<usize>,
 }
 
 impl std::fmt::Debug for Keys {
@@ -71,6 +74,7 @@ impl McpSecrets for Keys {
 
     fn save(&self, server: Uuid, setting: &str, value: &str) -> Result<(), SecretWriteError> {
         if self.locked() || *self.broken.lock().unwrap() {
+            *self.refused.lock().unwrap() += 1;
             return Err(SecretWriteError);
         }
         self.values
@@ -541,6 +545,122 @@ async fn a_locked_store_never_passes_for_signed_out() {
     *s.keys.closed.lock().unwrap() = false;
     s.gateway.refresh().await;
     assert!(!s.keys.everything().contains("token-1"));
+}
+
+/// Without anyone asking: the gateway looks again by itself while the store
+/// is locked, and doesn't keep on at one that refuses.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_servers_tokens_go_once_the_store_opens() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let s = s.restarted();
+    *s.keys.closed.lock().unwrap() = true;
+    let id = server.id;
+    s.store
+        .write(move |ctx| ctx.delete_mcp_server(id))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.keys.everything().contains("refresh-token"));
+    *s.keys.closed.lock().unwrap() = false;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while s.keys.everything().contains("refresh-token") {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let refused = s.add("refused", &w.url(), vec![]).await;
+    s.sign_in(&w, &refused).await;
+    // Its next sign-in is open in the browser.
+    s.gateway.sign_in(&refused).await.unwrap();
+    *s.keys.broken.lock().unwrap() = true;
+    let id = refused.id;
+    s.store
+        .write(move |ctx| ctx.delete_mcp_server(id))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(*s.keys.refused.lock().unwrap(), 1);
+    assert_eq!(
+        s.state(&refused),
+        Some(SignInState::Failed(SignInError::NotSaved))
+    );
+}
+
+/// The user signs in again while a call waits for their approval: the old
+/// connection's refusal says nothing about the new sign-in.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_connection_doesnt_end_the_new_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    w.change(|b| b.asks_first = true);
+    s.sign_in(&w, &server).await;
+    let agent = s.agent().await;
+    let peer = agent.client.peer().clone();
+    let call = move || {
+        let peer = peer.clone();
+        tokio::spawn(async move {
+            peer.call_tool(CallToolRequestParams::new("tracker__check"))
+                .await
+                .unwrap()
+        })
+    };
+    let approve = async || {
+        let card = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let cards = s.store.read(approvals::pending).unwrap();
+                if let Some(card) = cards.into_iter().next() {
+                    break card;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        s.engine
+            .approve(card.id, ApprovalScope::Once)
+            .await
+            .unwrap();
+    };
+    let waiting = call();
+    while s.store.read(approvals::pending).unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    s.sign_in(&w, &server).await;
+    approve().await;
+    let answer = text(&waiting.await.unwrap());
+    assert!(answer.contains("try it again"), "{answer}");
+    assert_eq!(s.state(&server), Some(SignInState::SignedIn));
+
+    let again = call();
+    approve().await;
+    assert_eq!(text(&again.await.unwrap()), "reachable");
+}
+
+/// Both at once: the service forgot the app, and only the server's first
+/// refusal said where the service is.
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_in_again_finds_the_service_it_knew() {
+    let (w, s) = (World::start().await, setup().await);
+    w.change(|b| {
+        b.hidden_metadata = true;
+        b.lifetime = 0;
+    });
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    assert!(agent_is_refused(&s).await);
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    browse(&w.sign_in_on(&prompt.url)).await;
+    s.ended(&server).await;
+    let s = s.restarted();
+    w.change(|b| b.client_dropped = true);
+    let agent = s.agent().await;
+    assert!(agent.check().await.contains("sign in"));
+    w.change(|b| b.lifetime = 3600);
+    s.sign_in(&w, &server).await;
+    assert_eq!(agent.check().await, "reachable");
 }
 
 /// One tool that wants more access doesn't end what runs next to it, and

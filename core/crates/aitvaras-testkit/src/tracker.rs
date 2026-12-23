@@ -189,6 +189,8 @@ pub struct Behaviour {
     pub token_delay: Duration,
     /// Offers a second tool, `slow`, whose answer takes this long.
     pub slow_tool: Option<Duration>,
+    /// Its tool says nothing about being safe, so the user is asked.
+    pub asks_first: bool,
     /// Names its metadata only in the 401 of a POST, at an address of its
     /// own.
     pub hidden_metadata: bool,
@@ -219,6 +221,7 @@ impl Default for Behaviour {
             client_dropped: false,
             token_delay: Duration::ZERO,
             slow_tool: None,
+            asks_first: false,
             hidden_metadata: false,
             redirect_mcp: None,
             redirect_token: None,
@@ -471,7 +474,7 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
                 json!({
                     "name": name,
                     "inputSchema": {"type": "object"},
-                    "annotations": {"readOnlyHint": true},
+                    "annotations": {"readOnlyHint": !b.asks_first},
                 })
             };
             let mut tools = vec![tool("check")];
