@@ -974,17 +974,34 @@ async fn claude_codes_commands_get_the_launchs_path() {
     .expect("sandboxed");
     use_test_helper();
     let given = "/it's here:/$(touch x)/bin:/usr/bin:/bin";
-    let plugin = own.join("plugins/cache/m/it's/1");
-    std::fs::create_dir_all(plugin.join("bin")).expect("plugin");
-    let install = |path: &str| serde_json::json!([{ "scope": "user", "installPath": path }]);
+    let plugin = |name: &str| {
+        let dir = own.join("plugins/cache/m").join(name);
+        std::fs::create_dir_all(dir.join("bin")).expect("plugin");
+        path(&dir)
+    };
+    let (user, here) = (plugin("it's"), plugin("here"));
+    // The same folder, but relative to where this test runs.
+    let relative = format!("{}{}", "../".repeat(30), &user[1..]);
+    assert!(Path::new(&relative).join("bin").is_dir());
     let list = serde_json::json!({ "version": 2, "plugins": {
-        "a@m": install(&path(&plugin)),
-        "gone@m": install("/gone"),
-        "relative@m": install("."),
+        "a@m": [
+            { "projectPath": path(&layout.outside), "installPath": plugin("elsewhere") },
+            { "installPath": user },
+        ],
+        "b@m": [{ "projectPath": path(&layout.project), "installPath": here }],
+        "colon@m": [{ "installPath": plugin("a:b") }],
+        "gone@m": [{ "installPath": "/gone" }],
         "odd@m": 1,
+        "off@m": [{ "installPath": plugin("off") }],
+        "relative@m": [{ "installPath": relative }],
     }});
     std::fs::write(own.join("plugins/installed_plugins.json"), list.to_string()).expect("list");
-    let wanted = format!("{given}:{}/bin", path(&plugin));
+    std::fs::write(
+        own.join("settings.json"),
+        r#"{ "enabledPlugins": { "a@m": true, "off@m": false } }"#,
+    )
+    .expect("settings");
+    let wanted = format!("{given}:{user}/bin:{here}/bin");
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
         args: vec![],

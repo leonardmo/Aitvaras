@@ -731,7 +731,8 @@ command comes with something they can judge.
   without them), inside its own
   sandbox, because an agent may have changed what those load. Other
   variables stay behind, because they may be API keys (D13). Claude Code's
-  commands also find what its installed plugins ship in `bin`, last in
+  commands also find what its plugins ship in `bin` (the installed copy of
+  those for the user or this project that aren't switched off), last in
   `PATH`. Codex's `tmp`,
   where it keeps a session's helper commands, is read-only as well: each
   launch gets its own `apply_patch` in its temp folder instead. So is Claude

@@ -151,7 +151,7 @@ impl Prepared {
             let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, v)| v);
             if let (Some(home), Some(path)) = (get("CLAUDE_CONFIG_DIR"), get("PATH")) {
                 let mut path = path.clone();
-                for dir in plugin_commands(Path::new(home)) {
+                for dir in plugin_commands(Path::new(home), &spec.cwd) {
                     path = format!("{path}:{dir}");
                 }
                 let file = temp_dir.join("command-env.sh");
@@ -212,20 +212,30 @@ impl Prepared {
     }
 }
 
-/// The `bin` folders of the plugins installed in Claude Code's home, whose
-/// commands it finds only through its shell snapshot. They go last in
-/// `PATH`, so none takes the place of another command. A plugin the user
-/// switched off counts too: its command is there, but nothing names it.
-fn plugin_commands(home: &Path) -> Vec<String> {
-    let installed: serde_json::Value = std::fs::read(home.join("plugins/installed_plugins.json"))
-        .ok()
-        .and_then(|file| serde_json::from_slice(&file).ok())
-        .unwrap_or_default();
+/// The `bin` folders of the plugins Claude Code has in `cwd`, whose
+/// commands it finds only through its shell snapshot: installed for the
+/// user or for this project, and not switched off in the home's settings.
+/// They go last in `PATH`, so none takes the place of another command.
+fn plugin_commands(home: &Path, cwd: &Path) -> Vec<String> {
+    let read = |file: &str| -> serde_json::Value {
+        std::fs::read(home.join(file))
+            .ok()
+            .and_then(|file| serde_json::from_slice(&file).ok())
+            .unwrap_or_default()
+    };
+    let settings = read("settings.json");
+    let installed = read("plugins/installed_plugins.json");
     installed["plugins"]
         .as_object()
         .into_iter()
-        .flat_map(|plugins| plugins.values())
-        .flat_map(|installs| installs.as_array().into_iter().flatten())
+        .flatten()
+        .filter(|(name, _)| settings["enabledPlugins"][name.as_str()] != false)
+        .flat_map(|(_, installs)| installs.as_array().into_iter().flatten())
+        .filter(|install| {
+            install["projectPath"]
+                .as_str()
+                .is_none_or(|project| cwd.starts_with(project))
+        })
         .filter_map(|install| install["installPath"].as_str())
         .map(|dir| format!("{dir}/bin"))
         .filter(|bin| bin.starts_with('/') && !bin.contains(':') && Path::new(bin).is_dir())
