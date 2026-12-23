@@ -152,7 +152,7 @@ pub struct DeviceDetails {
     pub tools: Vec<ToolRow>,
     /// Sign-in state per CLI.
     pub clis: Vec<CliRow>,
-    /// Sign-ins in progress or just ended.
+    /// Sign-ins in progress, and how each account's last one ended.
     pub logins: Vec<LoginRow>,
     /// Its agents' usage limits. An older peer sends none.
     #[serde(default)]

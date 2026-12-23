@@ -1,7 +1,7 @@
 # Devices, pairing and signing in
 
-Catalog: sections "Settings" (the device pages) and "Signing in on
-another device". Behavior: `docs/features/devices-and-sync.md`.
+Catalog: sections "Settings" (the device pages) and "Signing in an
+agent". Behavior: `docs/features/devices-and-sync.md`.
 
 Devices live in Settings, one page each; the old Devices page in the main
 window goes away.
@@ -44,9 +44,11 @@ code on its own page and on Add device; a removed one names the device that
 removed it.
 A waiting device counts in the Dock badge only where the user can say yes.
 
-## Signing in an agent on another device
+## Signing in an agent
 
-Opens in the agent's own row on the device's page:
+Everything about it is in the account's own row on the device's page, which
+grows for it and is a plain row again after; the same on this Mac, without the
+first step:
 
 1. An approval card names the agent and the device.
 2. **The site is named before the browser opens**, with when it expires. Below
@@ -54,5 +56,9 @@ Opens in the agent's own row on the device's page:
    its right end; or a field for a code to bring back. The foot is a card's:
    Use a Code Instead alone on the left, Cancel and Open in Browser (or
    Continue) on the right.
-3. A bar says how it ended: signed in, expired (Try Again), or the browser
-   couldn't reach this Mac (Use a Code Instead).
+3. A line in the row says what went wrong: it failed or expired (Sign In…
+   becomes Try Again), the device didn't answer, or the browser couldn't reach
+   this Mac (the code field opens). Signed in is the row's usual state.
+
+**No history.** The row shows the sign-in in progress or why the last one
+failed. One that was cancelled or worked leaves nothing behind.

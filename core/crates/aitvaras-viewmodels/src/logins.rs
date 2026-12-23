@@ -35,7 +35,8 @@ pub const LOGIN_TOOL: &str = "agent.login";
 pub const LOGIN_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// How long a CLI's own sign-out may take.
 pub(crate) const SIGN_OUT_WITHIN: Duration = Duration::from_secs(15);
-/// Ended logins stay on the screen this long.
+/// How long an account's last sign-in stays listed after it ended, so its
+/// row can say how.
 const KEEP_ENDED: Duration = Duration::from_secs(5 * 60);
 /// Logins in progress at once on one peer.
 const MAX_OPEN: usize = 8;
@@ -58,6 +59,15 @@ impl SignInCli {
             SignInCli::ClaudeCode => LoginCli::ClaudeCode,
             SignInCli::Codex => LoginCli::Codex,
             SignInCli::GitHub => LoginCli::GitHub,
+        }
+    }
+
+    /// The id of its first account: the agent's own name.
+    fn first_account(self) -> Option<&'static str> {
+        match self {
+            SignInCli::ClaudeCode => Some("claude"),
+            SignInCli::Codex => Some("codex"),
+            SignInCli::GitHub => None,
         }
     }
 }
@@ -144,6 +154,18 @@ pub struct LoginRow {
     pub message: Option<String>,
     /// When the window closes (Unix ms).
     pub expires_ms: u64,
+}
+
+impl LoginRow {
+    /// Whether both sign the same account in. A CLI's first account is named
+    /// by its own name or not at all.
+    fn same_account(&self, other: &LoginRow) -> bool {
+        self.cli == other.cli && self.account_id() == other.account_id()
+    }
+
+    fn account_id(&self) -> Option<&str> {
+        self.account.as_deref().or(self.cli.first_account())
+    }
 }
 
 /// How a peer runs and checks CLI logins.
@@ -406,6 +428,20 @@ struct Inner {
     checked: Option<Instant>,
 }
 
+impl Inner {
+    /// Whether a sign-in of this account (`None` is the CLI's first) has
+    /// worked since `then`.
+    fn signed_in_since(&self, then: Instant, cli: SignInCli, own: Option<&str>) -> bool {
+        self.entries.values().any(|entry| {
+            let account = entry.row.account.as_deref().and_then(Backend::parse);
+            entry.row.stage == LoginStage::SignedIn
+                && entry.row.cli == cli
+                && account.as_ref().and_then(Backend::account) == own
+                && entry.ended_at.is_some_and(|at| at >= then)
+        })
+    }
+}
+
 /// Every CLI login on this peer.
 pub struct Logins {
     store: Store,
@@ -484,7 +520,8 @@ impl Logins {
     }
 
     /// The sign-ins `owner` started: only the device that asked sees a
-    /// login's link and code.
+    /// login's link and code. An account has at most one that ended, and
+    /// none once it is signed in to again ([`Logins::request`]).
     pub fn rows_for(&self, owner: &str) -> Vec<LoginRow> {
         let mut inner = self.lock();
         let now = Instant::now();
@@ -599,6 +636,7 @@ impl Logins {
             let own = backend.account()?.to_owned();
             Some((crate::accounts::sign_in_cli(backend), Some(own)))
         }));
+        let started = Instant::now();
         // Ends with this call, and the CLIs it started with it.
         let mut checks = tokio::task::JoinSet::new();
         for (cli, own) in asked {
@@ -613,6 +651,11 @@ impl Logins {
                 continue;
             };
             let mut inner = self.lock();
+            // It asked before a sign-in that has worked since: the check
+            // after that sign-in answers.
+            if inner.signed_in_since(started, cli, own.as_deref()) {
+                continue;
+            }
             if own.is_none()
                 && let Some(row) = inner.clis.iter_mut().find(|row| row.cli == cli)
             {
@@ -658,30 +701,43 @@ impl Logins {
             ));
         }
         let expires_ms = now_ms() + self.window.as_millis() as u64;
+        let row = LoginRow {
+            id: id.clone(),
+            cli,
+            title: match &account {
+                Some(account) if !account.name.is_empty() => {
+                    format!("{} ({})", cli.login().title(), account.name)
+                }
+                _ => cli.login().title().to_owned(),
+            },
+            account: account.map(|account| account.id),
+            stage: LoginStage::Approval,
+            link: None,
+            link_host: None,
+            fallback_link: None,
+            device_code: None,
+            relays_callback: false,
+            accepts_code: false,
+            callback_port: None,
+            message: None,
+            expires_ms,
+        };
+        // One account's sign-ins are no history: the new one takes the place
+        // of what ended before.
+        let replaced: Vec<String> = inner
+            .entries
+            .iter()
+            .filter(|(_, e)| e.owner == owner && e.row.stage.ended() && e.row.same_account(&row))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for old in &replaced {
+            inner.entries.remove(old);
+        }
+        inner.order.retain(|id| !replaced.contains(id));
         inner.entries.insert(
             id.clone(),
             Entry {
-                row: LoginRow {
-                    id: id.clone(),
-                    cli,
-                    title: match &account {
-                        Some(account) if !account.name.is_empty() => {
-                            format!("{} ({})", cli.login().title(), account.name)
-                        }
-                        _ => cli.login().title().to_owned(),
-                    },
-                    account: account.map(|account| account.id),
-                    stage: LoginStage::Approval,
-                    link: None,
-                    link_host: None,
-                    fallback_link: None,
-                    device_code: None,
-                    relays_callback: false,
-                    accepts_code: false,
-                    callback_port: None,
-                    message: None,
-                    expires_ms,
-                },
+                row,
                 cli: cli.login(),
                 owner,
                 deadline: Instant::now() + self.window,
@@ -711,6 +767,19 @@ impl Logins {
             entry.callback = None;
             entry.control = None;
             entry.ended_at = Some(Instant::now());
+            if stage == LoginStage::SignedIn {
+                // The check that follows settles it; until then nothing says
+                // signed out any more.
+                let (cli, account) = (entry.row.cli, entry.row.account_id().map(str::to_owned));
+                if account.as_deref() == cli.first_account()
+                    && let Some(row) = inner.clis.iter_mut().find(|row| row.cli == cli)
+                {
+                    row.state = SignInState::Unknown;
+                }
+                if let Some(state) = account.and_then(|id| inner.accounts.get_mut(&id)) {
+                    *state = SignInState::Unknown;
+                }
+            }
         }
         drop(inner);
         self.bump();
@@ -1463,5 +1532,152 @@ mod tests {
             .unwrap();
         logins.refresh(true).await;
         assert_eq!(logins.account_state("codex"), SignInState::Unknown);
+    }
+
+    /// An account's sign-ins are no list of attempts (0.3.0 finding 1): a
+    /// new one takes the place of the one that ended, and only its own.
+    #[tokio::test]
+    async fn a_new_sign_in_replaces_the_accounts_ended_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let logins = slow_logins(dir.path(), Arc::new(Slow::default()));
+        let ask = |cli, account: Option<&str>, owner: &str, id: &str| {
+            let account = account.map(|id| Account {
+                id: id.to_owned(),
+                kind: "claude".to_owned(),
+                name: String::new(),
+                removed: false,
+            });
+            logins
+                .request(cli, account, owner.to_owned(), id.to_owned())
+                .unwrap();
+        };
+        let shown = |owner: &str| -> Vec<(String, LoginStage)> {
+            let rows = logins.rows_for(owner);
+            rows.into_iter().map(|row| (row.id, row.stage)).collect()
+        };
+        ask(SignInCli::ClaudeCode, Some("claude@work"), "me", "work");
+        ask(SignInCli::ClaudeCode, None, "phone", "theirs");
+        ask(SignInCli::Codex, None, "me", "codex");
+        for (id, owner) in [("work", "me"), ("theirs", "phone"), ("codex", "me")] {
+            logins.cancel(id, owner).await.unwrap();
+        }
+        ask(SignInCli::ClaudeCode, None, "me", "first");
+        logins.cancel("first", "me").await.unwrap();
+        // The first account, by its id this time.
+        ask(SignInCli::ClaudeCode, Some("claude"), "me", "second");
+        assert_eq!(
+            shown("me"),
+            [
+                ("work".to_owned(), LoginStage::Cancelled),
+                ("codex".to_owned(), LoginStage::Cancelled),
+                ("second".to_owned(), LoginStage::Approval),
+            ]
+        );
+        assert_eq!(
+            shown("phone"),
+            [("theirs".to_owned(), LoginStage::Cancelled)]
+        );
+        // One still open is never dropped: its CLI may run.
+        ask(SignInCli::ClaudeCode, None, "me", "third");
+        assert_eq!(shown("me").len(), 4);
+    }
+
+    /// Between a sign-in's end and the check after it, its account is
+    /// "being checked", not signed out.
+    #[tokio::test]
+    async fn an_account_that_just_signed_in_never_shows_as_signed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let logins = slow_logins(dir.path(), Arc::new(Slow::default()));
+        logins
+            .store
+            .write(|ctx| aitvaras_store::accounts::add(ctx, "codex", "", "a1"))
+            .await
+            .unwrap();
+        logins.refresh(true).await;
+        assert_eq!(logins.account_state("codex"), SignInState::SignedOut);
+        let ask = |id: &str| logins.request(SignInCli::Codex, None, "me".into(), id.into());
+        ask("l1").unwrap();
+        logins.end("l1", LoginStage::Failed, None);
+        assert_eq!(logins.account_state("codex"), SignInState::SignedOut);
+        ask("l2").unwrap();
+        logins.end("l2", LoginStage::SignedIn, None);
+        assert_eq!(logins.account_state("codex"), SignInState::Unknown);
+        let states: Vec<_> = logins.clis().iter().map(|row| row.state).collect();
+        assert_eq!(
+            states,
+            [
+                SignInState::SignedOut,
+                SignInState::Unknown,
+                SignInState::SignedOut
+            ]
+        );
+    }
+
+    /// A further account's sign-in says nothing about the first one.
+    #[tokio::test]
+    async fn a_further_accounts_sign_in_leaves_the_first_ones_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let logins = slow_logins(dir.path(), Arc::new(Slow::default()));
+        logins
+            .store
+            .write(|ctx| {
+                aitvaras_store::accounts::add(ctx, "codex", "", "a1")?;
+                aitvaras_store::accounts::add(ctx, "codex", "Work", "work")
+            })
+            .await
+            .unwrap();
+        logins.refresh(true).await;
+        let work = Account {
+            id: "codex@work".into(),
+            kind: "codex".into(),
+            name: "Work".into(),
+            removed: false,
+        };
+        logins
+            .request(SignInCli::Codex, Some(work), "me".into(), "l1".into())
+            .unwrap();
+        logins.end("l1", LoginStage::SignedIn, None);
+        assert_eq!(logins.account_state("codex@work"), SignInState::Unknown);
+        assert_eq!(logins.account_state("codex"), SignInState::SignedOut);
+        assert!(
+            logins
+                .clis()
+                .iter()
+                .all(|row| row.state == SignInState::SignedOut)
+        );
+    }
+
+    /// A check that asked before the sign-in worked answers after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_check_from_before_a_sign_in_never_shows_signed_out() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Slow::default());
+        runner.slow_check.store(true, SeqCst);
+        let logins = slow_logins(dir.path(), runner.clone());
+        logins
+            .store
+            .write(|ctx| {
+                aitvaras_store::accounts::add(ctx, "codex", "", "a1")?;
+                aitvaras_store::accounts::add(ctx, "codex", "Work", "a2")
+            })
+            .await
+            .unwrap();
+        logins
+            .request(SignInCli::Codex, None, "me".into(), "l1".into())
+            .unwrap();
+        let older = tokio::spawn({
+            let logins = logins.clone();
+            async move { logins.refresh(true).await }
+        });
+        let _ = runner.reached.acquire().await.unwrap();
+        logins.end("l1", LoginStage::SignedIn, None);
+        older.await.unwrap();
+        assert_ne!(logins.account_state("codex"), SignInState::SignedOut);
+        // The other account's answer still counts.
+        assert_eq!(logins.account_state("codex@a2"), SignInState::SignedOut);
+        runner.signed_in.store(true, SeqCst);
+        logins.refresh(true).await;
+        assert_eq!(logins.account_state("codex"), SignInState::SignedIn);
     }
 }
