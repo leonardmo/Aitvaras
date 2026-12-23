@@ -149,9 +149,9 @@ struct QueueStrip: View {
         Task {
             if await session.turn(.saveQueued(id: message.id, text: edit.draft)) {
                 edit.finish(message.id)
-            } else if let typed = edit.saveFailed(message.id) {
-                // The message left the queue meanwhile: what was typed stays.
-                session.draft = session.draft.isEmpty ? typed : typed + "\n" + session.draft
+            } else {
+                // The message or the editor is gone meanwhile: what was typed stays.
+                session.keepTyped(edit.saveFailed(message.id))
             }
             busy = false
         }
@@ -183,6 +183,9 @@ final class QueueEdit {
     @ObservationIgnored private var saving = false
     /// What the composer showed last.
     @ObservationIgnored private var shown: Shown?
+    /// An edit that went away while its Save was on its way, and what was
+    /// typed in it.
+    @ObservationIgnored private var unanswered: (id: String, typed: String?)?
     @ObservationIgnored private var send: @MainActor (TurnAction) async throws -> Void = { _ in }
 
     /// Well inside the core's lease of a minute.
@@ -210,9 +213,14 @@ final class QueueEdit {
 
     func saveSent() { saving = true }
 
-    /// The Save didn't arrive or was refused: the editor stays open. Returns
-    /// what was typed if the message left the queue meanwhile.
+    /// The Save of `message` didn't arrive or was refused. The editor stays
+    /// open; returns what was typed if the message or the editor is gone
+    /// meanwhile.
     func saveFailed(_ message: String) -> String? {
+        if let left = unanswered, left.id == message {
+            unanswered = nil
+            return left.typed
+        }
         guard id == message else { return nil }
         saving = false
         return shown.flatMap { changed(chat: $0.chat, queue: $0.queue) }
@@ -221,6 +229,7 @@ final class QueueEdit {
     /// Save or Cancel of `message` went through. An answer that comes
     /// after another edit began doesn't end that one.
     func finish(_ message: String) {
+        if unanswered?.id == message { unanswered = nil }
         guard id == message else { return }
         id = nil
         saving = false
@@ -239,24 +248,32 @@ final class QueueEdit {
     func changed(chat open: String?, queue: [String]) -> String? {
         shown = Shown(chat: open, queue: queue)
         guard let id else { return nil }
-        guard open == chat else {
-            abandon()
-            return nil
-        }
+        guard open == chat else { return abandon() }
         // A Save on its way may be what took the message out of the queue.
         guard !queue.contains(id), !saving else { return nil }
         self.id = nil
-        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return typed.isEmpty || draft == original ? nil : draft
+        return typed
     }
 
-    /// The editor went away without Save or Cancel: the message waits as
-    /// it was.
-    func abandon() {
-        guard let id else { return }
+    /// The editor went away without Save or Cancel (another chat or page,
+    /// or the chat's device dropped off and its copy opened): the message
+    /// waits as it was. Returns what was typed, for the message field.
+    /// While a Save is on its way its answer decides that.
+    func abandon() -> String? {
+        guard let id else { return nil }
         self.id = nil
         let send = send
         Task { try? await send(.releaseQueued(id: id)) }
+        guard saving else { return typed }
+        saving = false
+        unanswered = (id, typed)
+        return nil
+    }
+
+    /// What was typed, if it differs from the message.
+    private var typed: String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || draft == original ? nil : draft
     }
 }
 

@@ -805,10 +805,9 @@ struct Composer: View {
             worktree = await session.suggestsWorktree(in: id)
         }
         .onChange(of: QueueEdit.Shown(chat: session.openChat?.id, queue: live?.queue.map(\.id) ?? [])) { _, shown in
-            guard let typed = queueEdit.changed(chat: shown.chat, queue: shown.queue) else { return }
-            session.draft = session.draft.isEmpty ? typed : typed + "\n" + session.draft
+            session.keepTyped(queueEdit.changed(chat: shown.chat, queue: shown.queue))
         }
-        .onDisappear { queueEdit.abandon() }
+        .onDisappear { session.keepTyped(queueEdit.abandon()) }
         .onChange(of: session.pendingMove, initial: true) {
             guard let destination = session.pendingMove, session.openChat != nil else { return }
             session.pendingMove = nil

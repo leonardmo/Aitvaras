@@ -88,16 +88,18 @@ final class QueueEditTests: XCTestCase {
     func testALateAnswerDoesntEndAnotherEdit() {
         let edit = editing()
         edit.draft = "Rewritten"
+        edit.saveSent()
+        XCTAssertNil(edit.changed(chat: "chat", queue: []))
         edit.finish("earlier")
         XCTAssertNil(edit.saveFailed("earlier"))
         XCTAssertEqual(edit.id, "a")
         XCTAssertEqual(edit.draft, "Rewritten")
     }
 
-    func testAnotherChatGivesTheMessageBackAndKeepsNothing() async throws {
+    func testAnotherChatGivesTheMessageBackAndKeepsTheText() async throws {
         let edit = editing()
         edit.draft = "Rewritten"
-        XCTAssertNil(edit.changed(chat: "other", queue: ["a"]), "not into the other chat's field")
+        XCTAssertEqual(edit.changed(chat: "other", queue: ["a"]), "Rewritten", "the Mac has one message field")
         XCTAssertNil(edit.id)
         try await settle()
         XCTAssertEqual(sent, [.releaseQueued(id: "a")])
@@ -105,11 +107,40 @@ final class QueueEditTests: XCTestCase {
 
     func testAnEditorThatGoesAwayGivesTheMessageBackOnce() async throws {
         let edit = editing()
-        edit.abandon()
-        edit.abandon()
+        XCTAssertNil(edit.abandon(), "nothing was typed")
+        XCTAssertNil(edit.abandon())
         try await settle()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(sent, [.releaseQueued(id: "a")])
+    }
+
+    /// The chat's device drops off during Save: the failed call opens the
+    /// chat's copy, and the composer with the editor goes away before or
+    /// after the Save's answer.
+    func testTypedTextIsKeptWhenTheEditorGoesAwayBeforeAFailedSaveAnswers() {
+        let edit = editing()
+        edit.draft = "Rewritten"
+        edit.saveSent()
+        XCTAssertNil(edit.abandon(), "the Save may still go through")
+        XCTAssertEqual(edit.saveFailed("a"), "Rewritten")
+        XCTAssertNil(edit.saveFailed("a"), "only once")
+    }
+
+    func testTypedTextIsKeptWhenTheEditorGoesAwayAfterAFailedSave() {
+        let edit = editing()
+        edit.draft = "Rewritten"
+        edit.saveSent()
+        XCTAssertNil(edit.saveFailed("a"))
+        XCTAssertEqual(edit.abandon(), "Rewritten")
+    }
+
+    func testNothingIsKeptWhenASaveGoesThroughAfterTheEditorWentAway() {
+        let edit = editing()
+        edit.draft = "Rewritten"
+        edit.saveSent()
+        XCTAssertNil(edit.abandon())
+        edit.finish("a")
+        XCTAssertNil(edit.saveFailed("a"))
     }
 
     func testRenewingHoldsTheMessageAgainWhileTheEditorIsOpen() async {
