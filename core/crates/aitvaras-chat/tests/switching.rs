@@ -906,6 +906,20 @@ async fn shut_down(agent: &FakeAgent) -> bool {
     false
 }
 
+/// Sweeps until it ended the agent. The sweep skips a chat whose send is
+/// still returning, and the card shows just before that, so the first one
+/// may come too early. The app sweeps again too.
+async fn swept(s: &Setup, agent: &FakeAgent) -> bool {
+    for _ in 0..500 {
+        s.service.end_full_access_sweep().await;
+        if agent.shut_down.load(Ordering::SeqCst) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
 /// Whether the agent ends within a moment: for a turn that must go on.
 async fn shut_down_soon(agent: &FakeAgent) -> bool {
     for _ in 0..30 {
@@ -1111,8 +1125,10 @@ async fn the_sweep_ends_full_access_at_the_card() {
     assert!(!outside.shut_down.load(Ordering::SeqCst));
 
     s.clock.advance_ms(61 * 60_000);
-    s.service.end_full_access_sweep().await;
-    assert!(shut_down(&outside).await, "the agent outside ends");
+    assert!(
+        swept(&s, &outside).await,
+        "the sweep ends the agent outside"
+    );
     let record = s.chat(chat);
     assert!(record.sandboxed());
     assert_eq!(record.full_access_until_ms, None);
