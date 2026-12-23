@@ -7431,6 +7431,12 @@ data class ActivityEntry (
      * edit.
      */
     var `detail`: kotlin.String
+    , 
+    /**
+     * The call in plain words, such as "Searched the web", where the
+     * tool's name isn't one.
+     */
+    var `label`: kotlin.String? = null 
     
 ){
     
@@ -7455,6 +7461,7 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterSequenceString.read(buf),
             FfiConverterOptionalTypeToolRowState.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -7466,7 +7473,8 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterSequenceString.allocationSize(value.`files`) +
             FfiConverterOptionalTypeToolRowState.allocationSize(value.`state`) +
-            FfiConverterString.allocationSize(value.`detail`)
+            FfiConverterString.allocationSize(value.`detail`) +
+            FfiConverterOptionalString.allocationSize(value.`label`)
     )
 
     override fun write(value: ActivityEntry, buf: ByteBuffer) {
@@ -7478,6 +7486,7 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterSequenceString.write(value.`files`, buf)
             FfiConverterOptionalTypeToolRowState.write(value.`state`, buf)
             FfiConverterString.write(value.`detail`, buf)
+            FfiConverterOptionalString.write(value.`label`, buf)
     }
 }
 
@@ -18332,7 +18341,12 @@ sealed class TranscriptItem {
          * Empty where the chat's files aren't on this device: in a copy
          * of another device's chat and on a screen served elsewhere.
          */
-        val `files`: List<kotlin.String> = listOf() ) : TranscriptItem()
+        val `files`: List<kotlin.String> = listOf() , 
+        /**
+         * The call in plain words, such as "Searched the web", where the
+         * tool's name isn't one.
+         */
+        val `label`: kotlin.String? = null ) : TranscriptItem()
         
     {
         
@@ -18404,7 +18418,11 @@ sealed class TranscriptItem {
          * Why it couldn't judge the call at all, such as one too long for
          * it: a calm note, not a warning.
          */
-        val `unreviewed`: kotlin.String?) : TranscriptItem()
+        val `unreviewed`: kotlin.String? = null , 
+        /**
+         * As on a tool row: "Search the web".
+         */
+        val `label`: kotlin.String? = null ) : TranscriptItem()
         
     {
         
@@ -18504,6 +18522,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalTypeMemoryLineView.read(buf),
                 FfiConverterSequenceString.read(buf),
+                FfiConverterOptionalString.read(buf),
                 )
             4 -> TranscriptItem.Conversation(
                 FfiConverterString.read(buf),
@@ -18526,6 +18545,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterOptionalTypeReviewingView.read(buf),
+                FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
@@ -18586,6 +18606,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterOptionalString.allocationSize(value.`flagged`)
                 + FfiConverterOptionalTypeMemoryLineView.allocationSize(value.`memory`)
                 + FfiConverterSequenceString.allocationSize(value.`files`)
+                + FfiConverterOptionalString.allocationSize(value.`label`)
             )
         }
         is TranscriptItem.Conversation -> {
@@ -18622,6 +18643,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterOptionalTypeReviewingView.allocationSize(value.`reviewing`)
                 + FfiConverterOptionalString.allocationSize(value.`blocked`)
                 + FfiConverterOptionalString.allocationSize(value.`unreviewed`)
+                + FfiConverterOptionalString.allocationSize(value.`label`)
             )
         }
         is TranscriptItem.Plan -> {
@@ -18690,6 +18712,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalString.write(value.`flagged`, buf)
                 FfiConverterOptionalTypeMemoryLineView.write(value.`memory`, buf)
                 FfiConverterSequenceString.write(value.`files`, buf)
+                FfiConverterOptionalString.write(value.`label`, buf)
                 Unit
             }
             is TranscriptItem.Conversation -> {
@@ -18720,6 +18743,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalTypeReviewingView.write(value.`reviewing`, buf)
                 FfiConverterOptionalString.write(value.`blocked`, buf)
                 FfiConverterOptionalString.write(value.`unreviewed`, buf)
+                FfiConverterOptionalString.write(value.`label`, buf)
                 Unit
             }
             is TranscriptItem.Plan -> {

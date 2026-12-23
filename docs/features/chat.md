@@ -118,6 +118,22 @@ issues from that app that are still wanted.
   pixel, and new content only raises a "Jump to latest (N new)" count. Only
   the user leaves or rejoins the bottom (trackpad, wheel, scroller,
   keyboard, or Jump to latest); a resize or an app-made scroll never does.
+  Reaching the end by scrolling moves nothing either: the chat stops there
+  without bouncing. Every step of the wheel moves the text by the same
+  distance, and a trackpad by exactly what it reports. Rows load ahead of
+  the reader by distance, not by count, since calls inside a panel take no
+  room.
+- **Selecting text** works like in one document: from any point of the
+  transcript to any other, across paragraphs, tables, code and messages, and
+  while an answer streams. Double-click takes a word, triple-click a
+  paragraph, ⇧-click extends, and dragging past an edge scrolls. The
+  selection stays with its text when rows change, scroll away or arrive.
+  Copying gives plain text: paragraphs a blank line apart, table cells
+  separated by tabs, list markers kept and formulas as LaTeX; buttons and
+  labels are left out.
+- **Calls read as plain words**, never as JSON: "Searched the web: tomatoes",
+  or a tool's inputs as "name: value". The full input is in the call's
+  details.
 
 ## Projects, sidebar and states
 

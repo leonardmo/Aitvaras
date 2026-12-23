@@ -297,6 +297,25 @@ async fn approval_buttons_follow_the_policy_card() {
                 .is_some_and(|l| l.state == ChatState::Running)
         })
         .await;
+    // A tool whose name isn't a phrase brings its words, for the card.
+    agent.request("r2", "WebSearch");
+    let labels = |w: &common::chat::Transcript| -> Vec<Option<String>> {
+        w.rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                TranscriptItem::Approval { label, .. } => Some(label.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    mirror
+        .deliveries
+        .until(|| labels(&mirror.window()).len() == 2)
+        .await;
+    assert_eq!(
+        labels(&mirror.window()),
+        [None, Some("Search the web".to_owned())]
+    );
     core.shutdown().await;
 }
 

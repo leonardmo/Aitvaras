@@ -18,7 +18,7 @@ use aitvaras_store::chats::StoredRow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::transcript::{ToolRowState, one_line};
+use crate::transcript::{ToolRowState, label, one_line};
 use crate::window::Range;
 
 /// Entries sent per panel, the newest.
@@ -99,6 +99,11 @@ pub struct ActivityEntry {
     /// A few lines of what a recent or failed call returned, or of a small
     /// edit.
     pub detail: String,
+    /// The call in plain words, such as "Searched the web", where the
+    /// tool's name isn't one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub label: Option<String>,
 }
 
 /// One turn's panel, on the row that starts the turn.
@@ -466,6 +471,7 @@ impl Turn<'_> {
                         files: Vec::new(),
                         state: None,
                         detail: String::new(),
+                        label: None,
                     });
                 }
                 Brief::Call(call) => {
@@ -499,6 +505,7 @@ impl Turn<'_> {
                         } else {
                             String::new()
                         },
+                        label: label(&call.name, call.state),
                     });
                 }
                 Brief::Plan(_) => {

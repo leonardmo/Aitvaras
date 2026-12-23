@@ -4233,6 +4233,11 @@ public struct ActivityEntry: Equatable, Hashable {
      * edit.
      */
     public var detail: String
+    /**
+     * The call in plain words, such as "Searched the web", where the
+     * tool's name isn't one.
+     */
+    public var label: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4259,7 +4264,11 @@ public struct ActivityEntry: Equatable, Hashable {
         /**
          * A few lines of what a recent or failed call returned, or of a small
          * edit.
-         */detail: String) {
+         */detail: String, 
+        /**
+         * The call in plain words, such as "Searched the web", where the
+         * tool's name isn't one.
+         */label: String? = nil) {
         self.seq = seq
         self.at = at
         self.kind = kind
@@ -4268,6 +4277,7 @@ public struct ActivityEntry: Equatable, Hashable {
         self.files = files
         self.state = state
         self.detail = detail
+        self.label = label
     }
 
     
@@ -4293,7 +4303,8 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
                 text: FfiConverterString.read(from: &buf), 
                 files: FfiConverterSequenceString.read(from: &buf), 
                 state: FfiConverterOptionTypeToolRowState.read(from: &buf), 
-                detail: FfiConverterString.read(from: &buf)
+                detail: FfiConverterString.read(from: &buf), 
+                label: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -4306,6 +4317,7 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.files, into: &buf)
         FfiConverterOptionTypeToolRowState.write(value.state, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
+        FfiConverterOptionString.write(value.label, into: &buf)
     }
 }
 
@@ -17647,7 +17659,11 @@ public enum TranscriptItem: Equatable, Hashable {
          * them, for the app's previewer; `summary` is cut and collapsed.
          * Empty where the chat's files aren't on this device: in a copy
          * of another device's chat and on a screen served elsewhere.
-         */files: [String] = []
+         */files: [String] = [], 
+        /**
+         * The call in plain words, such as "Searched the web", where the
+         * tool's name isn't one.
+         */label: String? = nil
     )
     case conversation(id: String, summary: String, detail: String, cancellable: Bool
     )
@@ -17683,7 +17699,10 @@ public enum TranscriptItem: Equatable, Hashable {
         /**
          * Why it couldn't judge the call at all, such as one too long for
          * it: a calm note, not a warning.
-         */unreviewed: String?
+         */unreviewed: String? = nil, 
+        /**
+         * As on a tool row: "Search the web".
+         */label: String? = nil
     )
     /**
      * A plan to approve before the agent implements it.
@@ -17731,7 +17750,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf)
+        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf)
@@ -17740,7 +17759,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf)
+        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 7: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -17776,7 +17795,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(commentary, into: &buf)
             
         
-        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files):
+        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files,label):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
@@ -17788,6 +17807,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionString.write(flagged, into: &buf)
             FfiConverterOptionTypeMemoryLineView.write(memory, into: &buf)
             FfiConverterSequenceString.write(files, into: &buf)
+            FfiConverterOptionString.write(label, into: &buf)
             
         
         case let .conversation(id,summary,detail,cancellable):
@@ -17804,7 +17824,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked,unreviewed):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked,unreviewed,label):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
@@ -17818,6 +17838,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionTypeReviewingView.write(reviewing, into: &buf)
             FfiConverterOptionString.write(blocked, into: &buf)
             FfiConverterOptionString.write(unreviewed, into: &buf)
+            FfiConverterOptionString.write(label, into: &buf)
             
         
         case let .plan(request,plan,answered,actionable):

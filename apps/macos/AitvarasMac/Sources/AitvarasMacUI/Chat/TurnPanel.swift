@@ -9,8 +9,6 @@ private typealias Moves = AitvarasMotion.Activity
 /// (design/components/activity-panel.md). One shape changes between them.
 struct TurnPanel: View {
     let model: TurnPanelModel
-    @State private var pillWidth: CGFloat?
-    @Environment(\.drawnOffscreen) private var offscreen
 
     var body: some View {
         GeometryReader { room in
@@ -28,15 +26,13 @@ struct TurnPanel: View {
                         .accessibilityHidden(!open)
                 }
                 WorkingPill(model: model)
-                    .frame(maxWidth: room.size.width, alignment: .leading)
-                    .fixedSize(horizontal: room.size.width > 560, vertical: true)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { pillWidth = $0 }
+                    .frame(width: room.size.width)
                     .opacity(open ? 0 : 1)
                     .animation(open ? Moves.Expand.pillOpacity.animation : Moves.Compact.pillOpacity.animation, value: open)
                     .allowsHitTesting(!open)
                     .accessibilityHidden(open)
             }
-            .frame(width: open ? room.size.width : pillWidth, height: model.height, alignment: .topLeading)
+            .frame(width: room.size.width, height: model.height, alignment: .topLeading)
             .clipShape(shape)
             .background {
                 // Always there, so it grows and shrinks with the shape.
@@ -107,14 +103,15 @@ struct WorkingPill: View {
             StateDot(state: dot)
             Text(model.title)
                 .fontWeight(Tokens.FontWeight.semibold)
+                .lineLimit(1)
+                .fixedSize()
                 .frame(minWidth: 62, alignment: .leading)
-            if let doing {
-                Text(doing)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    // One width, so the pill doesn't jitter.
-                    .frame(minWidth: 60, idealWidth: 300, maxWidth: 300, alignment: .leading)
-            }
+            // Takes what is left, so the time and the button stay at the
+            // trailing edge whatever the sentence says.
+            Text(doing ?? "")
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Ticking(model: model) { date in
                 if let elapsed = model.elapsed(at: date) {
                     Text(elapsed)
@@ -143,7 +140,8 @@ struct WorkingPill: View {
     }
 
     private var doing: String? {
-        model.activity.phase == .waiting ? "Waiting for you" : model.narration
+        // The title says it all.
+        model.activity.phase == .waiting ? nil : model.narration
     }
 
     private var dot: DotState {
@@ -625,7 +623,7 @@ private struct LiveView: View {
             .animation(Moves.LiveOpen.liveOffsetY.animation, value: visible)
             .onAppear { shown = true }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(live.calls.count == 1 ? live.calls[0].label : batchTitle)
+            .accessibilityLabel(live.calls.count == 1 ? live.calls[0].title : batchTitle)
     }
 
     private var batchTitle: String {
@@ -647,7 +645,7 @@ private struct LiveView: View {
             let call = live.calls[0]
             let dark = call.kind == .terminal
             frame(
-                symbol: call.symbol, title: dark ? "Terminal" : call.label, state: call.state,
+                symbol: call.symbol, title: dark ? "Terminal" : call.title, state: call.state,
                 lines: dark ? "$ \(call.text)" : nil, detail: call.detail, dark: dark)
         } else {
             let names = live.calls.map { $0.text.isEmpty ? $0.plainName : $0.text }
