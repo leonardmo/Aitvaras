@@ -1677,6 +1677,10 @@ struct PinGate {
     key: std::sync::Mutex<Option<DeviceId>>,
     events: std::sync::Mutex<Vec<&'static str>>,
     held: std::sync::Mutex<Option<Held>>,
+    /// The mesh can't take a new key.
+    refuses_keys: std::sync::atomic::AtomicBool,
+    /// Where the core told it to answer.
+    reach: std::sync::Mutex<Vec<std::net::IpAddr>>,
 }
 
 impl PinGate {
@@ -1796,7 +1800,13 @@ impl Network for Gated {
         Network::farewells(&self.inner)
     }
     fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), aitvaras_mesh::MeshError> {
+        if self.gate.refuses_keys.load(Ordering::SeqCst) {
+            return Err(aitvaras_mesh::MeshError::Setup("no new key".into()));
+        }
         Network::replace_identity(&self.inner, identity)
+    }
+    fn set_reach(&self, only: Vec<std::net::IpAddr>) {
+        *self.gate.reach.lock().unwrap() = only;
     }
     fn hold_pairings(&self) {
         Network::hold_pairings(&self.inner);
@@ -1909,6 +1919,64 @@ async fn a_key_forgotten_while_the_keys_are_brought_in_line_stays_forgotten() {
     assert!(!mac.mesh.trust().is_pinned(&phone_id), "still trusted");
     let file = Peers::load(&mac.dir.path().join("peers.json"));
     assert!(!file.pinned.contains(&phone.id()), "saved as trusted");
+}
+
+/// The mesh can't take the new key after the database did (#333): this
+/// device trusts nobody any more, and where it answers still follows the
+/// settings. The next try goes on with the same key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mesh_that_cant_take_the_new_key_trusts_nobody() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, "Server").await;
+    let gate = Arc::new(PinGate::default());
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let mac = start_with(&net, "Mac", Arc::default(), dir, Some(gate.clone())).await;
+    mac.core.pair(&server.link()).await.unwrap();
+    joined(&server.core).await;
+    let old = mac.id();
+    gate.refuses_keys.store(true, Ordering::SeqCst);
+    mac.core.prepare_pairing(true).await.unwrap_err();
+    let new = mac.core.store().read(devices::key_in_use).unwrap().unwrap();
+    assert_eq!(mac.mesh.trust().pinned(), []);
+    let file = Peers::load(&mac.dir.path().join("peers.json"));
+    assert_eq!(file, Peers::default());
+
+    let only: std::net::IpAddr = [192, 0, 2, 7].into();
+    let setting = aitvaras_model::settings::id::NETWORK_ADDRESSES;
+    mac.core
+        .store()
+        .write(move |ctx| ctx.set_setting(setting, None, serde_json::json!([only.to_string()])))
+        .await
+        .unwrap();
+    eventually(async || *gate.reach.lock().unwrap() == [only]).await;
+    assert_eq!((mac.id(), mac.mesh.trust().pinned()), (old, vec![]));
+
+    gate.refuses_keys.store(false, Ordering::SeqCst);
+    assert!(mac.core.prepare_pairing(false).await.unwrap());
+    assert_eq!(mac.id(), new);
+}
+
+/// The key store holds another key than the one in use (the earlier one was
+/// lost while the app ran): the next pairing starts over with it. It trusts
+/// nobody from before, and waits for the OK like any new device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_lost_while_running_starts_over_at_the_next_pairing() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let old = mac.id();
+    let found = DeviceIdentity::generate().unwrap();
+    found.save(mac.keys.as_ref()).unwrap();
+    mac.core.pair(&server.link()).await.unwrap();
+    assert_ne!(mac.id(), old);
+    assert_eq!(mac.id(), found.id().to_hex());
+    assert!(matches!(mac.state().await, GroupState::Waiting { .. }));
+    assert_eq!(mac.mesh.trust().pinned(), []);
+    // The rounds go on, so it hears of the OK. The old key is still a
+    // device with a screen, which has to give it.
+    server.core.unpair(&old).await.unwrap();
+    eventually(async || matches!(mac.state().await, GroupState::Member)).await;
+    let server_id = server.mesh.local_id();
+    eventually(async || mac.mesh.trust().is_pinned(&server_id)).await;
 }
 
 /// A device that already belongs and waits on one of the group's devices

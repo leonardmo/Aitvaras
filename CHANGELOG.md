@@ -99,6 +99,8 @@ Notable changes per release. The format follows
 - A message that waited for an offline device stayed "Queued" forever when the
   chat's project had been deleted meanwhile. It now says that it wasn't
   delivered, and you can delete it.
+- A change of this device's key that broke off no longer keeps the old key's
+  pairings, or announces the device's own new key as a new device.
 
 ## [0.2.0] - 2026-12-22
 
