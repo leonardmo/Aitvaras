@@ -4878,7 +4878,7 @@ public struct AgentsView: Equatable, Hashable {
      */
     public var clis: [CliRow]
     /**
-     * Sign-ins in progress or just ended.
+     * Sign-ins in progress, and how each account's last one ended.
      */
     public var logins: [LoginRow]
 
@@ -4889,7 +4889,7 @@ public struct AgentsView: Equatable, Hashable {
          * Every CLI, installed or not, for Add Agent….
          */clis: [CliRow], 
         /**
-         * Sign-ins in progress or just ended.
+         * Sign-ins in progress, and how each account's last one ended.
          */logins: [LoginRow]) {
         self.accounts = accounts
         self.clis = clis
@@ -6196,7 +6196,7 @@ public struct DeviceDetails: Equatable, Hashable {
      */
     public var clis: [CliRow]
     /**
-     * Sign-ins in progress or just ended.
+     * Sign-ins in progress, and how each account's last one ended.
      */
     public var logins: [LoginRow]
     /**
@@ -6229,7 +6229,7 @@ public struct DeviceDetails: Equatable, Hashable {
          * Sign-in state per CLI.
          */clis: [CliRow], 
         /**
-         * Sign-ins in progress or just ended.
+         * Sign-ins in progress, and how each account's last one ended.
          */logins: [LoginRow], 
         /**
          * Its agents' usage limits. An older peer sends none.

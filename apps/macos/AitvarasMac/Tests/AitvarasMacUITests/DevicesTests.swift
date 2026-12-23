@@ -225,6 +225,100 @@ final class DevicesTests: XCTestCase {
             callbackPort: relays ? 49152 : nil, message: nil, expiresMs: 0)
     }
 
+    func testACardNamesItsPlaceOnce() {
+        XCTAssertEqual(ApprovalCardBox.place(project: nil, device: "Home server"), "Home server")
+        XCTAssertEqual(ApprovalCardBox.place(project: "Website", device: "Home server"), "Website on Home server")
+        XCTAssertEqual(ApprovalCardBox.place(project: "Website", device: nil), "Website")
+        XCTAssertNil(ApprovalCardBox.place(project: nil, device: nil))
+    }
+
+    /// Each account's row shows its own sign-in in progress or why its last
+    /// one failed; what was cancelled or done leaves nothing behind.
+    func testARowShowsOnlyItsOwnSignIn() {
+        let first = SignInSpot(place: .mac, cli: .claudeCode, account: "claude")
+        let work = SignInSpot(place: .mac, cli: .claudeCode, account: "claude@work")
+        let codex = SignInSpot(place: .mac, cli: .codex, account: "codex")
+        func shown(
+            _ spot: SignInSpot, _ logins: [LoginRow], state: SignInState = .signedOut,
+            problem: SignInProblem? = nil
+        ) -> AccountSignIn {
+            AccountSignIn(spot, state: state, logins: logins, problem: problem)
+        }
+        func login(_ id: String, _ stage: LoginStage, account: String? = nil, message: String? = nil) -> LoginRow {
+            var row = row(id, stage)
+            row.account = account
+            row.message = message
+            return row
+        }
+        // A sign-in that names no account is the first one's.
+        let open = login("a", .waiting)
+        XCTAssertEqual(shown(first, [open]), AccountSignIn(login: open))
+        XCTAssertEqual(shown(work, [open]), AccountSignIn())
+        XCTAssertEqual(shown(codex, [open]), AccountSignIn())
+        XCTAssertEqual(first, SignInSpot(place: .mac, cli: .claudeCode, account: nil))
+        XCTAssertNotEqual(first, SignInSpot(place: .device("x"), cli: .claudeCode, account: nil))
+
+        // No history: an older device may still send one.
+        let past = [
+            login("b", .failed, account: "claude@work", message: "Old"),
+            login("c", .cancelled, account: "claude@work", message: "Denied"),
+        ]
+        XCTAssertEqual(shown(work, past), AccountSignIn())
+        XCTAssertEqual(shown(work, [login("d", .signedIn, account: "claude@work")]), AccountSignIn())
+        let failed = [login("e", .failed, account: "claude@work", message: "It has no folder.")]
+        XCTAssertEqual(shown(work, failed), AccountSignIn(problem: "It has no folder."))
+        XCTAssertNotNil(shown(work, [login("f", .expired, account: "claude@work")]).problem)
+        // Signed in another way since.
+        XCTAssertEqual(shown(work, failed, state: .signedIn, problem: SignInProblem(text: "x")), AccountSignIn())
+        // A refused code shows with the sign-in that goes on.
+        let refused = SignInProblem(text: "No.", login: open.id)
+        XCTAssertEqual(shown(first, [open], problem: refused), AccountSignIn(login: open, problem: "No."))
+        // It ends with that sign-in, and never hides why that one failed.
+        let done = [login(open.id, .signedIn)]
+        XCTAssertEqual(shown(first, done, state: .unknown, problem: refused), AccountSignIn())
+        XCTAssertEqual(shown(first, done, problem: refused), AccountSignIn())
+        let broken = [login(open.id, .failed, message: "The browser said no.")]
+        XCTAssertEqual(shown(first, broken, problem: refused).problem, "The browser said no.")
+        XCTAssertEqual(
+            shown(work, failed, problem: SignInProblem(text: "Not reachable", after: "e")).problem, "Not reachable")
+        // The answer was only late: the sign-in came through, and what
+        // became of it counts.
+        let late = SignInProblem(text: "Not reachable")
+        XCTAssertEqual(shown(first, [], problem: late).problem, "Not reachable")
+        XCTAssertEqual(shown(first, [open], problem: late), AccountSignIn(login: open))
+        XCTAssertEqual(shown(first, broken, problem: late).problem, "The browser said no.")
+        XCTAssertEqual(shown(first, [login("g", .cancelled)], problem: late), AccountSignIn())
+    }
+
+    /// The row names the site its button opens.
+    func testTheCodeRouteNamesItsOwnSite() {
+        var login = login(relays: true, acceptsCode: true)
+        login.fallbackLink = "https://code.example.org/device"
+        XCTAssertEqual(login.site(forCode: false), "claude.example.org")
+        XCTAssertEqual(login.site(forCode: true), "code.example.org")
+        login.fallbackLink = nil
+        XCTAssertEqual(login.site(forCode: true), "claude.example.org")
+        login.link = nil
+        XCTAssertNil(login.site(forCode: false))
+    }
+
+    /// A sign-in that can't even be asked for says so in its row, not in a
+    /// banner elsewhere, and can be tried again.
+    func testASignInThatCantStartSaysSoInItsRow() async throws {
+        let spot = SignInSpot(place: .mac, cli: .codex, account: "codex@gone")
+        for _ in 0..<2 {
+            session.signIn(.codex, account: "codex@gone", on: .mac)
+            XCTAssertNil(session.signInProblems[spot])
+            XCTAssertTrue(session.signInsStarting.contains(spot))
+            try await until("the reason") { session.signInProblems[spot] != nil }
+            XCTAssertFalse(session.signInsStarting.contains(spot))
+        }
+        XCTAssertNil(session.lastError)
+        await session.pasteCode("123", for: row("gone", .waiting), at: spot)
+        XCTAssertNotNil(session.signInProblems[spot])
+        XCTAssertNil(session.lastError)
+    }
+
     /// A taken callback port: the card says why, offers no dead link and
     /// opens the code route.
     func testATakenPortSwitchesTheCardToTheCode() {

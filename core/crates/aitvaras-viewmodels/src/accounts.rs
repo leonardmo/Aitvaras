@@ -81,7 +81,7 @@ pub struct AgentsView {
     pub accounts: Vec<AgentAccount>,
     /// Every CLI, installed or not, for Add Agent….
     pub clis: Vec<CliRow>,
-    /// Sign-ins in progress or just ended.
+    /// Sign-ins in progress, and how each account's last one ended.
     pub logins: Vec<LoginRow>,
 }
 

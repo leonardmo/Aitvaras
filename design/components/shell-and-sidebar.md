@@ -53,8 +53,9 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    project, Settings. Plain icon buttons with tooltips. Every icon button in the sidebar, the
    header's two included, is `control.heightMd` with the same glyph size. Memory, Activity and
    Settings are toggles: the open one, pressed again, leads back to the chat
-   that was open last (a new chat when there is none). The chats are the
-   default view. No Devices icon:
+   that was open last (a new chat when there is none). The row stays where it
+   is on every page, Settings included, whose list of pages takes only the
+   projects' place. The chats are the default view. No Devices icon:
    devices are in Settings.
 5. **Notice line** when something needs attention outside a chat (an
    update, a device asking to pair): one line with an icon above the icon
