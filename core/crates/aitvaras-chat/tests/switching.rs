@@ -1537,3 +1537,64 @@ async fn picking_the_old_agent_during_the_switch_switches_back_afterwards() {
     let claude = next_agent(&s, &fake, 3).await;
     assert_eq!(wait_sent(&claude, 1).await, ["back"]);
 }
+
+/// Review of #441: an own turn of the old agent failed at the card, which
+/// pauses the queue, and it starts another one. Picking that agent again
+/// is the user's word that the held message goes: after the turn, it does.
+#[tokio::test(flavor = "multi_thread")]
+async fn picking_the_old_agent_after_a_failed_own_turn_sends_the_message() {
+    use aitvaras_agents::{FailureKind, TurnOrigin, WakeReason};
+    let (s, fake) = with_models().await;
+    let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+    let sent = claude.sent().len();
+    let own_turn = || {
+        claude.emit(AgentEvent::TurnStarted {
+            origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+        });
+    };
+    own_turn();
+    idle(&s, chat, ChatStatus::Running).await;
+    claude.emit(turn_ended(TurnOutcome::Failed(FailureKind::Crashed)));
+    idle(&s, chat, ChatStatus::Failed).await;
+    own_turn();
+    idle(&s, chat, ChatStatus::Running).await;
+
+    s.service.set_agent(chat, CLAUDE, "", "").await.unwrap();
+    claude.end_turn();
+    assert_eq!(wait_sent(&claude, sent + 1).await[sent], "go on");
+    assert!(s.queue(chat).is_empty());
+}
+
+/// Review of #441: a card whose message was deleted has nothing to send.
+/// Going back to the running agent takes that card away, but the user's
+/// Stop stays: nothing held justifies starting automation again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_without_its_message_doesnt_lift_a_stop() {
+    for continue_with in [true, false] {
+        let (s, fake) = with_models().await;
+        let chat = long_chat(&s, &fake).await;
+        let claude = fake.latest();
+        s.service.send(chat, "more").await.unwrap();
+        wait_sent(&claude, 8).await;
+        claude.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+        idle(&s, chat, ChatStatus::Stopped).await;
+        s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+        s.service.send(chat, "go on").await.unwrap();
+        idle(&s, chat, ChatStatus::NeedsYou).await;
+        let held = s.queue(chat)[0].id;
+        s.service.delete_queued(chat, held).await.unwrap();
+        s.service.stop(chat).await.unwrap();
+        assert!(s.chat(chat).automation_paused);
+
+        if continue_with {
+            let seq = s.chat(chat).rows;
+            s.service.continue_with(chat, seq, CLAUDE).await.unwrap();
+        } else {
+            s.service.set_agent(chat, CLAUDE, "", "").await.unwrap();
+        }
+        assert!(
+            s.chat(chat).automation_paused,
+            "continue_with: {continue_with}"
+        );
+    }
+}

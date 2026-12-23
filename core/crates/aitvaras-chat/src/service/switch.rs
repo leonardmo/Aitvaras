@@ -50,14 +50,6 @@ impl Wait {
             && !self.summary_lost(status)
     }
 
-    /// Summarize was answered at some point: the queue was paused for the
-    /// summary, and stays so when it failed and the card came back.
-    fn held_queue(&self) -> bool {
-        self.choice == Some(Choice::Summarize)
-            || self.summarizing_from.is_some()
-            || self.failed.is_some()
-    }
-
     /// A summary turn ended without its summary or its reason.
     fn summary_lost(&self, status: ChatStatus) -> bool {
         self.summarizing_from.is_some()
@@ -323,6 +315,27 @@ pub fn backend_sessions(
 }
 
 /// The question the old agent answers for "Summarize".
+/// A card was released by going back to the agent the chat runs on. Its
+/// message is the user's and is sent as it is, so their Stop and a paused
+/// queue end for it. A card whose message is gone lifts nothing.
+fn resume_for_held(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+    wait: &str,
+) -> Result<(), StoreError> {
+    let wait: Wait = serde_json::from_str(wait).unwrap_or_default();
+    let waits = match wait.queued {
+        Some(id) => turns::queue(ctx.conn(), chat)?
+            .iter()
+            .any(|item| item.id == id),
+        None => false,
+    };
+    if waits {
+        turns::pause_automation(ctx, chat, false)?;
+    }
+    Ok(())
+}
+
 fn summary_prompt(from: &str, to: &str) -> String {
     format!(
         "[Aitvaras] The user is switching this chat from {from} to {to}, which starts without \
@@ -373,11 +386,9 @@ impl ChatService {
                 let Some(wait) = backends::release(ctx, chat)? else {
                     return Ok(false);
                 };
-                let wait: Wait = serde_json::from_str(&wait).unwrap_or_default();
-                if wait.held_queue() {
-                    // The queue was paused for the summary only.
-                    turns::set_queue_paused(ctx, chat, false)?;
-                }
+                // The held message is the user's: it goes, also after a
+                // Stop, a failed turn or a summary that paused the queue.
+                resume_for_held(ctx, chat, &wait)?;
                 if turn_open {
                     // That agent's turn is open at the card (one it started
                     // itself, or the summary): the status is the turn's own
@@ -388,9 +399,6 @@ impl ChatService {
                     }
                     return Ok(false);
                 }
-                // The held message is the user's: it goes now, also after
-                // a summary that ended with Stop or a failure.
-                turns::pause_automation(ctx, chat, false)?;
                 if matches!(before.status, ChatStatus::Stopped | ChatStatus::Failed) {
                     chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
                 }
@@ -976,14 +984,9 @@ impl ChatService {
                 if !record.switch_pending()
                     && let Some(wait) = backends::release(ctx, chat)?
                 {
-                    // The held message is the user's, as in `set_agent`: it
-                    // goes after the continued turn, also when the chat was
-                    // stopped or its queue waited for a summary.
-                    turns::pause_automation(ctx, chat, false)?;
-                    let wait: Wait = serde_json::from_str(&wait).unwrap_or_default();
-                    if wait.held_queue() {
-                        turns::set_queue_paused(ctx, chat, false)?;
-                    }
+                    // As in `set_agent`: the held message goes after the
+                    // continued turn, also when the chat was stopped.
+                    resume_for_held(ctx, chat, &wait)?;
                 }
                 turns::cancel_auto_continue(ctx, chat).map(|_| ())
             })

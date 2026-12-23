@@ -68,8 +68,9 @@ issues from that app that are still wanted.
       with "Continue with" on a stopped chat) takes the switch back, so the
       card goes too and the waiting message is sent as it is: at once, after
       the continued turn, or after a turn this agent has open at the card
-      (one of its own, or the summary), never into it. A queue paused for
-      a summary goes on with it. The card's answers and picking an agent
+      (one of its own, or the summary), never into it. Going back is the
+      user's word that this message goes, so a Stop or a paused queue ends
+      for it; a card whose message was deleted lifts neither. The card's answers and picking an agent
       go one after the other: once an answer is switching the chat, the
       message goes to the new agent, and picking the old one then is a
       switch back from the next message.
