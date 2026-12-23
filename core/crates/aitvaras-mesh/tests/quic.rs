@@ -985,9 +985,9 @@ async fn an_open_request_survives_going_back_to_the_older_connection() {
 
 /// The bigger id gives up the connection it just dialed, since the smaller
 /// one's is there. That one went silent, so the smaller id sends its
-/// request on the dialed one: it's answered there.
+/// requests on the dialed one: they're answered there.
 #[tokio::test]
-async fn a_slow_request_survives_on_a_dial_that_was_given_up() {
+async fn slow_requests_survive_on_a_dial_that_was_given_up() {
     let (a, b) = (listener().await, listener().await);
     let ((small, _rx), (big, big_rx)) = if a.0.local_id() < b.0.local_id() {
         (a, b)
@@ -1012,10 +1012,13 @@ async fn a_slow_request_survives_on_a_dial_that_was_given_up() {
     big_on.store(false, Ordering::SeqCst);
     small_on.store(true, Ordering::SeqCst);
     until("both are", || small.stats().connections == 2).await;
-    let reply = small
-        .request(big.local_id(), b"slow".to_vec(), 4 * DEADLINE)
-        .await;
-    assert_eq!(reply, Ok(b"big".to_vec()));
+    // The second one starts right after the first is answered.
+    for _ in 0..2 {
+        let reply = small
+            .request(big.local_id(), b"slow".to_vec(), 4 * DEADLINE)
+            .await;
+        assert_eq!(reply, Ok(b"big".to_vec()));
+    }
     let _ = dials.await;
     for mesh in [&small, &big] {
         mesh.close().await;

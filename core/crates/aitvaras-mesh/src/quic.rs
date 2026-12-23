@@ -200,6 +200,7 @@ impl Requests {
         OpenRequest(self.clone())
     }
 
+    #[cfg(test)]
     async fn none_open(&self) {
         let _ = self.0.subscribe().wait_for(|open| *open == 0).await;
     }
@@ -1211,29 +1212,17 @@ impl Inner {
     }
 
     /// Closes a connection that another one replaced: after the grace
-    /// period, or, if the other device still answers on it, once no request
-    /// is open on it any more (#431) and the last answer had time to be
-    /// read, at most `limit` later. Either side may close
-    /// it, and both wait: each sees the requests from both.
+    /// period, or, if the other device still answers on it, once it wasn't
+    /// used for that long either (#431), at most `limit` later. Either side
+    /// may close it, and both wait: each sees the requests from both.
     async fn close_duplicate(self: Arc<Self>, peer: DeviceId, link: Link, limit: Duration) {
-        let Link { conn, requests, .. } = link;
-        let duplicate = VarInt::from_u32(CLOSE_DUPLICATE);
+        let conn = &link.conn;
         let grace = Instant::now() + DUPLICATE_GRACE;
-        let answered = timeout_at(grace, answers(&conn)).await.unwrap_or(false);
+        let answered = timeout_at(grace, answers(conn)).await.unwrap_or(false);
         tokio::time::sleep_until(grace).await;
         if answered {
-            let earlier = self.waiting.lock().ok();
-            if let Some(earlier) = earlier.and_then(|mut w| w.insert(peer, conn.clone())) {
-                earlier.close(duplicate, b"");
-            }
-            // An answer that arrived may not have been read there yet, and
-            // closing would drop it.
-            let done = async {
-                requests.none_open().await;
-                tokio::time::sleep(DUPLICATE_GRACE).await;
-            };
             tokio::select! {
-                () = done => {}
+                () = self.unused(peer, &link) => {}
                 _ = conn.closed() => {}
                 () = tokio::time::sleep(limit) => {}
             }
@@ -1243,7 +1232,30 @@ impl Inner {
                 waiting.remove(&peer);
             }
         }
-        conn.close(duplicate, b"");
+        conn.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
+    }
+
+    /// Waits until no request was open on a duplicate for the grace period:
+    /// the last answer may not have been read there yet, and closing would
+    /// drop it. While one is open, the duplicate takes the place of any
+    /// other of `peer` that waits, which is closed.
+    async fn unused(&self, peer: DeviceId, link: &Link) {
+        let mut requests = link.requests.0.subscribe();
+        loop {
+            if *requests.borrow_and_update() > 0 {
+                let earlier = self.waiting.lock().ok();
+                if let Some(earlier) = earlier.and_then(|mut w| w.insert(peer, link.conn.clone()))
+                    && earlier.stable_id() != link.conn.stable_id()
+                {
+                    earlier.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
+                }
+                let _ = requests.wait_for(|open| *open == 0).await;
+            }
+            // Any request that starts meanwhile, however short.
+            if timeout(DUPLICATE_GRACE, requests.changed()).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Listener side of pairing, on a connection from an unpinned key. The
@@ -1829,6 +1841,72 @@ mod tests {
             a.close().await;
             b.close().await;
         }
+    }
+
+    /// A duplicate closes only once it wasn't used for the whole grace
+    /// period: the last answer may still have to be read, and a request may
+    /// follow it.
+    #[tokio::test]
+    async fn a_duplicate_ends_a_while_after_its_last_request() {
+        let (a, b, _rx) = two().await;
+        let (me, peer) = (a.local_id(), b.local_id());
+        let conn = handshake(&a, &b).await;
+        let link = a.inner.register(peer, conn, me, me, true);
+        let link = link.expect("registered");
+        let first = link.requests.begin();
+        let closes = a.inner.clone();
+        let closes = closes.close_duplicate(peer, link.clone(), 100 * DEADLINE);
+        let closes = tokio::spawn(closes);
+        tokio::time::sleep(DUPLICATE_GRACE + Duration::from_millis(500)).await;
+        drop(first);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let second = link.requests.begin();
+        tokio::time::sleep(DUPLICATE_GRACE + Duration::from_millis(500)).await;
+        assert!(link.conn.close_reason().is_none(), "the second is open");
+        drop(second);
+        let last = Instant::now();
+        timeout(DEADLINE, link.conn.closed())
+            .await
+            .expect("it ends");
+        assert!(last.elapsed() >= DUPLICATE_GRACE);
+        closes.await.expect("join");
+        a.close().await;
+        b.close().await;
+    }
+
+    /// A later duplicate that nobody uses doesn't end one whose request is
+    /// still open.
+    #[tokio::test]
+    async fn an_unused_duplicate_doesnt_end_one_in_use() {
+        let (a, b, mut rx) = two().await;
+        let (me, peer) = (a.local_id(), b.local_id());
+        let register = async || {
+            let conn = handshake(&a, &b).await;
+            let link = a.inner.register(peer, conn, me, me, false);
+            link.expect("registered")
+        };
+        let used = register().await;
+        let request = tokio::spawn({
+            let a = a.clone();
+            async move { a.request(peer, Vec::new(), 10 * DEADLINE).await }
+        });
+        let open = timeout(DEADLINE, rx.recv()).await;
+        let open = open.expect("in time").expect("request");
+        let unused = register().await;
+        // Replaces the unused one.
+        register().await;
+        timeout(2 * DEADLINE, unused.conn.closed())
+            .await
+            .expect("the unused one ends");
+        assert!(used.conn.close_reason().is_none(), "still in use");
+        open.reply(b"done".to_vec());
+        let reply = request.await.expect("join");
+        assert_eq!(reply, Ok(b"done".to_vec()));
+        timeout(DEADLINE, used.conn.closed())
+            .await
+            .expect("then it ends too");
+        a.close().await;
+        b.close().await;
     }
 
     /// A duplicate that closed (revoked, say) isn't waited for, though its
