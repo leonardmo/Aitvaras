@@ -70,6 +70,7 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.StopActions
@@ -298,6 +299,13 @@ private fun Queue(
         // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
         DisposableEffect(message.id) {
             onDispose { if (!done.value) turn(TurnAction.ReleaseQueued(message.id)) }
+        }
+        // The hold is a lease of a minute in the core, so an app that is killed doesn't keep it (#463).
+        LaunchedEffect(message.id) {
+            while (true) {
+                delay(20_000)
+                if (!done.value && !saving) turn(TurnAction.HoldQueued(message.id))
+            }
         }
         fun release() {
             editing = null

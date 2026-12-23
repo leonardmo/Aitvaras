@@ -329,6 +329,11 @@ issues from that app that are still wanted.
   - Queued messages can be edited or deleted while they wait. Editing holds
     that message and everything behind it, so a half-edited message never
     goes out, even when the edit starts the moment a turn ends.
+    The hold lasts while the editor is open: the app renews it every 20
+    seconds, and an edit without a renewal for a minute ends like Cancel
+    (the app was closed or killed, or its device is out of reach). No edit
+    outlasts a restart of the device the chat runs on; a queue that was
+    held then waits as paused.
   - A failed, interrupted or waiting turn pauses the queue, and the queue
     says so ("Paused. Send one now, or send a message to go on."). A turn
     the agent starts itself doesn't resume it, even once it completes and

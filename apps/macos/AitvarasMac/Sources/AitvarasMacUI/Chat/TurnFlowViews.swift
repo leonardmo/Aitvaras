@@ -45,12 +45,17 @@ struct ReviewStrip: View {
 /// Messages sent while a turn runs, pinned above the composer (chat.md,
 /// "Queue"). They go out in order; each can be sent now, edited or
 /// deleted while it waits. Editing holds it and everything behind it.
+/// The hold is a lease in the core: the editor renews it while it is open
+/// and gives it back when it goes away (#463).
 /// After a stop or failure the queue waits for the user, and says so.
 struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
     @State private var editing: String?
+    /// The chat the edited message is in: the open chat can change under
+    /// the editor.
+    @State private var editingIn: OpenChat?
     @State private var draft = ""
     @State private var busy = false
 
@@ -67,6 +72,33 @@ struct QueueStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Queued messages")
+        .task(id: editing) {
+            guard let id = editing, let chat = editingIn else { return }
+            while true {
+                do { try await Task.sleep(for: Self.renewEvery) } catch { return }
+                // Not into a Save or Cancel on its way. A renewal that fails
+                // is tried again: Save says what's wrong.
+                if busy { continue }
+                try? await chat.target.turn(chat: chat.id, action: .holdQueued(id: id))
+            }
+        }
+        .onChange(of: queue.map(\.id)) { _, ids in
+            // Sent or deleted from elsewhere: nothing left to edit.
+            if let id = editing, !ids.contains(id) { editing = nil }
+        }
+        .onChange(of: session.openChat?.id) { release() }
+        .onDisappear { release() }
+    }
+
+    /// Well inside the core's lease of a minute.
+    static let renewEvery = Duration.seconds(20)
+
+    /// The editor went away without Save or Cancel: the message waits as
+    /// it was, in the chat it is in.
+    private func release() {
+        guard let id = editing, let chat = editingIn else { return }
+        editing = nil
+        Task { try? await chat.target.turn(chat: chat.id, action: .releaseQueued(id: id)) }
     }
 
     static let pausedText = "Paused. Send one now, or send a message to go on."
@@ -107,6 +139,7 @@ struct QueueStrip: View {
                 if message.waitingOn == nil {
                     Button {
                         draft = message.text
+                        editingIn = session.openChat
                         act(.holdQueued(id: message.id)) { editing = message.id }
                     } label: {
                         Label("Edit", systemImage: "pencil")

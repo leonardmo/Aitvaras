@@ -34,6 +34,10 @@ const NATIVE_GRACE_MS: u64 = 10 * 60 * 1000;
 const WAKEUP_MIN_S: f64 = 60.0;
 const WAKEUP_MAX_S: f64 = 3600.0;
 
+/// How long an edit of a queued message lasts without a renewal by its
+/// app. The apps renew every 20 seconds.
+pub const EDIT_LEASE: Duration = Duration::from_secs(60);
+
 /// The longest the trigger loop sleeps without looking again.
 const TRIGGER_POLL: Duration = Duration::from_secs(60);
 
@@ -221,15 +225,59 @@ impl ChatService {
 
     /// The user starts editing a queued message: it and everything behind
     /// it wait until [`ChatService::save_queued`] or
-    /// [`ChatService::release_queued`].
-    pub async fn hold_queued(&self, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
+    /// [`ChatService::release_queued`]. The app calls this again while its
+    /// editor is open, more often than every [`EDIT_LEASE`]: an edit whose
+    /// app is gone ends like a cancelled one (#463).
+    pub async fn hold_queued(self: &Arc<Self>, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
         self.store
             .write(move |ctx| {
                 queue_is_mutable(ctx, chat)?;
                 turns::set_held(ctx, chat, id, true)
             })
             .await?;
+        self.lease_edit(chat, id);
         Ok(())
+    }
+
+    /// How long an edit lasts without a renewal. For tests.
+    pub fn set_edit_lease(&self, lease: Duration) {
+        self.edit_lease_ms
+            .store(lease.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Gives every message of the chat that is held without a lease one:
+    /// a queue that arrived with a Move, whose editor may never ask again.
+    pub async fn lease_held(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
+        for queued in self.queue(chat).await? {
+            if queued.held && !lock(&self.edit_leases).contains_key(&(chat, queued.id)) {
+                self.lease_edit(chat, queued.id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts or renews the lease of an edit.
+    fn lease_edit(self: &Arc<Self>, chat: ChatId, id: Uuid) {
+        let lease = Duration::from_millis(self.edit_lease_ms.load(Ordering::Relaxed));
+        let ends = Instant::now() + lease;
+        lock(&self.edit_leases).insert((chat, id), ends);
+        let service = Arc::downgrade(self);
+        self.runtime.spawn(async move {
+            tokio::time::sleep_until(ends).await;
+            let Some(service) = service.upgrade() else {
+                return;
+            };
+            {
+                let mut leases = lock(&service.edit_leases);
+                // Renewed or ended meanwhile: not this timer's edit.
+                if leases.get(&(chat, id)) != Some(&ends) {
+                    return;
+                }
+                leases.remove(&(chat, id));
+            }
+            // Gone from the queue or moving: nothing to release.
+            let _ = service.release_queued(chat, id).await;
+        });
     }
 
     /// The user cancelled the edit: the message waits as it was.
@@ -240,6 +288,7 @@ impl ChatService {
                 turns::set_held(ctx, chat, id, false)
             })
             .await?;
+        lock(&self.edit_leases).remove(&(chat, id));
         self.kick_queue(chat);
         Ok(())
     }
@@ -272,6 +321,7 @@ impl ChatService {
                 StoreError::Invalid(message) => ChatError::Invalid(message),
                 other => other.into(),
             })?;
+        lock(&self.edit_leases).remove(&(chat, id));
         self.kick_queue(chat);
         Ok(())
     }
@@ -294,6 +344,7 @@ impl ChatService {
                 StoreError::NotFound(what) => ChatError::NotFound(what),
                 other => other.into(),
             })?;
+        lock(&self.edit_leases).remove(&(chat, id));
         let attachments = self.attachments().clone();
         let _ = tokio::task::spawn_blocking(move || {
             attachments.remove_committed(chat, &removed.attachments);

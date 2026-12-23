@@ -32,6 +32,10 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- A queued message stayed on "Editing" and held the queue when the app was
+  closed or killed during the edit, or when the chat was left on the Mac. The
+  edit now ends on its own within a minute, and at once when the Mac's editor
+  goes away.
 - "The reviewer would have stopped this" was hidden inside the activity panel
   when the call had no other warning; the call now stays in the chat.
 - An account whose folder can't be made isn't added any more, and the error

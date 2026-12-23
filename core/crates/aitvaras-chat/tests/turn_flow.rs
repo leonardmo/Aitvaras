@@ -7,6 +7,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{
@@ -175,6 +176,84 @@ async fn editing_holds_that_message_and_everything_behind_it() {
         s.service.save_queued(chat, e, "  ").await,
         Err(ChatError::Invalid(_))
     ));
+}
+
+/// #463: the app that edits is gone (closed, killed, out of reach) and
+/// never saves or cancels. The hold ends with its lease.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_whose_app_never_comes_back_lets_the_queue_go_on() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    s.service.set_edit_lease(Duration::from_millis(300));
+    let (chat, agent) = running(&s, &fake, "first").await;
+    let a = queue(&s, chat, "a").await;
+    queue(&s, chat, "b").await;
+    s.service.hold_queued(chat, a).await.unwrap();
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    assert!(s.queue(chat)[0].held, "held while the lease runs");
+
+    wait_sent(&agent, 2).await;
+    assert_eq!(agent.sent(), ["first", "a"], "as it was, like Cancel");
+    agent.end_turn();
+    wait_sent(&agent, 3).await;
+    assert_eq!(agent.sent(), ["first", "a", "b"]);
+}
+
+/// The editing app renews the hold while its editor is open: the edit
+/// outlasts a lease, and ends one lease after the last renewal.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_that_is_renewed_outlasts_its_lease() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    s.service.set_edit_lease(Duration::from_millis(600));
+    let (chat, agent) = running(&s, &fake, "first").await;
+    let a = queue(&s, chat, "a").await;
+    s.service.hold_queued(chat, a).await.unwrap();
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        s.service.hold_queued(chat, a).await.unwrap();
+        assert!(s.queue(chat)[0].held);
+    }
+    assert_eq!(agent.sent(), ["first"], "1.6 s in, nothing went out");
+
+    // Save ends the lease with the hold: nothing releases a later edit early.
+    s.service.save_queued(chat, a, "a, edited").await.unwrap();
+    wait_sent(&agent, 2).await;
+    assert_eq!(agent.sent(), ["first", "a, edited"]);
+}
+
+/// No edit survives a restart of the core: the message is free again and
+/// the queue waits for the user, as after a stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_ends_an_edit_and_pauses_the_queue() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "first").await;
+    let a = queue(&s, chat, "a").await;
+    s.service.hold_queued(chat, a).await.unwrap();
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    // A chat with a queue nobody was editing isn't touched.
+    let (other, other_agent) = running(&s, &fake, "other").await;
+    other_agent.end_turn();
+    idle(&s, other, ChatStatus::Idle).await;
+
+    s.service.recover().await.unwrap();
+    assert!(!s.queue(chat)[0].held);
+    let paused = |chat| {
+        s.store
+            .read(|c| aitvaras_store::turns::queue_paused(c, chat))
+            .unwrap()
+    };
+    assert!(paused(chat), "it says Paused, not Editing");
+    assert!(!paused(other));
+    assert_eq!(agent.sent(), ["first"]);
+    // Send now works again.
+    s.service.send_queued_now(chat, a).await.unwrap();
+    wait_sent(&agent, 2).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
