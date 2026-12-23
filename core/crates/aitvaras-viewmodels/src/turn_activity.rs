@@ -186,6 +186,9 @@ pub(crate) struct Now<'a> {
     pub(crate) streaming: &'a str,
     pub(crate) thinking: &'a str,
     pub(crate) total: u64,
+    /// The chat's files are on this device: a copy of another device's
+    /// chat and a screen served to another device name no file there.
+    pub(crate) files_here: bool,
 }
 
 /// The digested rows around a window, kept between updates so that each one
@@ -330,9 +333,15 @@ impl Turns {
                 continue;
             }
             let running = now.active && index + 1 == count && *high == now.total;
-            let Some((activity, grouped)) = turn.activity(running.then_some(now)) else {
+            let Some((mut activity, grouped)) = turn.activity(running.then_some(now)) else {
                 continue;
             };
+            if !now.files_here {
+                // No file to preview here: the entries keep their text.
+                for entry in &mut activity.entries {
+                    entry.files.clear();
+                }
+            }
             for seq in grouped.iter().filter(|seq| (first..=last).contains(seq)) {
                 placed.entry(*seq).or_default().grouped = true;
             }
@@ -620,16 +629,11 @@ fn brief(row: Row) -> Brief {
                     lines(all[all.len().saturating_sub(MAX_LINES)..].iter().copied())
                 }
             };
-            let text = one_line(&name, &input);
-            let paths = changed_paths(&input);
-            let (text, files) = match kind {
-                ActivityKind::Edit if !paths.is_empty() => (paths.join(", "), paths),
-                ActivityKind::Edit | ActivityKind::Read => {
-                    // The path as the call has it: the line's spaces are
-                    // collapsed. A call that names none has no file.
-                    (text, named_path(&input).into_iter().collect())
-                }
-                _ => (text, Vec::new()),
+            let files = call_files(&name, &input);
+            let text = if changed_paths(&input).is_empty() {
+                one_line(&name, &input)
+            } else {
+                files.join(", ")
             };
             Brief::Call(Call {
                 kind,
@@ -669,13 +673,42 @@ fn named_path(input: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The files in a Codex edit.
+/// The files a Read or an edit names, as the call has them: the row's
+/// line collapses spaces and is cut. A call that names none has no file.
+pub(crate) fn call_files(tool: &str, input: &Value) -> Vec<String> {
+    match kind(tool) {
+        ActivityKind::Edit => {
+            let paths = changed_paths(input);
+            if paths.is_empty() {
+                named_path(input).into_iter().collect()
+            } else {
+                paths
+            }
+        }
+        ActivityKind::Read => named_path(input).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The files in a Codex edit. A renamed file is where it is now: under
+/// its new name (`move_path`, in either spelling and place).
 fn changed_paths(input: &Value) -> Vec<String> {
     input["changes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|change| change["path"].as_str().map(str::to_owned))
+        .filter_map(|change| {
+            [
+                &change["move_path"],
+                &change["movePath"],
+                &change["kind"]["move_path"],
+                &change["kind"]["movePath"],
+                &change["path"],
+            ]
+            .into_iter()
+            .find_map(|path| path.as_str().filter(|path| !path.is_empty()))
+            .map(str::to_owned)
+        })
         .collect()
 }
 
@@ -770,6 +803,7 @@ mod tests {
             streaming: "",
             thinking: "",
             total,
+            files_here: true,
         }
     }
 
@@ -886,6 +920,55 @@ mod tests {
         assert_eq!(panel.files, 2);
         assert_eq!(panel.entries[0].text, "a.rs, b.rs");
         assert_eq!(panel.entries[0].files, ["a.rs", "b.rs"]);
+    }
+
+    /// #402: a file Codex renames is under its new name afterwards, however
+    /// the edit spells the rename; that name is the one to preview.
+    #[test]
+    fn a_renamed_file_is_named_by_its_new_name() {
+        let edit = |change: Value| {
+            json!({"row": "tool", "call": "c", "name": "edit", "input": {"changes": [change]},
+                "state": "succeeded", "output": ""})
+        };
+        let rows = [
+            user(),
+            edit(json!({"path": "old.rs", "kind": {"type": "update", "move_path": "new.rs"}})),
+            edit(json!({"path": "old.rs", "kind": {"type": "update", "movePath": "new.rs"}})),
+            edit(json!({"path": "old.rs", "move_path": "new.rs"})),
+            edit(json!({"path": "old.rs", "movePath": "new.rs"})),
+            edit(json!({"path": "kept.rs", "kind": {"type": "update", "move_path": null}})),
+            edit(json!({"path": "kept.rs", "kind": {"type": "update", "move_path": ""}})),
+        ];
+        let panel = place(&rows, false)[&1].activity.clone().unwrap();
+        let files: Vec<&[String]> = panel.entries.iter().map(|e| e.files.as_slice()).collect();
+        for renamed in &files[..4] {
+            assert_eq!(*renamed, ["new.rs"]);
+        }
+        assert_eq!(panel.entries[0].text, "new.rs");
+        assert_eq!(files[4], ["kept.rs"]);
+        assert_eq!(files[5], ["kept.rs"]);
+    }
+
+    /// #403: where the chat's files aren't, the entries keep their text
+    /// and name no file.
+    #[test]
+    fn entries_name_no_file_where_the_files_arent() {
+        let rows = stored(&[
+            user(),
+            json!({"row": "tool", "call": "c", "name": "Read", "input": {"file_path": "a.rs"},
+                "state": "succeeded", "output": ""}),
+            tool("Bash", "succeeded", "ls"),
+        ]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 3), 1);
+        let mut elsewhere = now(false, 3);
+        elsewhere.files_here = false;
+        let panel = turns.place(Some((1, 3)), &elsewhere)[&1]
+            .activity
+            .clone()
+            .unwrap();
+        assert!(panel.entries[0].files.is_empty());
+        assert_eq!(panel.entries[0].text, "a.rs");
     }
 
     /// A name with ", " in it stays one file (#354), whoever edits it.

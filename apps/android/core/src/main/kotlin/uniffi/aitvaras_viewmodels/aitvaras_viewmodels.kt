@@ -18306,7 +18306,14 @@ sealed class TranscriptItem {
          * A finished memory tool call (D20): the app shows this line, with
          * Undo, instead of the tool row.
          */
-        val `memory`: uniffi.aitvaras_viewmodels.MemoryLineView? = null ) : TranscriptItem()
+        val `memory`: uniffi.aitvaras_viewmodels.MemoryLineView? = null , 
+        /**
+         * The files a Read or an edit names, exactly as the call has
+         * them, for the app's previewer; `summary` is cut and collapsed.
+         * Empty where the chat's files aren't on this device: in a copy
+         * of another device's chat and on a screen served elsewhere.
+         */
+        val `files`: List<kotlin.String> = listOf() ) : TranscriptItem()
         
     {
         
@@ -18472,6 +18479,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterSequenceString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalTypeMemoryLineView.read(buf),
+                FfiConverterSequenceString.read(buf),
                 )
             4 -> TranscriptItem.Conversation(
                 FfiConverterString.read(buf),
@@ -18552,6 +18560,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterSequenceString.allocationSize(value.`warnings`)
                 + FfiConverterOptionalString.allocationSize(value.`flagged`)
                 + FfiConverterOptionalTypeMemoryLineView.allocationSize(value.`memory`)
+                + FfiConverterSequenceString.allocationSize(value.`files`)
             )
         }
         is TranscriptItem.Conversation -> {
@@ -18654,6 +18663,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterSequenceString.write(value.`warnings`, buf)
                 FfiConverterOptionalString.write(value.`flagged`, buf)
                 FfiConverterOptionalTypeMemoryLineView.write(value.`memory`, buf)
+                FfiConverterSequenceString.write(value.`files`, buf)
                 Unit
             }
             is TranscriptItem.Conversation -> {

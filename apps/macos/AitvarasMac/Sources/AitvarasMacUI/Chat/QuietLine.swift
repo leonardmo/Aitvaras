@@ -69,9 +69,11 @@ struct QuietLine {
         ceil(TextMeasure.width(of: buttonTitle(title)) + 2 * AitvarasTokens.Space.xs)
     }
 
-    /// "**Bash** cargo test", the target in mono. With `file`, the target
-    /// is a path that previews on click or Space.
-    static func tool(_ name: String, _ target: String, file: Bool = false) -> NSAttributedString {
+    /// "**Bash** cargo test", the target in mono. `files` are the files
+    /// the call names, as the core gives them where they are on this Mac:
+    /// one makes the whole target its link, several each their own name.
+    /// The link holds the call's path, not the shortened target.
+    static func tool(_ name: String, _ target: String, files: [String] = []) -> NSAttributedString {
         let size = AitvarasTokens.Text.footnote
         let text = NSMutableAttributedString(string: name, attributes: [
             .font: NSFont.systemFont(ofSize: size, weight: .medium),
@@ -82,10 +84,18 @@ struct QuietLine {
                 .font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular),
                 .foregroundColor: NSColor(AitvarasTokens.Color.Text.secondary),
             ]))
-            if file {
-                FilePreview.mark(
-                    text, range: NSRange(location: text.length - (target as NSString).length, length: (target as NSString).length),
-                    path: target)
+            let shown = target as NSString
+            let start = text.length - shown.length
+            if files.count == 1 {
+                FilePreview.mark(text, range: NSRange(location: start, length: shown.length), path: files[0])
+            } else {
+                var from = 0
+                for file in files {
+                    let found = shown.range(of: file, range: NSRange(location: from, length: shown.length - from))
+                    guard found.location != NSNotFound else { continue }
+                    FilePreview.mark(text, range: NSRange(location: start + found.location, length: found.length), path: file)
+                    from = found.location + found.length
+                }
             }
         }
         return text

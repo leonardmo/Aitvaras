@@ -862,13 +862,14 @@ fn looks_like_path(text: &str) -> bool {
 }
 
 /// `reference` (a link target or a path) as an existing file inside
-/// `folder` (already canonical), after symlinks. A reference that isn't a
-/// file as written may end in `:line` or `:line:column`, as agents cite
-/// code.
+/// `folder` (already canonical), after symlinks. It is tried as written
+/// first, since a file's name may hold `#`, `?` or `%`; then as a link
+/// target, percent-decoded and without its fragment or query. A reference
+/// that isn't a file as written may end in `:line` or `:line:column`, as
+/// agents cite code.
 pub(crate) fn resolve_file(reference: &str, folder: &Path) -> Option<String> {
     let reference = reference.trim();
     let reference = reference.strip_prefix("file://").unwrap_or(reference);
-    let reference = percent_decode(reference.split(['#', '?']).next().unwrap_or(reference));
     let find = |path: &str| -> Option<String> {
         if path.is_empty() {
             return None;
@@ -876,21 +877,28 @@ pub(crate) fn resolve_file(reference: &str, folder: &Path) -> Option<String> {
         let file = folder.join(path).canonicalize().ok()?;
         (file.starts_with(folder) && file.is_file()).then(|| file.to_string_lossy().into_owned())
     };
-    if let Some(file) = find(&reference) {
-        return Some(file);
-    }
-    let mut rest = reference.as_str();
-    for _ in 0..2 {
-        let (head, tail) = rest.rsplit_once(':')?;
-        if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        rest = head;
-        if let Some(file) = find(rest) {
+    let cited = |path: &str| -> Option<String> {
+        if let Some(file) = find(path) {
             return Some(file);
         }
-    }
-    None
+        let mut rest = path;
+        for _ in 0..2 {
+            let (head, tail) = rest.rsplit_once(':')?;
+            if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            rest = head;
+            if let Some(file) = find(rest) {
+                return Some(file);
+            }
+        }
+        None
+    };
+    let decoded = percent_decode(reference);
+    let target = percent_decode(reference.split(['#', '?']).next().unwrap_or(reference));
+    cited(reference)
+        .or_else(|| (decoded != reference).then(|| cited(&decoded)).flatten())
+        .or_else(|| (target != decoded).then(|| cited(&target)).flatten())
 }
 
 fn resolve_image(reference: &str, folder: &Path) -> Option<ImageSource> {

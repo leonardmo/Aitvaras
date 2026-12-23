@@ -887,6 +887,63 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
         })
         .await;
 }
+/// #402: a file's name may hold `#`, `?` or `%`. A path is tried as it is
+/// written before it is read as a link target, so such files open; a link
+/// with a fragment, a query or `%20` still finds its file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_files_with_marks_in_their_names_are_found() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("project");
+    std::fs::create_dir_all(folder.join("C#")).unwrap();
+    for name in [
+        "notes #2.md",
+        "C#/notes.md",
+        "what?.md",
+        "50%25.md",
+        "a b.md",
+        "plain.md",
+        "plain.md#top",
+    ] {
+        std::fs::write(folder.join(name), name).unwrap();
+    }
+    core.set_project_folder(&general(), Some(folder.to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let full = |name: &str| Some(folder.join(name).to_string_lossy().into_owned());
+
+    for (asked, found) in [
+        ("notes #2.md", "notes #2.md"),
+        ("C#/notes.md", "C#/notes.md"),
+        ("what?.md", "what?.md"),
+        ("what?.md:12", "what?.md"),
+        ("50%25.md", "50%25.md"),
+        // As a link target: decoded, and without a fragment or query.
+        ("a%20b.md", "a b.md"),
+        ("plain.md?raw=1", "plain.md"),
+        ("plain.md#L10", "plain.md"),
+        ("notes%20%232.md", "notes #2.md"),
+        // The file of that very name wins over the link reading.
+        ("plain.md#top", "plain.md#top"),
+    ] {
+        assert_eq!(
+            core.chat_file(&chat, asked).await.unwrap(),
+            full(found),
+            "{asked}"
+        );
+    }
+    for asked in ["gone #2.md", "C#/../../secret.md", "#", "?"] {
+        assert_eq!(core.chat_file(&chat, asked).await.unwrap(), None, "{asked}");
+    }
+    core.shutdown().await;
+}
+
 /// Quick Look gets a file a chat names only when it is an existing file in
 /// the chat's folder; other paths, and unknown chats, get nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

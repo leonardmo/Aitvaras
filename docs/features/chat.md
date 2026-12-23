@@ -70,7 +70,7 @@ issues from that app that are still wanted.
       the continued turn, or after a turn this agent has open at the card
       (one of its own, or the summary), never into it. Going back is the
       user's word that this message goes, so a Stop or a paused queue ends
-      for it; a card whose message was deleted lifts neither. The card's answers and picking an agent
+      for it; a card whose message was deleted leaves a Stop alone and ends only the pause the core set for a summary. The card's answers and picking an agent
       go one after the other: once an answer is switching the chat, the
       message goes to the new agent, and picking the old one then is a
       switch back from the next message.
@@ -528,8 +528,13 @@ issues from that app that are still wanted.
   on click or on Space: attachments, pictures in answers, file links in
   answers, and the files of Read, Edit and Write calls (their transcript
   rows and the turn panel's history). The core checks every path first:
-  only an existing file inside the chat's folder opens. Copies of chats
-  from other devices and chats running elsewhere have no file here, so
+  only an existing file inside the chat's folder opens. A tool row opens
+  the path its call names, not the shortened line it shows; a file Codex
+  renamed opens under its new name. A path is tried as written before it
+  is read as a link (without `#fragment` or `?query`, `%20` decoded), so a
+  name that holds `#`, `?` or `%` opens too. Copies of chats
+  from other devices and chats running elsewhere have no file here: the
+  core names no file for their tool rows and panels, so
   their paths stay text. Diffs stay in the Changes view.
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
   Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details

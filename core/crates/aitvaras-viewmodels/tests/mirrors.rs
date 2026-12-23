@@ -3482,3 +3482,92 @@ async fn copies_wanted_again_before_the_write_stay() {
     pull.await.unwrap().unwrap();
     assert!(server.mirror(chat).is_some(), "deleted on a stale list");
 }
+
+/// #403, #402: a Read or Edit row carries the file its call names, exactly
+/// (the row's line collapses spaces), where the chat's files are: on the
+/// device that runs it. A copy on another device and the screen served to
+/// another device carry none, in the row and in the turn panel, so their
+/// paths stay text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tool_rows_name_their_files_only_where_the_files_are() {
+    use aitvaras_viewmodels::TranscriptItem;
+    let (server, mac, phone, _net, project) = three().await;
+    let path = "docs/a  b.md";
+    // Both devices have a folder for the project: the copy's device too,
+    // and its folder is not where this chat's files are.
+    let folders = tempfile::tempdir().unwrap();
+    for (peer, name) in [(&server, "server"), (&mac, "mac")] {
+        let folder = folders.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        peer.core
+            .set_project_folder(&project, Some(folder.to_string_lossy().into_owned()))
+            .await
+            .unwrap();
+    }
+    let rows = || {
+        vec![
+            user("Tidy the notes"),
+            Row::Tool {
+                warnings: Vec::new(),
+                flagged: None,
+                call: "c1".into(),
+                name: "Edit".into(),
+                input: serde_json::json!({"file_path": path, "old_string": "a", "new_string": "b"}),
+                state: ToolState::Succeeded,
+                output: String::new(),
+            },
+            agent("Done."),
+        ]
+    };
+    let chat = server.chat(&project, "Notes", rows()).await;
+    let window = aitvaras_viewmodels::WindowRequest::Tail { rows: 50 };
+    let files = |transcript: &common::chat::TranscriptMirror| {
+        let rows = transcript.window().rows;
+        let TranscriptItem::Tool { files, summary, .. } = &rows[1].item else {
+            panic!("not a tool row")
+        };
+        assert_eq!(summary, "docs/a b.md", "the line is collapsed");
+        let panel: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row.activity.as_ref())
+            .flat_map(|activity| activity.entries.iter())
+            .flat_map(|entry| entry.files.clone())
+            .collect();
+        (files.clone(), panel)
+    };
+
+    let own = common::chat::TranscriptMirror::new();
+    let _own = server
+        .core
+        .subscribe_transcript(&chat.to_string(), window, own.clone())
+        .unwrap();
+    eventually(|| own.window().seqs() == [1, 2, 3]).await;
+    assert_eq!(files(&own), (vec![path.to_owned()], vec![path.to_owned()]));
+
+    mac.core.pull_mirrors().await.unwrap();
+    eventually(|| mac.mirror(chat).is_some()).await;
+    let copy = common::chat::TranscriptMirror::new();
+    let _copy = mac
+        .core
+        .subscribe_mirror_transcript(&chat.to_string(), window, copy.clone())
+        .unwrap();
+    eventually(|| copy.window().seqs() == [1, 2, 3]).await;
+    assert_eq!(files(&copy), (Vec::new(), Vec::new()), "a copy");
+
+    let served = common::chat::TranscriptMirror::new();
+    let remote = mac.core.on(&server.id()).unwrap();
+    let _served = remote.subscribe_transcript(&chat.to_string(), window, served.clone());
+    eventually(|| served.window().seqs() == [1, 2, 3]).await;
+    assert_eq!(files(&served), (Vec::new(), Vec::new()), "served elsewhere");
+
+    // The phone has no folder for the project: nothing to preview there,
+    // also in a chat of its own.
+    let chat = phone.chat(&project, "Notes", rows()).await;
+    let bare = common::chat::TranscriptMirror::new();
+    let _bare = phone
+        .core
+        .subscribe_transcript(&chat.to_string(), window, bare.clone())
+        .unwrap();
+    eventually(|| bare.window().seqs() == [1, 2, 3]).await;
+    assert_eq!(files(&bare), (Vec::new(), Vec::new()), "no folder");
+}

@@ -317,12 +317,12 @@ enum TranscriptLayouts {
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
         case .tool(
             let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
-            let memory
+            let memory, let files
         ):
             if let memory { return memoryLine(memory, actions: actions) }
             return tool(
-                name, summary, state, reason, output, outputCut, warnings, flagged: flagged, expanded: expanded,
-                toggle: toggle)
+                name, summary, state, reason, output, outputCut, warnings, flagged: flagged, files: files,
+                expanded: expanded, toggle: toggle)
         case .conversation(let id, let summary, let detail, let cancellable):
             var layout = line(QuietLine(
                 mark: .symbol("bubble.left.and.bubble.right", text.secondary),
@@ -438,7 +438,7 @@ enum TranscriptLayouts {
     /// stopped stands under it; Show opens the reason and the output.
     private static func tool(
         _ name: String, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
-        _ outputCut: Bool, _ warnings: [String], flagged: String? = nil, expanded: Bool,
+        _ outputCut: Bool, _ warnings: [String], flagged: String? = nil, files: [String] = [], expanded: Bool,
         toggle: @escaping @MainActor () -> Void = {}
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
@@ -463,7 +463,7 @@ enum TranscriptLayouts {
             indent: RowLayout.toolIndent,
             parts: [.line(QuietLine(
                 mark: state == .running ? .running : .symbol(symbol(tool: name), text.secondary),
-                text: QuietLine.tool(RequestContent.plainName(name), summary, file: names(file: name)),
+                text: QuietLine.tool(RequestContent.plainName(name), summary, files: files),
                 trailing: trailing.length > 0 ? trailing : nil,
                 button: opens
                     ? RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle) : nil))],
@@ -547,11 +547,6 @@ enum TranscriptLayouts {
             default: return ("magnifyingglass", "Recalled \(memory.memories.count) memories")
             }
         }
-    }
-
-    /// Whether a tool's target is one file: Read, Edit and Write.
-    static func names(file tool: String) -> Bool {
-        ["read", "notebookread", "edit", "multiedit", "write", "notebookedit"].contains(tool.lowercased())
     }
 
     /// The symbol of a tool's row and of its bubble.

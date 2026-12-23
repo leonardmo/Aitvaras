@@ -17615,7 +17615,13 @@ public enum TranscriptItem: Equatable, Hashable {
         /**
          * A finished memory tool call (D20): the app shows this line, with
          * Undo, instead of the tool row.
-         */memory: MemoryLineView? = nil
+         */memory: MemoryLineView? = nil, 
+        /**
+         * The files a Read or an edit names, exactly as the call has
+         * them, for the app's previewer; `summary` is cut and collapsed.
+         * Empty where the chat's files aren't on this device: in a copy
+         * of another device's chat and on a screen served elsewhere.
+         */files: [String] = []
     )
     case conversation(id: String, summary: String, detail: String, cancellable: Bool
     )
@@ -17695,7 +17701,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf)
+        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf)
         )
         
         case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf)
@@ -17740,7 +17746,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(commentary, into: &buf)
             
         
-        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory):
+        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
@@ -17751,6 +17757,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterSequenceString.write(warnings, into: &buf)
             FfiConverterOptionString.write(flagged, into: &buf)
             FfiConverterOptionTypeMemoryLineView.write(memory, into: &buf)
+            FfiConverterSequenceString.write(files, into: &buf)
             
         
         case let .conversation(id,summary,detail,cancellable):
