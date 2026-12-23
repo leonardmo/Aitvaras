@@ -527,6 +527,10 @@ pub struct ChatService {
     sessions: Mutex<HashMap<ChatId, Arc<Session>>>,
     /// Chats whose queue waits for a Move ([`ChatService::hold_queue`]).
     queue_holds: Mutex<HashSet<ChatId>>,
+    /// Queued messages being edited, and when each edit ends unless its
+    /// app renews it ([`ChatService::hold_queued`]).
+    edit_leases: Mutex<HashMap<(ChatId, uuid::Uuid), Instant>>,
+    edit_lease_ms: std::sync::atomic::AtomicU64,
     launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
     /// Every git command of this device goes through its locks.
@@ -576,6 +580,8 @@ impl ChatService {
             runtime: Handle::current(),
             sessions: Mutex::new(HashMap::new()),
             queue_holds: Mutex::new(HashSet::new()),
+            edit_leases: Mutex::new(HashMap::new()),
+            edit_lease_ms: std::sync::atomic::AtomicU64::new(flow::EDIT_LEASE.as_millis() as u64),
             launch_folders,
             context: std::sync::OnceLock::new(),
             git,
@@ -698,6 +704,9 @@ impl ChatService {
                 // No waiting Full access survives a restart, also where
                 // the handover card keeps the chat waiting.
                 chats::drop_all_waiting_full_access(ctx)?;
+                // Nor does an edit of a queued message (#463): its app is
+                // gone or opens the editor again.
+                turns::release_all_held(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
                     chats::drop_waiting_full_access(ctx, chat)?;
                     let record =

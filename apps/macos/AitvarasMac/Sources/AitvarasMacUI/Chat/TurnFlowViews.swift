@@ -45,13 +45,16 @@ struct ReviewStrip: View {
 /// Messages sent while a turn runs, pinned above the composer (chat.md,
 /// "Queue"). They go out in order; each can be sent now, edited or
 /// deleted while it waits. Editing holds it and everything behind it.
+/// The hold is a lease in the core: the editor renews it while it is open
+/// and gives it back when it goes away (#463).
 /// After a stop or failure the queue waits for the user, and says so.
 struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
-    @State private var editing: String?
-    @State private var draft = ""
+    /// The edit of one of them. The composer owns it, because this strip
+    /// goes away with the last queued message.
+    let edit: QueueEdit
     @State private var busy = false
 
     var body: some View {
@@ -67,6 +70,15 @@ struct QueueStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Queued messages")
+        .task(id: edit.id) {
+            guard edit.id != nil else { return }
+            while true {
+                do { try await Task.sleep(for: QueueEdit.renewEvery) } catch { return }
+                // Not into a Save or Cancel on its way.
+                if busy { continue }
+                await edit.renew()
+            }
+        }
     }
 
     static let pausedText = "Paused. Send one now, or send a message to go on."
@@ -76,13 +88,13 @@ struct QueueStrip: View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "clock")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            if editing == message.id {
-                TextField("Message", text: $draft)
+            if edit.id == message.id {
+                TextField("Message", text: Bindable(edit).draft)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { save(message) }
                 Button("Save") { save(message) }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Cancel") { act(.releaseQueued(id: message.id)) { editing = nil } }
+                    .disabled(edit.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel") { act(.releaseQueued(id: message.id)) { edit.finish(message.id) } }
             } else {
                 Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
                     .lineLimit(1)
@@ -106,12 +118,16 @@ struct QueueStrip: View {
                 }
                 if message.waitingOn == nil {
                     Button {
-                        draft = message.text
-                        act(.holdQueued(id: message.id)) { editing = message.id }
+                        guard let chat = session.openChat else { return }
+                        act(.holdQueued(id: message.id)) {
+                            edit.begin(id: message.id, text: message.text, chat: chat.id) { action in
+                                try await chat.target.turn(chat: chat.id, action: action)
+                            }
+                        }
                     } label: {
                         Label("Edit", systemImage: "pencil")
                     }
-                    .disabled(editing != nil)
+                    .disabled(edit.id != nil)
                 }
                 Button { act(.deleteQueued(id: message.id)) } label: {
                     Label("Delete", systemImage: "xmark")
@@ -128,7 +144,17 @@ struct QueueStrip: View {
     }
 
     private func save(_ message: QueuedMessage) {
-        act(.saveQueued(id: message.id, text: draft)) { editing = nil }
+        edit.saveSent()
+        busy = true
+        Task {
+            if await session.turn(.saveQueued(id: message.id, text: edit.draft)) {
+                edit.finish(message.id)
+            } else {
+                // The message or the editor is gone meanwhile: what was typed stays.
+                session.keepTyped(edit.saveFailed(message.id))
+            }
+            busy = false
+        }
     }
 
     private func act(_ action: TurnAction, then done: @escaping () -> Void = {}) {
@@ -137,6 +163,117 @@ struct QueueStrip: View {
             if await session.turn(action) { done() }
             busy = false
         }
+    }
+}
+
+/// The edit of a queued message (chat.md, "Queue"). The core holds the
+/// message on a lease of a minute: the editor renews it while it is open
+/// and gives it back when it goes away (#463).
+@MainActor
+@Observable
+final class QueueEdit {
+    /// The message being edited.
+    private(set) var id: String?
+    var draft = ""
+    /// The message as it was when the edit began.
+    @ObservationIgnored private var original = ""
+    /// The chat it is in: the open chat can change under the editor.
+    @ObservationIgnored private var chat: String?
+    /// A Save is on its way. Its answer decides what happens to the text.
+    @ObservationIgnored private var saving = false
+    /// What the composer showed last.
+    @ObservationIgnored private var shown: Shown?
+    /// An edit that went away while its Save was on its way, and what was
+    /// typed in it.
+    @ObservationIgnored private var unanswered: (id: String, typed: String?)?
+    @ObservationIgnored private var send: @MainActor (TurnAction) async throws -> Void = { _ in }
+
+    /// Well inside the core's lease of a minute.
+    static let renewEvery = Duration.seconds(20)
+
+    /// What the composer shows: the open chat and its queue.
+    struct Shown: Equatable {
+        let chat: String?
+        let queue: [String]
+    }
+
+    /// The core holds the message: the editor opens. `send` does an action
+    /// in the message's chat.
+    func begin(
+        id: String, text: String, chat: String, send: @escaping @MainActor (TurnAction) async throws -> Void
+    ) {
+        self.id = id
+        self.chat = chat
+        self.send = send
+        draft = text
+        original = text
+        saving = false
+        shown = nil
+    }
+
+    func saveSent() { saving = true }
+
+    /// The Save of `message` didn't arrive or was refused. The editor stays
+    /// open; returns what was typed if the message or the editor is gone
+    /// meanwhile.
+    func saveFailed(_ message: String) -> String? {
+        if let left = unanswered, left.id == message {
+            unanswered = nil
+            return left.typed
+        }
+        guard id == message else { return nil }
+        saving = false
+        return shown.flatMap { changed(chat: $0.chat, queue: $0.queue) }
+    }
+
+    /// Save or Cancel of `message` went through. An answer that comes
+    /// after another edit began doesn't end that one.
+    func finish(_ message: String) {
+        if unanswered?.id == message { unanswered = nil }
+        guard id == message else { return }
+        id = nil
+        saving = false
+    }
+
+    /// A renewal that fails is tried again: Save says what's wrong.
+    func renew() async {
+        guard let id else { return }
+        try? await send(.holdQueued(id: id))
+    }
+
+    /// The open chat or its queue changed. Returns what was typed when the
+    /// message left the queue under the editor (sent or deleted from
+    /// elsewhere, or its lease ended while this Mac slept): it belongs
+    /// into the message field. In another chat the edit is given back.
+    func changed(chat open: String?, queue: [String]) -> String? {
+        shown = Shown(chat: open, queue: queue)
+        guard let id else { return nil }
+        guard open == chat else { return abandon() }
+        // A Save on its way may be what took the message out of the queue.
+        guard !queue.contains(id), !saving else { return nil }
+        self.id = nil
+        return typed
+    }
+
+    /// The editor went away without Save or Cancel (another chat or page,
+    /// or the chat's device dropped off and its copy opened): the message
+    /// waits as it was. Returns what was typed, for the message field.
+    /// While a Save is on its way its answer decides that.
+    func abandon() -> String? {
+        guard let id else { return nil }
+        self.id = nil
+        let send = send
+        Task { try? await send(.releaseQueued(id: id)) }
+        guard saving else { return typed }
+        saving = false
+        unanswered = (id, typed)
+        return nil
+    }
+
+    /// What was typed, if it differs from the message.
+    private var typed: String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || draft == original ? nil : draft
     }
 }
 

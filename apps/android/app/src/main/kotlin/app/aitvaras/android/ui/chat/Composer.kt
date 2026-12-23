@@ -26,6 +26,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.StopActions
@@ -219,7 +221,12 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
     if (live.reviewing.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
-        if (live.queue.isNotEmpty()) Queue(live.queue, live.queuePaused, ::turn) { message, text, finished ->
+        if (live.queue.isNotEmpty()) Queue(
+            live.queue, live.queuePaused, ::turn,
+            // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
+            quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
+            keep = { text -> chat.draft = if (chat.draft.isEmpty()) text else text + "\n" + chat.draft },
+        ) { message, text, finished ->
             session.act {
                 var saved = false
                 try {
@@ -269,7 +276,8 @@ fun InsteadOfComposer(session: Session, chat: OpenChat) = Row(
 /** Messages that wait for their turn (chat.md, "Queue"). */
 @Composable
 private fun Queue(
-    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, keep: (String) -> Unit,
+    save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
@@ -295,23 +303,56 @@ private fun Queue(
         var text by remember(message.id) { mutableStateOf(TextFieldValue(message.text, TextRange(message.text.length))) }
         val done = remember(message.id) { mutableStateOf(false) }
         var saving by remember(message.id) { mutableStateOf(false) }
+        val cancelled = remember(message.id) { mutableStateOf(false) }
+        // A Save is on its way. Its answer decides what happens to the text.
+        val tried = remember(message.id) { mutableStateOf(false) }
+        val disposed = remember(message.id) { mutableStateOf(false) }
+        val typed = rememberUpdatedState(text.text)
+        fun keepTyped() {
+            if (!cancelled.value && typed.value.isNotBlank() && typed.value != message.text) keep(typed.value)
+        }
         // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
         DisposableEffect(message.id) {
-            onDispose { if (!done.value) turn(TurnAction.ReleaseQueued(message.id)) }
+            onDispose {
+                if (!done.value) quietly(TurnAction.ReleaseQueued(message.id))
+                // The dialog went away under the user (the queue emptied, the chat was left): what was typed goes to the field.
+                disposed.value = true
+                if (!done.value && !tried.value) keepTyped()
+            }
+        }
+        // The hold is a lease of a minute in the core, so an app that is killed doesn't keep it (#463).
+        LaunchedEffect(message.id) {
+            while (true) {
+                delay(20_000)
+                if (!done.value && !saving) quietly(TurnAction.HoldQueued(message.id))
+            }
         }
         fun release() {
+            cancelled.value = true
             editing = null
+        }
+        // Sent or deleted from elsewhere, or its lease ended while the app was in the background: nothing left to edit.
+        val gone = queue.none { it.id == message.id }
+        LaunchedEffect(gone, tried.value) {
+            if (gone && !tried.value) editing = null
         }
         Ask(
             "Edit message", ::release,
             confirm = {
                 AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.text.isNotBlank() && !saving) {
                     saving = true
+                    tried.value = true
                     // It closes once the text has arrived, so an unreachable device loses nothing.
                     save(message, text.text) { saved ->
                         saving = false
                         done.value = saved
-                        if (saved) editing = null
+                        if (saved) {
+                            editing = null
+                        } else if (disposed.value) {
+                            // It failed and the dialog is gone already: the text stays.
+                            keepTyped()
+                        }
+                        tried.value = false
                     }
                 }
             },
