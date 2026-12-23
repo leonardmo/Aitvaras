@@ -12,7 +12,7 @@ final class TranscriptRowView: NSTableCellView {
     private var rowLayout = RowLayout(parts: [])
     private var panelView: NSHostingView<TurnPanel>?
     /// One view per part, in order.
-    private var partViews: [NSView] = []
+    private(set) var partViews: [NSView] = []
     /// Keys of parts whose views can be kept when the row shows again
     /// (a streaming answer's finished blocks).
     private var partKeys: [String?] = []

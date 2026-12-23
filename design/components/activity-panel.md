@@ -56,8 +56,8 @@ The core groups a turn's work (`aitvaras-viewmodels`, `turn_activity.rs`):
   inside keeps its size and is clipped by the shape; its content fades out
   first (or in last) and the pill fades in (or out). It is the same whether the
   run is still going or finished. The chat below follows the shape's height.
-  The pill's text parts have fixed widths, so it doesn't jitter as the sentence
-  and timer change.
+  The pill is as wide as the panel. The sentence takes the room that is left,
+  so the time and the expand icon stay at the trailing edge.
 
 ## Structure, top to bottom
 
@@ -212,11 +212,12 @@ history lines for that service use its icon. Built-in tools have fixed icons.
 ## Working pill
 
 The pill is the panel's compact form (above) and the whole indicator for tasks
-without a panel: a 36 pt capsule with the running gradient flowing behind it at
+without a panel: a 36 pt capsule over the full width with the running gradient flowing behind it at
 `color.workingWash`, the running dot, **Working**, the current narration
 sentence (truncated), and the active-time timer. The timer counts the time the
 agent has actively worked on this turn, `m:ss`, and pauses while the turn waits
-for the user. When the run finishes, the pill turns green: a static finished
+for the user; only then does it say **Waiting for you**, in place of Working and
+the sentence. When the run finishes, the pill turns green: a static finished
 dot, the finished gradient behind it at the same strength as the working wash
 (`color.workingWash`), **Finished** and the final sentence. Text on it is in
 the contrast check at every stop of the gradient.

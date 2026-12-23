@@ -317,11 +317,11 @@ enum TranscriptLayouts {
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
         case .tool(
             let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
-            let memory, let files
+            let memory, let files, let label
         ):
             if let memory { return memoryLine(memory, actions: actions) }
             return tool(
-                name, summary, state, reason, output, outputCut, warnings, flagged: flagged, files: files,
+                name, label, summary, state, reason, output, outputCut, warnings, flagged: flagged, files: files,
                 expanded: expanded, toggle: toggle)
         case .conversation(let id, let summary, let detail, let cancellable):
             var layout = line(QuietLine(
@@ -344,15 +344,16 @@ enum TranscriptLayouts {
             return RowLayout(style: .block(background: AitvarasTokens.Color.Surface.terminal), parts: parts)
         case .approval(
             _, let cardId, let tool, let summary, let detail, let warnings, let canAllowForProject, let answered,
-            let actionable, let reviewing, let blocked
+            let actionable, let reviewing, let blocked, let label
         ):
             if let reviewing, !answered, !actionable {
-                return self.reviewing(tool, summary, warnings, reviewing)
+                return self.reviewing(label ?? tool, summary, warnings, reviewing)
             }
-            let request = RequestContent(tool: tool, summary: summary, detail: detail, warnings: warnings)
+            let request = RequestContent(tool: tool, title: label, summary: summary, detail: detail, warnings: warnings)
                 .stopped(blocked)
             guard actionable, let cardId else {
-                return resolved(answered, RequestContent.visible(summary.isEmpty ? tool : summary))
+                let words = [label, summary.isEmpty && label == nil ? tool : summary].compactMap { $0 }
+                return resolved(answered, RequestContent.visible(words.filter { !$0.isEmpty }.joined(separator: ": ")))
             }
             var buttons = [
                 RowButton(title: "Deny", kind: .normal) { actions.deny(cardId) },
@@ -437,7 +438,7 @@ enum TranscriptLayouts {
     /// (S2) and its warnings as a badge. What the reviewer would have
     /// stopped stands under it; Show opens the reason and the output.
     private static func tool(
-        _ name: String, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
+        _ name: String, _ label: String?, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
         _ outputCut: Bool, _ warnings: [String], flagged: String? = nil, files: [String] = [], expanded: Bool,
         toggle: @escaping @MainActor () -> Void = {}
     ) -> RowLayout {
@@ -463,7 +464,7 @@ enum TranscriptLayouts {
             indent: RowLayout.toolIndent,
             parts: [.line(QuietLine(
                 mark: state == .running ? .running : .symbol(symbol(tool: name), text.secondary),
-                text: QuietLine.tool(RequestContent.plainName(name), summary, files: files),
+                text: QuietLine.tool(label ?? RequestContent.plainName(name), summary, files: files),
                 trailing: trailing.length > 0 ? trailing : nil,
                 button: opens
                     ? RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle) : nil))],
@@ -556,7 +557,7 @@ enum TranscriptLayouts {
         case "read", "notebookread": "doc.text"
         case "edit", "multiedit", "write", "notebookedit": "pencil"
         case "grep", "glob", "ls", "toolsearch": "magnifyingglass"
-        case "webfetch", "websearch": "globe"
+        case "webfetch", "websearch", "web_search": "globe"
         case "task", "agent": "person.2"
         case "todowrite": "checklist"
         default: "wrench.adjustable"

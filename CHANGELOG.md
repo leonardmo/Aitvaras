@@ -14,6 +14,16 @@ Notable changes per release. The format follows
 - MCP servers: Aitvaras can sign in to a hosted server in the browser and keep
   the sign-in in the device's secret store. The button for it follows.
 
+### Fixed
+
+- Mac: the end of a chat stays put when you scroll to it, and every wheel step
+  moves the chat by the same distance.
+- Mac: text can be selected across paragraphs and messages, while an answer
+  streams and after scrolling, and copies as it reads.
+- Mac: the compact activity card fills the chat's width and says "Waiting for
+  you" only when the agent needs you.
+- Web searches and other tool calls show in plain words instead of JSON.
+
 ### Security
 
 - The Mac app always requires a valid signature on the update feed (D32).

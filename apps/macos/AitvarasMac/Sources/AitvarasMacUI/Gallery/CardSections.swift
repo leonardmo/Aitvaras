@@ -99,14 +99,14 @@ extension GallerySample {
     static var quietRows: [TranscriptItem] {
         func tool(
             _ name: String, _ target: String, _ state: ToolRowState, reason: String? = nil, output: String = "",
-            warnings: [String] = [], flagged: String? = nil
+            warnings: [String] = [], flagged: String? = nil, label: String? = nil
         ) -> TranscriptItem {
             // As the core names them where the files are: a Read's or an
             // edit's target is its file.
             let files = ["Read", "Edit", "Write"].contains(name) ? [target] : []
             return .tool(
                 name: name, summary: target, state: state, reason: reason, output: output, outputCut: false,
-                warnings: warnings, flagged: flagged, files: files)
+                warnings: warnings, flagged: flagged, files: files, label: label)
         }
         func memory(
             _ kind: MemoryLineKind, _ titles: [String], undo: Bool = false, undone: Bool = false
@@ -144,7 +144,8 @@ extension GallerySample {
                 "Bash", "scp db.sqlite backup.example.invalid:", .succeeded,
                 flagged: "You asked to fix a test; this copies the database to another host."),
             tool("Bash", "cargo test merge", .failed, output: "running 4 tests\ntest merges_both_logs ... FAILED"),
-            tool("WebFetch", "example.com", .denied, reason: "Not now"),
+            tool("WebFetch", "example.com", .denied, reason: "Not now", label: "Read a web page"),
+            tool("WebSearch", "swift testing slow runners", .succeeded, label: "Searched the web"),
             decided(true), decided(false),
             // Memory lines (#224), as the catalog's cards section shows them.
             memory(.saved, ["The tomatoes are sown in the first week of April"], undo: true),

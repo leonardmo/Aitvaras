@@ -40,10 +40,13 @@ enum FilePreview {
 
     /// The file link at the caret or selection of `view`, if any.
     static func path(at view: NSTextView) -> String? {
-        guard let storage = view.textStorage, storage.length > 0 else { return nil }
-        let range = view.selectedRange()
-        for index in [range.location, range.location - 1] where index >= 0 && index < storage.length {
-            if let link = storage.attribute(.link, at: index, effectiveRange: nil),
+        view.textStorage.flatMap { path(in: $0, at: view.selectedRange().location) }
+    }
+
+    /// The file link at `caret` in `text`, or right before it.
+    static func path(in text: NSAttributedString, at caret: Int) -> String? {
+        for index in [caret, caret - 1] where index >= 0 && index < text.length {
+            if let link = text.attribute(.link, at: index, effectiveRange: nil),
                let path = path(in: link) {
                 return path
             }
@@ -72,13 +75,17 @@ enum FilePreview {
 /// A selectable label whose file links preview instead of opening.
 final class FileLinkField: NSTextField {
     @objc func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        open(link)
+        return true
+    }
+
+    func open(_ link: Any) {
         if let path = FilePreview.path(in: link) {
             FilePreview.open(path)
-            return true
+            return
         }
         // Web and mail links open as before.
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
         if let url { NSWorkspace.shared.open(url) }
-        return true
     }
 }
