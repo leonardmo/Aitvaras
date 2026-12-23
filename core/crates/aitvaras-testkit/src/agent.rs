@@ -129,10 +129,10 @@ impl Agent for FakeAgent {
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
-        self.sent
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(input.text);
+        // Held until the acknowledgement is queued: a test that sees the
+        // message can end the turn, and that must come after it.
+        let mut sent_texts = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        sent_texts.push(input.text);
         self.literal
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

@@ -437,6 +437,8 @@ async fn chat_on(mac: &Peer, project: &str) -> String {
         .unwrap();
     eventually(|| mac.launcher.launched() > before).await;
     let agent = mac.launcher.latest().await;
+    // The agent runs a moment before it gets the message.
+    eventually(|| agent.sent().len() == 1).await;
     agent.emit(message("m1", "Done: fixed"));
     agent.end_turn();
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
@@ -779,6 +781,7 @@ async fn a_move_during_a_turn_waits_for_it_and_a_waiting_card_comes_first() {
         .unwrap();
     assert_eq!(started, MoveStarted::AfterTurn);
 
+    eventually(|| agent.sent().len() == 1).await;
     // A card waits: the Move doesn't start, and asking again is refused.
     agent.request("r1", "Bash");
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::NeedsYou)).await;
@@ -1265,6 +1268,7 @@ async fn a_failed_move_after_a_turn_leaves_a_notice_that_stays() {
         .set_project_folder(&project, None)
         .await
         .unwrap();
+    eventually(|| agent.sent().len() == 1).await;
     agent.end_turn();
     let id: ChatId = chat.parse().unwrap();
     let rows = |peer: &Peer| -> Vec<String> {
@@ -1285,6 +1289,7 @@ async fn a_failed_move_after_a_turn_leaves_a_notice_that_stays() {
 
     mac.core.send_message(&chat, "Go on").await.unwrap();
     let agent = mac.launcher.latest().await;
+    eventually(|| agent.sent().last().is_some_and(|text| text == "Go on")).await;
     agent.emit(message("m2", "Went on"));
     agent.end_turn();
     eventually(|| rows(&mac).iter().any(|r| r.contains("Went on"))).await;
@@ -3134,7 +3139,9 @@ async fn worktree_chat(mac: &Peer, server: &Peer, project: &str) -> (String, Pat
         .await
         .unwrap();
     eventually(|| mac.launcher.launched() > before).await;
-    mac.launcher.latest().await.end_turn();
+    let agent = mac.launcher.latest().await;
+    eventually(|| agent.sent().len() == 1).await;
+    agent.end_turn();
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
     let path = PathBuf::from(registered(mac, &chat).unwrap().path);
     std::fs::write(path.join("done.txt"), "done\n").unwrap();
