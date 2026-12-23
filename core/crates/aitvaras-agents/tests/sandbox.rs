@@ -410,6 +410,7 @@ async fn nothing_a_later_launch_loads_can_be_planted_in_the_project() {
             ".claude/loop.md",
             ".claude/scheduled_tasks.json",
             ".codex/agents/x.toml",
+            ".codex/hooks/x.sh",
             ".codex/skills/x/SKILL.md",
         ] {
             let out = write(file);

@@ -85,8 +85,12 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     (".claude/loop.md", Missing::File("")),
     // Claude Code's saved schedules, which any launch in the project
     // carries out by itself. A schedule for the session alone is never
-    // written, so it works in the sandbox.
-    (".claude/scheduled_tasks.json", Missing::File("{}")),
+    // written, so it works in the sandbox. Claude Code reads `{}` as a
+    // broken file and then saves nothing there.
+    (
+        ".claude/scheduled_tasks.json",
+        Missing::File("{\"tasks\":[]}"),
+    ),
     // Codex's project skills (and other CLIs' that share the folder).
     (".agents/skills", Missing::Folder),
     (".codex/config.toml", Missing::File("")),
@@ -96,8 +100,10 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     (".codex/agents", Missing::Folder),
     // Codex still loads skills from here too.
     (".codex/skills", Missing::Folder),
-    // Not `.codex/hooks.json`: Codex runs a project's hook only once the
-    // user has trusted that version of it.
+    // The scripts of a project's hooks. Not `.codex/hooks.json`: Codex runs
+    // a hook only once the user has trusted that version of its command,
+    // but that doesn't cover what is in the script it names.
+    (".codex/hooks", Missing::Folder),
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
 ];
