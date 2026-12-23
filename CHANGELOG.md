@@ -14,6 +14,13 @@ Notable changes per release. The format follows
 
 ### Security
 
+- More of a project's Claude Code and Codex files (workflows, output styles,
+  hook scripts, saved schedules, `loop.md`, Codex's agents and skills) are
+  read-only for agents in the sandbox, except in the Docker image. A sandboxed
+  Claude Code chat can't save a schedule to the project any more; one for the
+  session alone still works. An overdue schedule already saved in a project
+  comes up again in each sandboxed chat; to stop it, delete it from the
+  project's `.claude/scheduled_tasks.json` yourself.
 - A device that lost its access while its files were on their way could still
   send them with a message to a chat here.
 - Linux: protected settings files stay protected when several chats run in one
@@ -21,6 +28,10 @@ Notable changes per release. The format follows
 - An agent in the sandbox can't change what other sessions of its account load
   into their shells. Its own commands therefore run without your shell's
   aliases and functions, and Claude Code hooks can't set variables for them.
+- Agents can no longer read passwords for package registries in pip's and
+  Gradle's settings. If Aitvaras was started with a variable that moves the
+  credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`
+  folder, they stay hidden there too.
 
 ### Fixed
 

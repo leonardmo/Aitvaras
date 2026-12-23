@@ -520,12 +520,8 @@ impl Core {
         };
         // Agents of General's projects read their folders inside the
         // state folder, so files from there may be attached.
-        let guard = aitvaras_agents::sandbox::Host {
-            home: Some(home.clone()),
-            deny: state_dir.iter().cloned().collect(),
-            read: vec![workspace.clone()],
-            ..Default::default()
-        };
+        let env: Vec<(String, String)> = std::env::vars().collect();
+        let guard = attachment_guard(&home, state_dir.as_deref(), &workspace, &env);
         let chats = ChatService::new(
             store.clone(),
             engine.clone(),
@@ -3704,6 +3700,24 @@ impl Core {
     }
 }
 
+/// What may be attached to a chat: nothing an agent on this device couldn't
+/// read itself, wherever `env` moves its credentials (D31).
+fn attachment_guard(
+    home: &std::path::Path,
+    state_dir: Option<&std::path::Path>,
+    workspace: &std::path::Path,
+    env: &[(String, String)],
+) -> aitvaras_agents::sandbox::Host {
+    let mut deny = aitvaras_agents::sandbox::moved_credentials(env);
+    deny.extend(state_dir.map(std::path::Path::to_path_buf));
+    aitvaras_agents::sandbox::Host {
+        home: Some(home.to_path_buf()),
+        deny,
+        read: vec![workspace.to_path_buf()],
+        ..Default::default()
+    }
+}
+
 fn demo_call(action: DemoAction, project: Option<ProjectId>, n: u64) -> ToolCall {
     ToolCall {
         tool: action.tool().to_owned(),
@@ -4765,6 +4779,17 @@ fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moved_credentials_cant_be_attached() {
+        let at = |path: &str| std::path::PathBuf::from(path);
+        let env = [("CARGO_HOME".to_owned(), "/opt/cargo".to_owned())];
+        let guard =
+            super::attachment_guard(&at("/home/user"), Some(&at("/state")), &at("/w"), &env);
+        for path in ["/opt/cargo/credentials.toml", "/state"] {
+            assert!(guard.deny.contains(&at(path)), "{path}");
+        }
+    }
 
     /// Other devices remember where this one listens, so the port stays;
     /// one that's taken or garbage is replaced.
