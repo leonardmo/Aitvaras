@@ -214,7 +214,8 @@ expression: messages
       "text": "Hello",
       "mode": null,
       "model": "big-1",
-      "effort": "high"
+      "effort": "high",
+      "attempt": "00000000-0000-0000-0000-000000000007"
     }
   },
   {

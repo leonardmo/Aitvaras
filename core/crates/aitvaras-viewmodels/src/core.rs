@@ -2975,18 +2975,38 @@ impl Core {
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<String, CoreError> {
+        let chat = crate::remote::attachments::NewChat {
+            project: project.to_owned(),
+            agent: agent.into(),
+            text: text.to_owned(),
+            mode,
+            model,
+            effort,
+            worktree,
+        };
+        self.start_new_chat(None, chat, attachments).await
+    }
+
+    /// [`Self::start_chat_with`], under `id` when it's given.
+    pub(crate) async fn start_new_chat(
+        &self,
+        id: Option<ChatId>,
+        chat: crate::remote::attachments::NewChat,
+        attachments: &[String],
+    ) -> Result<String, CoreError> {
         Ok(self
             .chats
             .start_chat_with(
-                project_id(project)?,
-                agent.into().backend()?,
-                text,
+                project_id(&chat.project)?,
+                chat.agent.backend()?,
+                &chat.text,
                 aitvaras_chat::StartOptions {
-                    mode: mode.map(Into::into),
-                    worktree,
+                    id,
+                    mode: chat.mode.map(Into::into),
+                    worktree: chat.worktree,
                     attachments: attachment_ids(attachments)?,
-                    model,
-                    effort,
+                    model: chat.model,
+                    effort: chat.effort,
                 },
             )
             .await?
@@ -4132,6 +4152,7 @@ impl RemoteDevice {
                 project: project.to_owned(),
                 agent,
                 text: text.to_owned(),
+                attempt: None,
             })
             .await?
         {
@@ -4153,6 +4174,7 @@ impl RemoteDevice {
                 agent,
                 text: text.to_owned(),
                 mode,
+                attempt: None,
             })
             .await?
         {
@@ -4209,11 +4231,13 @@ impl RemoteDevice {
                     agent,
                     text: text.to_owned(),
                     mode,
+                    attempt: None,
                 },
                 None => Action::StartChat {
                     project: project.to_owned(),
                     agent,
                     text: text.to_owned(),
+                    attempt: None,
                 },
             }
         } else {
@@ -4225,6 +4249,7 @@ impl RemoteDevice {
                 model,
                 effort,
                 account,
+                attempt: None,
             }
         };
         match self.act(action).await? {

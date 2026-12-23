@@ -161,6 +161,8 @@ enum Intercept {
         asked: Arc<tokio::sync::Notify>,
         answer: Arc<tokio::sync::Notify>,
     },
+    /// Hands the first start of a chat to the test instead of the core.
+    TakeStart(Mutex<Option<tokio::sync::oneshot::Sender<aitvaras_mesh::Incoming>>>),
     /// Keeps a copy of every request.
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
 }
@@ -206,6 +208,13 @@ async fn peer_with(
         let mut all = std::mem::replace(&mut inbox, received);
         tokio::spawn(async move {
             while let Some(incoming) = all.recv().await {
+                if let Intercept::TakeStart(test) = &intercept
+                    && String::from_utf8_lossy(&incoming.body).contains("\"startChat")
+                    && let Some(test) = test.lock().unwrap().take()
+                {
+                    test.send(incoming).unwrap();
+                    continue;
+                }
                 let body = String::from_utf8_lossy(&incoming.body).into_owned();
                 match &intercept {
                     Intercept::HoldFiles { asked, answer }
@@ -2345,7 +2354,7 @@ async fn a_start_that_is_refused_keeps_the_file_and_leaves_no_chat() {
 }
 
 /// The offer ends with its call: the same request sent again gets no file
-/// and starts no second chat.
+/// and starts no second chat; it's answered with the first one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_replayed_start_with_files_starts_nothing() {
     let net = MemoryNetwork::new();
@@ -2372,7 +2381,7 @@ async fn a_replayed_start_with_files_starts_nothing() {
         .await
         .unwrap();
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
-    remote
+    let chat = remote
         .start_chat_with(
             &general(),
             ChatAgent::ClaudeCode,
@@ -2394,19 +2403,10 @@ async fn a_replayed_start_with_files_starts_nothing() {
         .find(|body| String::from_utf8_lossy(body).contains("\"startChatWithOptions\""))
         .cloned()
         .expect("the start was sent");
-    let answer = mac
-        .mesh
-        .request(device(1), start, Duration::from_secs(5))
-        .await
-        .unwrap();
-    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
-    let refused = match answer.body {
-        Response::Error { .. } => true,
-        Response::App { body } => body["type"] != "created",
-        _ => false,
-    };
-    assert!(refused);
+    requests.lock().unwrap().clear();
+    assert_eq!(send_again(&mac, start).await.as_ref(), Some(&chat));
     assert_eq!(server.launcher.launched(), 1);
+    assert_eq!(chats_of(&server), 1);
 
     // After a refused start the file is still here, but no longer on offer.
     requests.lock().unwrap().clear();
@@ -2444,6 +2444,161 @@ async fn a_replayed_start_with_files_starts_nothing() {
         answer.contains("not found") || answer.contains("notFound"),
         "{answer}"
     );
+}
+
+/// Sends a recorded start from `peer` once more: the chat it's answered
+/// with, if any.
+async fn send_again(peer: &Peer, start: Vec<u8>) -> Option<String> {
+    let answer = peer
+        .mesh
+        .request(device(1), start, Duration::from_secs(20))
+        .await
+        .unwrap();
+    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
+    match answer.body {
+        Response::App { body } if body["type"] == "created" => {
+            Some(body["id"].as_str().unwrap().to_owned())
+        }
+        _ => None,
+    }
+}
+
+fn chats_of(peer: &Peer) -> usize {
+    let store = peer.core.store();
+    store.read(aitvaras_store::chats::list).unwrap().len()
+}
+
+/// A server that hands the first start to the test, and a paired Mac.
+async fn taking_the_first_start() -> (
+    Peer,
+    Peer,
+    tokio::sync::oneshot::Receiver<aitvaras_mesh::Incoming>,
+    MemoryNetwork,
+) {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let (test, first) = tokio::sync::oneshot::channel();
+    let take = Intercept::TakeStart(Mutex::new(Some(test)));
+    let info = Arc::new(Info("server"));
+    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), take).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    (server, mac, first, net)
+}
+
+/// #461: the chat started, but the answer was lost. Sending the same
+/// message again opens that chat; once it's answered, the same words start
+/// a new one. With and without a file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_sent_again_after_a_lost_answer_finds_its_chat() {
+    for with_file in [false, true] {
+        let (server, mac, first, _net) = taking_the_first_start().await;
+        let mut ids = Vec::new();
+        if with_file {
+            let file = mac
+                .core
+                .stage_attachment_data("notes.txt", b"notes".to_vec())
+                .await
+                .unwrap();
+            ids.push(file.id);
+        }
+        let start = |ids: Vec<String>| {
+            let remote = mac.core.on(&device(1).to_hex()).unwrap();
+            async move {
+                let agent = ChatAgent::ClaudeCode;
+                remote
+                    .start_chat_with(&general(), agent, "Hello", None, false, &ids, None, None)
+                    .await
+            }
+        };
+        let lost = tokio::spawn(start(ids.clone()));
+        let request = first.await.unwrap();
+        // The server does it, but its answer never gets to the Mac's app.
+        let chat = send_again(&mac, request.body.clone()).await.unwrap();
+        drop(request);
+        assert!(lost.await.unwrap().is_err());
+
+        assert_eq!(start(ids.clone()).await.unwrap(), chat, "file: {with_file}");
+        assert_eq!(chats_of(&server), 1);
+        assert_eq!(server.launcher.launched(), 1);
+
+        if !with_file {
+            assert_ne!(start(ids).await.unwrap(), chat);
+            assert_eq!(chats_of(&server), 2);
+        }
+    }
+}
+
+/// Tries that arrive while the first still runs: still one chat. The same attempt from another device
+/// is that device's own, and an older device, which sends none, gets a chat
+/// each time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_attempt_is_one_chat_of_the_device_that_made_it() {
+    let (server, mac, first, net) = taking_the_first_start().await;
+    let phone = peer(&net, 3, false, None, Duration::from_secs(60)).await;
+    let link = server.mesh.open_pairing().encode();
+    phone.core.pair(&link).await.unwrap();
+    approving::let_in(&mac.core, &phone.core).await;
+    approving::may_use_each_other(&[&server.core, &phone.core]).await;
+
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let lost = tokio::spawn(async move {
+        remote
+            .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+            .await
+    });
+    let start = first.await.unwrap().body;
+    assert!(lost.await.unwrap().is_err());
+
+    let again = || send_again(&mac, start.clone());
+    let tries = tokio::join!(again(), again(), again(), again());
+    let mut chats = vec![tries.0, tries.1, tries.2, tries.3];
+    chats.dedup();
+    assert_eq!(chats.len(), 1);
+    assert!(chats[0].is_some());
+    assert_eq!(chats_of(&server), 1);
+
+    let other = send_again(&phone, start.clone()).await;
+    assert!(other.is_some());
+    assert_ne!(other, chats[0]);
+    assert_eq!(chats_of(&server), 2);
+
+    let mut old: serde_json::Value = serde_json::from_slice(&start).unwrap();
+    let attempt = find_key(&old, "attempt").unwrap();
+    let text = old.to_string();
+    let without = text.replace(&format!(",\"attempt\":{attempt}"), "");
+    let without = without.replace(&format!("\"attempt\":{attempt},"), "");
+    assert_ne!(without, text);
+    old = serde_json::from_str(&without).unwrap();
+    for chats in [3, 4] {
+        let old = serde_json::to_vec(&old).unwrap();
+        assert!(send_again(&mac, old).await.is_some());
+        assert_eq!(chats_of(&server), chats);
+    }
+}
+
+/// A device that lost its access gets no answer to an old attempt either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attempt_is_refused_once_access_is_withdrawn() {
+    let (server, mac, first, _net) = taking_the_first_start().await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let lost = tokio::spawn(async move {
+        remote
+            .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+            .await
+    });
+    let start = first.await.unwrap().body;
+    assert!(lost.await.unwrap().is_err());
+    assert!(send_again(&mac, start.clone()).await.is_some());
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(send_again(&mac, start).await, None);
+    assert_eq!(chats_of(&server), 1);
 }
 
 fn find_key(value: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
@@ -2528,6 +2683,109 @@ async fn access_withdrawn_while_the_files_arrive_starts_nothing() {
         assert_eq!(agent.sent().len(), 1, "new chat: {new_chat}");
         approving::may_use_each_other(&[&server.core, &mac.core]).await;
     }
+}
+
+/// A try that waits behind the same one's files is refused too when the
+/// device loses its access meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn access_withdrawn_while_a_second_try_waits_starts_nothing() {
+    use aitvaras_viewmodels::remote::wire::{Action, AppMessage, OfferedAttachment, PartInfo};
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let (asked, answer) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let hold = Intercept::HoldFiles {
+        asked: asked.clone(),
+        answer: answer.clone(),
+    };
+    let info = Arc::new(Info("mac"));
+    let mac = peer_with(&net, 2, false, None, window, info, Vec::new(), hold).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+
+    let attempt = Some(uuid::Uuid::from_u128(7));
+    let (project, agent, text) = (general(), ChatAgent::ClaudeCode, "Hello".to_owned());
+    let body = |action| {
+        let body = serde_json::to_value(AppMessage::Action { action }).unwrap();
+        Envelope::new(Request::App { body }).encode()
+    };
+    let with_file = body(Action::StartChatWithOptions {
+        project: project.clone(),
+        agent,
+        text: text.clone(),
+        mode: None,
+        model: None,
+        effort: None,
+        account: None,
+        worktree: false,
+        transfer: uuid::Uuid::from_u128(8),
+        attachments: vec![OfferedAttachment {
+            id: uuid::Uuid::from_u128(9),
+            name: "notes.txt".into(),
+            info: PartInfo {
+                bytes: 5,
+                sha256: "ab".repeat(32),
+            },
+        }],
+        attempt,
+    });
+    let again = body(Action::StartChat {
+        project,
+        agent,
+        text,
+        attempt,
+    });
+    let withdraw = async {
+        let wait = tokio::time::timeout(Duration::from_secs(10), asked.notified());
+        wait.await.expect("the server asks for the file");
+        // The second one arrives and waits.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let id = device(2).to_hex();
+        let withdrawn = server.core.set_device_access(&id, false, None).await;
+        withdrawn.unwrap();
+        answer.notify_one();
+    };
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        send_again(&mac, again).await
+    };
+    let (first, second, ()) = tokio::join!(send_again(&mac, with_file), second, withdraw);
+    assert_eq!((first, second), (None, None));
+    assert_eq!(chats_of(&server), 0);
+}
+
+/// The chat was made, but its first message never got into it. The message
+/// isn't lost: sent again it starts another chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_without_its_first_message_is_no_answer() {
+    let (server, mac, first, _net) = taking_the_first_start().await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let project = general();
+    let start = || remote.start_chat(&project, ChatAgent::ClaudeCode, "Hello");
+    let lost = async {
+        let request = first.await.unwrap();
+        send_again(&mac, request.body.clone()).await.unwrap()
+    };
+    let (failed, empty) = tokio::join!(start(), lost);
+    assert!(failed.is_err());
+    let id = empty.clone();
+    server
+        .core
+        .store()
+        .write(move |ctx| {
+            let id = uuid::Uuid::parse_str(&id).unwrap();
+            let sql = "UPDATE chats SET rows = 0 WHERE id = ?1";
+            ctx.conn().execute(sql, [id.as_bytes().as_slice()])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_ne!(start().await.unwrap(), empty);
+    assert_eq!(chats_of(&server), 2);
 }
 
 /// What an owner answers to an action from a newer version: an error, and

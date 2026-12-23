@@ -33,6 +33,8 @@ Notable changes per release. The format follows
 - "Move when this turn ends" didn't happen when a message was queued: the
   queue started the next turn first. The Move goes first now, and the queue
   moves along and goes on where the chat arrives.
+- Sending a new chat's first message again after another device's answer was
+  lost opened a second chat there. It now opens the one that already started.
 
 ## [0.2.0] - 2026-12-22
 

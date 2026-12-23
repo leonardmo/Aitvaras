@@ -18,6 +18,7 @@ use aitvaras_mesh::{DeviceId, Mesh, MeshError};
 use aitvaras_peer::{Compatibility, PROTOCOL, PeerClient, Peers, ProtocolError};
 use aitvaras_store::{Change, Store};
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::time::Instant;
@@ -57,6 +58,10 @@ const RETRY_MAX: Duration = Duration::from_secs(10);
 const SYNC_EVERY: Duration = Duration::from_secs(60);
 /// Batches waiting for the app before the subscription starts over.
 const ROUTE_QUEUE: usize = 64;
+/// How long an equal start counts as the same one after its answer stayed
+/// out. Later, the same words are more likely a new wish.
+const SAME_START: Duration = Duration::from_secs(60 * 60);
+
 /// The answer to a batch for a subscription this device doesn't hold.
 const NO_SUCH_SUBSCRIPTION: &str = "no such subscription";
 
@@ -83,6 +88,9 @@ pub struct RemoteClient {
     peers_file: PathBuf,
     peers: Mutex<Peers>,
     routes: Mutex<HashMap<u64, Route>>,
+    /// Starts of chats whose answer never came: a hash of what was sent,
+    /// with its attempt.
+    unanswered: Mutex<HashMap<[u8; 32], (uuid::Uuid, Instant)>>,
     next_sub: AtomicU64,
     devices: watch::Sender<Vec<DeviceRow>>,
     /// What each device last said about itself: OS and agent CLIs found.
@@ -132,6 +140,7 @@ impl RemoteClient {
             peers_file,
             peers: Mutex::new(peers),
             routes: Mutex::new(HashMap::new()),
+            unanswered: Mutex::default(),
             next_sub: AtomicU64::new(1),
             devices: watch::channel(rows).0,
             reports: Mutex::new(HashMap::new()),
@@ -473,9 +482,48 @@ impl RemoteClient {
         let _ = super::host::send(&self.mesh, device, &AppMessage::OpsChanged).await;
     }
 
+    fn unanswered(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], (uuid::Uuid, Instant)>> {
+        self.unanswered.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Gives a new chat's start its attempt: the one of an equal start
+    /// whose answer never came, else a new one. Returns it with the key to
+    /// keep it under should this answer stay out too.
+    fn name_attempt(
+        &self,
+        device: DeviceId,
+        action: &mut Action,
+    ) -> Option<([u8; 32], uuid::Uuid)> {
+        action.attempt_mut()?;
+        let mut same = action.clone();
+        // Each call offers its files anew.
+        if let Action::StartChatWithOptions { transfer, .. } = &mut same {
+            *transfer = uuid::Uuid::nil();
+        }
+        let key = serde_json::to_vec(&(device.to_hex(), &same)).ok()?;
+        let key: [u8; 32] = Sha256::digest(key).into();
+        let mut unanswered = self.unanswered();
+        unanswered.retain(|_, (_, since)| since.elapsed() < SAME_START);
+        // Taken out, so an equal start sent meanwhile is a chat of its own.
+        let attempt = unanswered
+            .remove(&key)
+            .map_or_else(uuid::Uuid::new_v4, |(attempt, _)| attempt);
+        *action.attempt_mut()? = Some(attempt);
+        Some((key, attempt))
+    }
+
     /// Runs an action on `device`.
-    pub(crate) async fn act(&self, device: DeviceId, action: Action) -> Result<Reply, CoreError> {
-        match self.call(device, &AppMessage::Action { action }).await? {
+    pub(crate) async fn act(
+        &self,
+        device: DeviceId,
+        mut action: Action,
+    ) -> Result<Reply, CoreError> {
+        let start = self.name_attempt(device, &mut action);
+        let answer = self.call(device, &AppMessage::Action { action }).await;
+        if let (Some((key, attempt)), Err(_)) = (start, &answer) {
+            self.unanswered().insert(key, (attempt, Instant::now()));
+        }
+        match answer? {
             Reply::Failed { error } => Err(error),
             reply => Ok(reply),
         }
