@@ -278,7 +278,9 @@ cargo-deny`) to run exactly what CI runs.
   makes throwaway update keys and certificates in a keychain file of its
   own (never on the search list), builds a small test app, and updates it
   with the app's real updater (`AitvarasUpdates`, through the
-  `aitvaras-update-harness` product) from a loopback feed. It never touches
+  `aitvaras-update-harness` product) from a loopback feed. Every case names
+  the state it must end in, so an attack refused for the wrong reason fails.
+  It never touches
   the login keychain or brings up a macOS prompt. `make rules` refuses a
   `security` call in a test script that doesn't name the script's own
   keychain, and the usual Keychain APIs (`security` item commands,
