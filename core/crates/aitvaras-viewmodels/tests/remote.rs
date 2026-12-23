@@ -1112,8 +1112,9 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     })
     .await;
 
-    // A replayed callback is refused. Sent past the Mac's relay, which
-    // ends with the sign-in (#462).
+    // A replayed callback is refused, because the sign-in is over. Sent past
+    // the Mac's relay, which ends with it (#462). One that comes earlier is
+    // in `a_callback_is_relayed_once_even_while_the_cli_still_waits`.
     let replay = serde_json::json!({"type": "action", "action": {
         "type": "loginCallback", "login": request.login, "target": callback
     }});
@@ -1121,7 +1122,7 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     let answer = mac.mesh.request(device(1), replay, Duration::from_secs(5));
     let answer = String::from_utf8(answer.await.unwrap()).unwrap();
     assert!(
-        answer.contains(r#""type":"failed""#) && answer.contains("already answered"),
+        answer.contains(r#""type":"failed""#) && answer.contains("This sign-in has ended."),
         "{answer}"
     );
 
