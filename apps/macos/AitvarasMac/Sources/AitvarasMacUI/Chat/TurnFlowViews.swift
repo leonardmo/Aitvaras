@@ -100,7 +100,12 @@ struct QueueStrip: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let device = message.waitingOn {
+                if message.undelivered {
+                    // Its device answered that it can't take it any more.
+                    Text("Not delivered: the project was deleted")
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .lineLimit(1)
+                } else if let device = message.waitingOn {
                     // Kept on this Mac while the chat's device is offline or
                     // doesn't allow this Mac: only Delete works until then.
                     let blocked = session.blockedDevices.contains { $0.name == device }

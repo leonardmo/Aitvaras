@@ -363,7 +363,10 @@ issues from that app that are still wanted.
     online" and go out in order once it's back. Each carries its ID, so a
     resend after a lost answer never sends twice. Only Delete works on a
     message waiting here. A message the other device would refuse (over
-    the size limit) isn't kept, so it can't hold up the ones behind it.
+    the size limit) isn't kept, so it can't hold up the ones behind it. If
+    the chat's project was deleted meanwhile, the message shows as "Not
+    delivered: the project was deleted" and isn't sent again. Delete removes
+    it.
   - Sent messages can't be edited. A wrong message is fixed by Stop and
     sending the right one.
 - **Attachments**, screenshots first:

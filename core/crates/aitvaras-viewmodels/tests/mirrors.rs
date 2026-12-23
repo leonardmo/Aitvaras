@@ -2672,6 +2672,119 @@ async fn offline_attachment_waits_behind_the_outbox_and_delivers_on_reconnect() 
     assert_eq!(order, ["First", "Second"]);
 }
 
+/// #345: messages kept here for a chat whose project was deleted on its
+/// device meanwhile. They stay as not delivered, with and without a file,
+/// aren't sent again, and can be deleted. Another chat's still go out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_for_a_deleted_project_ends_as_not_delivered() {
+    use aitvaras_store::turns;
+    use aitvaras_viewmodels::{CoreError, TurnAction};
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![user("Hi")]).await;
+    let general = ProjectId::GENERAL.to_string();
+    let other = server.chat(&general, "Other", vec![user("Hi")]).await;
+    let server_id = server.id();
+    let remote = mac.core.on(&server_id).unwrap();
+    let screen = common::chat::TranscriptMirror::new();
+    let _open = remote.subscribe_transcript(
+        &chat.to_string(),
+        aitvaras_viewmodels::WindowRequest::Tail { rows: 50 },
+        screen.clone(),
+    );
+    screen.deliveries.until(|| screen.window().total >= 1).await;
+
+    net.set_online(server.mesh.local_id(), false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = remote.send_message(&chat.to_string(), "First").await {
+        assert!(matches!(error, CoreError::Unreachable { .. }), "{error}");
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
+    }
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"kept".to_vec())
+        .await
+        .unwrap();
+    remote
+        .send_message_with(&chat.to_string(), "Second", std::slice::from_ref(&file.id))
+        .await
+        .unwrap();
+    // One given up before, in a chat that would take it.
+    for text in ["Given up", "Elsewhere"] {
+        remote.send_message(&other.to_string(), text).await.unwrap();
+    }
+    let kept = |chat: ChatId| {
+        mac.store()
+            .read(|conn| turns::outbox(conn, &server_id, Some(chat)))
+            .unwrap()
+    };
+    assert_eq!((kept(chat).len(), kept(other).len()), (2, 2));
+    let given_up = kept(other)[0].id;
+    mac.store()
+        .write(move |ctx| turns::outbox_give_up(ctx, other, given_up))
+        .await
+        .unwrap();
+
+    let gone: ProjectId = project.parse().unwrap();
+    server
+        .store()
+        .write(move |ctx| ctx.delete_project(gone))
+        .await
+        .unwrap();
+    net.bring_back(server.mesh.local_id());
+    // Any contact sees the server back and sends what waited.
+    mac.core
+        .set_project_mirrors(&general, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    eventually(|| kept(chat).iter().all(|message| message.undelivered)).await;
+    // The one behind it went out, so it was passed over, not only late.
+    eventually(|| kept(other).len() == 1).await;
+    assert_eq!(kept(other)[0].text, "Given up");
+    let left = kept(chat);
+    let texts: Vec<&str> = left.iter().map(|message| message.text.as_str()).collect();
+    assert_eq!(texts, ["First", "Second"], "nothing is lost");
+    let files = mac
+        .dir
+        .path()
+        .join("attachments/outbox")
+        .join(left[1].id.to_string());
+    assert!(files.is_dir(), "its file stays with it");
+
+    // The screen says so, and only Delete works.
+    let shown = || screen.window().live.map(|l| l.queue).unwrap_or_default();
+    screen
+        .deliveries
+        .until(|| shown().len() == 2 && shown().iter().all(|message| message.undelivered))
+        .await;
+    let id = left[0].id.to_string();
+    let Err(CoreError::Invalid { message }) = remote
+        .turn_action(&chat.to_string(), TurnAction::HoldQueued { id })
+        .await
+    else {
+        panic!("a message that isn't delivered can't be edited");
+    };
+    assert!(message.contains("project was deleted"), "{message}");
+
+    // A new message isn't lined up behind them: it is refused at once.
+    let refused = remote.send_message(&chat.to_string(), "Third").await;
+    assert!(
+        matches!(refused, Err(CoreError::NotFound { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(kept(chat).len(), 2);
+
+    for message in left {
+        let id = message.id.to_string();
+        remote
+            .turn_action(&chat.to_string(), TurnAction::DeleteQueued { id })
+            .await
+            .unwrap();
+    }
+    assert!(kept(chat).is_empty());
+    assert!(!files.exists());
+    screen.deliveries.until(|| shown().is_empty()).await;
+}
+
 fn assert_attachment_log(peer: &Peer, other: &Peer, chat: ChatId, action: &str, succeeded: bool) {
     use aitvaras_model::Outcome;
     use aitvaras_store::activity;

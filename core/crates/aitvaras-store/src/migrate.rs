@@ -130,6 +130,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0032_deleted_chat_leftovers",
         include_str!("../migrations/0032_deleted_chat_leftovers.sql"),
     ),
+    (
+        "0033_undelivered_messages",
+        include_str!("../migrations/0033_undelivered_messages.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

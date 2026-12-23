@@ -292,7 +292,8 @@ private fun Queue(
             Symbol(R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
-                val note = message.waitingOn?.let { "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
+                val note = if (message.undelivered) "Not delivered: the project was deleted"
+                else message.waitingOn?.let { "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {

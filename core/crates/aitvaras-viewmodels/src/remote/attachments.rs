@@ -311,11 +311,7 @@ impl RemoteClient {
         validate_text(&text)?;
         let store = core.chats().attachments().clone();
         let prepared = prepare_files(&store, &ids, None).await?;
-        let peer = device.to_hex();
-        let behind = read_db(self.store(), move |conn| {
-            Ok(!turns::outbox(conn, &peer, Some(chat))?.is_empty())
-        })
-        .await?;
+        let behind = super::outbox::behind(self.store(), device, chat).await?;
         if !behind && self.link(&device) != Some(DeviceLink::Offline) {
             match self
                 .offer_attachments(core, device, chat, text.clone(), prepared, true)
