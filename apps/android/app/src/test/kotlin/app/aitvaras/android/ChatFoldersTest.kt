@@ -1,15 +1,19 @@
 package app.aitvaras.android
 
 import app.aitvaras.android.ui.chats.DeviceChats
+import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.chatFolders
+import app.aitvaras.android.ui.chats.line
 import app.aitvaras.android.ui.chats.mergedChats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.ProjectRow
 
@@ -33,12 +37,49 @@ class ChatFoldersTest {
         val chats = listOf(chat("1", "a", 10u))
         val online = mergedChats(listOf(DeviceChats("mac", "Mac", chats)), listOf(copy("1", "mac")))
         assertEquals(listOf(false), online.map { it.copy })
-        val away = mergedChats(listOf(DeviceChats("mac", "Mac", chats, online = false)), listOf(copy("1", "mac")))
+        val away = mergedChats(listOf(DeviceChats("mac", "Mac", chats, reach = Reach.OFFLINE)), listOf(copy("1", "mac")))
         assertEquals(listOf(true to false), away.map { it.copy to it.online })
         assertEquals("Mac", away.single().deviceName)
         // Its last known row stays when there is no copy.
-        val none = mergedChats(listOf(DeviceChats("mac", "Mac", chats, online = false)), emptyList())
+        val none = mergedChats(listOf(DeviceChats("mac", "Mac", chats, reach = Reach.OFFLINE)), emptyList())
         assertEquals(listOf(false to false), none.map { it.copy to it.online })
+    }
+
+    /**
+     * The Mac is online and runs a chat with a card waiting. Then it takes back "May use this device": it ends this
+     * phone's screens, so the last rows it sent stay here and never change again (#464).
+     */
+    @Test
+    fun aDeviceThatTookItsPermissionBackCountsAsAway() {
+        assertEquals(Reach.CURRENT, Reach.of(DeviceLink.ONLINE, true))
+        assertEquals(Reach.CURRENT, Reach.of(DeviceLink.ONLINE, null))
+        assertEquals(Reach.NOT_ALLOWED, Reach.of(DeviceLink.ONLINE, false))
+        assertEquals(Reach.OFFLINE, Reach.of(DeviceLink.OFFLINE, false))
+        assertEquals(Reach.OFFLINE, Reach.of(DeviceLink.UPDATE_NEEDED, true))
+
+        // Its running chat's row gives way to the copy, or stays as the last-known row: the same as for an offline device.
+        val running = listOf(chat("1", "a", 10u, ChatState.RUNNING))
+        val withdrawn = DeviceChats("mac", "Mac", running, Reach.of(DeviceLink.ONLINE, false))
+        assertEquals(listOf(true to false), mergedChats(listOf(withdrawn), listOf(copy("1", "mac"))).map { it.copy to it.online })
+        assertEquals(listOf(false to false), mergedChats(listOf(withdrawn), emptyList()).map { it.copy to it.online })
+        // With the permission back, the live row is.
+        val allowed = DeviceChats("mac", "Mac", running, Reach.of(DeviceLink.ONLINE, true))
+        assertEquals(listOf(false to true), mergedChats(listOf(allowed), listOf(copy("1", "mac"))).map { it.copy to it.online })
+
+        // Its waiting cards are gone, and back with the permission.
+        val card = ApprovalCardView(
+            id = "c", title = "Write a file", summary = "notes.txt", detail = "", projectName = null, canAllowForProject = true,
+            conversation = false, createdMs = 0uL, chat = "1",
+        )
+        assertEquals(emptyList<ApprovalCardView>(), Reach.waiting(listOf(card), mayUse = false))
+        assertEquals(listOf(card), Reach.waiting(listOf(card), mayUse = true))
+        assertEquals(listOf(card), Reach.waiting(listOf(card), mayUse = null))
+
+        // The row says why it is grey, and not that the device is offline.
+        assertEquals("Mac doesn't allow this phone", mergedChats(listOf(withdrawn), emptyList()).single().line)
+        assertEquals("Running on Mac", mergedChats(listOf(allowed), emptyList()).single().line)
+        val offline = DeviceChats("mac", "Mac", running, Reach.of(DeviceLink.OFFLINE, false))
+        assertEquals("Mac is offline", mergedChats(listOf(offline), emptyList()).single().line)
     }
 
     @Test

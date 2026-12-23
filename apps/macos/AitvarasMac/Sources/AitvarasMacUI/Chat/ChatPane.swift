@@ -344,18 +344,31 @@ private struct MirrorBar: View {
     @State private var continuing = false
 
     private var owner: String { session.ownerName(of: mirror) }
-    private var online: Bool { session.isOnline(owner: mirror.owner) }
+    private var reach: DeviceReach { session.reach(owner: mirror.owner) }
+    private var online: Bool { reach == .current }
+    private var status: String {
+        switch reach {
+        case .current: "A copy. \(owner) runs this chat."
+        case .notAllowed: "A copy. \(owner) doesn't allow this Mac."
+        case .offline: "A copy. \(owner) is offline."
+        }
+    }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "doc.on.doc")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            Text(online ? "A copy. \(owner) runs this chat." : "A copy. \(owner) is offline.")
+            Text(status)
                 .font(.system(size: AitvarasTokens.Text.body))
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .lineLimit(1)
             Spacer()
-            if online, session.summary(of: mirror.chat.id, on: .device(mirror.owner)) != nil {
+            if reach == .notAllowed {
+                // Neither opening it there nor continuing here works until
+                // that device says yes: the button leads to its switch.
+                Button("Allow…") { session.showDevice(.device(mirror.owner)) }
+                    .buttonStyle(.aitvaras(.primary))
+            } else if online, session.summary(of: mirror.chat.id, on: .device(mirror.owner)) != nil {
                 Button("Open on \(owner)") {
                     session.select(.chat(mirror.chat.id, on: .device(mirror.owner)))
                 }

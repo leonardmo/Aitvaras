@@ -121,11 +121,10 @@ struct SidebarView: View {
 
     private func marks(_ placed: PlacedChat) -> RowMarks {
         if let mirror = placed.mirror {
-            return RowMarks(
-                device: session.ownerName(of: mirror), copy: true, offline: !session.isOnline(owner: mirror.owner))
+            return RowMarks(device: session.ownerName(of: mirror), copy: true, reach: session.reach(owner: mirror.owner))
         }
         guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else { return RowMarks() }
-        return RowMarks(device: device.name, offline: !device.isOnline)
+        return RowMarks(device: device.name, reach: device.reach)
     }
 
     /// The five most recent, plus running or waiting ones and the selected
@@ -464,17 +463,18 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     }
 
     private func help(_ placed: PlacedChat, _ marks: RowMarks) -> String {
-        guard let device = marks.device else { return placed.chat.title }
-        if marks.copy { return marks.offline ? "Copy from \(device), offline" : "Copy from \(device)" }
-        return marks.offline ? "On \(device), offline" : "On \(device)"
+        marks.help(title: placed.chat.title)
     }
 
     @ViewBuilder
     private func chatMenu(_ placed: PlacedChat) -> some View {
         let chat = placed.chat
         if let mirror = placed.mirror {
+            // Its device refuses that while it is online, also when it
+            // doesn't allow this Mac: the copy's bar leads to Allow… then.
             Button("Continue Here", systemImage: "arrow.turn.down.right") { actions.continueHere(mirror) }
-                .disabled(!model.projects.contains { $0.id == placed.chat.projectId })
+                .disabled(
+                    !model.projects.contains { $0.id == placed.chat.projectId } || model.marks(placed).notAllowed)
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
             Button("Rename", systemImage: "pencil") { renaming = placed.id }

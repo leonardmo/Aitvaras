@@ -249,7 +249,8 @@ public final class AppSession {
                 .map { PlacedChat(place: .device(device.id), chat: $0) }
         }
         let copies = mirrors.rows.filter { $0.chat.projectId == project }
-        let online = Set(devices.filter(\.isOnline).map(\.id))
+        // A device that took its permission back counts as an offline one.
+        let online = Set(devices.filter(\.isCurrent).map(\.id))
         return Self.merge(live: live, mirrors: copies, online: online)
     }
 
@@ -277,7 +278,7 @@ public final class AppSession {
     func open(_ link: ChatLink, from place: Place) -> (SidebarSelection, ChatSummary)? {
         let device = link.device ?? deviceId(of: place)
         let at = device.map { self.place(ofDevice: $0) } ?? place
-        if let live = summary(of: link.chat, on: at), at == .mac || isOnline(owner: device ?? "") {
+        if let live = summary(of: link.chat, on: at), at == .mac || isCurrent(owner: device ?? "") {
             return (.chat(link.chat, on: at), live)
         }
         // It may have moved to this Mac since the link was made.
@@ -291,9 +292,15 @@ public final class AppSession {
         mirrors.rows.first { $0.chat.id == chat }
     }
 
-    /// Whether a mirror's owner is paired with this Mac and online now.
-    func isOnline(owner: String) -> Bool {
-        device(owner)?.isOnline ?? false
+    /// Whether a mirror's owner shows its chats here now: paired, online,
+    /// and it lets this Mac in.
+    func isCurrent(owner: String) -> Bool {
+        device(owner)?.isCurrent ?? false
+    }
+
+    /// How much this Mac sees of a mirror's owner.
+    func reach(owner: String) -> DeviceReach {
+        device(owner)?.reach ?? .offline
     }
 
     /// A mirror's owner by name: the name it gives itself while it's
@@ -351,7 +358,7 @@ public final class AppSession {
         }
         let decision = Self.follow(
             selection, here: summary(of: id, on: .mac) != nil, copy: mirror(id),
-            online: { [self] in isOnline(owner: $0) },
+            online: { [self] in isCurrent(owner: $0) },
             liveOn: { [self] in summary(of: id, on: .device($0)) != nil })
         switch decision {
         case .stay: break
@@ -1357,7 +1364,7 @@ public final class AppSession {
     public var allApprovals: [PlacedCard] {
         approvals.rows.map { PlacedCard(place: .mac, card: $0, deviceName: nil) }
             + devices.flatMap { device in
-                device.approvals.rows.map {
+                device.waitingCards.map {
                     PlacedCard(place: .device(device.id), card: $0, deviceName: device.name)
                 }
             }

@@ -32,6 +32,10 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- Chats of a device that took back "May use this device" kept looking live on
+  the other device: a running chat seemed to run and its approvals stayed
+  listed. They are now greyed out like an offline device's, and the approvals
+  are gone until the permission is back.
 - A queued message stayed on "Editing" and held the queue when the app was
   closed or killed during the edit, or when the chat was left on the Mac. The
   edit now ends on its own within a minute, and at once when the Mac's editor

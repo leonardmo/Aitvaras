@@ -64,6 +64,7 @@ import app.aitvaras.android.ui.Motion
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
+import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
@@ -264,7 +265,12 @@ fun InsteadOfComposer(session: Session, chat: OpenChat) = Row(
     val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
     Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
     Text(
-        if (owner?.isOnline == true) "A copy. $name runs this chat." else "A copy. $name is offline.", Modifier.weight(1f), color = T.Color.Text.primary(),
+        when (owner?.reach) {
+            Reach.CURRENT -> "A copy. $name runs this chat."
+            Reach.NOT_ALLOWED -> "A copy. $name doesn't allow this phone."
+            else -> "A copy. $name is offline."
+        },
+        Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),
     )
     if (owner?.isOnline == true) {

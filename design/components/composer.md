@@ -147,7 +147,8 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
 ## Instead of the composer
 
 A glass bar with one sentence and at most one button: a copy whose device is
-offline (Continue Here) or online (Open on that device), an archived chat
+offline (Continue Here), online (Open on that device) or online without
+allowing this device (Allow…), an archived chat
 (Unarchive), a chat being moved (no button).
 
 ## States

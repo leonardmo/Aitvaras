@@ -24,7 +24,7 @@ class SignIns(private val session: Session, private val device: PairedDevice) {
 
     val rows: List<LoginRow> get() = device.details?.logins.orEmpty()
 
-    fun card(login: LoginRow): ApprovalCardView? = cards[login.id]?.let { id -> device.approvals.rows.firstOrNull { it.id == id } }
+    fun card(login: LoginRow): ApprovalCardView? = cards[login.id]?.let { id -> device.waitingCards.firstOrNull { it.id == id } }
 
     fun problem(login: LoginRow): String? = if (login.relaysCallback) problems[login.id] else null
 
