@@ -1750,6 +1750,33 @@ mod tests {
         }
     }
 
+    /// While the new key isn't in place, everyone is still trusted: a device
+    /// let in after they are unpinned finds the new key and is dropped.
+    #[tokio::test]
+    async fn everyone_is_unpinned_only_once_the_new_key_is_in_place() {
+        let (a, b, _rx) = two().await;
+        let peer = b.local_id();
+        a.open_pairing(vec![]);
+        let identity = a.inner.identity.read().expect("identity");
+        let replace = std::thread::spawn({
+            let a = a.clone();
+            move || a.replace_identity(DeviceIdentity::generate().expect("identity"))
+        });
+        let until = std::time::Instant::now() + DEADLINE;
+        while a.inner.pairing.is_open() {
+            assert!(std::time::Instant::now() < until, "never started");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Time to get to the key; too little can only miss a mistake.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(a.trust().is_pinned(&peer), "unpinned before the key");
+        drop(identity);
+        replace.join().expect("join").expect("new key");
+        assert!(!a.trust().is_pinned(&peer));
+        a.close().await;
+        b.close().await;
+    }
+
     /// Whichever of the two comes first, no connection is left.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_revocation_at_the_same_moment_leaves_no_connection() {

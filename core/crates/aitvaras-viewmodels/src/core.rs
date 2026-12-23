@@ -1008,6 +1008,8 @@ impl Core {
     /// [`Core::apply_devices`] for a caller that holds `pairing`.
     async fn apply_accepted(&self) -> Result<Vec<DeviceId>, CoreError> {
         let mesh = self.mesh_link()?;
+        // Where it answers doesn't depend on its key.
+        let reach = self.apply_network(mesh.network.as_ref());
         // A change of keys that broke off: the accepted keys are already
         // the new key's, and the mesh still has the old one, which belongs
         // to nobody. The next pairing or start finishes it.
@@ -1017,7 +1019,7 @@ impl Core {
             .read(move |conn| accepted::other_key(conn, &me))?
             .is_some()
         {
-            return Ok(Vec::new());
+            return reach.map(|()| Vec::new());
         }
         let settled = mesh.joiner.settle().await.map_err(CoreError::from);
         // Read before they are trusted: those hear of it at once.
@@ -1027,7 +1029,6 @@ impl Core {
             let _trusting = self.trusting.lock().await;
             trust_paired(&self.store, mesh.network.as_ref(), &mesh.client)
         };
-        let reach = self.apply_network(mesh.network.as_ref());
         let listens = self.listen_if_needed().await;
         let told = self.tell_addrs().await;
         let said = self.announce_devices().await;
@@ -1425,6 +1426,18 @@ impl Core {
             rekey::replace(&self.store, secrets.clone(), mesh.network.clone(), identity).await?;
             identity = settled().await.inspect_err(|_| mesh.drop_pairings())?;
         }
+        // Not a key this device changed to, but one it found in the secret
+        // store: the earlier one was lost, so it starts over, like at a
+        // start (`attach_mesh`).
+        let (hex, role) = (identity.id().to_hex(), mesh.joiner.role);
+        self.store
+            .write(move |ctx| {
+                if accepted::other_key(ctx.conn(), &hex)?.is_some() {
+                    ctx.start_accepting(&hex, role, &[])?;
+                }
+                Ok(())
+            })
+            .await?;
         mesh.network.remove(&me);
         mesh.network
             .replace_identity(identity)
