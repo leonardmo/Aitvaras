@@ -44,6 +44,22 @@ async fn waiting(
     read(store, move |conn| turns::outbox(conn, &device, chat)).await
 }
 
+/// Whether messages wait that still go out: a new one gets in line.
+pub(super) async fn behind(
+    store: &Store,
+    device: DeviceId,
+    chat: ChatId,
+) -> Result<bool, CoreError> {
+    let kept = waiting(store, device, Some(chat)).await?;
+    Ok(kept.iter().any(|message| !message.undelivered))
+}
+
+/// Whether the owner's answer is final: the chat's project was deleted, so
+/// it takes no messages any more. A project doesn't come back.
+fn project_gone(error: &CoreError) -> bool {
+    *error == CoreError::not_found("project")
+}
+
 impl RemoteClient {
     /// Sends `text` to `chat` on `device`, or keeps it here when the device
     /// is offline or older messages for the chat still wait.
@@ -53,7 +69,7 @@ impl RemoteClient {
         chat: ChatId,
         text: &str,
     ) -> Result<(), CoreError> {
-        let behind = !waiting(self.store(), device, Some(chat)).await?.is_empty();
+        let behind = behind(self.store(), device, chat).await?;
         if self.link(&device) == Some(DeviceLink::Online) && !behind {
             return match self
                 .act(
@@ -175,6 +191,13 @@ impl RemoteClient {
         };
         let message = kept.iter().find(|k| k.id == id)?;
         if !matches!(action, TurnAction::DeleteQueued { .. }) {
+            if message.undelivered {
+                return Some(Err(CoreError::Invalid {
+                    message: "This message can't be delivered: the chat's project was deleted. \
+                              You can delete it."
+                        .into(),
+                }));
+            }
             let name = self.name(&device);
             let until = if self.allowed(&device) == Some(false) {
                 format!("you allow this device to use {name}")
@@ -190,14 +213,15 @@ impl RemoteClient {
 
     /// Delivers what waits for `device`, chat by chat in order. Stops a
     /// chat's messages at the first that doesn't go through, so none
-    /// overtakes another; the rest wait for the next round.
+    /// overtakes another; the rest wait for the next round. One whose
+    /// project was deleted there stays as not delivered.
     pub(crate) async fn deliver_kept(self: &Arc<Self>, device: DeviceId) {
         let Ok(all) = waiting(self.store(), device, None).await else {
             return;
         };
         let mut stuck: Vec<ChatId> = Vec::new();
         for message in all {
-            if stuck.contains(&message.chat) {
+            if message.undelivered || stuck.contains(&message.chat) {
                 continue;
             }
             let sent = if message.attachments.is_empty() {
@@ -223,6 +247,13 @@ impl RemoteClient {
                     if self.link(&device) != Some(DeviceLink::Online) =>
                 {
                     return;
+                }
+                Err(error) if project_gone(&error) => {
+                    let (chat, id) = (message.chat, message.id);
+                    let _ = self
+                        .store()
+                        .write(move |ctx| turns::outbox_give_up(ctx, chat, id))
+                        .await;
                 }
                 // Refused there (including an older peer that cannot open
                 // the action): only this chat's messages wait.
@@ -336,6 +367,7 @@ impl KeptMerge {
                 text: k.text,
                 held: false,
                 waiting_on: Some(name.clone()),
+                undelivered: k.undelivered,
             })
             .collect();
         let Ok(mut state) = self.state.lock() else {
@@ -367,6 +399,7 @@ mod tests {
                     text: (*text).to_owned(),
                     held: false,
                     waiting_on: None,
+                    undelivered: false,
                 })
                 .collect(),
             worker: None,

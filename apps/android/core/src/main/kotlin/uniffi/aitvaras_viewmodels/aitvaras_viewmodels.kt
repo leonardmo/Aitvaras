@@ -11924,6 +11924,13 @@ data class QueuedMessage (
      * that device's name ("Queued, delivers when ‹device› is online").
      */
     var `waitingOn`: kotlin.String?
+    , 
+    /**
+     * Kept on this device, but it won't go out any more: the device that
+     * runs the chat answered that the chat's project was deleted. Only
+     * Delete works on it.
+     */
+    var `undelivered`: kotlin.Boolean = false 
     
 ){
     
@@ -11944,6 +11951,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -11951,7 +11959,8 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterBoolean.allocationSize(value.`held`) +
-            FfiConverterOptionalString.allocationSize(value.`waitingOn`)
+            FfiConverterOptionalString.allocationSize(value.`waitingOn`) +
+            FfiConverterBoolean.allocationSize(value.`undelivered`)
     )
 
     override fun write(value: QueuedMessage, buf: ByteBuffer) {
@@ -11959,6 +11968,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterString.write(value.`text`, buf)
             FfiConverterBoolean.write(value.`held`, buf)
             FfiConverterOptionalString.write(value.`waitingOn`, buf)
+            FfiConverterBoolean.write(value.`undelivered`, buf)
     }
 }
 

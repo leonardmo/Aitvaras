@@ -190,6 +190,46 @@ final class SessionTests: XCTestCase {
         try await until("with the message") { message() == "Half a thought" }
     }
 
+    /// #345: a message that waits here for a chat shows with its Delete
+    /// also where no composer is: the project was deleted, or the chat is
+    /// archived. It would be nowhere otherwise.
+    func testAKeptMessageShowsWithoutAComposer() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        _ = await session.startChat(in: nil, agent: .codex, text: "Hello")
+        let chat = try XCTUnwrap(session.openChat)
+        try await until("the end of the turn") { session.chats.rows.first?.state == .failed }
+        let host = NSHostingView(rootView: ChatPane(session: session))
+        window.contentView = host
+        // The transcript ends above the bar, so its inset is the bar's height.
+        func bar() -> CGFloat {
+            host.layoutSubtreeIfNeeded()
+            return chat.transcript.scrollView.contentInsets.bottom
+        }
+        func showsKept(_ what: String) async throws {
+            chat.transcript.state.live.queue = []
+            try await Task.sleep(for: .milliseconds(200))
+            let empty = bar()
+            XCTAssertGreaterThan(empty, 0, what)
+            chat.transcript.state.live.queue = [
+                QueuedMessage(id: "a", text: "Kept", held: false, waitingOn: "Server", undelivered: true)
+            ]
+            try await until("the message, \(what)", timeout: .seconds(5)) { bar() > empty + 15 }
+            // One that waits on the chat's own device isn't this Mac's.
+            chat.transcript.state.live.queue = [QueuedMessage(id: "b", text: "There", held: false, waitingOn: nil)]
+            try await until("only what is kept here, \(what)", timeout: .seconds(5)) { bar() == empty }
+        }
+
+        let projects = session.projects.rows
+        session.projects.apply([.reset(rows: [])])
+        try await showsKept("without the project")
+
+        session.projects.apply([.reset(rows: projects)])
+        session.setArchived(true, for: chat.id, on: .mac)
+        try await until("archived") { session.chats.rows.first?.archived == true }
+        try await showsKept("archived")
+        window.contentView = nil
+    }
+
     /// With agents off (as in isolated profiles), a chat still starts: the
     /// message is kept and the transcript says why nothing ran.
     func testAChatWithAgentsOffSaysSo() async throws {
