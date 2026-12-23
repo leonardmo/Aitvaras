@@ -2054,11 +2054,6 @@ impl Mover {
             if starts && let (Some(chat), Ok(core)) = (chat, self.core()) {
                 core.chats().start_queue(chat);
             }
-            // A message that was being edited: its editor renews the hold
-            // here from now on, or the edit ends with its lease (#463).
-            if let (Some(chat), Ok(core)) = (chat, self.core()) {
-                let _ = core.chats().lease_held(chat).await;
-            }
             let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
             if recovered_as.is_some()
                 && let (Some(chat), Ok(core)) = (chat, self.core())

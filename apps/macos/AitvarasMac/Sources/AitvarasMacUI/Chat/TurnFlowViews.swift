@@ -57,6 +57,8 @@ struct QueueStrip: View {
     /// the editor.
     @State private var editingIn: OpenChat?
     @State private var draft = ""
+    /// The message as it was when the edit began.
+    @State private var original = ""
     @State private var busy = false
 
     var body: some View {
@@ -83,8 +85,13 @@ struct QueueStrip: View {
             }
         }
         .onChange(of: queue.map(\.id)) { _, ids in
-            // Sent or deleted from elsewhere: nothing left to edit.
-            if let id = editing, !ids.contains(id) { editing = nil }
+            // Sent or deleted from elsewhere, or its lease ended while this
+            // Mac slept: nothing left to edit. What was typed isn't lost.
+            guard let id = editing, !ids.contains(id) else { return }
+            editing = nil
+            if draft != original, !draft.isEmpty {
+                session.draft = session.draft.isEmpty ? draft : draft + "\n" + session.draft
+            }
         }
         .onChange(of: session.openChat?.id) { release() }
         .onDisappear { release() }
@@ -139,6 +146,7 @@ struct QueueStrip: View {
                 if message.waitingOn == nil {
                     Button {
                         draft = message.text
+                        original = message.text
                         editingIn = session.openChat
                         act(.holdQueued(id: message.id)) { editing = message.id }
                     } label: {

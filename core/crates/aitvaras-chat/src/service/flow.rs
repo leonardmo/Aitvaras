@@ -245,17 +245,6 @@ impl ChatService {
             .store(lease.as_millis() as u64, Ordering::Relaxed);
     }
 
-    /// Gives every message of the chat that is held without a lease one:
-    /// a queue that arrived with a Move, whose editor may never ask again.
-    pub async fn lease_held(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
-        for queued in self.queue(chat).await? {
-            if queued.held && !lock(&self.edit_leases).contains_key(&(chat, queued.id)) {
-                self.lease_edit(chat, queued.id);
-            }
-        }
-        Ok(())
-    }
-
     /// Starts or renews the lease of an edit.
     fn lease_edit(self: &Arc<Self>, chat: ChatId, id: Uuid) {
         let lease = Duration::from_millis(self.edit_lease_ms.load(Ordering::Relaxed));
@@ -275,7 +264,17 @@ impl ChatService {
                 }
                 leases.remove(&(chat, id));
             }
-            // Gone from the queue or moving: nothing to release.
+            // A moving chat's queue can't change. The Move may fail and
+            // leave the chat here, so the lease goes on until then.
+            if service
+                .record(chat)
+                .await
+                .is_ok_and(|record| record.status == ChatStatus::Moving)
+            {
+                service.lease_edit(chat, id);
+                return;
+            }
+            // Gone from the queue: nothing to release.
             let _ = service.release_queued(chat, id).await;
         });
     }

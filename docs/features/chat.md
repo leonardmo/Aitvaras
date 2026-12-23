@@ -331,9 +331,12 @@ issues from that app that are still wanted.
     goes out, even when the edit starts the moment a turn ends.
     The hold lasts while the editor is open: the app renews it every 20
     seconds, and an edit without a renewal for a minute ends like Cancel
-    (the app was closed or killed, or its device is out of reach). No edit
-    outlasts a restart of the device the chat runs on; a queue that was
-    held then waits as paused.
+    (the app was closed or killed, its device is out of reach or asleep,
+    or the phone kept the app in the background). An editor that is still
+    open when its message went out puts what was typed into the message
+    field. No edit outlasts a restart of the device the chat runs on; a
+    queue that was held then waits as paused. While a chat moves its queue
+    can't change, so an edit left then ends when the Move has failed.
   - A failed, interrupted or waiting turn pauses the queue, and the queue
     says so ("Paused. Send one now, or send a message to go on."). A turn
     the agent starts itself doesn't resume it, even once it completes and

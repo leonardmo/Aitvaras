@@ -206,23 +206,54 @@ async fn an_edit_whose_app_never_comes_back_lets_the_queue_go_on() {
 async fn an_edit_that_is_renewed_outlasts_its_lease() {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
-    s.service.set_edit_lease(Duration::from_millis(600));
+    s.service.set_edit_lease(Duration::from_millis(500));
     let (chat, agent) = running(&s, &fake, "first").await;
     let a = queue(&s, chat, "a").await;
     s.service.hold_queued(chat, a).await.unwrap();
     agent.end_turn();
     idle(&s, chat, ChatStatus::Idle).await;
-    for _ in 0..8 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+    // Renewals never fall on the end of a lease, so a timer that ignored
+    // them would let the message go between two of them.
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(s.queue(chat)[0].held, "still held before the renewal");
+        assert_eq!(agent.sent(), ["first"]);
         s.service.hold_queued(chat, a).await.unwrap();
-        assert!(s.queue(chat)[0].held);
     }
-    assert_eq!(agent.sent(), ["first"], "1.6 s in, nothing went out");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(s.queue(chat)[0].held, "1.6 s in, nothing went out");
+    assert_eq!(agent.sent(), ["first"]);
 
     // Save ends the lease with the hold: nothing releases a later edit early.
     s.service.save_queued(chat, a, "a, edited").await.unwrap();
     wait_sent(&agent, 2).await;
     assert_eq!(agent.sent(), ["first", "a, edited"]);
+}
+
+/// A moving chat's queue can't change, so a lease that ends then can't
+/// free the message. When the Move fails, the edit still ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_left_during_a_move_that_fails_still_ends() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    s.service.set_edit_lease(Duration::from_millis(200));
+    let (chat, agent) = running(&s, &fake, "first").await;
+    let a = queue(&s, chat, "a").await;
+    s.service.hold_queued(chat, a).await.unwrap();
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    let the_move = uuid::Uuid::from_u128(463);
+    s.service.freeze(chat, the_move, "peer").await.unwrap();
+    // The editor's own release is refused, and so is the lease's end.
+    assert!(s.service.release_queued(chat, a).await.is_err());
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(s.queue(chat)[0].held);
+
+    assert!(s.service.unfreeze(the_move).await.unwrap());
+    s.wait_until("the edit to end", |s| {
+        s.queue(chat).iter().all(|q| !q.held).then_some(())
+    })
+    .await;
 }
 
 /// No edit survives a restart of the core: the message is free again and
