@@ -4087,7 +4087,23 @@ impl RemoteDevice {
 
     /// The device's own page: status, agent CLIs, sign-ins.
     pub fn subscribe_device(&self, listener: Arc<dyn DeviceListener>) -> Subscription {
-        self.plain::<DevicePatch, _>(ScreenSpec::Device, listener, |l, p| l.on_patches(p))
+        let _guard = self.runtime.enter();
+        let (client, device) = (Arc::downgrade(&self.client), self.device);
+        self.client.subscribe(
+            self.device,
+            ScreenSpec::Device,
+            None,
+            move |patches: Vec<DevicePatch>| {
+                // Before the app sees them: it may start the next sign-in on
+                // the same port at once.
+                if let (Some(client), Some(DevicePatch::Reset { details })) =
+                    (client.upgrade(), patches.last())
+                {
+                    client.stop_ended_relays(device, &details.logins);
+                }
+                listener.on_patches(patches);
+            },
+        )
     }
 
     pub fn subscribe_transcript(
@@ -4702,7 +4718,10 @@ impl RemoteDevice {
         self.done(Action::CancelLogin {
             login: login.to_owned(),
         })
-        .await
+        .await?;
+        // Not before: a cancel that didn't get there leaves the sign-in open.
+        self.client.stop_relay(self.device, login).await;
+        Ok(())
     }
 }
 
