@@ -234,7 +234,8 @@ SAYS="git failed" broken_git rev-list fail "git rev-list fails in Dependabot's P
 # Paths that always need a critical review, from the skill and from
 # .github/security-paths, also when the label isn't there (yet).
 for path in .github/workflows/x.yml .githooks/pre-push .claude/skills/review-pr/SKILL.md \
-    scripts/check-x.sh core/crates/some/migrations/0001_x.sql deploy/x scripts/mac-sign.sh; do
+    scripts/check-x.sh core/crates/some/migrations/0001_x.sql deploy/x scripts/mac-sign.sh \
+    core/crates/aitvaras-sandbox/src/x.rs; do
     git switch -qC pr main
     mkdir -p "$(dirname "$path")"
     guard=$(commit "$path" x)
