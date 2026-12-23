@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.device.PhoneNotifier
@@ -26,6 +28,7 @@ import app.aitvaras.android.ui.BackLayer
 import app.aitvaras.android.ui.DockState
 import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.SendThenStop
+import app.aitvaras.android.ui.chat.KeptMessages
 import app.aitvaras.android.ui.chat.MarkdownView
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
@@ -73,8 +76,10 @@ import uniffi.aitvaras_viewmodels.MirrorsListener
 import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectsListener
+import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SpanKind
+import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.WindowRequest
 
 /** A device that never sends anything. */
@@ -141,6 +146,20 @@ class ScreensTest {
         compose.onNodeWithText("Name").assertExists()
         assertEquals("a\nb", shortened("a\nb"))
         assertEquals(1_501, shortened(List(8_000) { "x" }.joinToString("\n")).lines().size)
+    }
+
+    /** An archived chat has no composer, so its bar shows what this phone still keeps for it (#345). */
+    @Test
+    fun aKeptMessageCanBeDeletedWithoutAComposer() {
+        val actions = mutableListOf<TurnAction>()
+        val queue = listOf(QueuedMessage("a", "Kept", false, "Server", true), QueuedMessage("b", "On the server", false, null))
+        compose.setContent { AitvarasTheme(dark = false) { Column { KeptMessages(queue) { actions += it } } } }
+        compose.onNodeWithText("Kept").assertExists()
+        compose.onNodeWithText("Not delivered: the project was deleted").assertExists()
+        compose.onNodeWithText("On the server").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Edit").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Delete").performClick()
+        assertEquals(listOf<TurnAction>(TurnAction.DeleteQueued("a")), actions)
     }
 
     @Test

@@ -68,8 +68,8 @@ Notable changes per release. The format follows
 - Deleting a chat left the messages that still waited in its queue in the
   database. They go with it now, and the update removes older ones.
 - A message that waited for an offline device stayed "Queued" forever when the
-  chat's project had been deleted there. It now says that it wasn't delivered,
-  and you can delete it.
+  chat's project had been deleted meanwhile. It now says that it wasn't
+  delivered, and you can delete it.
 
 ## [0.2.0] - 2026-12-22
 

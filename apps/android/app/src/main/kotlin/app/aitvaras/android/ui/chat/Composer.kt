@@ -249,7 +249,25 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
 
 /** In place of the composer: whose copy this is and what leads to the chat itself, or that the chat is archived. */
 @Composable
-fun InsteadOfComposer(session: Session, chat: OpenChat) = Row(
+fun InsteadOfComposer(session: Session, chat: OpenChat) = Column(Modifier.fillMaxWidth()) {
+    val device = chat.device
+    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty()) { session.act { device.core.turnAction(chat.id, it) } }
+    InsteadLine(session, chat)
+}
+
+/** The messages this phone keeps for a chat without a composer: their text is nowhere else, and they can be deleted. */
+@Composable
+internal fun KeptMessages(queue: List<QueuedMessage>, turn: (TurnAction) -> Unit) {
+    val kept = queue.filter { it.waitingOn != null }
+    if (kept.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
+        // These can't be edited, so nothing is kept or saved.
+        Queue(kept, false, turn, {}, {}) { _, _, _ -> }
+    }
+}
+
+@Composable
+private fun InsteadLine(session: Session, chat: OpenChat) = Row(
     Modifier.fillMaxWidth().heightIn(min = Dock.height).padding(start = 20.dp, end = T.Space.md, top = T.Space.s, bottom = T.Space.s),
     horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
 ) {

@@ -2693,6 +2693,7 @@ async fn deleted_project_ends_messages(archived: bool) {
     let chat = server.chat(&project, "Remote", vec![user("Hi")]).await;
     let general = ProjectId::GENERAL.to_string();
     let other = server.chat(&general, "Other", vec![user("Hi")]).await;
+    let deleted = server.chat(&general, "Deleted", vec![user("Hi")]).await;
     let server_id = server.id();
     let remote = mac.core.on(&server_id).unwrap();
     let screen = common::chat::TranscriptMirror::new();
@@ -2716,6 +2717,16 @@ async fn deleted_project_ends_messages(archived: bool) {
         .unwrap();
     remote
         .send_message_with(&chat.to_string(), "Second", std::slice::from_ref(&file.id))
+        .await
+        .unwrap();
+    // Refused for another reason: that chat itself is deleted.
+    remote
+        .send_message(&deleted.to_string(), "No chat")
+        .await
+        .unwrap();
+    server
+        .store()
+        .write(move |ctx| mirrors::delete_own(ctx, deleted))
         .await
         .unwrap();
     // One given up before, in a chat that would take it.
@@ -2757,6 +2768,9 @@ async fn deleted_project_ends_messages(archived: bool) {
     // The one behind it went out, so it was passed over, not only late.
     eventually(|| kept(other).len() == 1).await;
     assert_eq!(kept(other)[0].text, "Given up");
+    // Only a deleted project ends a message as one. This one was
+    // tried before "Elsewhere", which is behind it.
+    assert!(!kept(deleted)[0].undelivered);
     let left = kept(chat);
     let texts: Vec<&str> = left.iter().map(|message| message.text.as_str()).collect();
     assert_eq!(texts, ["First", "Second"], "nothing is lost");

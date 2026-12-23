@@ -42,6 +42,20 @@ struct ReviewStrip: View {
     }
 }
 
+/// The messages this Mac keeps for the open chat, where no composer shows
+/// its queue: their text is nowhere else, and they can be deleted.
+struct KeptMessages: View {
+    let session: AppSession
+    @State private var edit = QueueEdit()
+
+    var body: some View {
+        let kept = session.openChat?.transcript.state.live.queue.filter { $0.waitingOn != nil } ?? []
+        if !kept.isEmpty {
+            QueueStrip(session: session, queue: kept, edit: edit)
+        }
+    }
+}
+
 /// Messages sent while a turn runs, pinned above the composer (chat.md,
 /// "Queue"). They go out in order; each can be sent now, edited or
 /// deleted while it waits. Editing holds it and everything behind it.
@@ -97,6 +111,7 @@ struct QueueStrip: View {
                 Button("Cancel") { act(.releaseQueued(id: message.id)) { edit.finish(message.id) } }
             } else {
                 Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
+                    .foregroundStyle(AitvarasTokens.Color.Text.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
