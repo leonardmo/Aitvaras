@@ -450,13 +450,32 @@ issues from that app that are still wanted.
 
 ## Turns, activity and cards
 
-- **Live work is visual and calm:**
-  - a step list (from the agent's plan/todo events),
-  - one activity panel per turn with the latest tool call and counts,
-  - an inline terminal for the running command,
-  - result cards for finished work.
-  Final answers and approval cards stay directly visible. Nothing jumps,
-  flashes or steals focus. Reduce Motion is respected.
+- **A turn is easy to read.** The chat holds only the user's messages, what
+  needs the user, a summary and the answer. The rest is one click away.
+  - **While the agent works,** one activity panel is always at the end of the
+    chat: the step list, the current action (an inline terminal for a
+    command), the progress and the time. Commands, searches and results are
+    not rows in the chat; they're in the turn's **details**, closed until the
+    user opens them from the panel. The agent's short messages in between go
+    there too, and show in the panel as what it does now.
+  - **What needs the user** (approvals, questions, plans, configuration
+    proposals) is directly below the panel, at the most recent place. When
+    several wait, each says "1 of 3". An answered card moves into the details,
+    with the answer. A proposal still open when the turn ends stays at the end
+    of the chat until it's answered, and the chat keeps saying "Needs you".
+  - **After the turn** the panel becomes a short summary: what was done, which
+    files changed with + and − lines, what was checked, what is open. The
+    answer follows below it.
+  - **Facts come from Aitvaras, words from the agent.** Files, lines, checks,
+    commands and the time are read from the calls; the agent writes two or
+    three sentences, the "Finished:" paragraph, which shows only in the
+    summary. There is no extra model call. What isn't known isn't claimed: a
+    test whose result can't be told is never "passed".
+  - **Steps are the agent's.** Aitvaras asks it for a step list on longer
+    tasks and never invents one. Without one the panel shows the current
+    action alone.
+  - Nothing jumps, flashes or steals focus. Reduce Motion is respected. Look
+    and behavior: `design/components/activity-panel.md`.
 - **Approval cards** show the full request and reason, with Allow once,
   Always allow in this project, and Deny. They wait until answered (D14).
   Plans and questions from agents render as their own cards.

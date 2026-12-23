@@ -41,6 +41,8 @@ struct RowLayout {
     var rowPadding = AitvarasTokens.Space.s
     /// The turn's activity panel, across the column below the parts.
     var panel: TurnPanelModel?
+    /// Its view, which goes from row to row with it.
+    var panelView: NSView?
     /// Shown in a panel instead: the row takes no room. (A table row
     /// can't be zero points high.)
     static let hidden: CGFloat = 0.0001
@@ -91,6 +93,7 @@ struct RowLayout {
     /// The fill behind the parts, in a row of `size`.
     func blockFrame(in size: CGSize) -> NSRect {
         let column = Self.column(in: size.width)
+        let panelSpace = panelSpace(in: size.width)
         var width = column.width - indent
         var x = column.x + indent
         if case .bubble = style {
@@ -145,23 +148,34 @@ struct RowLayout {
 
     /// The row's height in a table of `width`.
     func height(width: CGFloat) -> CGFloat {
-        if parts.isEmpty { return panel == nil ? Self.hidden : ceil(panelSpace + 2 * rowPadding) }
+        if parts.isEmpty { return panel == nil ? Self.hidden : ceil(panelSpace(in: width) + 2 * rowPadding) }
         let content = contentWidth(in: width)
         var total = parts.indices.map { height(of: parts[$0], width: content - inset(of: $0)) }.reduce(0, +)
         total += CGFloat(max(0, parts.count - 1)) * Self.partGap
         total += 2 * padding.height
-        return ceil(total + panelSpace + 2 * rowPadding)
+        return ceil(total + panelSpace(in: width) + 2 * rowPadding)
     }
 
     /// The panel's height and the gap above it.
-    var panelSpace: CGFloat {
-        panel.map { $0.height + (parts.isEmpty ? 0 : AitvarasTokens.Space.md) } ?? 0
+    func panelSpace(in width: CGFloat) -> CGFloat {
+        panel.map { $0.height(width: Self.column(in: width).width) + (parts.isEmpty ? 0 : AitvarasTokens.Space.md) } ?? 0
     }
 
     /// The card's own layout decides, at exactly this width.
     private static func cardHeight(_ content: CardContent, _ inputs: CardInputs, width: CGFloat) -> CGFloat {
         let host = NSHostingController(rootView: AskCard(content: content, inputs: inputs).frame(width: width))
         return ceil(host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+}
+
+extension RowLayout {
+    /// A card's place among those that wait, in its head.
+    mutating func count(_ waiting: WaitingCards, _ card: WaitingCards.Card) {
+        parts = parts.map { part in
+            guard case .card(var content, let inputs) = part else { return part }
+            content.count = { waiting.count(of: card) }
+            return .card(content, inputs)
+        }
     }
 }
 
@@ -288,10 +302,21 @@ struct TranscriptActions {
     /// Opens a file of this chat's on this Mac, such as the transcript a
     /// catch-up named; `nil` for a chat on another device (#282).
     var openFile: ((String) -> Void)?
+    /// Lets the agent make a declined proposal once more; `nil` in a copy.
+    var allowProposalAgain: ((_ id: String, _ revision: UInt32) -> Void)?
 }
 
 @MainActor
 enum TranscriptLayouts {
+    /// Whether it is a card the user can answer now.
+    static func waits(_ item: TranscriptItem) -> Bool {
+        switch item {
+        case .approval(_, let card, _, _, _, _, _, _, let actionable, _, _, _): actionable && card != nil
+        case .plan(_, _, _, let actionable), .questions(_, _, _, let actionable): actionable
+        default: false
+        }
+    }
+
     /// Output lines shown under a tool; the rest stays with the agent.
     static let outputLines = 12
 
@@ -317,8 +342,9 @@ enum TranscriptLayouts {
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
         case .tool(
             let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
-            let memory, let files, let label
+            let memory, let files, let label, let proposal
         ):
+            if let proposal { return proposalLine(proposal, actions: actions, expanded: expanded, toggle: toggle) }
             if let memory { return memoryLine(memory, actions: actions) }
             return tool(
                 name, label, summary, state, reason, output, outputCut, warnings, flagged: flagged, files: files,
@@ -474,6 +500,44 @@ enum TranscriptLayouts {
         guard expanded else { return layout }
         if let reason { layout.parts.append(.text(RowStyle.caption(reason, color: text.secondary))) }
         if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
+        return layout
+    }
+
+    /// A configuration proposal in the details: what became of it, and
+    /// what it wanted to change on Show.
+    static func proposalLine(
+        _ proposal: ProposalLineView, actions: TranscriptActions, expanded: Bool,
+        toggle: @escaping @MainActor () -> Void
+    ) -> RowLayout {
+        let secondary = AitvarasTokens.Color.Text.secondary
+        let changes = proposal.changes.map(\.label)
+        let answer = switch proposal.answer {
+        case .waiting: "Proposed"
+        case .approved: "You accepted"
+        case .rejected: "You declined"
+        }
+        var layout = line(QuietLine(
+            mark: .symbol("slider.horizontal.3", secondary),
+            text: RowStyle.caption(
+                "\(answer): \(changes.isEmpty ? "configuration changes" : changes.joined(separator: ", "))",
+                color: secondary),
+            button: proposal.changes.isEmpty
+                ? nil : RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle)))
+        if expanded {
+            for change in proposal.changes {
+                layout.parts.append(.text(RowStyle.caption(
+                    "\(change.label)\nBefore: \(change.before)\nAfter: \(change.after)", color: secondary)))
+            }
+        }
+        if proposal.answer == .rejected {
+            if proposal.mayRepeat {
+                layout.parts.append(.text(RowStyle.caption("The agent can propose this again.", color: secondary)))
+            } else if let allow = actions.allowProposalAgain {
+                layout.parts.append(.buttons([
+                    RowButton(title: "Allow Proposal Again", kind: .normal) { allow(proposal.id, proposal.revision) }
+                ]))
+            }
+        }
         return layout
     }
 

@@ -202,11 +202,13 @@ impl Tool for ConfigurationCall {
             let chat = provenance
                 .chat
                 .ok_or_else(|| ToolError::Failed("No chat for this proposal.".into()))?;
-            self.store
+            let id = self
+                .store
                 .write(move |ctx| proposals::stage(ctx, chat, project, provenance, request.changes))
                 .await
                 .map_err(|error| ToolError::Failed(error.to_string()))?;
-            "The proposal is in the chat for the user to review.".to_owned()
+            // The chat's row keeps the ID, to show the user's answer.
+            format!("The proposal is in the chat for the user to review. Proposal ID: {id}")
         } else {
             let input: ReadSettings = serde_json::from_value(input).map_err(|_| {
                 ToolError::InvalidInput("Use a project UUID or omit project.".into())
@@ -284,6 +286,46 @@ pub struct ProposalView {
     pub changes: Vec<ProposalChangeView>,
     pub fields: Vec<ProposalFieldView>,
     pub servers: Vec<ProposalServerView>,
+}
+
+/// A proposal on the row of the call that made it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalLineView {
+    pub id: String,
+    pub revision: u32,
+    pub answer: ProposalAnswer,
+    /// The agent may make a rejected proposal again.
+    pub may_repeat: bool,
+    pub changes: Vec<ProposalChangeView>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum ProposalAnswer {
+    Waiting,
+    Approved,
+    Rejected,
+}
+
+impl From<Proposal> for ProposalLineView {
+    fn from(proposal: Proposal) -> Self {
+        let answer = match proposal.status {
+            Status::Pending => ProposalAnswer::Waiting,
+            Status::Approved => ProposalAnswer::Approved,
+            Status::Rejected => ProposalAnswer::Rejected,
+        };
+        let view = ProposalView::from(proposal);
+        ProposalLineView {
+            id: view.id,
+            revision: view.revision,
+            answer,
+            may_repeat: view.may_repeat,
+            changes: view.changes,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

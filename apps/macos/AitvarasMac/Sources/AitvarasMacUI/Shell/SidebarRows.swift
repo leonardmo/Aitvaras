@@ -80,7 +80,7 @@ struct ChatRowLabel: View {
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            GlyphIcon(name: chat.glyph, state: DotState(chat.state))
+            GlyphIcon(name: chat.glyph, state: chat.dot)
             Text(chat.title)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)

@@ -1042,6 +1042,9 @@ integration are part of the design and come later.
 ### D24: Calm, glanceable UI ✅
 - **Show state, progress and results visually** where that's clearer than
   text: step lists, an inline terminal, result cards.
+- **A chat reads as a conversation.** It holds the user's messages, what needs
+  the user, a short summary of each turn and the answer. The steps in between
+  are one click away, never rows in the chat.
 - **Nothing jumps or steals focus.** The one flash is a needs-you entry
   (three flashes, then calm); motion has two speeds, snappy for what the user
   clicked and calm for the agent's work (`design/motion/README.md`).

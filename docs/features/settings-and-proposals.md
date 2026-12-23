@@ -87,6 +87,12 @@ the cutoff stay. The activity log records how many entries were cleared.
   notification when the user isn't looking.
 - **One card per request,** however many changes it has, each as old → new.
   The whole card is approved or rejected.
+- **An open proposal is a card that needs the user** like any other in the
+  chat: below the activity panel, counted with the others ("1 of 3"), and the
+  chat says "Needs you". It stays after the turn until it's answered. Once
+  approved or rejected it is gone, on every device and after a restart; the
+  turn's details keep it with the answer. An approved one stays while a server
+  it added still has to be checked and turned on.
 - **A card is always needed.** Full access never skips it. The agent goes on
   meanwhile, an ignored card changes nothing, and a card whose old values
   changed in the meantime has to be reviewed again.
@@ -114,8 +120,8 @@ The gateway offers `aitvaras_read_settings` and
 `aitvaras_propose_configuration`. A proposal belongs to one turn on the
 chat's owning device. It stays in the chat after the turn ends. Repeated
 identical drafts reuse their pending card. An identical rejected draft is
-refused in that chat. The user can reopen the rejected card and allow the
-agent to draft it again.
+refused in that chat. "Allow Proposal Again", on the rejected proposal in the
+turn's details, lets the agent draft it once more.
 
 The native Approve action compares the stored old values in the same writer
 transaction that applies the batch. If a value changed, the card refreshes

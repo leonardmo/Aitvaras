@@ -26,6 +26,8 @@ struct ApprovalCardsView: View {
 struct ApprovalCardBox: View {
     let card: PlacedCard
     let session: AppSession
+    /// Its place among a chat's waiting cards.
+    var count: (@MainActor () -> String?)?
     @State private var inputs = CardInputs()
 
     var body: some View {
@@ -36,7 +38,7 @@ struct ApprovalCardBox: View {
                     tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
                     warnings: view.warnings).stopped(view.blocked),
                 place: Self.place(project: view.projectName, device: card.deviceName),
-                buttons: buttons),
+                buttons: buttons, count: count),
             inputs: inputs)
     }
 

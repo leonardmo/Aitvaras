@@ -77,6 +77,8 @@ struct CardContent {
     var body: Body
     /// Leading to trailing; `.plain` ones sit alone on the left.
     var buttons: [RowButton] = []
+    /// Its place among the cards that wait: "1 of 3".
+    var count: (@MainActor () -> String?)?
 }
 
 /// A card that asks for something (transcript-and-cards.md, "Cards"): a tile
@@ -107,40 +109,9 @@ struct AskCard: View {
     private var waits: Bool { content.tone != .quiet }
 
     private var head: some View {
-        HStack(spacing: AitvarasTokens.Space.md) {
-            Image(systemName: content.symbol)
-                .font(.system(size: 17))
-                .foregroundStyle(waits ? AitvarasTokens.Palette.Neutral.ink : AitvarasTokens.Color.Text.primary)
-                .frame(width: 36, height: 36)
-                .background(tile, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(content.title)
-                    .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                if let subtitle = content.subtitle {
-                    Text(subtitle)
-                        .font(.system(size: AitvarasTokens.Text.footnote))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                }
-            }
-            .foregroundStyle(AitvarasTokens.Color.Text.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, AitvarasTokens.Space.lg)
-        .padding(.vertical, 14)
-    }
-
-    private var tile: AnyShapeStyle {
-        func diagonal(_ gradient: Gradient) -> AnyShapeStyle {
-            AnyShapeStyle(LinearGradient(gradient: gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        return switch content.tone {
-        case .needsYou: diagonal(AitvarasTokens.Gradient.needsYou)
-        case .risk: diagonal(AitvarasTokens.Gradient.risk)
-        case .quiet: AnyShapeStyle(AitvarasTokens.Color.Fill.secondary)
-        }
+        CardHead(
+            symbol: content.symbol, title: content.title, subtitle: content.subtitle, tone: content.tone,
+            count: content.count?())
     }
 
     private var hasBody: Bool {
@@ -193,6 +164,53 @@ struct AskCard: View {
         return Button(button.title) { inputs.send(button.action) }
             .buttonStyle(.aitvaras(button.style))
             .disabled(incomplete)
+    }
+}
+
+/// A card's head: a tile, a headline, and "1 of 3" when others wait too.
+struct CardHead: View {
+    let symbol: String
+    let title: String
+    var subtitle: String?
+    let tone: CardContent.Tone
+    var count: String?
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.md) {
+            Image(systemName: symbol)
+                .font(.system(size: 17))
+                .foregroundStyle(tone == .quiet ? AitvarasTokens.Color.Text.primary : AitvarasTokens.Palette.Neutral.ink)
+                .frame(width: 36, height: 36)
+                .background(tile, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
+            }
+            .foregroundStyle(AitvarasTokens.Color.Text.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let count { WaitingCount(text: count) }
+        }
+        .padding(.horizontal, AitvarasTokens.Space.lg)
+        .padding(.vertical, 14)
+    }
+
+    private var tile: AnyShapeStyle {
+        func diagonal(_ gradient: Gradient) -> AnyShapeStyle {
+            AnyShapeStyle(LinearGradient(gradient: gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        return switch tone {
+        case .needsYou: diagonal(AitvarasTokens.Gradient.needsYou)
+        case .risk: diagonal(AitvarasTokens.Gradient.risk)
+        case .quiet: AnyShapeStyle(AitvarasTokens.Color.Fill.secondary)
+        }
     }
 }
 
@@ -463,11 +481,13 @@ private struct MarkdownBlocks: NSViewRepresentable {
 
 extension CardContent {
     /// A tool the agent wants to use.
-    init(request: RequestContent, place: String? = nil, buttons: [RowButton]) {
+    init(
+        request: RequestContent, place: String? = nil, buttons: [RowButton], count: (@MainActor () -> String?)? = nil
+    ) {
         self.init(
             symbol: request.symbol, title: request.title,
             subtitle: [request.reason, place.map { "On \($0)" }].compactMap(\.self).joined(separator: ". ").nilIfEmpty,
-            tone: request.risky ? .risk : .needsYou, body: .request(request), buttons: buttons)
+            tone: request.risky ? .risk : .needsYou, body: .request(request), buttons: buttons, count: count)
     }
 }
 

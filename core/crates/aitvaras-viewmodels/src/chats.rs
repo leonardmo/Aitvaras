@@ -165,6 +165,11 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub pending_mode: Option<ChatMode>,
+    /// A configuration proposal waits for the user, whatever the chat's
+    /// turn does. An older peer sends none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub proposal_waits: bool,
 }
 
 /// One model an agent CLI offers on this device (#282), for the Model chip.
@@ -293,6 +298,7 @@ impl From<&ChatRecord> for ChatSummary {
                 .then_some(record.full_access_until_ms)
                 .flatten(),
             pending_mode: record.mode_next.map(Into::into),
+            proposal_waits: false,
         }
     }
 }
@@ -376,6 +382,8 @@ impl Screen for ChatsScreen {
                     }
                     .with_links(conn)?;
                     row.keep_awake = awake.contains(&record.id);
+                    row.proposal_waits =
+                        aitvaras_store::proposals::has_unresolved(conn, record.id)?;
                     Ok(row)
                 })
                 .collect()

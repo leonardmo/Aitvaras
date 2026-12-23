@@ -1,0 +1,393 @@
+//! What a finished turn's summary states as fact: files with their changed
+//! lines, checks with their results. Read from the calls themselves, never
+//! from what the agent says about them; what a call doesn't tell stays
+//! unknown.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One file the turn's edits changed. Files a command changed aren't known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    /// Lines added and removed, over all its edits. Missing when an edit
+    /// didn't say, such as writing over a file that was there before.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+/// A command that tests or checks, with its latest result in the turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResult {
+    pub command: String,
+    /// Missing when the command's result isn't the check's own, as in
+    /// `cargo test | tail`.
+    pub passed: Option<bool>,
+}
+
+/// Added and removed lines.
+pub(crate) type Lines = Option<(u32, u32)>;
+
+fn count(lines: usize) -> u32 {
+    u32::try_from(lines).unwrap_or(u32::MAX)
+}
+
+/// The changed lines of one edit in Codex's `changes`.
+pub(crate) fn codex_lines(change: &Value) -> Lines {
+    let diff = change["diff"].as_str()?;
+    let kind = change["kind"]["type"]
+        .as_str()
+        .or(change["kind"].as_str())
+        .unwrap_or("update");
+    match kind {
+        // The file's text, not a diff.
+        "add" => Some((count(diff.lines().count()), 0)),
+        "delete" => Some((0, count(diff.lines().count()))),
+        _ => {
+            let (mut added, mut removed, mut hunk) = (0, 0, false);
+            for line in diff.lines() {
+                match line.as_bytes().first() {
+                    Some(b'@') => hunk = true,
+                    // Before the first hunk: the "---" and "+++" header.
+                    Some(b'+') if hunk => added += 1,
+                    Some(b'-') if hunk => removed += 1,
+                    _ => {}
+                }
+            }
+            hunk.then_some((added, removed))
+        }
+    }
+}
+
+/// The changed lines of one of Claude's edits. `output` tells a new file
+/// from one that was written over.
+pub(crate) fn claude_lines(tool: &str, input: &Value, output: &str) -> Lines {
+    match tool.to_ascii_lowercase().as_str() {
+        "edit" => replaced(input),
+        "multiedit" => {
+            let edits = input["edits"].as_array()?;
+            edits
+                .iter()
+                .try_fold((0u32, 0u32), |(added, removed), edit| {
+                    let (more, less) = replaced(edit)?;
+                    Some((added.saturating_add(more), removed.saturating_add(less)))
+                })
+        }
+        "write" if output.contains("created successfully") => {
+            Some((count(input["content"].as_str()?.lines().count()), 0))
+        }
+        _ => None,
+    }
+}
+
+/// One replacement, without the lines both sides start and end with.
+fn replaced(edit: &Value) -> Lines {
+    // How often it was replaced isn't in the call.
+    if edit["replace_all"].as_bool() == Some(true) {
+        return None;
+    }
+    let old: Vec<&str> = edit["old_string"].as_str()?.lines().collect();
+    let new: Vec<&str> = edit["new_string"].as_str()?.lines().collect();
+    let same = |pairs: &mut dyn Iterator<Item = (&&str, &&str)>| {
+        pairs.take_while(|(old, new)| old == new).count()
+    };
+    let start = same(&mut old.iter().zip(&new));
+    let end = same(&mut old[start..].iter().rev().zip(new[start..].iter().rev()));
+    Some((
+        count(new.len() - start - end),
+        count(old.len() - start - end),
+    ))
+}
+
+/// Programs that test or check, as the words a command starts with.
+const CHECKS: &[&[&str]] = &[
+    &["cargo", "test"],
+    &["cargo", "nextest"],
+    &["cargo", "clippy"],
+    &["cargo", "check"],
+    &["swift", "test"],
+    &["xcodebuild", "test"],
+    &["go", "test"],
+    &["go", "vet"],
+    &["npm", "test"],
+    &["npm", "run", "test"],
+    &["npm", "run", "lint"],
+    &["pnpm", "test"],
+    &["pnpm", "run", "test"],
+    &["pnpm", "lint"],
+    &["yarn", "test"],
+    &["yarn", "lint"],
+    &["bun", "test"],
+    &["deno", "test"],
+    &["npx", "jest"],
+    &["npx", "vitest"],
+    &["npx", "tsc"],
+    &["npx", "playwright", "test"],
+    &["pytest"],
+    &["python", "-m", "pytest"],
+    &["python3", "-m", "pytest"],
+    &["python", "-m", "unittest"],
+    &["python3", "-m", "unittest"],
+    &["uv", "run", "pytest"],
+    &["tox"],
+    &["jest"],
+    &["vitest"],
+    &["tsc"],
+    &["ctest"],
+    &["rspec"],
+    &["bundle", "exec", "rspec"],
+    &["phpunit"],
+    &["dotnet", "test"],
+    &["mvn", "test"],
+    &["mix", "test"],
+    &["make", "test"],
+    &["make", "check"],
+    &["make", "lint"],
+    &["gradle", "test"],
+    &["./gradlew", "test"],
+];
+
+/// The checks one command ran. `succeeded`: how the whole command ended;
+/// `None` while that isn't known (it runs in the background).
+pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<CheckResult> {
+    let command = match &input["command"] {
+        Value::String(command) => command.clone(),
+        Value::Array(words) => words
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => return Vec::new(),
+    };
+    let command = unwrapped(command.trim());
+    let background = input["run_in_background"].as_bool() == Some(true);
+    // After these a command's end isn't that of every part. In a quoted
+    // argument they only make the result unknown.
+    let plain = !command.replace("&&", "").contains(['|', ';', '&', '\n']);
+    let known = succeeded.filter(|_| plain && !background);
+    let parts: Vec<&str> = command
+        .split(['|', ';', '&', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| is_check(part))
+        .map(|(index, part)| CheckResult {
+            command: part.split_whitespace().collect::<Vec<_>>().join(" "),
+            passed: match known {
+                Some(true) => Some(true),
+                // Only the last part's failure is surely its own: another
+                // one may have failed or never run.
+                Some(false)
+                    if parts.len() == 1
+                        || index + 1 == parts.len() && only_moves(&parts[..index]) =>
+                {
+                    Some(false)
+                }
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// Parts that only choose the folder.
+fn only_moves(parts: &[&str]) -> bool {
+    parts.iter().all(|part| part.starts_with("cd "))
+}
+
+/// The command inside `bash -lc '…'`, which Codex wraps around each.
+fn unwrapped(command: &str) -> &str {
+    let mut words = command.splitn(3, ' ');
+    let (Some(shell), Some(flag), Some(rest)) = (words.next(), words.next(), words.next()) else {
+        return command;
+    };
+    let shell = shell.rsplit('/').next().unwrap_or(shell);
+    if !matches!(shell, "bash" | "zsh" | "sh") || !matches!(flag, "-lc" | "-c") {
+        return command;
+    }
+    let rest = rest.trim();
+    ['\'', '"']
+        .iter()
+        .find_map(|quote| rest.strip_prefix(*quote)?.strip_suffix(*quote))
+        .unwrap_or(rest)
+}
+
+fn is_check(part: &str) -> bool {
+    let words: Vec<&str> = part
+        .split_whitespace()
+        // Variables set for the command.
+        .skip_while(|word| {
+            word.split_once('=').is_some_and(|(name, _)| {
+                !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            })
+        })
+        .collect();
+    CHECKS.iter().any(|check| words.starts_with(check))
+        // Which only lists or explains.
+        && !words
+            .iter()
+            .any(|word| matches!(*word, "--help" | "--version" | "--list" | "--no-run"))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ran(command: &str, succeeded: bool) -> Vec<(String, Option<bool>)> {
+        checks(&json!({ "command": command }), Some(succeeded))
+            .into_iter()
+            .map(|check| (check.command, check.passed))
+            .collect()
+    }
+
+    #[test]
+    fn a_check_has_the_result_of_its_own_command() {
+        let one = |command: &str, passed| vec![(command.to_owned(), passed)];
+        assert_eq!(
+            ran("cargo  test sync", true),
+            one("cargo test sync", Some(true))
+        );
+        assert_eq!(ran("cargo test", false), one("cargo test", Some(false)));
+        assert_eq!(
+            ran("cd core && cargo test", false),
+            one("cargo test", Some(false))
+        );
+        assert_eq!(ran("CI=1 npm test", true), one("CI=1 npm test", Some(true)));
+        assert_eq!(
+            ran("/bin/zsh -lc 'swift test'", true),
+            one("swift test", Some(true))
+        );
+        assert_eq!(
+            ran("cargo clippy && cargo test", true),
+            [
+                ("cargo clippy".into(), Some(true)),
+                ("cargo test".into(), Some(true))
+            ]
+        );
+    }
+
+    /// The end of a pipe or a list says nothing about the check.
+    #[test]
+    fn a_result_that_may_be_another_commands_is_unknown() {
+        for command in [
+            "cargo test | tail -5",
+            "cargo test; echo done",
+            "cargo test || true",
+            "cargo test &",
+            "cargo test\necho done",
+        ] {
+            assert_eq!(
+                ran(command, true),
+                [("cargo test".into(), None)],
+                "{command}"
+            );
+        }
+        assert_eq!(
+            ran("cargo build && cargo test", false),
+            [("cargo test".into(), None)]
+        );
+        assert_eq!(
+            ran("cargo test && git push", false),
+            [("cargo test".into(), None)]
+        );
+        let background = json!({"command": "cargo test", "run_in_background": true});
+        assert_eq!(checks(&background, Some(true))[0].passed, None);
+        assert_eq!(
+            checks(&json!({"command": "cargo test"}), None)[0].passed,
+            None
+        );
+    }
+
+    #[test]
+    fn what_only_mentions_a_check_is_none() {
+        for command in [
+            "echo cargo test",
+            "cargo test --help",
+            "grep pytest a.py",
+            "makes test",
+            "",
+            "cargo",
+        ] {
+            assert!(ran(command, true).is_empty(), "{command}");
+        }
+        for input in [
+            json!(null),
+            json!({}),
+            json!({"command": 3}),
+            json!({"command": []}),
+        ] {
+            assert!(checks(&input, Some(true)).is_empty());
+        }
+    }
+
+    #[test]
+    fn changed_lines_are_counted_or_unknown() {
+        let edit = |old: &str, new: &str| json!({"old_string": old, "new_string": new});
+        assert_eq!(
+            claude_lines("Edit", &edit("a\nb\nc", "a\nx\ny\nc"), ""),
+            Some((2, 1))
+        );
+        assert_eq!(claude_lines("Edit", &edit("a\na", "a"), ""), Some((0, 1)));
+        assert_eq!(claude_lines("Edit", &edit("", "a\nb"), ""), Some((2, 0)));
+        let mut every = edit("a", "b");
+        every["replace_all"] = json!(true);
+        assert_eq!(claude_lines("Edit", &every, ""), None);
+        assert_eq!(
+            claude_lines(
+                "MultiEdit",
+                &json!({"edits": [edit("a", "b"), edit("", "c")]}),
+                ""
+            ),
+            Some((2, 1))
+        );
+        assert_eq!(
+            claude_lines("MultiEdit", &json!({"edits": [every]}), ""),
+            None
+        );
+        let written = json!({"content": "a\nb\n"});
+        assert_eq!(
+            claude_lines("Write", &written, "File created successfully at: a.rs"),
+            Some((2, 0))
+        );
+        assert_eq!(
+            claude_lines("Write", &written, "The file a.rs has been updated."),
+            None
+        );
+        for garbage in [json!(null), json!({"old_string": 1}), json!({"edits": 2})] {
+            assert_eq!(claude_lines("Edit", &garbage, ""), None);
+            assert_eq!(claude_lines("MultiEdit", &garbage, ""), None);
+        }
+    }
+
+    #[test]
+    fn codex_diffs_are_counted_by_their_kind() {
+        let change = |kind: Value, diff: &str| json!({"path": "a", "kind": kind, "diff": diff});
+        assert_eq!(
+            codex_lines(&change(json!({"type": "add"}), "- a\n+ b\n")),
+            Some((2, 0))
+        );
+        assert_eq!(
+            codex_lines(&change(json!({"type": "delete"}), "a\n")),
+            Some((0, 1))
+        );
+        let diff = "--- a\n+++ b\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n+3\n--- four\n";
+        assert_eq!(
+            codex_lines(&change(json!({"type": "update"}), diff)),
+            Some((2, 2))
+        );
+        assert_eq!(codex_lines(&json!({"path": "a"})), None);
+        assert_eq!(
+            codex_lines(&change(json!({"type": "update"}), "")),
+            None,
+            "a rename alone"
+        );
+    }
+}

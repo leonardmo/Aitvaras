@@ -771,6 +771,8 @@ pub fn stage(
         ],
     )?;
     ctx.changed(Change::Chat(chat));
+    // The chat list says whether one waits.
+    ctx.changed(Change::Chats);
     Ok(id)
 }
 
@@ -783,6 +785,17 @@ const UNRESOLVED: &str = "
     )
 ";
 
+/// The proposals that still need the user, oldest first: undecided ones,
+/// and approved ones with a server to check and turn on.
+pub fn waiting(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}) ORDER BY p.rowid"
+    ))?;
+    let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+/// Every open proposal and the newest decided ones.
 pub fn list(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
     let mut stmt = conn.prepare(&format!(
         "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND (
@@ -807,7 +820,7 @@ fn require_stable_chat(conn: &Connection, proposal: &Proposal) -> Result<(), Sto
     Ok(())
 }
 
-pub(crate) fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+pub fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
     Ok(conn.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}))"),
         [chat.as_bytes().as_slice()],
@@ -987,6 +1000,8 @@ fn save(ctx: &mut WriteCtx<'_>, proposal: &Proposal) -> Result<(), StoreError> {
         params![proposal.id.to_string(), serde_json::to_string(proposal)?],
     )?;
     ctx.changed(Change::Chat(chat));
+    // The chat list says whether one waits.
+    ctx.changed(Change::Chats);
     Ok(())
 }
 
