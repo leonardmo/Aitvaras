@@ -19,6 +19,11 @@
 # (made by hand, or left over from a tag that was moved) fails the job: it
 # would swallow the files or mix two builds. Delete it and rerun.
 #
+# A rerun replaces everything its platform uploaded before: the old files are
+# removed first. A manifest or feed from an earlier build must not stay next
+# to new archives: its checksums or signature don't match them, and no
+# device could install that release (#392).
+#
 #   TAG=v1.2.3 REPOSITORY=… scripts/publish-release.sh --image-tags
 #
 # Prints the tags the container image gets, one per line: the version, and
@@ -93,6 +98,17 @@ $marker"
         ;;
     *) die "there is more than one release for $TAG. Delete the drafts and rerun every job of both workflows." ;;
 esac
+
+# Whose file it is: the server's, or the Mac app's (everything else).
+platform() { case $1 in aitvarasd*) echo server ;; *) echo mac ;; esac; }
+uploading=$(for file in "$@"; do platform "$(basename "$file")"; done)
+old=$(gh api --paginate "repos/$REPOSITORY/releases/$id/assets?per_page=100" \
+    --jq '.[] | "\(.id) \(.name)"') || die "can't list the draft's files"
+while read -r asset name; do
+    if [ -z "$asset" ] || ! grep -qx "$(platform "$name")" <<< "$uploading"; then continue; fi
+    gh api --method DELETE "repos/$REPOSITORY/releases/assets/$asset" --silent \
+        || die "can't remove $name of an earlier run from the draft"
+done <<< "$old"
 
 gh release upload "$TAG" --repo "$REPOSITORY" --clobber "$@"
 

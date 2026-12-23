@@ -18,6 +18,7 @@ A=$(printf 'a%.0s' {1..40}) B=$(printf 'b%.0s' {1..40})
 
 # The part of gh the script uses, on a JSON file. An unknown call fails.
 # FAIL=<text>: a call whose arguments contain it fails.
+# UPLOADS=<n>: an upload breaks off after n files.
 cat > "$tmp/bin/gh" <<'PY'
 #!/usr/bin/env python3
 import json, os, re, subprocess, sys
@@ -31,10 +32,14 @@ if args[:2] == ["release", "upload"]:
     names = [a for a in args[3:] if not a.startswith("--") and a != "owner/repo"]
     found = [r for r in state["releases"] if r["tag_name"] == args[2]]
     assert "--clobber" in args and found
+    broken = os.environ.get("UPLOADS")
     if not state.get("lose_uploads"):
-        for n in map(os.path.basename, names):
-            found[0]["assets"] = [a for a in found[0]["assets"] if a["name"] != n] + [{"name": n, "state": "uploaded"}]
-    save(); sys.exit()
+        for file in names[:int(broken) if broken else None]:
+            n = os.path.basename(file)
+            state["last_asset"] = state.get("last_asset", 0) + 1
+            found[0]["assets"] = [a for a in found[0]["assets"] if a["name"] != n] + [
+                {"id": state["last_asset"], "name": n, "state": "uploaded", "build": open(file).read().strip()}]
+    save(); sys.exit("gh: the upload broke off" if broken else 0)
 assert args.pop(0) == "api", args
 method, fields, jq, url = "GET", {}, None, None
 while args:
@@ -57,6 +62,12 @@ elif url == "releases" and method == "POST":
     state["releases"].append(out); save()
 elif url == "releases":
     out = state["releases"]
+elif m := re.fullmatch(r"releases/assets/(\d+)", url):
+    assert method == "DELETE", method
+    r = next(r for r in state["releases"] if any(a["id"] == int(m[1]) for a in r["assets"]))
+    assert r["draft"], "a published release's file was removed"
+    r["assets"] = [a for a in r["assets"] if a["id"] != int(m[1])]
+    save(); sys.exit()
 elif m := re.fullmatch(r"releases/(\d+)(/assets)?", url):
     r = next(r for r in state["releases"] if r["id"] == int(m[1]))
     if method == "PATCH":
@@ -140,6 +151,44 @@ old=$tmp/files/Aitvaras-Next-0.2.0-macos-arm64.zip; echo x > "$old"
 run v0.2.0 "$old" "${mac[1]}"
 run v0.2.0 "${server[@]}"
 is "the archive's name before the app's rename" "$(of v0.2.0 .draft)" false
+
+echo "reruns"
+build() { local n; for n in "${server[@]}" "${mac[@]}"; do echo "$1" > "$n"; done; }
+builds() { of v0.2.0 '[.assets[].build] | unique | join(" ")'; } # which ones the draft's files are from
+reset "$first"
+build one; run v0.2.0 "${server[@]}"
+build two; run v0.2.0 "${server[@]:0:4}" # no manifest: the signing key is gone
+is "a server rerun without the key stays a draft" "$status $(of v0.2.0 .draft)" "0 true"
+is "and leaves no old manifest or signature" "$(of v0.2.0 '[.assets[].name | select(startswith("aitvarasd-update"))] | length')" 0
+run v0.2.0 "${mac[@]}"
+is "the Mac upload after it doesn't publish" "$status $(of v0.2.0 .draft) $(state .latest)" "0 true v0.1.0"
+run v0.2.0 "${server[@]}"
+is "a rerun with the key does" "$(of v0.2.0 .draft) $(builds)" "false two"
+for part in server mac; do
+    if [ "$part" = server ]; then again=("${server[@]}") other=("${mac[@]}"); else again=("${mac[@]}") other=("${server[@]}"); fi
+    for count in 0 1; do
+        reset "$first"
+        build one; run v0.2.0 "${again[@]}"
+        build two; UPLOADS=$count run v0.2.0 "${again[@]}"
+        refused "a $part rerun that breaks off after $count files" "broke off"
+        run v0.2.0 "${other[@]}"
+        is "the other platform doesn't publish the rest" "$(of v0.2.0 .draft) $(state .latest) $(builds)" "true v0.1.0 two"
+        run v0.2.0 "${again[@]}"
+        is "the next rerun publishes one build" "$(of v0.2.0 .draft) $(builds)" "false two"
+    done
+done
+reset "$first"
+build one; run v0.2.0 "${mac[@]}"; run v0.2.0 "${server[@]:0:4}"
+is "a server upload leaves the Mac files" "$(of v0.2.0 '[.assets[].name | select(startswith("aitvarasd") | not)] | length')" 2
+build two; FAIL="--method DELETE" run v0.2.0 "${server[@]:0:4}"
+refused "an old file that can't be removed" "of an earlier run"
+is "and nothing new went in" "$(builds)" one
+# What the script refuses to touch loses nothing either.
+for held in "false" "true made by hand" "true <!-- release-commit: $B -->"; do
+    reset "$first" "$(release 2 v0.2.0 "${held%% *}" "${held#* }" | jq -c '.assets = [{id: 1, name: "aitvarasd-update.json", state: "uploaded", build: "old"}]')"
+    run v0.2.0 "${server[@]}"
+    is "a refused release (draft: $held) keeps its file" "$([ "$status" -ne 0 ] && echo refused) $(builds)" "refused old"
+done
 
 echo "older versions"
 reset "$first" "$(release 2 v0.2.0 false)"

@@ -74,6 +74,9 @@ name the missing files:
   then rerun all jobs of both workflows. The draft may hold server files
   built with no key or the wrong one, and a published release can't be repaired.
 
+A rerun first removes the files its own platform uploaded before, so a draft
+never mixes two builds of one platform.
+
 Don't publish it by hand. A draft for the tag that the workflows didn't make
 is refused: delete it and rerun. The container image is pushed before the
 server's files, so it can be out while the release is still a draft;
