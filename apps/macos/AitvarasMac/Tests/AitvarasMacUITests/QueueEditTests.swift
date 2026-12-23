@@ -48,13 +48,39 @@ final class QueueEditTests: XCTestCase {
         XCTAssertNil(empty.changed(chat: "chat", queue: []))
     }
 
-    /// The saved text may have gone out although no answer came: in the
-    /// message field it would be sent twice.
-    func testNothingIsKeptOnceSaveWasSent() {
+    /// A Save on its way may be what took the message out of the queue:
+    /// its answer decides.
+    func testNothingIsKeptWhileASaveIsOnItsWayOrWentThrough() {
         let edit = editing()
         edit.draft = "Rewritten"
         edit.saveSent()
         XCTAssertNil(edit.changed(chat: "chat", queue: []))
+        XCTAssertEqual(edit.id, "a", "open until the Save answers")
+        edit.finish()
+        XCTAssertNil(edit.id)
+        XCTAssertNil(edit.changed(chat: "chat", queue: []))
+    }
+
+    /// The device was out of reach for the Save, the lease ended there and
+    /// the original went out: the rewrite isn't lost.
+    func testTypedTextIsKeptWhenTheMessageLeavesAfterAFailedSave() {
+        let edit = editing()
+        edit.draft = "Rewritten"
+        edit.saveSent()
+        XCTAssertNil(edit.saveFailed(), "still queued: the editor stays open")
+        XCTAssertEqual(edit.id, "a")
+        edit.draft = "Rewritten again"
+        XCTAssertEqual(edit.changed(chat: "chat", queue: []), "Rewritten again")
+        XCTAssertNil(edit.id)
+    }
+
+    func testTypedTextIsKeptWhenTheMessageLeftDuringAFailedSave() {
+        let edit = editing()
+        edit.draft = "Rewritten"
+        XCTAssertNil(edit.changed(chat: "chat", queue: ["a"]))
+        edit.saveSent()
+        XCTAssertNil(edit.changed(chat: "chat", queue: []), "the Save may have sent it")
+        XCTAssertEqual(edit.saveFailed(), "Rewritten")
         XCTAssertNil(edit.id)
     }
 

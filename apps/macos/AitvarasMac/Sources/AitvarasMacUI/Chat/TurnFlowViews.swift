@@ -145,7 +145,16 @@ struct QueueStrip: View {
 
     private func save(_ message: QueuedMessage) {
         edit.saveSent()
-        act(.saveQueued(id: message.id, text: edit.draft)) { edit.finish() }
+        busy = true
+        Task {
+            if await session.turn(.saveQueued(id: message.id, text: edit.draft)) {
+                edit.finish()
+            } else if let typed = edit.saveFailed() {
+                // The message left the queue meanwhile: what was typed stays.
+                session.draft = session.draft.isEmpty ? typed : typed + "\n" + session.draft
+            }
+            busy = false
+        }
     }
 
     private func act(_ action: TurnAction, then done: @escaping () -> Void = {}) {
@@ -170,9 +179,10 @@ final class QueueEdit {
     @ObservationIgnored private var original = ""
     /// The chat it is in: the open chat can change under the editor.
     @ObservationIgnored private var chat: String?
-    /// A Save was sent. Its text may have gone out although no answer came,
-    /// so it is never put into the message field as well.
-    @ObservationIgnored private var saved = false
+    /// A Save is on its way. Its answer decides what happens to the text.
+    @ObservationIgnored private var saving = false
+    /// What the composer showed last.
+    @ObservationIgnored private var shown: Shown?
     @ObservationIgnored private var send: @MainActor (TurnAction) async throws -> Void = { _ in }
 
     /// Well inside the core's lease of a minute.
@@ -194,13 +204,24 @@ final class QueueEdit {
         self.send = send
         draft = text
         original = text
-        saved = false
+        saving = false
+        shown = nil
     }
 
-    func saveSent() { saved = true }
+    func saveSent() { saving = true }
+
+    /// The Save didn't arrive or was refused: the editor stays open. Returns
+    /// what was typed if the message left the queue meanwhile.
+    func saveFailed() -> String? {
+        saving = false
+        return shown.flatMap { changed(chat: $0.chat, queue: $0.queue) }
+    }
 
     /// Save or Cancel went through.
-    func finish() { id = nil }
+    func finish() {
+        id = nil
+        saving = false
+    }
 
     /// A renewal that fails is tried again: Save says what's wrong.
     func renew() async {
@@ -213,15 +234,17 @@ final class QueueEdit {
     /// elsewhere, or its lease ended while this Mac slept): it belongs
     /// into the message field. In another chat the edit is given back.
     func changed(chat open: String?, queue: [String]) -> String? {
+        shown = Shown(chat: open, queue: queue)
         guard let id else { return nil }
         guard open == chat else {
             abandon()
             return nil
         }
-        guard !queue.contains(id) else { return nil }
+        // A Save on its way may be what took the message out of the queue.
+        guard !queue.contains(id), !saving else { return nil }
         self.id = nil
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return saved || typed.isEmpty || draft == original ? nil : draft
+        return typed.isEmpty || draft == original ? nil : draft
     }
 
     /// The editor went away without Save or Cancel: the message waits as

@@ -304,15 +304,20 @@ private fun Queue(
         val done = remember(message.id) { mutableStateOf(false) }
         var saving by remember(message.id) { mutableStateOf(false) }
         val cancelled = remember(message.id) { mutableStateOf(false) }
-        // A Save was sent. Its text may have gone out although no answer came, so it never goes to the field as well.
+        // A Save is on its way. Its answer decides what happens to the text.
         val tried = remember(message.id) { mutableStateOf(false) }
+        val disposed = remember(message.id) { mutableStateOf(false) }
         val typed = rememberUpdatedState(text.text)
+        fun keepTyped() {
+            if (!cancelled.value && typed.value.isNotBlank() && typed.value != message.text) keep(typed.value)
+        }
         // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
         DisposableEffect(message.id) {
             onDispose {
                 if (!done.value) quietly(TurnAction.ReleaseQueued(message.id))
                 // The dialog went away under the user (the queue emptied, the chat was left): what was typed goes to the field.
-                if (!done.value && !cancelled.value && !tried.value && typed.value.isNotBlank() && typed.value != message.text) keep(typed.value)
+                disposed.value = true
+                if (!done.value && !tried.value) keepTyped()
             }
         }
         // The hold is a lease of a minute in the core, so an app that is killed doesn't keep it (#463).
@@ -328,7 +333,7 @@ private fun Queue(
         }
         // Sent or deleted from elsewhere, or its lease ended while the app was in the background: nothing left to edit.
         val gone = queue.none { it.id == message.id }
-        LaunchedEffect(gone) {
+        LaunchedEffect(gone, tried.value) {
             if (gone && !tried.value) editing = null
         }
         Ask(
@@ -341,7 +346,13 @@ private fun Queue(
                     save(message, text.text) { saved ->
                         saving = false
                         done.value = saved
-                        if (saved) editing = null
+                        if (saved) {
+                            editing = null
+                        } else if (disposed.value) {
+                            // It failed and the dialog is gone already: the text stays.
+                            keepTyped()
+                        }
+                        tried.value = false
                     }
                 }
             },
