@@ -65,8 +65,12 @@ const MAX_HANDSHAKES_PER_IP: usize = 4;
 /// How long a connection attempt runs alone before the next address is
 /// tried too (RFC 8305's recommended delay).
 const CONNECT_STAGGER: Duration = Duration::from_millis(250);
-/// How long a duplicate connection stays open for its in-flight requests.
+/// How long a duplicate connection stays open in any case, for requests
+/// that are on their way to either side.
 const DUPLICATE_GRACE: Duration = Duration::from_secs(2);
+/// How much longer it stays while a request on it is open: as long as the
+/// usual ones may take. One that never ends doesn't keep it.
+const DUPLICATE_LIMIT: Duration = Duration::from_secs(30);
 /// How long requests wait to hear whether an older connection is still
 /// there. Below the grace period, so what goes out on the new one before
 /// has time to finish.
@@ -169,6 +173,41 @@ struct Used {
 struct Link {
     conn: Connection,
     check: VersionCheck,
+    requests: Requests,
+}
+
+impl Link {
+    fn new(conn: Connection) -> Self {
+        Self {
+            conn,
+            check: VersionCheck::default(),
+            requests: Requests::default(),
+        }
+    }
+}
+
+/// The requests open on a connection, from either side.
+#[derive(Clone, Default)]
+struct Requests(Arc<watch::Sender<usize>>);
+
+impl Requests {
+    /// Counts one until the result is dropped.
+    fn begin(&self) -> OpenRequest {
+        self.0.send_modify(|open| *open += 1);
+        OpenRequest(self.clone())
+    }
+
+    async fn none_open(&self) {
+        let _ = self.0.subscribe().wait_for(|open| *open == 0).await;
+    }
+}
+
+struct OpenRequest(Requests);
+
+impl Drop for OpenRequest {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|open| *open -= 1);
+    }
 }
 
 struct Inner {
@@ -693,7 +732,12 @@ impl QuicMesh {
         // A device that's offline fails at once, unless it connected in
         // since: `connection` checks for that first.
         timeout(deadline, async {
-            let Link { conn, check } = inner.connection(to).await?;
+            let Link {
+                conn,
+                check,
+                requests,
+            } = inner.connection(to).await?;
+            let _open = requests.begin();
             let (mut send, mut recv) =
                 conn.open_bi().await.map_err(|e| connection_error(to, &e))?;
             let lost = |conn: &Connection, fallback: String| {
@@ -1050,7 +1094,7 @@ impl Inner {
     /// dialed at once, both sides keep the connection opened by the device
     /// with the smaller id, so they agree without talking; when the same
     /// device opened both, the newer one. The other one is closed after a
-    /// grace period for requests already on it.
+    /// grace period, once the requests already on it are done.
     ///
     /// An older connection the rule would keep may be dead: a device that
     /// was killed dials back in while its old connection still looks open
@@ -1084,11 +1128,8 @@ impl Inner {
         if let Ok(mut open) = self.open.lock() {
             open.push((peer, conn.clone()));
         }
-        tokio::spawn(self.clone().serve(conn.clone(), me, peer));
-        let link = Link {
-            conn: conn.clone(),
-            check: VersionCheck::default(),
-        };
+        let link = Link::new(conn);
+        tokio::spawn(self.clone().serve(link.clone(), me, peer));
         let new = |asking| Used {
             link: link.clone(),
             opener: initiator,
@@ -1103,7 +1144,7 @@ impl Inner {
             // sides.
             Some((old, opener)) if opener < initiator => {
                 if other_is_new {
-                    tokio::spawn(close_duplicate(conn));
+                    tokio::spawn(close_duplicate(link, DUPLICATE_LIMIT));
                     return Some(old);
                 }
                 let (settled, asking) = watch::channel(());
@@ -1113,14 +1154,15 @@ impl Inner {
                     opener,
                     asking: None,
                 };
-                tokio::spawn(self.clone().settle(peer, old, conn.clone(), settled));
+                tokio::spawn(self.clone().settle(peer, old, link.clone(), settled));
             }
             other => {
                 conns.insert(peer, new(None));
                 // Same opener twice (an app restart, a re-pair): the old one
-                // is usually dead.
+                // is usually dead. Or both dialed at once, and the smaller
+                // id's connection is this one.
                 if let Some((old, _)) = other {
-                    tokio::spawn(close_duplicate(old.conn));
+                    tokio::spawn(close_duplicate(old, DUPLICATE_LIMIT));
                 }
             }
         }
@@ -1135,7 +1177,7 @@ impl Inner {
         self: Arc<Self>,
         peer: DeviceId,
         old: Used,
-        new: Connection,
+        new: Link,
         settled: watch::Sender<()>,
     ) {
         let idle = Duration::from_millis(IDLE_TIMEOUT_MS.into());
@@ -1148,16 +1190,16 @@ impl Inner {
         }
         let extra = match self.conns.lock() {
             Ok(mut conns) => match conns.get_mut(&peer) {
-                Some(used) if used.link.conn.stable_id() == new.stable_id() => {
+                Some(used) if used.link.conn.stable_id() == new.conn.stable_id() => {
                     *used = old;
                     new
                 }
-                _ => old.link.conn,
+                _ => old.link,
             },
             Err(_) => return,
         };
         drop(settled);
-        close_duplicate(extra).await;
+        close_duplicate(extra, DUPLICATE_LIMIT).await;
     }
 
     /// Listener side of pairing, on a connection from an unpinned key. The
@@ -1202,9 +1244,15 @@ impl Inner {
         }
     }
 
-    async fn serve(self: Arc<Self>, conn: Connection, me: DeviceId, peer: DeviceId) {
+    async fn serve(self: Arc<Self>, link: Link, me: DeviceId, peer: DeviceId) {
+        let conn = &link.conn;
         while let Ok((send, recv)) = conn.accept_bi().await {
-            tokio::spawn(self.clone().serve_stream(conn.clone(), peer, send, recv));
+            let serve = self.clone().serve_stream(conn.clone(), peer, send, recv);
+            let open = link.requests.begin();
+            tokio::spawn(async move {
+                serve.await;
+                drop(open);
+            });
         }
         if let Some(quinn::ConnectionError::ApplicationClosed(close)) = conn.close_reason()
             && close.error_code == VarInt::from_u32(CLOSE_DISMISSED)
@@ -1305,8 +1353,18 @@ impl Inner {
     }
 }
 
-async fn close_duplicate(conn: Connection) {
-    tokio::time::sleep(DUPLICATE_GRACE).await;
+/// Closes a connection that another one replaced: after the grace period,
+/// or, if the other device still answers on it, once no request is open on
+/// it (#431), at most `limit` later. Either side may close it, and both
+/// wait: each sees the requests from both.
+async fn close_duplicate(link: Link, limit: Duration) {
+    let Link { conn, requests, .. } = link;
+    let grace = Instant::now() + DUPLICATE_GRACE;
+    let answered = timeout_at(grace, answers(&conn)).await.unwrap_or(false);
+    tokio::time::sleep_until(grace).await;
+    if answered {
+        let _ = timeout(limit, requests.none_open()).await;
+    }
     conn.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
 }
 
@@ -1693,5 +1751,50 @@ mod tests {
         assert!(a.is_checked(&peer));
         a.close().await;
         b.close().await;
+    }
+
+    /// A request that is never answered keeps a duplicate only up to the
+    /// limit, so these can't pile up. Without one it ends after the grace
+    /// period, whatever the limit.
+    #[tokio::test]
+    async fn a_duplicate_ends_at_the_limit_or_when_nothing_is_open() {
+        for (busy, limit, at_least) in [
+            (
+                true,
+                Duration::from_millis(500),
+                Duration::from_millis(2500),
+            ),
+            (false, Duration::from_secs(60), DUPLICATE_GRACE),
+        ] {
+            let (a, b, mut rx) = two().await;
+            let peer = b.local_id();
+            let conn = handshake(&a, &b).await;
+            let link = a
+                .inner
+                .register(peer, conn, a.local_id(), a.local_id(), true);
+            let link = link.expect("registered");
+            let request = busy.then(|| {
+                let a = a.clone();
+                tokio::spawn(async move { a.request(peer, Vec::new(), 10 * DEADLINE).await })
+            });
+            let mut held = None;
+            if busy {
+                held = timeout(DEADLINE, rx.recv()).await.expect("in time");
+            }
+            let started = Instant::now();
+            let closed = timeout(DEADLINE, close_duplicate(link.clone(), limit)).await;
+            closed.expect("it ends");
+            assert!(started.elapsed() >= at_least);
+            assert!(link.conn.close_reason().is_some());
+            if let Some(request) = request {
+                assert!(request.await.expect("join").is_err());
+            }
+            drop(held);
+            timeout(DEADLINE, link.requests.none_open())
+                .await
+                .expect("counted down");
+            a.close().await;
+            b.close().await;
+        }
     }
 }
