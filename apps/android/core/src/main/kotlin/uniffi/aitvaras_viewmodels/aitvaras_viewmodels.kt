@@ -7988,6 +7988,12 @@ data class ApprovalCardView (
      */
     var `blocked`: kotlin.String? = null 
     , 
+    /**
+     * Why the Auto reviewer couldn't judge this call at all, such as one
+     * too long for it. A calm note for the user, not a warning.
+     */
+    var `unreviewed`: kotlin.String? = null 
+    , 
     var `createdMs`: kotlin.ULong
     , 
     /**
@@ -8021,6 +8027,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -8036,6 +8043,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.allocationSize(value.`canAllowForProject`) +
             FfiConverterBoolean.allocationSize(value.`conversation`) +
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
+            FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterOptionalString.allocationSize(value.`chat`)
     )
@@ -8050,6 +8058,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.write(value.`canAllowForProject`, buf)
             FfiConverterBoolean.write(value.`conversation`, buf)
             FfiConverterOptionalString.write(value.`blocked`, buf)
+            FfiConverterOptionalString.write(value.`unreviewed`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterOptionalString.write(value.`chat`, buf)
     }
@@ -18406,6 +18415,11 @@ sealed class TranscriptItem {
          */
         val `blocked`: kotlin.String?, 
         /**
+         * Why it couldn't judge the call at all, such as one too long for
+         * it: a calm note, not a warning.
+         */
+        val `unreviewed`: kotlin.String? = null , 
+        /**
          * As on a tool row: "Search the web".
          */
         val `label`: kotlin.String? = null ) : TranscriptItem()
@@ -18533,6 +18547,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalTypeReviewingView.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalString.read(buf),
                 )
             7 -> TranscriptItem.Plan(
                 FfiConverterString.read(buf),
@@ -18627,6 +18642,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterBoolean.allocationSize(value.`actionable`)
                 + FfiConverterOptionalTypeReviewingView.allocationSize(value.`reviewing`)
                 + FfiConverterOptionalString.allocationSize(value.`blocked`)
+                + FfiConverterOptionalString.allocationSize(value.`unreviewed`)
                 + FfiConverterOptionalString.allocationSize(value.`label`)
             )
         }
@@ -18726,6 +18742,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterBoolean.write(value.`actionable`, buf)
                 FfiConverterOptionalTypeReviewingView.write(value.`reviewing`, buf)
                 FfiConverterOptionalString.write(value.`blocked`, buf)
+                FfiConverterOptionalString.write(value.`unreviewed`, buf)
                 FfiConverterOptionalString.write(value.`label`, buf)
                 Unit
             }

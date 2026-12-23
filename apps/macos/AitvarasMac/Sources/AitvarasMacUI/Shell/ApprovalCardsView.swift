@@ -34,7 +34,7 @@ struct ApprovalCardBox: View {
             content: CardContent(
                 request: RequestContent(
                     tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
-                    warnings: view.warnings).stopped(view.blocked),
+                    warnings: view.warnings).stopped(view.blocked, unreviewed: view.unreviewed),
                 place: Self.place(project: view.projectName, device: card.deviceName),
                 buttons: buttons),
             inputs: inputs)

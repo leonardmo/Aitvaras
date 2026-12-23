@@ -401,7 +401,16 @@ fn claude_asks_aitvaras_in_ask_auto_and_plan() {
         let s = settings(policy);
         assert_eq!(
             s["permissions"]["ask"],
-            json!(claude::ASK_TOOLS),
+            // Written out: a tool dropped from the list must fail here.
+            json!([
+                "Bash",
+                "Monitor",
+                "Edit",
+                "Write",
+                "NotebookEdit",
+                "WebFetch",
+                "WebSearch"
+            ]),
             "{policy:?}"
         );
         assert_eq!(s["useAutoModeDuringPlan"], json!(false));

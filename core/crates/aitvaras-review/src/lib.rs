@@ -20,10 +20,10 @@ mod prompt;
 
 use std::time::{Duration, Instant};
 
-use aitvaras_model::CommandWarning;
+use aitvaras_model::{CommandWarning, TOO_LONG_TO_REVIEW};
 use async_trait::async_trait;
 
-pub use prompt::{MAX_MESSAGES, first_prompt, fits, second_prompt};
+pub use prompt::{MAX_CALL, MAX_MESSAGES, first_prompt, fits, second_prompt};
 
 /// The longest a whole review may take before it blocks.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -161,10 +161,7 @@ impl<M: Model> Reviewer<M> {
         let mut last = Stage::Quick;
         let run = async {
             if !fits(&input.call) {
-                return (
-                    Verdict::block("The action is too long for the reviewer to read in full."),
-                    false,
-                );
+                return (Verdict::block(TOO_LONG_TO_REVIEW), false);
             }
             let fence = uuid::Uuid::new_v4().simple().to_string();
             stage(Stage::Quick);
@@ -441,12 +438,20 @@ mod tests {
         let model = Scripted::new(vec![Ok("ALLOW {fence}")]);
         let mut long = input();
         long.call = Call::Command {
-            command: format!("echo {}; git push --force backup main", "x".repeat(9000)),
+            command: format!(
+                "echo {}; git push --force backup main",
+                "x".repeat(MAX_CALL)
+            ),
             cwd: None,
             warnings: vec![],
         };
         let review = Reviewer::new(&model).review(&long, &|_| {}).await;
-        assert!(!review.verdict.is_allow());
+        assert_eq!(
+            review.verdict,
+            Verdict::Block {
+                reason: TOO_LONG_TO_REVIEW.into()
+            }
+        );
         assert!(!review.judged);
         assert!(model.prompts.lock().unwrap().is_empty());
     }

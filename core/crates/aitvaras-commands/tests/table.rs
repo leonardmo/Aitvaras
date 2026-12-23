@@ -135,6 +135,65 @@ fn commands_that_only_look_dangerous_raise_nothing() {
     ]);
 }
 
+/// Listing, dry runs and words that only look like a deletion.
+#[test]
+fn what_deletes_nothing_isnt_marked() {
+    check(&[
+        (
+            "O",
+            "ls ~/.cache/x 2>&1; ls ~/.cache/x/y 2>/dev/null | grep -iE \"a|b|rm\" | head -40; ls ~/.cache/x/* ~/.cache/z 2>/dev/null",
+        ),
+        ("", "ls build 2>/dev/null; which rm trash; ls {rm,trash}"),
+        ("", "ls a # don't; rm b"),
+        ("", "find . -type f -name '*.kt' 2>/dev/null"),
+        ("", "find . -name '-delete'"),
+        ("", "find . -path '-delete' -o -iname -delete"),
+        ("", "find . -exec echo rm -delete \\;"),
+        ("", "find . -exec grep -l rm {} +"),
+        ("", "rsync -a --dry-run --delete a/ b/"),
+        ("", "rsync -avn --delete a/ b/"),
+        ("", "rsync -a --delay-updates a/ b/"),
+        ("", "dd if=a of=/dev/stdout"),
+        ("", "dd if=a of=/dev/stderr count=1"),
+        ("", "dd if=a of=/dev/fd/3"),
+        ("", "git rm --help"),
+        ("", "git worktree remove -h"),
+        ("", "mkfs.ext4 --help"),
+    ]);
+}
+
+/// Next to those: the same programs when they do delete.
+#[test]
+fn a_real_deletion_keeps_its_mark() {
+    check(&[
+        ("D", "ls a 2>/dev/null | head; ls b; rm -rf c"),
+        ("D", "find . -name -delete -delete"),
+        ("D", "find . -name '*.o' -exec echo {} \\; -delete"),
+        ("D", "find . -exec echo {} + -delete"),
+        ("D", "find . -exec rm {} \\; -name -delete"),
+        ("D", "find . -exec echo -delete"),
+        ("D", "find . -exec ls {} + -delete -exec echo {} \\;"),
+        ("D", "find . -printf -name -delete"),
+        ("D", "find . -fprintf -name -name -delete"),
+        ("D", "find . -newer -name -delete"),
+        ("D", "rsync -a --delete-after --delay-updates a/ b/"),
+        ("D", "rsync -a --del a/ b/"),
+        ("D", "rsync -a --remove-source-files a/ b/"),
+        ("D", "rsync -a -e n --delete a/ b/"),
+        ("D", "rsync -a -f '- *.n' --delete a/ b/"),
+        ("D", "rsync -a --exclude -n --delete a/ b/"),
+        ("D", "rsync -an --no-n --delete a/ b/"),
+        ("D", "rsync -a --delete --suffix -n a/ b/"),
+        ("D", "rsync -a --delete --skip-compress -n a/ b/"),
+        ("D", "rsync -a --delete -- -n b/"),
+        ("DO", "dd if=a of=/dev/disk4"),
+        ("DO", "dd if=a of=/dev/fd/../disk4"),
+        ("D", "git rm -h --help a"),
+        ("D", "git worktree remove --force wt"),
+        ("D", "mkfs.ext4 -h x.img"),
+    ]);
+}
+
 #[test]
 fn deletes() {
     check(&[

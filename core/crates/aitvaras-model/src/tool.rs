@@ -193,6 +193,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
         Vec::new()
     }
 
+    /// Why the Auto reviewer can't judge this call, for the card of a call
+    /// that always asks (D33). It never changes what the policy decides,
+    /// except that such a card offers no project grant.
+    fn unreviewed(&self) -> Option<String> {
+        None
+    }
+
     /// A trusted gateway tool that only records a draft for the user to
     /// review. Its scope never includes applying the draft.
     fn stages_proposal(&self) -> bool {
