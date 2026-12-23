@@ -1,0 +1,209 @@
+//! Tool calls in plain words, for rows people read (chat.md, "Turns,
+//! activity and cards"): "Searched the web" and the query, never the call's
+//! JSON.
+
+use aitvaras_model::{is_configuration_proposal_call, is_memory_call};
+use serde_json::Value;
+
+const MAX: usize = 200;
+
+/// What a call says about itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tense {
+    /// Asked for, or it didn't work out: "Search the web".
+    Plain,
+    /// "Searching the web".
+    Now,
+    /// "Searched the web".
+    Done,
+}
+
+/// Tools whose name isn't a phrase: the tool in lower case, its words in
+/// each tense, and the input that says what it is about.
+const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
+    (
+        &["websearch", "web_search"],
+        ["Search the web", "Searching the web", "Searched the web"],
+        &["query"],
+    ),
+    (
+        &["webfetch"],
+        ["Read a web page", "Reading a web page", "Read a web page"],
+        &["url"],
+    ),
+    (
+        &["toolsearch"],
+        ["Look for tools", "Looking for tools", "Looked for tools"],
+        &["query"],
+    ),
+    (
+        &["task", "agent"],
+        ["Start a helper", "Running a helper", "Ran a helper"],
+        &["description"],
+    ),
+    (
+        &["skill"],
+        ["Use a skill", "Using a skill", "Used a skill"],
+        &["skill", "command"],
+    ),
+    (
+        &["schedulewakeup"],
+        [
+            "Schedule a wakeup",
+            "Scheduling a wakeup",
+            "Scheduled a wakeup",
+        ],
+        &["reason"],
+    ),
+];
+
+fn words(
+    tool: &str,
+) -> Option<&'static (
+    &'static [&'static str],
+    [&'static str; 3],
+    &'static [&'static str],
+)> {
+    let tool = tool.to_ascii_lowercase();
+    WORDS
+        .iter()
+        .find(|(names, ..)| names.contains(&tool.as_str()))
+}
+
+/// The call's name in plain words; `None` when the tool's own name is the
+/// best there is.
+pub fn label(tool: &str, tense: Tense) -> Option<&'static str> {
+    words(tool).map(|(_, [plain, now, done], _)| match tense {
+        Tense::Plain => *plain,
+        Tense::Now => *now,
+        Tense::Done => *done,
+    })
+}
+
+/// What the call is about, in one line: its command, path or query, or its
+/// inputs as "name: value". Empty when the input says nothing, and for
+/// memories and proposals, whose text isn't shown here.
+pub fn target(tool: &str, input: &Value) -> String {
+    if is_memory_call(tool, input) || is_configuration_proposal_call(tool, input) {
+        return String::new();
+    }
+    const USUAL: &[&str] = &["command", "cmd", "file_path", "path", "url", "pattern"];
+    let known = words(tool).map_or(&[][..], |(_, _, keys)| *keys);
+    let text = known
+        .iter()
+        .chain(USUAL)
+        .find_map(|key| simple(&input[*key]))
+        .unwrap_or_else(|| fields(input));
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() > MAX {
+        let cut: String = text.chars().take(MAX - 1).collect();
+        format!("{cut}…")
+    } else {
+        text
+    }
+}
+
+/// A value that reads as text.
+fn simple(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        Value::Array(parts) if !parts.is_empty() && parts.iter().all(Value::is_string) => Some(
+            parts
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(value) => Some(if *value { "yes" } else { "no" }.to_owned()),
+        _ => None,
+    }
+}
+
+fn fields(input: &Value) -> String {
+    match input {
+        Value::Object(fields) => {
+            let given: Vec<_> = fields
+                .iter()
+                .filter(|(_, value)| match value {
+                    Value::Null => false,
+                    Value::String(text) => !text.trim().is_empty(),
+                    Value::Array(parts) => !parts.is_empty(),
+                    Value::Object(fields) => !fields.is_empty(),
+                    _ => true,
+                })
+                .collect();
+            if let [(_, value)] = given[..]
+                && let Some(only @ Value::String(_)) = Some(value)
+            {
+                return simple(only).unwrap_or_default();
+            }
+            given
+                .iter()
+                .map(|(name, value)| {
+                    // What has parts of its own is in the call's details.
+                    let value = simple(value).unwrap_or_else(|| "…".to_owned());
+                    format!("{}: {value}", name.replace('_', " "))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        other => simple(other).unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_web_search_names_its_query() {
+        let input = json!({"mode": "standard", "query": "say \"hi\"  there"});
+        for tool in ["WebSearch", "web_search"] {
+            assert_eq!(target(tool, &input), "say \"hi\" there");
+            assert_eq!(label(tool, Tense::Done), Some("Searched the web"));
+            assert_eq!(label(tool, Tense::Now), Some("Searching the web"));
+            assert_eq!(label(tool, Tense::Plain), Some("Search the web"));
+        }
+        assert_eq!(label("Bash", Tense::Done), None);
+    }
+
+    #[test]
+    fn no_input_shows_as_json() {
+        assert_eq!(
+            target("Bash", &json!({"command": "ls  -la\n /tmp"})),
+            "ls -la /tmp"
+        );
+        assert_eq!(
+            target("shell", &json!({"command": ["git", "status"]})),
+            "git status"
+        );
+        assert_eq!(target("mcp__x__find", &json!({"text": "milk"})), "milk");
+        assert_eq!(
+            target(
+                "mcp__calendar__add_event",
+                &json!({"all_day": true, "count": 3, "empty": "", "none": null,
+                    "title": "Dentist", "when": {"start": "10:00"}})
+            ),
+            "all day: yes, count: 3, title: Dentist, when: …"
+        );
+        // What isn't an object, and nothing at all.
+        assert_eq!(target("Thing", &json!([{"a": 1}])), "");
+        assert_eq!(target("Thing", &json!([])), "");
+        assert_eq!(target("Thing", &json!(null)), "");
+        assert_eq!(target("Thing", &json!({})), "");
+        // A known tool without the input it's known for.
+        assert_eq!(target("WebSearch", &json!({"query": 3})), "3");
+        assert_eq!(
+            target("WebSearch", &json!({"query": {"q": "a"}})),
+            "query: …"
+        );
+        assert_eq!(
+            target("Bash", &json!({"command": "x".repeat(500)}))
+                .chars()
+                .count(),
+            MAX
+        );
+    }
+}

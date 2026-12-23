@@ -177,7 +177,7 @@ final class TurnPanelModel {
                 added[index].failed = added[index].failed || call.state?.isBad == true
             } else {
                 added.append(Bubble(
-                    id: call.seq, symbol: symbol, label: call.label, failed: call.state?.isBad == true))
+                    id: call.seq, symbol: symbol, label: call.title, failed: call.state?.isBad == true))
             }
         }
         bubbles += added
@@ -187,7 +187,8 @@ final class TurnPanelModel {
 
     var title: String {
         switch activity.phase {
-        case .working, .waiting: "Working"
+        case .working: "Working"
+        case .waiting: "Waiting for you"
         case .finished: "Finished"
         case .stopped: "Stopped"
         case .failed: "Failed"
@@ -275,6 +276,7 @@ extension ActivityEntry {
         }
     }
 
-    var plainName: String { kind == .terminal ? "Terminal" : RequestContent.plainName(name) }
-    var label: String { text.isEmpty || text == name ? plainName : "\(plainName): \(text)" }
+    /// "Searched the web", "Terminal", "Read".
+    var plainName: String { label ?? (kind == .terminal ? "Terminal" : RequestContent.plainName(name)) }
+    var title: String { text.isEmpty || text == name ? plainName : "\(plainName): \(text)" }
 }
