@@ -14,6 +14,10 @@ Notable changes per release. The format follows
 
 ### Security
 
+- More of a project's Claude Code and Codex files (workflows, output styles,
+  hook scripts, saved schedules, `loop.md`, Codex's agents and skills) are
+  read-only for agents in the sandbox. A sandboxed Claude Code chat can't save
+  a schedule to the project any more; one for the session alone still works.
 - A device that lost its access while its files were on their way could still
   send them with a message to a chat here.
 - Linux: protected settings files stay protected when several chats run in one
