@@ -750,7 +750,8 @@ command comes with something they can judge.
     protected path once the placeholders are gone. Nothing is watched or
     renamed after the fact: that can't tell the agent's writes from the
     user's, and an agent can outrun it.
-  - **Not covered:** in the home folder, places only some desktops or
+  - **Not covered:** the CLIs' sign-in files, which both CLIs refresh
+    while they run (open, tracked in #423). In the home folder, places only some desktops or
     programs start something from (`~/.xprofile`, an editor's own config,
     a program in `~/.local/bin`). Hooks the project itself names in its own files
     (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
