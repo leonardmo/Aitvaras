@@ -14,6 +14,7 @@ Notable changes per release. The format follows
 
 ### Security
 
+- The Mac app always requires a valid signature on the update feed (D32).
 - More of a project's Claude Code and Codex files (workflows, output styles,
   hook scripts, saved schedules, `loop.md`, Codex's agents and skills) are
   read-only for agents in the sandbox, except in the Docker image. A sandboxed

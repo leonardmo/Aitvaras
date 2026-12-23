@@ -64,6 +64,7 @@ final class UpdateTests: XCTestCase {
             "SUFeedURL": "https://example.invalid/appcast.xml",
         ]
         for (key, value) in UpdateConfig.required { info[key] = value }
+        info[UpdateConfig.feedAlwaysSigned] = 0
         return info
     }
 
@@ -89,6 +90,23 @@ final class UpdateTests: XCTestCase {
             flipped[key] = !value
             XCTAssertNotNil(UpdateConfig.problem(in: flipped), "\(key) flipped")
         }
+        for value in [nil, 1, 0.5, -1, "0"] as [Any?] {
+            var changed = complete
+            changed[UpdateConfig.feedAlwaysSigned] = value
+            XCTAssertNotNil(UpdateConfig.problem(in: changed), "\(String(describing: value))")
+        }
+    }
+
+    /// The app's own Info.plist has every guard; only the key comes from
+    /// the release workflow.
+    func testTheAppsInfoPlistHasEveryGuard() throws {
+        let plist = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().appendingPathComponent("../../../App/Info.plist")
+        var info = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any])
+        XCTAssertNotNil(UpdateConfig.problem(in: info), "no key yet")
+        info["SUPublicEDKey"] = complete["SUPublicEDKey"]
+        XCTAssertNil(UpdateConfig.problem(in: info))
     }
 
     /// The test bundle has no update key: the section says so, and no

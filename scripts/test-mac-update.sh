@@ -35,6 +35,7 @@ cleanup() {
     [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
     [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
     sparkle_reset
+    forget_checks
     if [ -n "${KEEP:-}" ]; then echo "kept: $work"; return; fi
     security delete-keychain "$keychain" 2>/dev/null || true
     rm -rf "$work"
@@ -45,6 +46,11 @@ trap cleanup EXIT
 # of downloading again, so a case could pass on another case's archive.
 # Every case starts without one.
 sparkle_reset() { [ -n "${bundle_id:-}" ] && rm -rf "$HOME/Library/Caches/$bundle_id" || true; }
+
+# What Sparkle remembers about earlier feed checks of the test app. It is in
+# the harness's own defaults, never in an app's.
+remembered=SUInitialFailedFeedSigningValidationDate_app.aitvaras.updatetest
+forget_checks() { defaults delete aitvaras-update-harness "$remembered" 2>/dev/null || true; }
 
 # `timeout` isn't on every Mac.
 run_for() { perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -129,6 +135,7 @@ make_app() {
 <key>SUFeedURL</key><string>https://updates.invalid/appcast.xml</string>
 <key>SUPublicEDKey</key><string>$key</string>
 <key>SURequireSignedFeed</key><true/>
+<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
 <key>SURequireFeedBundleIdentifier</key><true/>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
@@ -168,6 +175,8 @@ feed old 0.9.0 old.zip "$good_seed"
 feed same 1.0.0 same.zip "$good_seed"
 feed evil 1.1.0 good.zip "$evil_seed"
 feed otherapp 1.1.0 good.zip "$good_seed" app.example.other
+feed evil-otherapp 1.1.0 good.zip "$evil_seed" app.example.other
+feed evil-old 0.9.0 old.zip "$evil_seed"
 feed othercert 1.1.0 othercert.zip "$good_seed"
 # tampered <name> <change>: the good archive changed after signing, in a feed
 # of its own. The change is a Python expression over the archive's bytes `b`;
@@ -327,6 +336,22 @@ run_case approved-another-version good 1 1.0.0 "$offered" install 1.0.5
 sed -n '/^state: installing/,$p' "$work/case-approved-another-version/log" \
     | grep -q 'state: available("1.1.0")' \
     || fail "approved-another-version: the newer offer isn't shown"
+
+say "A valid feed signature is always required, whatever earlier checks found"
+remember() { defaults write aitvaras-update-harness "$remembered" -date "2020-01-01 00:00:00 +0000"; }
+for case in evil:"$feed_signature" edited:"$feed_signature" evil-otherapp:"$feed_signature" \
+    evil-old:"$feed_signature" unsigned:"$feed_unsigned" plain:"$feed_unsigned" garbage:"$feed_unsigned"; do
+    remember
+    run_case "later-${case%%:*}" "${case%%:*}" 2 1.0.0 "${case#*:}"
+done
+remember
+RUNNING=1 run_case later-unsigned-at-quit unsigned 2 1.0.0 "$feed_unsigned" quit
+# A good feed works right after them, and Sparkle forgets: were the name
+# above wrong, the cases before this one would test nothing.
+remember
+run_case later-good good 0 1.1.0 "$installing"
+! defaults read aitvaras-update-harness "$remembered" >/dev/null 2>&1 \
+    || fail "Sparkle doesn't use $remembered any more: the cases above test nothing"
 
 say "A local build (1.0.0.7) takes the next release, not the one it builds on"
 BASE="$work/local" run_case local-build-refuses-its-release same 1 local "$up_to_date"
