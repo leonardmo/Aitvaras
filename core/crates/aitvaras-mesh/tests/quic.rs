@@ -538,6 +538,35 @@ async fn switched_relay(target: SocketAddr, delay: Duration) -> (SocketAddr, Arc
     (addr, on)
 }
 
+/// A relay to `target` that passes on at most `rate` bytes per second of
+/// what the target sends, and drops what it can't hold.
+async fn slow_relay(target: SocketAddr, rate: u32) -> SocketAddr {
+    let sock = Arc::new(UdpSocket::bind(loopback()).await.expect("relay"));
+    let addr = sock.local_addr().expect("addr");
+    let (queue, mut queued) = mpsc::channel::<(Vec<u8>, SocketAddr)>(64);
+    let out = sock.clone();
+    tokio::spawn(async move {
+        while let Some((data, to)) = queued.recv().await {
+            let size = u32::try_from(data.len()).expect("a packet");
+            let _ = out.send_to(&data, to).await;
+            tokio::time::sleep(Duration::from_secs(1) * size / rate).await;
+        }
+    });
+    tokio::spawn(async move {
+        let mut client = None;
+        let mut buf = vec![0u8; 65_536];
+        while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+            if from != target {
+                client = Some(from);
+                let _ = sock.send_to(&buf[..n], target).await;
+            } else if let Some(to) = client {
+                let _ = queue.try_send((buf[..n].to_vec(), to));
+            }
+        }
+    });
+    addr
+}
+
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -920,6 +949,116 @@ async fn a_slow_request_on_the_connection_that_loses_is_answered() {
     .await;
     assert_eq!(ask(&big, small.local_id()).await, Ok(b"small".to_vec()));
     assert_eq!(ask(&small, big.local_id()).await, Ok(b"big".to_vec()));
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// The older connection didn't answer for a moment, so a request went out on
+/// the new one. When the older one is used again, the new one stays for
+/// that request.
+#[tokio::test]
+async fn an_open_request_survives_going_back_to_the_older_connection() {
+    let d = doubt(0).await;
+    let open = tokio::spawn({
+        let (me, device) = (d.me.clone(), d.device);
+        async move { me.request(device, b"never".to_vec(), 12 * DEADLINE).await }
+    });
+    // It's on its way before the older one is heard again.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    d.heard.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while ask(&d.me, d.device).await != Ok(b"old".to_vec()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("back on the old one");
+    // Longer than a connection without a request gets.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!open.is_finished());
+    assert_eq!(d.me.open_connections(), 2);
+    open.abort();
+    until("one left", || d.me.open_connections() == 1).await;
+    d.close().await;
+}
+
+/// The bigger id gives up the connection it just dialed, since the smaller
+/// one's is there. That one went silent, so the smaller id sends its
+/// request on the dialed one: it's answered there.
+#[tokio::test]
+async fn a_slow_request_survives_on_a_dial_that_was_given_up() {
+    let (a, b) = (listener().await, listener().await);
+    let ((small, _rx), (big, big_rx)) = if a.0.local_id() < b.0.local_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    say("big", big_rx);
+    let relay = |mesh: &QuicMesh| switched_relay(mesh.local_addr().expect("addr"), Duration::ZERO);
+    let (to_big, big_on) = relay(&big).await;
+    let (to_small, small_on) = relay(&small).await;
+    small_on.store(false, Ordering::SeqCst);
+    for (one, other, at) in [(&small, &big, to_big), (&big, &small, to_small)] {
+        one.trust().pin(other.local_id());
+        one.set_peer_addrs(other.local_id(), vec![at]);
+    }
+    let dials = tokio::spawn({
+        let (big, to) = (big.clone(), small.local_id());
+        async move { big.send(to, Vec::new(), Duration::from_secs(2)).await }
+    });
+    until("it dials", || big.stats().connect_attempts == 1).await;
+    ask(&small, big.local_id()).await.expect("its own is there");
+    big_on.store(false, Ordering::SeqCst);
+    small_on.store(true, Ordering::SeqCst);
+    until("both are", || small.stats().connections == 2).await;
+    let reply = small
+        .request(big.local_id(), b"slow".to_vec(), 4 * DEADLINE)
+        .await;
+    assert_eq!(reply, Ok(b"big".to_vec()));
+    let _ = dials.await;
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// An answer that takes long to arrive counts as open until it's there.
+#[tokio::test]
+async fn a_large_answer_over_a_slow_link_arrives_on_the_connection_that_loses() {
+    const SIZE: usize = 600_000;
+    let (a, b) = (listener().await, listener().await);
+    let ((small, mut small_rx), (big, big_rx)) = if a.0.local_id() < b.0.local_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    say("big", big_rx);
+    tokio::spawn(async move {
+        while let Some(msg) = small_rx.recv().await {
+            msg.reply(vec![7; SIZE]);
+        }
+    });
+    let to_small = slow_relay(small.local_addr().expect("addr"), 120_000).await;
+    let (to_big, on) = switched_relay(big.local_addr().expect("addr"), Duration::ZERO).await;
+    on.store(false, Ordering::SeqCst);
+    for (one, other, at) in [(&small, &big, to_big), (&big, &small, to_small)] {
+        one.trust().pin(other.local_id());
+        one.set_peer_addrs(other.local_id(), vec![at]);
+    }
+    let dials = tokio::spawn({
+        let (small, to) = (small.clone(), big.local_id());
+        async move { ask(&small, to).await }
+    });
+    until("it dials", || small.stats().connect_attempts == 1).await;
+    let large = tokio::spawn({
+        let (big, to) = (big.clone(), small.local_id());
+        async move { big.request(to, Vec::new(), 6 * DEADLINE).await }
+    });
+    until("the other is there", || small.stats().connections == 1).await;
+    on.store(true, Ordering::SeqCst);
+    dials.await.expect("join").expect("the smaller id's dial");
+    let reply = large.await.expect("join").expect("arrives");
+    assert_eq!(reply.len(), SIZE);
     for mesh in [&small, &big] {
         mesh.close().await;
     }
