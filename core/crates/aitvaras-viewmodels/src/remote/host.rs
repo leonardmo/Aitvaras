@@ -190,8 +190,10 @@ async fn start(
 enum Repeated {
     /// There was none yet.
     No,
-    /// It has the message, here or on the device it moved to.
+    /// It's here and has the message.
     Started,
+    /// It has the message, on another device by now.
+    Moved,
     /// It was deleted, or its first message couldn't be sent and it stays
     /// as it is. Its ID is never used for another chat.
     Spent,
@@ -208,9 +210,8 @@ fn repeated(conn: &rusqlite::Connection, id: ChatId) -> Result<Repeated, StoreEr
     }
     Ok(if mirrors::is_deleted(conn, id)? {
         Repeated::Spent
-    } else if mirrors::owns(conn, id)? || moves::moved_to(conn, id)?.is_some() {
-        // Moved away, or on its way back.
-        Repeated::Started
+    } else if moves::moved_to(conn, id)?.is_some() {
+        Repeated::Moved
     } else {
         Repeated::No
     })
@@ -422,7 +423,8 @@ impl ScreenHost {
             let id = start(&core, mesh, from, None, chat, files).await?;
             return Ok(Reply::Created { id });
         };
-        let id = started_as(from, self.mesh.local_id(), attempt);
+        let me = self.mesh.local_id();
+        let id = started_as(from, me, attempt);
         // The same attempt's starts run one after the other.
         let turn = {
             let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
@@ -440,15 +442,34 @@ impl ScreenHost {
         tokio::spawn(async move {
             let _turn = turn;
             let store = core.store().clone();
-            let found = tokio::task::spawn_blocking(move || store.read(|c| repeated(c, id)))
+            let find = move || {
+                store.read(|conn| {
+                    let mut id = id;
+                    loop {
+                        match repeated(conn, id)? {
+                            // Found again by the next repeat.
+                            Repeated::Spent => id = started_as(from, me, id.0),
+                            other => return Ok((id, other)),
+                        }
+                    }
+                })
+            };
+            let (id, found) = tokio::task::spawn_blocking(find)
                 .await
                 .map_err(|_| stopped())??;
-            let id = match found {
-                Repeated::No => Some(id),
+            match found {
                 Repeated::Started => return Ok(Reply::Created { id: id.to_string() }),
-                Repeated::Spent => None,
-            };
-            let id = start(&core, mesh, from, id, chat, files).await?;
+                // Its ID leads nowhere here.
+                Repeated::Moved => {
+                    return Err(CoreError::Invalid {
+                        message: "This message already started a chat, which has moved to \
+                                  another device since."
+                            .into(),
+                    });
+                }
+                Repeated::No | Repeated::Spent => {}
+            }
+            let id = start(&core, mesh, from, Some(id), chat, files).await?;
             Ok(Reply::Created { id })
         })
         .await

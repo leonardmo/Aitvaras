@@ -2777,17 +2777,28 @@ async fn lost_chat(
     mac: &Peer,
     first: tokio::sync::oneshot::Receiver<aitvaras_mesh::Incoming>,
 ) -> String {
+    lost_start(server, mac, first).await.0
+}
+
+/// [`lost_chat`], with the request that started it.
+async fn lost_start(
+    server: &Peer,
+    mac: &Peer,
+    first: tokio::sync::oneshot::Receiver<aitvaras_mesh::Incoming>,
+) -> (String, Vec<u8>) {
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let project = general();
-    let (failed, chat) = tokio::join!(
+    let (failed, (chat, start)) = tokio::join!(
         remote.start_chat(&project, ChatAgent::ClaudeCode, "Hello"),
         async {
             let request = first.await.unwrap();
-            send_again(mac, request.body.clone()).await.unwrap()
+            let start = request.body.clone();
+            (send_again(mac, start.clone()).await.unwrap(), start)
         }
     );
     assert!(failed.is_err());
-    server.launcher.latest().await;
+    let agent = server.launcher.latest().await;
+    eventually("the first message", || agent.sent().len() == 1).await;
     server.core.stop_chat(&chat).await.unwrap();
     let id: aitvaras_model::ChatId = chat.parse().unwrap();
     eventually("the chat to stop", || {
@@ -2798,7 +2809,7 @@ async fn lost_chat(
         !found.unwrap().unwrap().status.is_active()
     })
     .await;
-    chat
+    (chat, start)
 }
 
 /// After an hour, or with a clock set back, the same words are a new wish.
@@ -2823,15 +2834,17 @@ async fn an_attempt_ends_after_an_hour() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_deleted_chat_isnt_started_again_under_its_id() {
     let (server, mac, first, _net) = taking_the_first_start().await;
-    let old = lost_chat(&server, &mac, first).await;
+    let (old, start) = lost_start(&server, &mac, first).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let card = remote.delete_chat(&old).await.unwrap();
     server.core.approve(&card, false).await.unwrap();
     eventually("the chat to go", || chats_of(&server) == 0).await;
 
-    let new = hello(&remote);
-    let new = new.await.unwrap();
+    let new = hello(&remote).await.unwrap();
     assert_ne!(new, old);
+    // That answer is lost as well: the next try finds the new one.
+    assert_eq!(send_again(&mac, start).await.as_ref(), Some(&new));
+    assert_eq!(chats_of(&server), 1);
     let id: aitvaras_model::ChatId = new.parse().unwrap();
     let store = server.core.store();
     assert!(
@@ -2842,7 +2855,7 @@ async fn a_deleted_chat_isnt_started_again_under_its_id() {
 }
 
 /// The chat moved to another device meanwhile: it has the message, so
-/// nothing starts here and the chat keeps its one owner.
+/// nothing starts here, the chat keeps its one owner, and the user is told.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_moved_chat_isnt_started_again() {
     let (server, mac, first, _net) = taking_the_first_start().await;
@@ -2857,8 +2870,8 @@ async fn a_moved_chat_isnt_started_again() {
     assert!(moved.await.unwrap());
 
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
-    let again = hello(&remote);
-    assert_eq!(again.await.unwrap(), old);
+    let told = hello(&remote).await.unwrap_err().to_string();
+    assert!(told.contains("moved to another device"), "{told}");
     assert_eq!(chats_of(&server), 0);
     assert_eq!(server.launcher.launched(), 1);
 }
@@ -2868,15 +2881,9 @@ async fn a_moved_chat_isnt_started_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_without_its_first_message_is_no_answer() {
     let (server, mac, first, _net) = taking_the_first_start().await;
+    // Its turn is over, so nothing writes to it any more.
+    let empty = lost_chat(&server, &mac, first).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
-    let project = general();
-    let start = || remote.start_chat(&project, ChatAgent::ClaudeCode, "Hello");
-    let lost = async {
-        let request = first.await.unwrap();
-        send_again(&mac, request.body.clone()).await.unwrap()
-    };
-    let (failed, empty) = tokio::join!(start(), lost);
-    assert!(failed.is_err());
     let id = empty.clone();
     server
         .core
@@ -2889,7 +2896,7 @@ async fn a_chat_without_its_first_message_is_no_answer() {
         })
         .await
         .unwrap();
-    assert_ne!(start().await.unwrap(), empty);
+    assert_ne!(hello(&remote).await.unwrap(), empty);
     assert_eq!(chats_of(&server), 2);
 }
 
