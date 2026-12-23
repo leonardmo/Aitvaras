@@ -227,6 +227,13 @@ final class DevicesTests: XCTestCase {
 
     /// Each account's row shows its own sign-in in progress or why its last
     /// one failed; what was cancelled or done leaves nothing behind.
+    func testACardNamesItsPlaceOnce() {
+        XCTAssertEqual(ApprovalCardBox.place(project: nil, device: "Home server"), "Home server")
+        XCTAssertEqual(ApprovalCardBox.place(project: "Website", device: "Home server"), "Website on Home server")
+        XCTAssertEqual(ApprovalCardBox.place(project: "Website", device: nil), "Website")
+        XCTAssertNil(ApprovalCardBox.place(project: nil, device: nil))
+    }
+
     func testARowShowsOnlyItsOwnSignIn() {
         let first = SignInSpot(place: .mac, cli: .claudeCode, account: "claude")
         let work = SignInSpot(place: .mac, cli: .claudeCode, account: "claude@work")
