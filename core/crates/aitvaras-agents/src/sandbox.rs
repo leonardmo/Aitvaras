@@ -420,6 +420,9 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
 /// without the user's shell aliases and functions, and a hook can't set
 /// variables for later commands. `PATH` and the tool folders come from
 /// [`crate::user_shell`].
+///
+/// Also the folder where Codex keeps each session's helper commands; a
+/// launch gets its own in its temp folder ([`crate::transport`]).
 fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -434,6 +437,7 @@ fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
                 Missing::File(crate::cli_home::NO_MODELS),
             ),
             ("shell_snapshots", Missing::Folder),
+            ("tmp", Missing::Folder),
         ],
     }
 }

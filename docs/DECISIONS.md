@@ -728,7 +728,9 @@ command comes with something they can judge.
   (`JAVA_HOME`, `ANDROID_HOME` and the like): each launch reads them from the
   user's shell files first (zsh, bash and fish, at most 5 s), inside its own
   sandbox, because an agent may have changed what those load. Other
-  variables stay behind, because they may be API keys (D13). Before
+  variables stay behind, because they may be API keys (D13). Codex's `tmp`,
+  where it keeps a session's helper commands, is read-only as well: each
+  launch gets its own `apply_patch` in its temp folder instead. Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI

@@ -11,7 +11,7 @@
 //! (Full access in a chat the user started) the process still starts
 //! disclaimed, so it never acts under Aitvaras's privacy grants.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aitvaras_sandbox::placeholder::Placeholders;
@@ -80,6 +80,9 @@ pub struct ProcessSpec {
 
 /// The file Claude Code loads before each command it runs.
 const COMMAND_ENV_FILE: &str = "CLAUDE_ENV_FILE";
+
+/// Codex's own flag that applies the patch in the next argument.
+const APPLY_PATCH_FLAG: &str = "--codex-run-as-apply-patch";
 
 /// Variables the sandbox sets itself; the launch's own values are dropped.
 const SANDBOX_ENV: &[&str] = &[
@@ -153,6 +156,12 @@ impl Prepared {
                 std::fs::write(&file, line).map_err(TransportError::Spawn)?;
                 env.push((COMMAND_ENV_FILE.to_owned(), file.display().to_string()));
             }
+            if env.iter().any(|(key, _)| key == "CODEX_HOME")
+                && let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH")
+            {
+                let bin = patch_commands(&temp_dir, &spec.program)?;
+                *path = format!("{}:{path}", bin.display());
+            }
             policy.network = Network::Off;
             if !sandbox.hosts.entries().is_empty() || sandbox.gateway.is_some() {
                 let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())
@@ -198,6 +207,29 @@ impl Prepared {
             placeholders,
         })
     }
+}
+
+/// The launch's own folder with the `apply_patch` command scripts may use.
+/// Codex makes one in its home, which is read-only in the sandbox
+/// ([`crate::sandbox`]). A script and not a link to the CLI, which may be
+/// npm's wrapper: that one doesn't see the name it was called by.
+fn patch_commands(temp: &Path, codex: &Path) -> Result<PathBuf, TransportError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = temp.join("bin");
+    std::fs::create_dir(&bin).map_err(TransportError::Spawn)?;
+    let script = format!(
+        "#!/bin/sh\n[ $# -gt 0 ] || set -- \"$(cat)\"\nexec '{}' {APPLY_PATCH_FLAG} \"$@\"\n",
+        codex.display().to_string().replace('\'', r"'\''")
+    );
+    // Codex answers to both spellings.
+    for name in ["apply_patch", "applypatch"] {
+        let file = bin.join(name);
+        std::fs::write(&file, &script).map_err(TransportError::Spawn)?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))
+            .map_err(TransportError::Spawn)?;
+    }
+    Ok(bin)
 }
 
 /// A real CLI process.

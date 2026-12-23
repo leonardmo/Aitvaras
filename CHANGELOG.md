@@ -32,6 +32,8 @@ Notable changes per release. The format follows
   and Claude Code hooks that set variables for later commands
   (`CLAUDE_ENV_FILE`). Your `PATH` and tool folders such as `JAVA_HOME` still
   apply; other variables from your shell files don't.
+- One more folder in Codex's home is read-only for agents in the sandbox,
+  except in the Docker image.
 - Agents can no longer read passwords for package registries in pip's and
   Gradle's settings. If Aitvaras was started with a variable that moves the
   credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`

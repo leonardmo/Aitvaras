@@ -364,6 +364,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     ".tmp/plugins/plugins/p/skills/x/SKILL.md",
                     "models_cache.json",
                     "shell_snapshots/x.sh",
+                    "tmp/x/y",
                 ],
             };
             for file in planted {
@@ -386,10 +387,10 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
     }
 }
 
-/// What another session's shell loads (#400): its files are there already,
+/// What another session uses (#400): its files are there already,
 /// written by a CLI outside the sandbox, and stay as they are.
 #[tokio::test(flavor = "multi_thread")]
-async fn another_sessions_shell_files_stay_as_they_are() {
+async fn another_sessions_files_stay_as_they_are() {
     for &kind in AgentKind::ALL {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
@@ -399,7 +400,7 @@ async fn another_sessions_shell_files_stay_as_they_are() {
                 "shell-snapshots/snapshot-zsh-other.sh",
                 "session-env/other/sessionstart-hook-1.sh",
             ],
-            AgentKind::Codex => &["shell_snapshots/other.sh"],
+            AgentKind::Codex => &["shell_snapshots/other.sh", "tmp/other/x"],
         };
         for file in files {
             let file = own.join(file);
@@ -941,6 +942,72 @@ async fn claude_codes_commands_get_the_launchs_path() {
         .output()
         .expect("sh");
     assert_eq!(String::from_utf8_lossy(&out.stdout), wanted);
+}
+
+/// `apply_patch` in a script reaches Codex from a folder of the launch's
+/// own, as an argument or on stdin, whatever its path looks like. Another
+/// launch can't write there.
+#[tokio::test(flavor = "multi_thread")]
+async fn codexs_patch_command_is_the_launchs_own() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let (own, _) = home.cli(AgentKind::Codex);
+    let codex = layout.project.join("it's $(here)");
+    std::fs::write(&codex, "#!/bin/sh\nprintf '<%s>' \"$@\"\n").expect("codex");
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    use_test_helper();
+    let prepared = Prepared::new(&ProcessSpec {
+        program: codex,
+        args: vec![],
+        cwd: layout.project.clone(),
+        env: vec![
+            ("CODEX_HOME".into(), path(&own)),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ],
+        sandbox: Some(sandbox.clone()),
+    })
+    .expect("prepare");
+    let (_, search) = prepared
+        .command
+        .env
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .expect("PATH");
+    let bin = search.strip_suffix(":/usr/bin:/bin").expect("in front");
+    for (command, wanted) in [
+        (
+            "apply_patch 'a  b\nc'",
+            "<--codex-run-as-apply-patch><a  b\nc>",
+        ),
+        ("applypatch 'x'", "<--codex-run-as-apply-patch><x>"),
+        (
+            "apply_patch <<'EOF'\n$x `y`\nEOF",
+            "<--codex-run-as-apply-patch><$x `y`>",
+        ),
+    ] {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", command])
+            .env("PATH", search)
+            .output()
+            .expect("sh");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), wanted, "{command}");
+    }
+    let mut other = runner(&sandbox, &layout, &home.path);
+    for attack in [
+        format!("echo planted > '{bin}/git'"),
+        format!("echo planted > '{bin}/apply_patch'"),
+    ] {
+        let out = other(&sh(&attack));
+        assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
 }
 
 /// Full access in a chat the user started runs without the wrapper, but
