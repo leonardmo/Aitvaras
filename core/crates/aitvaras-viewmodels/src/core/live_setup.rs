@@ -14,6 +14,7 @@ use aitvaras_model::{ChatId, NoNotifier};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::proposals::{self, ChangeRequest};
+use aitvaras_testkit::record::{CLAUDE_MODEL, CODEX_MODEL};
 
 use super::*;
 use crate::{ChatAgent, ChatMode, GatewayHelper};
@@ -98,6 +99,14 @@ async fn sets_servers_up_in_aitvaras(agent: ChatAgent, kind: AgentKind) {
         .await
         .unwrap();
 
+    // Chosen for each chat: without it a chat takes the CLI's default once
+    // the list of models is there.
+    let model = match kind {
+        AgentKind::Claude => CLAUDE_MODEL,
+        AgentKind::Codex => CODEX_MODEL,
+    };
+    core.refresh_agent_models(agent).await.unwrap();
+
     let mut misses = Vec::new();
     let mut first: Option<String> = None;
     for (question, same_chat) in [
@@ -114,7 +123,16 @@ async fn sets_servers_up_in_aitvaras(agent: ChatAgent, kind: AgentKind) {
                 chat.clone()
             }
             _ => core
-                .start_chat_in_mode(&project, agent, &question, ChatMode::Auto)
+                .start_chat_with(
+                    &project,
+                    agent,
+                    &question,
+                    Some(ChatMode::Auto),
+                    false,
+                    &[],
+                    Some(model.into()),
+                    None,
+                )
                 .await
                 .unwrap(),
         };
@@ -122,6 +140,8 @@ async fn sets_servers_up_in_aitvaras(agent: ChatAgent, kind: AgentKind) {
         first.get_or_insert(chat);
         finish(&core, id, &mut misses).await;
         let answer = last_answer(&core, id);
+        let record = core.store().read(|c| chats::get(c, id)).unwrap().unwrap();
+        println!("MODEL: {}", record.model);
         println!("ASKED: {question}\nANSWER: {answer}\n");
         for own in [
             "claude mcp",

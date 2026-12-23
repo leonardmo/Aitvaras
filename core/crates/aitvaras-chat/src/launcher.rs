@@ -974,6 +974,22 @@ mod tests {
             &bin.join("claude"),
             format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", got.display()),
         );
+        // Codex takes its instructions over stdin: a script that refuses
+        // every request after the handshake, and keeps them all.
+        script(
+            &bin.join("codex"),
+            format!(
+                "#!/bin/sh\n: > '{got}'\nwhile IFS= read -r line; do\n\
+                 printf '%s\\n' \"$line\" >> '{got}'\n\
+                 id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+                 case \"$line\" in\n\
+                 *'\"initialize\"'*) printf '{{\"id\":%s,\"result\":{{\"userAgent\":\"x\"}}}}\\n' \"$id\";;\n\
+                 *account/read*|*config/read*) printf '{{\"id\":%s,\"result\":{{\"account\":{{\"type\":\"chatgpt\"}},\"config\":{{}}}}}}\\n' \"$id\";;\n\
+                 *) [ -n \"$id\" ] && printf '{{\"id\":%s,\"error\":{{\"code\":-1,\"message\":\"no\"}}}}\\n' \"$id\";;\n\
+                 esac\ndone\n",
+                got = got.display()
+            ),
+        );
         script(&bin.join("helper"), "#!/bin/sh\n".into());
         let store = Store::open(aitvaras_store::StoreConfig {
             path: root.join("aitvaras.db"),
@@ -1017,29 +1033,49 @@ mod tests {
             model: String::new(),
             effort: String::new(),
         };
-        for (helper, chat, note) in [
-            ("helper", Some(&chat), Some(SETUP)),
-            ("missing", Some(&chat), Some(SETUP_WITHOUT_TOOLS)),
-            ("helper", None, None),
+        let resume = || SessionStart::Resume {
+            session: "00000000-0000-4000-8000-000000000001".into(),
+        };
+        let (claude, codex) = (AgentKind::Claude, AgentKind::Codex);
+        for (kind, start, helper, chat, note) in [
+            (
+                claude,
+                SessionStart::New,
+                "helper",
+                Some(&chat),
+                Some(SETUP),
+            ),
+            (
+                claude,
+                SessionStart::New,
+                "missing",
+                Some(&chat),
+                Some(SETUP_WITHOUT_TOOLS),
+            ),
+            (claude, SessionStart::New, "helper", None, None),
+            (codex, SessionStart::New, "helper", Some(&chat), Some(SETUP)),
+            (codex, resume(), "helper", Some(&chat), Some(SETUP)),
+            (
+                codex,
+                resume(),
+                "missing",
+                Some(&chat),
+                Some(SETUP_WITHOUT_TOOLS),
+            ),
         ] {
             let mut launcher =
                 CliLauncher::from_environment().with_gateway(gateway(bin.join(helper)));
             launcher.home = Some(home.clone());
             launcher.profile.home = Some(home.clone());
             launcher.parent_env = vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
-            // The script ends without a word, so the start fails.
-            let start = launcher.start(
-                AgentKind::Claude,
-                &project,
-                SessionStart::New,
-                LaunchMode::default(),
-                chat,
-            );
+            // The scripts start no session, so the start fails.
+            let start = launcher.start(kind, &project, start, LaunchMode::default(), chat);
             assert!(start.await.is_err());
             let args = std::fs::read_to_string(&got).unwrap();
             for known in [SETUP, SETUP_WITHOUT_TOOLS] {
+                let as_json = serde_json::to_string(known).unwrap();
                 assert_eq!(
-                    args.contains(known),
+                    args.contains(known) || args.contains(as_json.trim_matches('"')),
                     note == Some(known),
                     "{helper}: {args}"
                 );
