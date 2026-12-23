@@ -26,6 +26,8 @@ data class RequestContent(
     val alwaysRisky: Boolean = false,
     /** Why the Auto reviewer stopped this call (D33). */
     val stopped: String? = null,
+    /** Why the reviewer couldn't judge this call at all, such as one too long for it: a note, not a risk. */
+    val unreviewed: String? = null,
 ) {
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 

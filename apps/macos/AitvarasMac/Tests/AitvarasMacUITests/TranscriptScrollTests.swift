@@ -358,7 +358,7 @@ final class TranscriptScrollTests: XCTestCase {
             item: .approval(
                 request: "r1", cardId: "card-1", tool: "Bash", summary: "make test",
                 detail: "{}", warnings: [], canAllowForProject: true, answered: false, actionable: true,
-                reviewing: nil, blocked: nil))
+                reviewing: nil, blocked: nil, unreviewed: nil))
         h.apply([.reset(rows: [card], total: 1, newer: 0, live: idle, streaming: nil)])
         guard case .card(let content, let inputs) = h.controller.layout(ofRow: 0).parts.first else {
             return XCTFail("not a card")

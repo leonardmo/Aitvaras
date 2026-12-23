@@ -116,6 +116,16 @@ the cutoff stay. The activity log records how many entries were cleared.
 
 ### Settings, projects and MCP servers (#233)
 
+**Every chat is told that this is the way.** Claude Code's and Codex's own
+prompts name their own setup (`/mcp`, `claude mcp add`, `codex mcp`, config
+files), which never reaches an Aitvaras chat. A short note in the agent's
+instructions (`SETUP` in `aitvaras-chat`) and the proposal tool's description
+say so, and that the user is never sent to a terminal or a slash command for
+it. A chat that runs without Aitvaras's tools gets a version that names none.
+A resumed Codex thread may keep the instructions it started
+with, so it hears the note again in its first turn. What the tool can do now
+is said only in its description.
+
 The gateway offers `aitvaras_read_settings` and
 `aitvaras_propose_configuration`. A proposal belongs to one turn on the
 chat's owning device. It stays in the chat after the turn ends. Repeated

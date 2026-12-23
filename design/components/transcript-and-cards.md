@@ -83,6 +83,10 @@ A card the **Auto reviewer stopped** starts its body with a risk strip: a
 raised hand, "The reviewer stopped this:" and the reviewer's reason, above the
 call. The card takes the risk tone.
 
+A call **too long for the reviewer** starts with a note instead: an eye,
+"Too long to check automatically. Please look at it yourself." in secondary
+text on the card's well. It judged nothing, so the card keeps its usual tone.
+
 ## Stopped row
 
 A row between dashed hairlines: a glyph (pause when the user stopped it, an

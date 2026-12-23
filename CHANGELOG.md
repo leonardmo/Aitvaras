@@ -21,8 +21,21 @@ Notable changes per release. The format follows
 - Mac: what needs you, configuration proposals included, is right below that
   panel, with "1 of 3" when several wait.
 
+### Changed
+
+- **Auto asks less:** Claude Code's web searches and visits to ordinary web
+  pages run without a card or a review. An address that looks like it carries
+  a secret or a lot of data, or that isn't a public website, still goes to the
+  reviewer. Claude Code can so far open only pages on the hosts its sandbox
+  reaches.
+- The Auto reviewer reads actions of up to 60,000 bytes (8,000 characters
+  before). A longer one comes to you with a note instead of "The reviewer
+  stopped this", and its card shows the whole call.
+
 ### Fixed
 
+- "Deletes files" no longer marks commands that only look like it, such as
+  `rsync --dry-run --delete` or `find -name '-delete'`.
 - Mac: the end of a chat stays put when you scroll to it, and every wheel step
   moves the chat by the same distance.
 - Mac: text can be selected across paragraphs and messages, while an answer
@@ -66,6 +79,9 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- Asked to connect a service or change a setting, Claude Code and Codex now
+  propose it in the chat instead of sending you to a terminal or to `/mcp`,
+  which never reached Aitvaras's chats.
 - At the card that asks how to hand a long chat to another agent: picking
   the old agent again while it was working sent the waiting message into
   its open turn; "Continue with" the old agent on a stopped chat left the

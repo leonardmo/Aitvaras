@@ -38,7 +38,17 @@ pub fn warnings(command: &str, place: &Place) -> Vec<CommandWarning> {
 /// A command longer than [`MAX_COMMAND`] counts as on the list: its end
 /// isn't looked at.
 pub fn always_asks(command: &str, place: &Place) -> bool {
-    command.len() > MAX_COMMAND || run(command, place).always_asks
+    is_too_long(command) || run(command, place).always_asks
+}
+
+/// Whether `command` is longer than the rules read ([`MAX_COMMAND`]).
+pub fn is_too_long(command: &str) -> bool {
+    command.len() > MAX_COMMAND
+}
+
+/// [`is_too_long`] for a command given as separate arguments.
+pub fn is_too_long_args<S: AsRef<str>>(args: &[S]) -> bool {
+    is_too_long(&quote(args))
 }
 
 /// [`always_asks`] for a command given as separate arguments.

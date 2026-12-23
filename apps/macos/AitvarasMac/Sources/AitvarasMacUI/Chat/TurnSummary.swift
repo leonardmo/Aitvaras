@@ -169,9 +169,9 @@ private struct FactLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sm) {
             Group {
-                if let symbol { Image(systemName: symbol).foregroundStyle(color) } else { Color.clear.frame(height: 1) }
+                if let symbol { Image(systemName: symbol).foregroundStyle(color) } else { Text(verbatim: "") }
             }
-            .frame(width: 16)
+            .frame(width: Tokens.Icon.frameSm)
             .accessibilityHidden(true)
             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                 if case .file(preview: true) = fact.kind {

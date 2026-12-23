@@ -98,6 +98,11 @@ pub struct Grant {
     pub definition_hash: DefinitionHash,
 }
 
+/// Why a card is there when a call is longer than the Auto reviewer reads
+/// (D33). It judged nothing, so the apps show this as a note, not as
+/// something it stopped.
+pub const TOO_LONG_TO_REVIEW: &str = "Too long to check automatically. Please look at it yourself.";
+
 /// An approval card: a `confirmable` effect waiting for the user. Cards wait
 /// until answered; there is no timeout (D14).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

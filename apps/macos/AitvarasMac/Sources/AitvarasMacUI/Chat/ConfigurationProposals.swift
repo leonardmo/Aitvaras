@@ -48,7 +48,7 @@ struct ConfigurationProposalCard: View {
             .padding(.horizontal, AitvarasTokens.Space.lg)
             .padding(.bottom, 14)
             if pending {
-                Rectangle().fill(AitvarasTokens.Color.Line.separator).frame(height: 1)
+                CardLine()
                 HStack(spacing: AitvarasTokens.Space.sm) {
                     Spacer(minLength: 0)
                     Button("Reject") { decide(approve: false) }

@@ -97,7 +97,7 @@ struct AskCard: View {
                     .padding(.bottom, 14)
             }
             if !content.buttons.isEmpty {
-                Rectangle().fill(AitvarasTokens.Color.Line.separator).frame(height: 1)
+                CardLine()
                 foot
             }
         }
@@ -275,6 +275,19 @@ struct RequestBody: View {
                 .background(AitvarasTokens.Color.Risk.fill)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("The reviewer stopped this: \(stopped)")
+            }
+            if let unreviewed = content.unreviewed {
+                HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "eye").accessibilityHidden(true)
+                    Text(verbatim: unreviewed).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .padding(.horizontal, AitvarasTokens.Space.md)
+                .padding(.vertical, AitvarasTokens.Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AitvarasTokens.Color.Surface.cardWell)
+                .accessibilityElement(children: .combine)
             }
             if let command = content.command {
                 Text("\(Text(verbatim: "$ ").foregroundStyle(AitvarasTokens.Palette.Dusk.light))\(Text(verbatim: command).foregroundStyle(.white).fontWeight(AitvarasTokens.FontWeight.semibold))")
@@ -493,4 +506,11 @@ extension CardContent {
 
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// Parts what a card says from its buttons.
+struct CardLine: View {
+    var body: some View {
+        Rectangle().fill(AitvarasTokens.Color.Line.separator).frame(height: 1)
+    }
 }

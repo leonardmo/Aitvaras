@@ -17,13 +17,18 @@ struct RequestContent: Equatable {
     var alwaysRisky = false
     /// Why the Auto reviewer stopped this call (D33).
     var stopped: String?
+    /// Why the Auto reviewer couldn't judge this call at all, such as one
+    /// too long for it: a note, not a risk.
+    var unreviewed: String?
 
     var risky: Bool { alwaysRisky || !warnings.isEmpty || stopped != nil }
 
-    /// The same request, stopped by the reviewer for `reason`.
-    func stopped(_ reason: String?) -> RequestContent {
+    /// The same request, stopped by the reviewer for `reason`, or not
+    /// judged by it because of `unreviewed`.
+    func stopped(_ reason: String?, unreviewed: String? = nil) -> RequestContent {
         var content = self
         content.stopped = reason.map(Self.visible).flatMap { $0.isEmpty ? nil : $0 }
+        content.unreviewed = unreviewed.map(Self.visible).flatMap { $0.isEmpty ? nil : $0 }
         return content
     }
 

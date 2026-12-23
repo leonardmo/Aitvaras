@@ -65,6 +65,9 @@ pub const MEMORY_TOOLS: &str = "aitvaras_memory_";
 /// The gateway's configuration proposal tool.
 pub const CONFIGURATION_PROPOSAL_TOOL: &str = "aitvaras_propose_configuration";
 
+/// The tool that reads settings, projects and MCP servers.
+pub const READ_SETTINGS_TOOL: &str = "aitvaras_read_settings";
+
 fn own_tool_name(name: &str) -> &str {
     let name = ["claude.", "codex."]
         .iter()
@@ -188,6 +191,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// decides.
     fn warnings(&self, _input: &serde_json::Value) -> Vec<CommandWarning> {
         Vec::new()
+    }
+
+    /// Why the Auto reviewer can't judge this call, for the card of a call
+    /// that always asks (D33). It never changes what the policy decides,
+    /// except that such a card offers no project grant.
+    fn unreviewed(&self) -> Option<String> {
+        None
     }
 
     /// A trusted gateway tool that only records a draft for the user to

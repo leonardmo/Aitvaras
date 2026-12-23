@@ -50,7 +50,7 @@ final class CommandWarningsTests: XCTestCase {
             .approval(
                 request: "r", cardId: "c", tool: "Bash", summary: "sudo rm x", detail: "{}",
                 warnings: warnings, canAllowForProject: true, answered: false, actionable: true,
-                reviewing: nil, blocked: nil)
+                reviewing: nil, blocked: nil, unreviewed: nil)
         }
         let plainTool = TranscriptLayouts.layout(tool([]), actions: TranscriptActions())
         let warnedTool = TranscriptLayouts.layout(tool(warnings), actions: TranscriptActions())

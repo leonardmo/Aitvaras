@@ -311,7 +311,7 @@ enum TranscriptLayouts {
     /// Whether it is a card the user can answer now.
     static func waits(_ item: TranscriptItem) -> Bool {
         switch item {
-        case .approval(_, let card, _, _, _, _, _, _, let actionable, _, _, _): actionable && card != nil
+        case .approval(_, let card, _, _, _, _, _, _, let actionable, _, _, _, _): actionable && card != nil
         case .plan(_, _, _, let actionable), .questions(_, _, _, let actionable): actionable
         default: false
         }
@@ -370,13 +370,13 @@ enum TranscriptLayouts {
             return RowLayout(style: .block(background: AitvarasTokens.Color.Surface.terminal), parts: parts)
         case .approval(
             _, let cardId, let tool, let summary, let detail, let warnings, let canAllowForProject, let answered,
-            let actionable, let reviewing, let blocked, let label
+            let actionable, let reviewing, let blocked, let unreviewed, let label
         ):
             if let reviewing, !answered, !actionable {
                 return self.reviewing(label ?? tool, summary, warnings, reviewing)
             }
             let request = RequestContent(tool: tool, title: label, summary: summary, detail: detail, warnings: warnings)
-                .stopped(blocked)
+                .stopped(blocked, unreviewed: unreviewed)
             guard actionable, let cardId else {
                 let words = [label, summary.isEmpty && label == nil ? tool : summary].compactMap { $0 }
                 return resolved(answered, RequestContent.visible(words.filter { !$0.isEmpty }.joined(separator: ": ")))

@@ -393,3 +393,23 @@ fn only_what_needs_the_user_waits() {
     let store = common::open(dir.path(), 1).store;
     assert_eq!(ids(&store), [server]);
 }
+
+/// An agent started this chat, so its proposal is refused, and the agent
+/// hears where the user can ask instead.
+#[test]
+fn a_chat_an_agent_started_cannot_propose() {
+    let (_dir, store, _) = fixture();
+    let chat = ChatId(Uuid::from_u128(99));
+    store
+        .write_blocking(move |ctx| {
+            let mut new = NewChat::by_user(chat, ProjectId::GENERAL, "codex", "Look it up.");
+            new.user_started = false;
+            chats::create(ctx, &new).map(|_| ())
+        })
+        .unwrap();
+    let refused = stage(&store, chat, "turn", changes()).unwrap_err();
+    assert!(
+        matches!(&refused, StoreError::Refused(why) if why.contains("ask for it in one of theirs")),
+        "{refused}"
+    );
+}

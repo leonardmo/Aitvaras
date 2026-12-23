@@ -4,6 +4,8 @@ pub mod conversation;
 pub mod find;
 pub mod history;
 #[cfg(test)]
+mod live_setup;
+#[cfg(test)]
 mod live_workers;
 pub mod presence;
 pub mod workers;
@@ -130,7 +132,7 @@ pub const MAX_SEARCH_HITS: u32 = 500;
 #[derive(Clone)]
 pub struct CoreConfig {
     #[cfg(test)]
-    recording_profile: Option<PathBuf>,
+    recording_profile: Option<(aitvaras_agents::AgentKind, PathBuf)>,
     /// The database file. Its directory must exist.
     pub db_path: PathBuf,
     /// The shortest gap between two batches to one screen. One display
@@ -508,15 +510,20 @@ impl Core {
                     .with_caches(caches_dir.clone())
                     .with_memory(store.clone());
                 #[cfg(test)]
-                if let Some(home) = config.recording_profile.clone() {
+                if let Some((kind, home)) = config.recording_profile.clone() {
                     let profile = aitvaras_agents::launch::Profile {
                         name: "recording".into(),
                         home: Some(home),
                         env: vec![],
                         mcp: Default::default(),
                     };
-                    launcher =
-                        launcher.with_profile(profile, aitvaras_testkit::record::CODEX_MODEL);
+                    let model = match kind {
+                        aitvaras_agents::AgentKind::Claude => {
+                            aitvaras_testkit::record::CLAUDE_MODEL
+                        }
+                        aitvaras_agents::AgentKind::Codex => aitvaras_testkit::record::CODEX_MODEL,
+                    };
+                    launcher = launcher.with_profile(profile, model);
                 }
                 if let Some(helper) = config.gateway_helper {
                     let running = Arc::new(Gateway::new(
@@ -568,7 +575,7 @@ impl Core {
             let store = store.clone();
             let mut changes = store.subscribe();
             #[cfg(test)]
-            let recording = config.recording_profile.is_some();
+            let recording = config.recording_profile.as_ref().map(|(kind, _)| *kind);
             tokio::spawn(async move {
                 loop {
                     let Some(service) = chats.upgrade() else {
@@ -594,8 +601,8 @@ impl Core {
                         backends.extend(kinds.map(|&kind| aitvaras_chat::Backend::from(kind)));
                     }
                     #[cfg(test)]
-                    if recording {
-                        backends = vec![aitvaras_agents::AgentKind::Codex.into()];
+                    if let Some(kind) = recording {
+                        backends = vec![kind.into()];
                     }
                     for backend in backends {
                         let _ = service.refresh_models(backend, false).await;

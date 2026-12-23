@@ -446,7 +446,9 @@ impl Engine {
             return Ok(self.finish_stopped(guard).await);
         }
         // The reviewer, where the rule uses its verdict (D33).
-        let mut blocked = None;
+        let mut blocked = (call.mode == Mode::Auto)
+            .then(|| tool.unreviewed())
+            .flatten();
         let review = match reviewer
             .filter(|_| reviews(call.mode, definition.risk, definition.always_asks))
         {
