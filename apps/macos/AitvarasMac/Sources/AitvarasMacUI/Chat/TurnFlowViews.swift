@@ -46,12 +46,13 @@ struct ReviewStrip: View {
 /// its queue: their text is nowhere else, and they can be deleted.
 struct KeptMessages: View {
     let session: AppSession
+    var archived = false
     @State private var edit = QueueEdit()
 
     var body: some View {
         let kept = session.openChat?.transcript.state.live.queue.filter { $0.waitingOn != nil } ?? []
         if !kept.isEmpty {
-            QueueStrip(session: session, queue: kept, edit: edit)
+            QueueStrip(session: session, queue: kept, archived: archived, edit: edit)
         }
     }
 }
@@ -66,6 +67,8 @@ struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
+    /// The chat is archived: its device takes no messages until it isn't.
+    var archived = false
     /// The edit of one of them. The composer owns it, because this strip
     /// goes away with the last queued message.
     let edit: QueueEdit
@@ -124,7 +127,8 @@ struct QueueStrip: View {
                     // Kept on this Mac while the chat's device is offline or
                     // doesn't allow this Mac: only Delete works until then.
                     let blocked = session.blockedDevices.contains { $0.name == device }
-                    Text(blocked ? "Queued until you allow this Mac on \(device)" : "Queued, delivers when \(device) is online")
+                    Text(archived ? "Queued until you unarchive this chat"
+                        : blocked ? "Queued until you allow this Mac on \(device)" : "Queued, delivers when \(device) is online")
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                         .lineLimit(1)
                 } else if message.held {

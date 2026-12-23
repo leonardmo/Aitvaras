@@ -255,14 +255,14 @@ fun InsteadOfComposer(session: Session, chat: OpenChat) = Column(Modifier.fillMa
     InsteadLine(session, chat)
 }
 
-/** The messages this phone keeps for a chat without a composer: their text is nowhere else, and they can be deleted. */
+/** The messages this phone keeps for an archived chat, which has no composer: their text is nowhere else, and they can be deleted. */
 @Composable
 internal fun KeptMessages(queue: List<QueuedMessage>, turn: (TurnAction) -> Unit) {
     val kept = queue.filter { it.waitingOn != null }
     if (kept.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         // These can't be edited, so nothing is kept or saved.
-        Queue(kept, false, turn, {}, {}) { _, _, _ -> }
+        Queue(kept, false, turn, {}, {}, archived = true) { _, _, _ -> }
     }
 }
 
@@ -301,7 +301,7 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
 @Composable
 private fun Queue(
     queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, keep: (String) -> Unit,
-    save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+    archived: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
@@ -311,7 +311,7 @@ private fun Queue(
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
                 val note = if (message.undelivered) "Not delivered: the project was deleted"
-                else message.waitingOn?.let { "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
+                else message.waitingOn?.let { if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {

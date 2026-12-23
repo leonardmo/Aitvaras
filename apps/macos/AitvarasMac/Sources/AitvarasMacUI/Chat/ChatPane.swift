@@ -432,7 +432,7 @@ private struct ArchivedBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            KeptMessages(session: session)
+            KeptMessages(session: session, archived: true)
             line
         }
         .composerBar()

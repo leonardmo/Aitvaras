@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -152,13 +153,14 @@ class ScreensTest {
     @Test
     fun aKeptMessageCanBeDeletedWithoutAComposer() {
         val actions = mutableListOf<TurnAction>()
-        val queue = listOf(QueuedMessage("a", "Kept", false, "Server", true), QueuedMessage("b", "On the server", false, null))
+        val queue = listOf(QueuedMessage("a", "Kept", false, "Server", true), QueuedMessage("b", "On the server", false, null), QueuedMessage("c", "Later", false, "Server"))
         compose.setContent { AitvarasTheme(dark = false) { Column { KeptMessages(queue) { actions += it } } } }
         compose.onNodeWithText("Kept").assertExists()
         compose.onNodeWithText("Not delivered: the project was deleted").assertExists()
+        compose.onNodeWithText("Queued until you unarchive this chat").assertExists()
         compose.onNodeWithText("On the server").assertDoesNotExist()
         compose.onNodeWithContentDescription("Edit").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete").performClick()
+        compose.onAllNodes(hasContentDescription("Delete"))[0].performClick()
         assertEquals(listOf<TurnAction>(TurnAction.DeleteQueued("a")), actions)
     }
 

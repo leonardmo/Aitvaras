@@ -2692,8 +2692,9 @@ async fn deleted_project_ends_messages(archived: bool) {
     let (server, mac, _phone, net, project) = three().await;
     let chat = server.chat(&project, "Remote", vec![user("Hi")]).await;
     let general = ProjectId::GENERAL.to_string();
-    let other = server.chat(&general, "Other", vec![user("Hi")]).await;
+    // Messages go out chat by chat, the older chat first.
     let deleted = server.chat(&general, "Deleted", vec![user("Hi")]).await;
+    let other = server.chat(&general, "Other", vec![user("Hi")]).await;
     let server_id = server.id();
     let remote = mac.core.on(&server_id).unwrap();
     let screen = common::chat::TranscriptMirror::new();
@@ -2768,8 +2769,8 @@ async fn deleted_project_ends_messages(archived: bool) {
     // The one behind it went out, so it was passed over, not only late.
     eventually(|| kept(other).len() == 1).await;
     assert_eq!(kept(other)[0].text, "Given up");
-    // Only a deleted project ends a message as one. This one was
-    // tried before "Elsewhere", which is behind it.
+    // Only a deleted project ends a message as one. This one was tried
+    // before "Elsewhere", whose chat is newer.
     assert!(!kept(deleted)[0].undelivered);
     let left = kept(chat);
     let texts: Vec<&str> = left.iter().map(|message| message.text.as_str()).collect();
