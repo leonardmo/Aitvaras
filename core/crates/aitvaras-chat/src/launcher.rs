@@ -355,9 +355,8 @@ impl CliLauncher {
             .or(self.home.as_deref())
             .and_then(|home| launch::account_home(home, kind, account))
             .ok_or_else(|| LaunchError::Failed("this account has no folder here".into()))?;
-        launch::ensure_account_home(&home).map_err(|error| {
-            LaunchError::Failed(format!("can't create the account's folder: {error}"))
-        })?;
+        launch::ensure_account_home(&home)
+            .map_err(|error| LaunchError::Failed(launch::account_home_error(&home, &error)))?;
         launcher.profile = Profile {
             name: account.to_owned(),
             home: Some(home),

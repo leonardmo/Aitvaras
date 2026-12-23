@@ -157,6 +157,21 @@ pub fn ensure_account_home(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Why [`ensure_account_home`] failed for `dir`, in words for the user.
+pub fn account_home_error(dir: &Path, error: &std::io::Error) -> String {
+    let why = format!(
+        "the account's folder {} can't be used: {error}",
+        dir.display()
+    );
+    // The image prepares the default homes only (D31), and the folder
+    // around them belongs to root.
+    if error.kind() == std::io::ErrorKind::PermissionDenied && aitvaras_sandbox::container_mode() {
+        format!("{why}. In the container image only each agent's first account works for now")
+    } else {
+        why
+    }
+}
+
 /// [`CODEX_HOME_DIR`] below `home`.
 pub fn codex_home(home: &Path) -> PathBuf {
     home.join(CODEX_HOME_DIR)

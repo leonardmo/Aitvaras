@@ -18,7 +18,7 @@ use aitvaras_peer::protocol::{Envelope, Request, Response};
 use aitvaras_peer::{Compatibility, PROTOCOL, ProtocolVersion};
 use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
-use aitvaras_viewmodels::logins::LoginRunner;
+use aitvaras_viewmodels::logins::{LoginRunner, SignOut};
 use aitvaras_viewmodels::{
     AgentSource, ChatAgent, ChatMode, Core, CoreConfig, CoreError, DeviceDetails, DeviceLink,
     DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage, MeshSetup,
@@ -87,17 +87,17 @@ impl LoginRunner for FakeRunner {
     fn installed(&self, _cli: LoginCli) -> bool {
         true
     }
-    async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> bool {
-        true
+    async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> SignOut {
+        SignOut::Done
     }
     fn command(
         &self,
         cli: LoginCli,
         account: Option<&str>,
         scratch: PathBuf,
-    ) -> Option<LoginCommand> {
+    ) -> Result<LoginCommand, String> {
         assert!(account.is_none(), "these tests use the first account");
-        Some(LoginCommand {
+        Ok(LoginCommand {
             cli,
             program: self.script.clone(),
             args: vec![],
@@ -3526,24 +3526,24 @@ impl LoginRunner for AccountRunner {
     fn installed(&self, cli: LoginCli) -> bool {
         cli == LoginCli::ClaudeCode
     }
-    async fn sign_out(&self, _cli: LoginCli, account: Option<&str>) -> bool {
+    async fn sign_out(&self, _cli: LoginCli, account: Option<&str>) -> SignOut {
         self.signed_out
             .lock()
             .unwrap()
             .push(account.map(str::to_owned));
-        true
+        SignOut::Done
     }
     fn command(
         &self,
         cli: LoginCli,
         account: Option<&str>,
         scratch: PathBuf,
-    ) -> Option<LoginCommand> {
+    ) -> Result<LoginCommand, String> {
         self.signed_in
             .lock()
             .unwrap()
             .push(account.map(str::to_owned));
-        Some(LoginCommand {
+        Ok(LoginCommand {
             cli,
             program: "/usr/bin/true".into(),
             args: vec![],
