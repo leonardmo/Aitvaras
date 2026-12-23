@@ -892,19 +892,25 @@ mod tests {
     }
 
     /// `.docker` was a file when the rules were split up, and is a folder
-    /// with something denied in it by now.
+    /// with something denied in it by now. Every other file gets a file's
+    /// too: with a folder's, its rule would be left out.
     #[test]
-    fn a_folder_with_something_denied_gets_only_a_files_access() {
+    fn only_a_folder_with_nothing_denied_gets_a_folders_access() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let (docker, other) = (root.join(".docker"), root.join("other"));
         std::fs::create_dir(&docker).unwrap();
         std::fs::create_dir(&other).unwrap();
+        let file = root.join("file");
+        std::fs::write(&file, "x").unwrap();
         let deny = [docker.join("config.json")];
         for access in [AccessFs::from_read(MIN_ABI), AccessFs::from_all(MIN_ABI)] {
             assert_eq!(full_access(&other, &deny, access), access);
-            let docker = full_access(&docker, &deny, access);
-            assert!(!docker.contains(AccessFs::ReadDir), "{docker:?}");
+            for path in [&docker, &file] {
+                let given = full_access(path, &deny, access);
+                assert!(!given.contains(AccessFs::ReadDir), "{path:?}: {given:?}");
+                assert!(given.contains(AccessFs::ReadFile), "{path:?}: {given:?}");
+            }
         }
     }
 
