@@ -2,6 +2,7 @@ package app.aitvaras.android
 
 import app.aitvaras.android.session.ChatNews
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatState
@@ -27,6 +28,13 @@ class ChatNewsTest {
         assertEquals(1, news(chat(ChatState.RUNNING), chat(ChatState.FAILED, unseen = true)).news.size)
         assertEquals(0, news(chat(ChatState.RUNNING), chat(ChatState.FINISHED)).news.size)
         assertEquals(0, news(chat(ChatState.RUNNING), chat(ChatState.NEEDS_YOU, archived = true)).news.size)
+    }
+
+    @Test
+    fun afterARestartOnlyAChatThatStillWaitsSaysSo() {
+        val first = ChatNews.standing(listOf(chat(ChatState.NEEDS_YOU), chat(ChatState.FINISHED, unseen = true), chat(ChatState.NEEDS_YOU, archived = true)))
+        assertEquals(listOf(chat(ChatState.NEEDS_YOU)), first.news)
+        assertTrue(first.standing && first.settled.isEmpty())
     }
 
     @Test

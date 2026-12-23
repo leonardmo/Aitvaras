@@ -40,8 +40,8 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     /** A device that asked to join doesn't wait any more. The core names the notification this way. */
     fun withdrawWaiting(device: String) = manager.cancel("device-waiting-$device", 0)
 
-    /** News of a chat on a paired device. */
-    fun post(device: String, deviceName: String, chat: ChatSummary) {
+    /** News of a chat on a paired device. [quietIfShown]: no second alert when the notification is still there. */
+    fun post(device: String, deviceName: String, chat: ChatSummary, quietIfShown: Boolean = false) {
         val text = when (chat.state) {
             ChatState.NEEDS_YOU -> "Needs you on $deviceName"
             ChatState.FAILED -> "Failed on $deviceName"
@@ -49,12 +49,12 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
             else -> "Finished on $deviceName"
         }
         val open = Intent(context, MainActivity::class.java).putExtra(DEVICE, device).putExtra(CHAT, chat.id)
-        show(id(device, chat.id), if (chat.state == ChatState.NEEDS_YOU) NEEDS_YOU else CHATS, chat.title, text, open, if (chat.state == ChatState.NEEDS_YOU) "A chat needs you" else "News from a chat")
+        show(id(device, chat.id), if (chat.state == ChatState.NEEDS_YOU) NEEDS_YOU else CHATS, chat.title, text, open, if (chat.state == ChatState.NEEDS_YOU) "A chat needs you" else "News from a chat", quietIfShown)
     }
 
     fun withdraw(device: String, chat: String) = manager.cancel(id(device, chat), 0)
 
-    private fun show(id: String, channel: String, title: String, text: String, open: Intent?, locked: String) {
+    private fun show(id: String, channel: String, title: String, text: String, open: Intent?, locked: String, quietIfShown: Boolean = false) {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 33) return
         // One request code per subject, or Android would open the last chat from every notification.
         val tap = PendingIntent.getActivity(
@@ -63,7 +63,7 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         val hidden = builder(channel).setContentTitle(locked).build()
         manager.notify(
             id, 0,
-            builder(channel).setContentTitle(title).setContentText(text).setContentIntent(tap).setAutoCancel(true)
+            builder(channel).setContentTitle(title).setContentText(text).setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(quietIfShown)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden).build(),
         )
     }

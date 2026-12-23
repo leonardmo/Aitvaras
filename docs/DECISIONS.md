@@ -206,6 +206,19 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   The user can restrict it to chosen addresses: the app lists the device's
   addresses with labels (local network, likely VPN, public), so no lookup is
   needed. The port is random on first start and can be changed in settings.
+- **A resting device.** While both devices are in use, each checks a quiet
+  connection every 5 s and ends it after 10 s without an answer. A phone
+  whose app isn't on screen says that it rests. From then on only the other
+  device checks, about every two minutes (a sleeping phone's own timers
+  stand still), and it sends only what can become a notification. The rest
+  waits until the phone is in use again. A device can say this only of
+  itself, over its own connection. It opens nothing and keeps nothing open:
+  removing a resting device cuts it off at once. A device on an older
+  version doesn't know it and goes on checking every few seconds.
+- **No push service.** A phone hears from its devices over its own
+  connection. Google's push service would need a secret server key: a relay
+  run by the maintainer (against D4), or a Google project per user. It may
+  come later as an option with the user's own project.
 - **Pairing** runs only in a window the user opens (ten minutes, one use;
   one minute proved too short to copy a link from a server's terminal).
   The listening device shows a QR code or a link to paste; the server prints
