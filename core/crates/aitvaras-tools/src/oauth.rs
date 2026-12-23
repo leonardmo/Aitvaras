@@ -37,6 +37,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::secrets::McpSecrets;
+use crate::signed_in::SignedInClient;
+use crate::upstream::UpstreamError;
 
 /// How long a sign-in waits for the browser.
 pub const WINDOW: Duration = Duration::from_secs(600);
@@ -48,9 +50,9 @@ const MAX_REQUEST: usize = 16 * 1024;
 /// Browser connections read at the same time; more are closed.
 const MAX_OPEN: usize = 32;
 const CALLBACK: &str = "/callback";
-/// The secret's name. No header or variable can have it (`:`), so it never
-/// meets a setting's secret.
-const SECRET: &str = "oauth:session";
+/// The secret's name. A setting can't have it (`:`): `validate` refuses it,
+/// and so does the start of a server, for a definition from another device.
+pub(crate) const SECRET: &str = "oauth:session";
 /// How the user sees this app on the sign-in page.
 const CLIENT_NAME: &str = "Aitvaras";
 
@@ -238,6 +240,10 @@ struct Saved {
     url: String,
     /// Some services give one even to an app that asked for none.
     client_secret: Option<String>,
+    /// The challenge its service was found with: some servers name it only
+    /// there.
+    #[serde(default)]
+    challenge: Option<String>,
     credentials: StoredCredentials,
 }
 
@@ -279,8 +285,13 @@ pub(crate) struct Account {
     /// services that rotate refresh tokens end a sign-in whose old token
     /// comes twice.
     refreshing: Arc<tokio::sync::Mutex<()>>,
+    /// Held while one request renews the tokens, so the others that wait for
+    /// new ones find them. Taken before `refreshing`.
+    renewing: tokio::sync::Mutex<()>,
     /// What the server last said it wants (`WWW-Authenticate`).
     challenge: Mutex<Option<String>>,
+    /// The sign-in that works, but grants less than the server wants.
+    too_little: Mutex<Option<Uuid>>,
 }
 
 impl fmt::Debug for Account {
@@ -296,25 +307,29 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Account {
-    fn load(&self) -> Option<Saved> {
+    /// `Err`: the store is locked, so whether there is one isn't known.
+    fn load(&self) -> Result<Option<Saved>, SignInError> {
         let mut saved = lock(&self.saved);
         if saved.is_none() {
-            // Not remembered while locked: it opens later.
-            if self.secrets.locked() {
-                return None;
+            let text = self.secrets.get(self.server, SECRET);
+            if text.is_none() && self.secrets.locked() {
+                return Err(SignInError::Locked);
             }
-            // Nor is nothing: a store that refused to answer looks the same.
-            *saved = self
-                .secrets
-                .get(self.server, SECRET)
+            // Nothing isn't remembered: a store that refused to answer looks
+            // the same.
+            *saved = text
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .map(Some);
         }
-        saved.clone().flatten()
+        Ok(saved.clone().flatten())
+    }
+
+    fn known(&self) -> Option<Saved> {
+        self.load().ok().flatten()
     }
 
     fn for_url(&self, url: &str) -> Option<Saved> {
-        self.load().filter(|saved| saved.url == url)
+        self.known().filter(|saved| saved.url == url)
     }
 
     /// Writes `new` if `still` agrees with what is there at that moment. The
@@ -334,7 +349,7 @@ impl Account {
         let account = self.clone();
         // The Mac's Keychain can take a moment.
         tokio::task::spawn_blocking(move || {
-            account.load();
+            account.load()?;
             let mut saved = lock(&account.saved);
             if !still(saved.as_ref().and_then(Option::as_ref)) {
                 return Err(SignInError::Cancelled);
@@ -364,11 +379,29 @@ impl Account {
 
     /// The current tokens, to hide them where a server sends one back.
     pub(crate) fn tokens(&self) -> Vec<Zeroizing<String>> {
-        self.load().map(|saved| saved.secrets()).unwrap_or_default()
+        self.known()
+            .map(|saved| saved.secrets())
+            .unwrap_or_default()
+    }
+
+    pub(crate) async fn renewing(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.renewing.lock().await
+    }
+
+    /// What sends requests with this sign-in, or `None` without one.
+    pub(crate) async fn client(
+        self: &Arc<Self>,
+        url: &str,
+        http: &reqwest::Client,
+    ) -> Result<Option<SignedInClient>, SignInError> {
+        Ok(self
+            .manager(url)
+            .await?
+            .map(|manager| SignedInClient::new(http.clone(), self.clone(), manager)))
     }
 
     /// The `rmcp` client side for this sign-in, or `None` without one.
-    pub(crate) async fn manager(
+    async fn manager(
         self: &Arc<Self>,
         url: &str,
     ) -> Result<Option<AuthorizationManager>, SignInError> {
@@ -376,7 +409,7 @@ impl Account {
             return Ok(None);
         };
         let parsed = Url::parse(url).map_err(|_| SignInError::Unreachable)?;
-        let (mut manager, metadata) = discover(&parsed, None).await?;
+        let (mut manager, metadata) = discover(&parsed, saved.challenge.as_deref()).await?;
         manager.set_metadata(metadata);
         manager.set_credential_store(Tokens {
             account: self.clone(),
@@ -413,7 +446,9 @@ struct Tokens {
 
 impl Tokens {
     fn current(&self) -> Option<Saved> {
-        self.account.load().filter(|saved| saved.id == self.session)
+        self.account
+            .known()
+            .filter(|saved| saved.id == self.session)
     }
 
     async fn drop_tokens(&self) -> Result<(), AuthError> {
@@ -469,19 +504,36 @@ impl CredentialStore for Tokens {
     }
 }
 
-/// Whether `error` says the server wants a sign-in, and with which
-/// challenge.
-pub(crate) fn wants_sign_in(error: &(dyn std::error::Error + 'static)) -> Option<Option<String>> {
+/// A server's refusal that a sign-in answers.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Wanted {
+    /// What the server said it wants (`WWW-Authenticate`).
+    challenge: Option<String>,
+    /// The sign-in works; it only grants too little for this request.
+    pub(crate) more: bool,
+}
+
+/// Whether `error` says the server wants a sign-in.
+pub(crate) fn wants_sign_in(error: &(dyn std::error::Error + 'static)) -> Option<Wanted> {
+    let wanted = |challenge, more| Some(Wanted { challenge, more });
     let mut next = Some(error);
     while let Some(error) = next {
         if let Some(needed) = error.downcast_ref::<AuthRequiredError>() {
-            return Some(Some(needed.www_authenticate_header.clone()));
+            return wanted(Some(needed.www_authenticate_header.clone()), false);
         }
         if let Some(needed) = error.downcast_ref::<InsufficientScopeError>() {
-            return Some(Some(needed.www_authenticate_header.clone()));
+            return wanted(Some(needed.www_authenticate_header.clone()), true);
         }
-        if let Some(AuthError::AuthorizationRequired) = error.downcast_ref::<AuthError>() {
-            return Some(None);
+        match error.downcast_ref::<AuthError>() {
+            Some(AuthError::AuthorizationRequired) => return wanted(None, false),
+            // The service no longer knows this app: only a new sign-in, which
+            // registers it again, helps.
+            Some(AuthError::TokenRefreshFailed(reason))
+                if reason.contains("invalid_client") || reason.contains("unauthorized_client") =>
+            {
+                return wanted(None, false);
+            }
+            _ => {}
         }
         next = error.source();
     }
@@ -532,7 +584,9 @@ impl SignIns {
                     secrets: self.secrets.clone(),
                     saved: Mutex::new(None),
                     refreshing: Arc::default(),
+                    renewing: tokio::sync::Mutex::new(()),
                     challenge: Mutex::new(None),
+                    too_little: Mutex::new(None),
                 })
             })
             .clone()
@@ -548,27 +602,40 @@ impl SignIns {
         });
     }
 
-    /// The server refused a request for want of a sign-in.
-    pub(crate) fn needed(&self, server: Uuid, challenge: Option<String>) {
+    /// The server refused a request for want of a sign-in. Returns what the
+    /// agent hears.
+    pub(crate) fn needed(&self, server: Uuid, wanted: Wanted) -> UpstreamError {
         let account = self.account_of(server);
-        if challenge.is_some() {
-            *lock(&account.challenge) = challenge;
+        // It may have one that can't be read yet.
+        let Ok(saved) = account.load() else {
+            return UpstreamError::SecretsLocked;
+        };
+        if wanted.challenge.is_some() {
+            *lock(&account.challenge) = wanted.challenge;
+        }
+        if wanted.more {
+            *lock(&account.too_little) = saved.as_ref().map(|saved| saved.id);
         }
         // A browser window that's open stays: it's the answer to this.
-        if lock(&self.flows).contains_key(&server) {
-            return;
+        if !lock(&self.flows).contains_key(&server) {
+            let before = self.states.borrow().get(&server).cloned();
+            let again = saved.is_some()
+                || matches!(
+                    before,
+                    Some(SignInState::SignedIn | SignInState::Needed { again: true })
+                );
+            self.set(server, SignInState::Needed { again });
         }
-        let before = self.states.borrow().get(&server).cloned();
-        let again = account.load().is_some()
-            || matches!(
-                before,
-                Some(SignInState::SignedIn | SignInState::Needed { again: true })
-            );
-        self.set(server, SignInState::Needed { again });
+        UpstreamError::SignIn
     }
 
     pub(crate) fn connected(&self, server: Uuid) {
-        if !lock(&self.flows).contains_key(&server) {
+        let account = self.account_of(server);
+        // Another connection with a sign-in that grants too little changes
+        // nothing: the user still has to sign in again.
+        let too_little = *lock(&account.too_little);
+        let still = too_little.is_some() && too_little == account.known().map(|saved| saved.id);
+        if !still && !lock(&self.flows).contains_key(&server) {
             self.set(server, SignInState::SignedIn);
         }
     }
@@ -671,7 +738,8 @@ impl SignIns {
         }
     }
 
-    /// Forgets the server's tokens, its open sign-in included.
+    /// Forgets the server's tokens, its open sign-in included. While the
+    /// secret store is locked it can't, and says so.
     pub(crate) async fn forget(&self, server: Uuid) -> Result<(), SignInError> {
         let flow = lock(&self.flows).remove(&server);
         if let Some(flow) = flow {
@@ -680,15 +748,17 @@ impl SignIns {
         let account = self.account_of(server);
         let result = {
             let _guard = account.refreshing.clone().lock_owned().await;
-            // Nothing is written where nothing was kept.
-            if account.load().is_some() {
-                account.replace(None, |_| true).await
-            } else {
-                Ok(())
+            match account.load() {
+                Ok(Some(_)) => account.replace(None, |_| true).await,
+                // Nothing is written where nothing was kept.
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
             }
         };
-        self.states
-            .send_if_modified(|states| states.remove(&server).is_some());
+        if result.is_ok() {
+            self.states
+                .send_if_modified(|states| states.remove(&server).is_some());
+        }
         result
     }
 
@@ -720,6 +790,7 @@ struct WaitingForBrowser {
     /// Where `rmcp` puts the new tokens before they're saved.
     fresh: InMemoryCredentialStore,
     client_secret: Option<String>,
+    challenge: Option<String>,
     url: String,
     account: Arc<Account>,
     stop: CancellationToken,
@@ -788,6 +859,7 @@ async fn prepare(
         manager,
         fresh,
         client_secret: client.client_secret,
+        challenge,
         url: url.to_owned(),
         account: account.clone(),
         stop: stop.clone(),
@@ -954,6 +1026,7 @@ impl WaitingForBrowser {
             id: Uuid::new_v4(),
             url: self.url.clone(),
             client_secret: self.client_secret.clone(),
+            challenge: self.challenge.clone(),
             credentials,
         };
         let stop = self.stop.clone();

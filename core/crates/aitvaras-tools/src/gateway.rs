@@ -39,6 +39,10 @@ pub enum GatewayError {
     Io(#[from] std::io::Error),
 }
 
+/// How often it looks whether the secret store has opened, while a removed
+/// server's tokens are still in it.
+const RETRY_FORGET: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The MCP gateway of one peer. Create it inside a Tokio runtime; dropping
 /// it stops its background work and ends every session.
 pub struct Gateway {
@@ -58,8 +62,8 @@ pub(crate) struct Inner {
     launches: Arc<Launches>,
     upstreams: Upstreams,
     sign_ins: Arc<SignIns>,
-    /// The servers at the last look, to notice a removed one.
-    known: Mutex<HashSet<Uuid>>,
+    /// The removed servers whose tokens are gone.
+    forgotten: tokio::sync::Mutex<HashSet<Uuid>>,
     changes: upstream::ChangeSender,
     sessions: Mutex<HashMap<u64, Peer<RoleServer>>>,
     next_session: AtomicU64,
@@ -120,7 +124,7 @@ impl Gateway {
             launches: Arc::new(Launches::default()),
             upstreams: Upstreams::new(timeouts, sign_ins.clone()),
             sign_ins,
-            known: Mutex::default(),
+            forgotten: tokio::sync::Mutex::default(),
             changes,
             sessions: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(0),
@@ -820,31 +824,34 @@ impl Inner {
     }
 
     async fn refresh(&self) {
-        let read = self.read(|s| s.read(mcp::list_mcp_servers)).await;
-        // Only a list that was read says a server is gone.
-        if let Ok(live) = &read {
-            self.forget_removed(live).await;
-        }
-        self.upstreams.retain(&read.unwrap_or_default());
+        let live = self.read(|s| s.read(mcp::list_mcp_servers)).await;
+        self.upstreams.retain(&live.unwrap_or_default());
+        self.forget_removed().await;
         self.notify_all().await;
     }
 
     /// A removed server's tokens go with it, however it was removed: here,
-    /// by a proposal, or on another device.
-    async fn forget_removed(&self, live: &[McpServerRecord]) {
-        let live: HashSet<Uuid> = live.iter().map(|record| record.id).collect();
-        let gone: Vec<Uuid> = {
-            let mut known = self
-                .known
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let gone = known.difference(&live).copied().collect();
-            *known = live;
-            gone
+    /// by a proposal, or on another device, and also while the app was
+    /// closed. False: some are still there (the secret store is locked).
+    async fn forget_removed(&self) -> bool {
+        let Ok(gone) = self.read(|s| s.read(mcp::deleted_mcp_servers)).await else {
+            return false;
         };
+        let mut forgotten = self.forgotten.lock().await;
+        forgotten.retain(|server| gone.contains(server));
+        let mut all = true;
         for server in gone {
-            let _ = self.sign_ins.forget(server).await;
+            if forgotten.contains(&server) {
+                continue;
+            }
+            match self.sign_ins.forget(server).await {
+                Ok(()) => {
+                    forgotten.insert(server);
+                }
+                Err(_) => all = false,
+            }
         }
+        all
     }
 
     async fn notify_all(&self) {
@@ -908,14 +915,18 @@ async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Cha
         Some(inner) => inner.shutdown.clone(),
         None => return,
     };
-    if let Some(inner) = inner.upgrade()
-        && let Ok(live) = inner.read(|s| s.read(mcp::list_mcp_servers)).await
-    {
-        inner.forget_removed(&live).await;
-    }
+    let mut all_forgotten = false;
+    let mut retry = tokio::time::interval(RETRY_FORGET);
     loop {
         let change = tokio::select! {
             change = changes.recv() => change,
+            _ = retry.tick(), if !all_forgotten => {
+                let Some(inner) = inner.upgrade() else {
+                    return;
+                };
+                all_forgotten = inner.forget_removed().await;
+                continue;
+            }
             () = shutdown.cancelled() => return,
         };
         let relevant = match change {
@@ -930,6 +941,7 @@ async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Cha
             return;
         };
         inner.refresh().await;
+        all_forgotten = false;
     }
 }
 

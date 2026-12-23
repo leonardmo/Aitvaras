@@ -129,6 +129,12 @@ async fn setup_in(window: Duration) -> Setup {
 }
 
 impl Setup {
+    fn restarted(self) -> Self {
+        self.gateway.stop();
+        let gateway = Gateway::new(self.store.clone(), self.engine.clone(), self.keys.clone());
+        Setup { gateway, ..self }
+    }
+
     async fn add(&self, name: &str, url: &str, headers: Vec<Setting>) -> McpServerRecord {
         let definition = McpServerDefinition {
             name: name.into(),
@@ -325,12 +331,7 @@ async fn one_sign_in_serves_every_chat_and_survives_a_restart() {
     assert_eq!(first.check().await, "reachable");
     assert_eq!(second.check().await, "reachable");
 
-    s.gateway.stop();
-    let again = Gateway::new(s.store.clone(), s.engine.clone(), s.keys.clone());
-    let s = Setup {
-        gateway: again,
-        ..s
-    };
+    let s = s.restarted();
     assert_eq!(s.agent().await.check().await, "reachable");
     assert_eq!(s.state(&server), Some(SignInState::SignedIn));
     assert_eq!(w.service.seen("/token").len(), 1);
@@ -362,6 +363,37 @@ async fn tokens_are_renewed_once_for_everyone() {
     assert_eq!(refreshes.len(), 1);
     assert_eq!(refreshes[0].form()["refresh_token"], "refresh-token-1");
     assert!(s.keys.everything().contains("refresh-token-2"));
+}
+
+/// Two projects have connections of their own, but one sign-in.
+#[tokio::test(flavor = "multi_thread")]
+async fn projects_share_one_renewal() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    w.change(|b| b.lifetime = 0);
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    browse(&w.sign_in_on(&prompt.url)).await;
+    s.ended(&server).await;
+    w.change(|b| {
+        b.lifetime = 3600;
+        b.token_delay = Duration::from_millis(200);
+    });
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, second) = tokio::join!(
+        s.gateway.check_server(&server, one.path()),
+        s.gateway.check_server(&server, two.path()),
+    );
+    assert_eq!((first.unwrap().len(), second.unwrap().len()), (1, 1));
+    assert_eq!(w.service.seen("/token").len(), 2);
+
+    // The same when the server stops taking a token before its time.
+    w.change(|b| b.valid.clear());
+    let (first, second) = tokio::join!(
+        s.gateway.check_server(&server, one.path()),
+        s.gateway.check_server(&server, two.path()),
+    );
+    assert_eq!((first.unwrap().len(), second.unwrap().len()), (1, 1));
+    assert_eq!(w.service.seen("/token").len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -477,6 +509,171 @@ async fn a_closed_or_failing_secret_store_keeps_nothing_and_says_why() {
 
 async fn agent_is_refused(s: &Setup) -> bool {
     s.agent().await.check().await.contains("sign in")
+}
+
+/// Locked isn't empty: signing out says that it couldn't, and a removed
+/// server's tokens go once the store opens, even after a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_store_never_passes_for_signed_out() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let s = s.restarted();
+    *s.keys.closed.lock().unwrap() = true;
+
+    // The agent hears what is wrong, and no sign-in is asked for.
+    let refused = s.agent().await.check().await;
+    assert!(refused.contains("aren't open yet"), "{refused}");
+    assert_eq!(s.state(&server), None);
+    assert_eq!(
+        s.gateway.sign_out(server.id).await,
+        Err(SignInError::Locked)
+    );
+
+    let id = server.id;
+    s.store
+        .write(move |ctx| ctx.delete_mcp_server(id))
+        .await
+        .unwrap();
+    s.gateway.refresh().await;
+    assert!(s.keys.everything().contains("refresh-token-1"));
+    let s = s.restarted();
+    *s.keys.closed.lock().unwrap() = false;
+    s.gateway.refresh().await;
+    assert!(!s.keys.everything().contains("token-1"));
+}
+
+/// One tool that wants more access doesn't end what runs next to it, and
+/// the request for more stays until the user signed in again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_call_leaves_the_others_alone() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    w.change(|b| b.slow_tool = Some(Duration::from_secs(2)));
+    s.sign_in(&w, &server).await;
+    let (first, second) = (s.agent().await, s.agent().await);
+    let refused = async {
+        while !w.mcp.all().iter().any(|r| r.body.contains("\"slow\"")) {
+            tokio::task::yield_now().await;
+        }
+        w.change(|b| b.wants_scope = Some("write".into()));
+        let refused = second.check().await;
+        // Signing in again doesn't end the running call either.
+        s.sign_in(&w, &server).await;
+        w.change(|b| b.wants_scope = None);
+        assert_eq!(second.check().await, "reachable");
+        refused
+    };
+    let (slow, refused) = tokio::join!(first.call("tracker__slow"), refused);
+    assert_eq!(text(&slow), "slow but done");
+    assert!(refused.contains("sign in"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn too_little_access_is_remembered_until_the_next_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    w.change(|b| b.wants_scope = Some("write".into()));
+    let agent = s.agent().await;
+    agent.check().await;
+    let again = Some(SignInState::Needed { again: true });
+    assert_eq!(s.state(&server), again);
+    // Another connection works, with the same sign-in.
+    s.gateway
+        .check_server(&server, &std::env::temp_dir())
+        .await
+        .unwrap();
+    assert_eq!(s.state(&server), again);
+    w.change(|b| b.wants_scope = None);
+    s.sign_in(&w, &server).await;
+    assert_eq!(agent.check().await, "reachable");
+    assert_eq!(s.state(&server), Some(SignInState::SignedIn));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_that_forgot_the_app_asks_again() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    w.change(|b| b.lifetime = 0);
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    browse(&w.sign_in_on(&prompt.url)).await;
+    s.ended(&server).await;
+    w.change(|b| {
+        b.client_dropped = true;
+        b.lifetime = 3600;
+    });
+    let agent = s.agent().await;
+    let refused = agent.check().await;
+    assert!(refused.contains("sign in"), "{refused}");
+    assert_eq!(s.state(&server), Some(SignInState::Needed { again: true }));
+    s.sign_in(&w, &server).await;
+    assert_eq!(agent.check().await, "reachable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_named_only_in_the_refusal_works_after_a_restart() {
+    let (w, s) = (World::start().await, setup().await);
+    w.change(|b| b.hidden_metadata = true);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    assert!(agent_is_refused(&s).await);
+    s.sign_in(&w, &server).await;
+    assert_eq!(s.agent().await.check().await, "reachable");
+    let s = s.restarted();
+    assert_eq!(s.agent().await.check().await, "reachable");
+}
+
+/// The service drops a refresh token when it answers. An agent stopped in
+/// that moment must not cost the user the sign-in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_call_keeps_the_renewed_tokens() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    // Good for the first call, and due for a renewal a moment later.
+    w.change(|b| b.lifetime = 2);
+    s.sign_in(&w, &server).await;
+    let agent = s.agent().await;
+    assert_eq!(agent.check().await, "reachable");
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let before = w.service.seen("/token").len();
+    w.change(|b| {
+        b.lifetime = 3600;
+        b.token_delay = Duration::from_millis(500);
+    });
+    tokio::select! {
+        _ = agent.check() => panic!("the renewal didn't wait"),
+        () = async {
+            while w.service.seen("/token").len() == before {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    // Its launch ends, and everything it waited for.
+    drop(agent);
+    w.change(|b| b.token_delay = Duration::ZERO);
+    assert_eq!(s.agent().await.check().await, "reachable");
+    assert_eq!(s.state(&server), Some(SignInState::SignedIn));
+    assert_eq!(w.service.seen("/token").len(), before + 1);
+}
+
+/// A definition from another device can't ask for the sign-in by its name.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_setting_reads_the_saved_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    let mut server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    server.definition.transport = McpTransport::Stdio {
+        command: "/usr/bin/true".into(),
+        args: vec![],
+        env: vec![Setting {
+            name: "oauth:session".into(),
+            value: SettingValue::Secret,
+        }],
+    };
+    assert!(server.definition.validate().is_err());
+    let refused = s.gateway.check_server(&server, s.dir.path()).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("reserved name"), "{refused}");
 }
 
 // ---- Attacks on the callback ----------------------------------------------
@@ -675,6 +872,11 @@ async fn hostile_sign_in_services_are_refused_before_anything_is_sent() {
         json!({"token_endpoint": "http://sign-in.example/token"}),
         json!({"registration_endpoint": "http://sign-in.example/register"}),
         json!({"authorization_endpoint": "javascript:alert(1)"}),
+        // Machines in the user's network.
+        json!({"token_endpoint": "https://10.0.0.1/token"}),
+        json!({"token_endpoint": "https://169.254.169.254/token"}),
+        json!({"registration_endpoint": "https://192.168.1.1/register"}),
+        json!({"authorization_endpoint": "https://[fd00::1]/authorize"}),
         json!({"authorization_endpoint": "file:///etc/passwd"}),
         json!({"authorization_endpoint": "https://user:pw@sign-in.example/authorize"}),
         // Would choose the state, or where the code goes, for us.
@@ -760,6 +962,20 @@ async fn a_changed_address_or_sign_in_service_never_gets_the_old_tokens() {
     s.gateway.refresh().await;
     assert!(agent_is_refused(&s).await);
     assert!(other.mcp.all().iter().all(|r| r.bearer().is_none()));
+
+    // Nor does another address at the same sign-in service.
+    let (site, service) = (World::start().await, w.service.address.clone());
+    site.change(|b| b.services = Some(vec![format!("http://{service}")]));
+    let same_service = s.add("twin", &w.url(), vec![]).await;
+    s.sign_in(&w, &same_service).await;
+    let mut moved = same_service.clone();
+    moved.definition.transport = McpTransport::Http {
+        url: site.url(),
+        headers: vec![],
+    };
+    assert!(s.gateway.check_server(&moved, s.dir.path()).await.is_err());
+    assert!(!site.mcp.all().is_empty());
+    assert!(site.mcp.all().iter().all(|r| r.bearer().is_none()));
 
     // The same server now names another sign-in service: a renewal there
     // would hand it the refresh token.

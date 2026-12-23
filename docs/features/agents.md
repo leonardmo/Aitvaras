@@ -374,10 +374,13 @@ title generation, routine review, drafting a proposal, and the like.
   - **Tokens** live only in the device's secret store, tied to the server's
     exact address: a definition that names another address, or a server that
     names another sign-in service, doesn't get them. They are renewed at the
-    gateway, once for everyone who waits. A request with a token follows no
+    gateway, one renewal at a time, and a renewal is saved even when the call
+    that needed it is stopped. A request with a token follows no
     redirect. Tool results and errors that carry one back are withheld.
-    Removing a server or signing out forgets them here; the service isn't
-    told, so its own page can still list the sign-in.
+    Removing a server or signing out forgets them here; while the secret
+    store is locked, signing out says that it can't, and a removed server's
+    tokens go once the store opens. The service isn't told, so its own page can
+    still list the sign-in.
   - **When it runs out,** or the server wants more access than it granted,
     the agent's call returns an error that says the user has to sign in, and
     the server's state becomes "sign in again".
@@ -385,7 +388,8 @@ title generation, routine review, drafting a proposal, and the like.
     named by a client ID document, servers on another device or on a private
     address behind a name, and a server with its own `Authorization` header,
     which keeps using that key.
-  - Code: `aitvaras-tools/src/oauth.rs` over `rmcp`'s client. Its attack tests
+  - Code: `aitvaras-tools/src/oauth.rs` and `signed_in.rs` over `rmcp`'s
+    client. Its attack tests
     are in `tests/oauth.rs` there.
 - **Across devices.** Server definitions replicate; secrets don't. A server
   runs on **every device** (each with its own secrets) or on **one device,

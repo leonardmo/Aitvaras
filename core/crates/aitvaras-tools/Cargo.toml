@@ -27,6 +27,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# The stream type in `rmcp`'s HTTP client trait.
+sse-stream = "0.2"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "io-std"] }
 tokio-util = "0.7"

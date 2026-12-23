@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,6 @@ use rmcp::model::{
     ProtocolVersion, Tool as McpTool,
 };
 use rmcp::service::{ClientInitializeError, NotificationContext, RunningService};
-use rmcp::transport::auth::AuthClient;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
@@ -26,7 +26,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::MAX_TOOL_NAME;
-use crate::oauth::{Account, SignInError, SignIns, wants_sign_in};
+use crate::oauth::{Account, SECRET, SignInError, SignIns, wants_sign_in};
 use crate::secrets::McpSecrets;
 
 /// Variables a stdio server inherits from Aitvaras's own environment, as
@@ -83,9 +83,8 @@ pub enum UpstreamError {
     SecretsLocked,
     /// For the agent too, so it says what to do and what not.
     #[error(
-        "the user has to sign in to it in the browser first. Aitvaras shows them the sign-in: \
-         tell them, don't look for a key or send them to a terminal, and try again once they \
-         have signed in"
+        "the user has to sign in to it first. Aitvaras shows them how: tell them, don't ask \
+         for a key or send them to a terminal, and try again once they have"
     )]
     SignIn,
     #[error("the server couldn't start: {0}")]
@@ -110,6 +109,9 @@ pub(crate) struct Upstream {
     /// The server's browser sign-in, where it can have one.
     account: Option<Arc<Account>>,
     sign_ins: Arc<SignIns>,
+    /// The server no longer takes its sign-in: the next call starts it
+    /// again. Calls that run on it go on.
+    outdated: AtomicBool,
     list_timeout: Duration,
     service: RunningService<RoleClient, Client>,
     tools: RwLock<Vec<McpTool>>,
@@ -129,7 +131,7 @@ impl Upstream {
     }
 
     pub(crate) fn is_closed(&self) -> bool {
-        self.service.is_closed()
+        self.service.is_closed() || self.outdated.load(Ordering::Relaxed)
     }
 
     /// Fetches the tool list again. Tools whose namespaced name the CLIs
@@ -201,12 +203,13 @@ impl Upstream {
 
     fn failed(&self, error: &(dyn std::error::Error + 'static)) -> UpstreamError {
         if self.account.is_some()
-            && let Some(challenge) = wants_sign_in(error)
+            && let Some(wanted) = wants_sign_in(error)
         {
-            self.sign_ins.needed(self.server, challenge);
-            // It starts again with the new sign-in.
-            self.service.cancellation_token().cancel();
-            return UpstreamError::SignIn;
+            // One tool that wants more says nothing about the others.
+            if !wanted.more {
+                self.outdated.store(true, Ordering::Relaxed);
+            }
+            return self.sign_ins.needed(self.server, wanted);
         }
         self.safe_error(error.to_string())
     }
@@ -279,6 +282,19 @@ impl State {
     fn stop(&mut self) {
         if let Some(old) = self.upstream.take() {
             old.service.cancellation_token().cancel();
+        }
+    }
+
+    /// Makes room for `record`'s next connection. With a new sign-in only,
+    /// the calls that run on the old one end by themselves: stopped, they
+    /// could be made twice.
+    fn replace(&mut self, record: &McpServerRecord) {
+        let same =
+            |old: &Arc<Upstream>| old.account.is_some() && old.definition == record.definition;
+        if self.upstream.as_ref().is_some_and(same) {
+            self.upstream = None;
+        } else {
+            self.stop();
         }
     }
 }
@@ -380,7 +396,7 @@ impl Upstreams {
         {
             return Err(failure.error.clone());
         }
-        state.stop();
+        state.replace(record);
         let digest = environment.digest;
         let started = match start(
             record,
@@ -487,6 +503,11 @@ fn environment(
     let mut credentials = Vec::new();
     let mut digest = Sha256::new();
     for setting in settings {
+        if setting.name == SECRET {
+            return Err(UpstreamError::Start(
+                "one of its settings has a reserved name".into(),
+            ));
+        }
         let value = match &setting.value {
             SettingValue::Plain(value) => Zeroizing::new(value.clone()),
             SettingValue::Secret => {
@@ -560,19 +581,23 @@ async fn start(
         McpTransport::Http { url, headers } => {
             let (http, config) = http_client(&record.definition, url, headers, &environment)?;
             let connect = async {
-                let manager = match &environment.account {
-                    Some(account) => account.manager(url).await.map_err(|error| match error {
-                        SignInError::Locked => UpstreamError::SecretsLocked,
-                        _ => UpstreamError::Start(
-                            "its sign-in service didn't answer as expected".into(),
-                        ),
-                    })?,
+                let signed_in = match &environment.account {
+                    Some(account) => {
+                        account
+                            .client(url, &http)
+                            .await
+                            .map_err(|error| match error {
+                                SignInError::Locked => UpstreamError::SecretsLocked,
+                                _ => UpstreamError::Start(
+                                    "its sign-in service didn't answer as expected".into(),
+                                ),
+                            })?
+                    }
                     None => None,
                 };
-                let signed_in = manager.is_some();
-                let served = match manager {
-                    Some(manager) => {
-                        let http = AuthClient::new(http, manager);
+                let has_token = signed_in.is_some();
+                let served = match signed_in {
+                    Some(http) => {
                         let transport = StreamableHttpClientTransport::with_client(http, config);
                         client.serve(transport).await
                     }
@@ -583,7 +608,7 @@ async fn start(
                 };
                 match served {
                     Ok(service) => {
-                        if signed_in {
+                        if has_token {
                             sign_ins.connected(record.id);
                         }
                         Ok(service)
@@ -596,9 +621,8 @@ async fn start(
                             error => wants_sign_in(error),
                         };
                         match wanted {
-                            Some(challenge) if environment.account.is_some() => {
-                                sign_ins.needed(record.id, challenge);
-                                Err(UpstreamError::SignIn)
+                            Some(wanted) if environment.account.is_some() => {
+                                Err(sign_ins.needed(record.id, wanted))
                             }
                             _ => Err(UpstreamError::Start("HTTP negotiation failed".into())),
                         }
@@ -614,6 +638,7 @@ async fn start(
         server: record.id,
         account: environment.account,
         sign_ins: sign_ins.clone(),
+        outdated: AtomicBool::new(false),
         name: record.definition.name.clone(),
         definition: record.definition.clone(),
         secrets: environment.digest,

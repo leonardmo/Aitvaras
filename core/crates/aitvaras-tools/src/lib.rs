@@ -36,6 +36,7 @@ pub mod outside;
 pub mod own;
 pub mod secrets;
 mod session;
+mod signed_in;
 pub mod socket;
 pub mod title;
 mod tool;

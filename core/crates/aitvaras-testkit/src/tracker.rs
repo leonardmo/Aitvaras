@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -43,6 +44,8 @@ pub struct Response {
     pub status: &'static str,
     pub headers: Vec<(&'static str, String)>,
     pub body: String,
+    /// How long the client waits for it, after everything has happened.
+    pub delay: Duration,
 }
 
 impl Response {
@@ -51,6 +54,7 @@ impl Response {
             status: "200 OK",
             headers: vec![("Content-Type", "application/json".into())],
             body: body.to_string(),
+            delay: Duration::ZERO,
         }
     }
 
@@ -59,6 +63,7 @@ impl Response {
             status,
             headers: vec![],
             body: String::new(),
+            delay: Duration::ZERO,
         }
     }
 
@@ -147,6 +152,7 @@ async fn serve(stream: TcpStream, handler: Handler, log: Arc<Mutex<Vec<Request>>
     };
     log.lock().unwrap().push(request.clone());
     let response = handler(&request);
+    tokio::time::sleep(response.delay).await;
     let mut head = format!(
         "HTTP/1.1 {}\r\nConnection: close\r\nContent-Length: {}\r\n",
         response.status,
@@ -177,6 +183,15 @@ pub struct Behaviour {
     /// `expires_in` of new tokens.
     pub lifetime: u64,
     pub refresh_refused: bool,
+    /// The service no longer knows the app, so it renews nothing.
+    pub client_dropped: bool,
+    /// How long a token's answer takes.
+    pub token_delay: Duration,
+    /// Offers a second tool, `slow`, whose answer takes this long.
+    pub slow_tool: Option<Duration>,
+    /// Names its metadata only in the 401 of a POST, at an address of its
+    /// own.
+    pub hidden_metadata: bool,
     /// Where `/mcp` and `/token` send the client instead of answering.
     pub redirect_mcp: Option<String>,
     pub redirect_token: Option<String>,
@@ -201,6 +216,10 @@ impl Default for Behaviour {
             valid: vec![],
             lifetime: 3600,
             refresh_refused: false,
+            client_dropped: false,
+            token_delay: Duration::ZERO,
+            slow_tool: None,
+            hidden_metadata: false,
             redirect_mcp: None,
             redirect_token: None,
             client_secret: None,
@@ -344,6 +363,7 @@ fn sign_in_service(base: &str, shared: &Shared, request: &Request) -> Response {
                     html(&back),
                     html(&no)
                 ),
+                delay: Duration::ZERO,
             }
         }
         "/token" => {
@@ -356,8 +376,18 @@ fn sign_in_service(base: &str, shared: &Shared, request: &Request) -> Response {
                 "authorization_code" => {
                     b.codes.remove(&form["code"]) == Some(challenge_of(&form["code_verifier"]))
                 }
-                _ => !b.refresh_refused,
+                // A refresh token works once.
+                _ => {
+                    !b.refresh_refused
+                        && form["refresh_token"] == format!("refresh-token-{}", b.issued)
+                }
             };
+            if b.client_dropped && form["grant_type"] == "refresh_token" {
+                return Response {
+                    status: "401 Unauthorized",
+                    ..Response::json(json!({"error": "invalid_client"}))
+                };
+            }
             if !fine || !form.contains_key("resource") {
                 return Response {
                     status: "400 Bad Request",
@@ -367,12 +397,15 @@ fn sign_in_service(base: &str, shared: &Shared, request: &Request) -> Response {
             b.issued += 1;
             let access = format!("access-token-{}", b.issued);
             b.valid = vec![access.clone()];
-            Response::json(json!({
-                "access_token": access,
-                "refresh_token": format!("refresh-token-{}", b.issued),
-                "token_type": "Bearer",
-                "expires_in": b.lifetime,
-            }))
+            Response {
+                delay: b.token_delay,
+                ..Response::json(json!({
+                    "access_token": access,
+                    "refresh_token": format!("refresh-token-{}", b.issued),
+                    "token_type": "Bearer",
+                    "expires_in": b.lifetime,
+                }))
+            }
         }
         _ => Response::empty("404 Not Found"),
     }
@@ -380,11 +413,13 @@ fn sign_in_service(base: &str, shared: &Shared, request: &Request) -> Response {
 
 fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> Response {
     let b = shared.lock().unwrap();
-    let named = format!("{base}/.well-known/oauth-protected-resource/mcp");
-    if request
-        .path
-        .starts_with("/.well-known/oauth-protected-resource")
-    {
+    let place = if b.hidden_metadata {
+        "/about-sign-in"
+    } else {
+        "/.well-known/oauth-protected-resource"
+    };
+    let named = format!("{base}{place}/mcp");
+    if request.path.starts_with(place) {
         if b.no_metadata {
             return Response::empty("404 Not Found");
         }
@@ -405,6 +440,9 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
     if let Some(to) = &b.redirect_mcp {
         return Response::empty("307 Temporary Redirect").with("Location", to.clone());
     }
+    if b.hidden_metadata && request.method != "POST" {
+        return Response::empty("405 Method Not Allowed");
+    }
     let token = request.bearer().unwrap_or_default().to_owned();
     if !b.valid.contains(&token) {
         let challenge = if b.no_metadata {
@@ -421,17 +459,29 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
     if asked["id"].is_null() {
         return Response::empty("202 Accepted");
     }
+    let mut delay = Duration::ZERO;
     let result = match asked["method"].as_str().unwrap() {
         "initialize" => json!({
             "protocolVersion": asked["params"]["protocolVersion"],
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "tracker", "version": "1"},
         }),
-        "tools/list" => json!({"tools": [{
-            "name": "check",
-            "inputSchema": {"type": "object"},
-            "annotations": {"readOnlyHint": true},
-        }]}),
+        "tools/list" => {
+            let tool = |name| {
+                json!({
+                    "name": name,
+                    "inputSchema": {"type": "object"},
+                    "annotations": {"readOnlyHint": true},
+                })
+            };
+            let mut tools = vec![tool("check")];
+            tools.extend(b.slow_tool.map(|_| tool("slow")));
+            json!({ "tools": tools })
+        }
+        "tools/call" if asked["params"]["name"] == "slow" => {
+            delay = b.slow_tool.unwrap_or_default();
+            json!({"content": [{"type": "text", "text": "slow but done"}]})
+        }
         "tools/call" => {
             if let Some(scope) = &b.wants_scope {
                 return Response::empty("403 Forbidden").with(
@@ -451,5 +501,8 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
         }
         other => panic!("unexpected method: {other}"),
     };
-    Response::json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result}))
+    Response {
+        delay,
+        ..Response::json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result}))
+    }
 }
