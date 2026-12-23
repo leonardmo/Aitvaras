@@ -1366,6 +1366,14 @@ async fn continue_with_the_running_agent_releases_the_card() {
     assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
     assert!(s.store.read(|c| backends::wait(c, chat)).unwrap().is_some());
     let seq = s.chat(chat).rows;
+    // As after Stop: nothing goes by itself until the user acts.
+    s.store
+        .write(move |ctx| {
+            aitvaras_store::turns::pause_automation(ctx, chat, true)?;
+            aitvaras_store::turns::set_queue_paused(ctx, chat, true)
+        })
+        .await
+        .unwrap();
 
     s.service.continue_with(chat, seq, CLAUDE).await.unwrap();
     let claude = next_agent(&s, &again, 1).await;
@@ -1385,7 +1393,7 @@ async fn continue_with_the_running_agent_releases_the_card() {
 /// #441: the held message is deleted while its switch is under way (the
 /// old agent takes a while to end). Without the message no turn starts, so
 /// the chat doesn't go to the new agent with nothing sent: the switch
-/// waits for the next message.
+/// waits for the next message, and the card goes with its message.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_deleted_during_its_switch_leaves_the_switch_waiting() {
     let (s, fake) = with_models().await;
@@ -1411,9 +1419,16 @@ async fn a_message_deleted_during_its_switch_leaves_the_switch_waiting() {
     assert_eq!(record.ran, "claude");
     assert_eq!(fake.launched(), 1, "nothing went to Codex");
     assert!(!record.status.is_active(), "{:?}", record.status);
+    let card = s.store.read(|conn| backends::wait(conn, chat)).unwrap();
+    assert_eq!(card, None, "no card without its message");
 
-    // The next message takes the switch, with the answer already given.
+    // The next message is asked about with its own card.
     s.service.send(chat, "instead").await.unwrap();
+    idle(&s, chat, ChatStatus::NeedsYou).await;
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
     let codex = next_agent(&s, &fake, 2).await;
     assert_eq!(wait_sent(&codex, 1).await, ["instead"]);
     assert!(codex.catch_ups()[0].is_some());
@@ -1446,4 +1461,79 @@ async fn picking_the_old_agent_during_the_summary_sends_the_message_after_it() {
     assert_eq!(wait_sent(&claude, 2).await[1], "go on");
     assert!(s.queue(chat).is_empty());
     assert_eq!(fake.launched(), 2, "nothing went to Codex");
+}
+
+/// Review of #441: the summary came back empty, so the card is back and
+/// the queue still paused for it. The old agent starts a turn of its own
+/// and the user picks that agent again: when the turn has ended the held
+/// message goes, and doesn't wait in a queue paused for a summary nobody
+/// waits for.
+#[tokio::test(flavor = "multi_thread")]
+async fn picking_the_old_agent_after_a_failed_summary_lets_the_queue_go_on() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    for own_turn in [true, false] {
+        let (s, fake) = with_models().await;
+        let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+        let sent = claude.sent().len();
+        s.service
+            .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+            .await
+            .unwrap();
+        wait_sent(&claude, sent + 1).await;
+        claude.end_turn();
+        idle(&s, chat, ChatStatus::NeedsYou).await;
+
+        if own_turn {
+            claude.emit(AgentEvent::TurnStarted {
+                origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+            });
+            idle(&s, chat, ChatStatus::Running).await;
+        }
+        s.service.set_agent(chat, CLAUDE, "", "").await.unwrap();
+        if own_turn {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert_eq!(claude.sent().len(), sent + 1, "not into its turn");
+            claude.end_turn();
+        }
+        assert_eq!(wait_sent(&claude, sent + 2).await[sent + 1], "go on");
+        assert!(s.queue(chat).is_empty(), "own turn: {own_turn}");
+    }
+}
+
+/// Review of #441: the card's answers and picking an agent go one after
+/// the other. An answer that is already switching the chat finishes: the
+/// message goes to the new agent with that answer. Picking the old agent
+/// meanwhile is a switch back, from the next message.
+#[tokio::test(flavor = "multi_thread")]
+async fn picking_the_old_agent_during_the_switch_switches_back_afterwards() {
+    let (s, fake) = with_models().await;
+    let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+    claude.shutdown_ms.store(300, Ordering::SeqCst);
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    for _ in 0..500 {
+        if claude.shut_down.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    assert!(claude.shut_down.load(Ordering::SeqCst), "the switch began");
+    s.service.set_agent(chat, CLAUDE, "", "").await.unwrap();
+
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    let record = s.chat(chat);
+    assert_eq!(
+        (record.ran.as_str(), record.agent.as_str()),
+        ("codex", "claude")
+    );
+    let card = s.store.read(|conn| backends::wait(conn, chat)).unwrap();
+    assert_eq!(card, None);
+    codex.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    s.service.send(chat, "back").await.unwrap();
+    let claude = next_agent(&s, &fake, 3).await;
+    assert_eq!(wait_sent(&claude, 1).await, ["back"]);
 }

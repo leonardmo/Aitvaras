@@ -50,6 +50,14 @@ impl Wait {
             && !self.summary_lost(status)
     }
 
+    /// Summarize was answered at some point: the queue was paused for the
+    /// summary, and stays so when it failed and the card came back.
+    fn held_queue(&self) -> bool {
+        self.choice == Some(Choice::Summarize)
+            || self.summarizing_from.is_some()
+            || self.failed.is_some()
+    }
+
     /// A summary turn ended without its summary or its reason.
     fn summary_lost(&self, status: ChatStatus) -> bool {
         self.summarizing_from.is_some()
@@ -365,6 +373,11 @@ impl ChatService {
                 let Some(wait) = backends::release(ctx, chat)? else {
                     return Ok(false);
                 };
+                let wait: Wait = serde_json::from_str(&wait).unwrap_or_default();
+                if wait.held_queue() {
+                    // The queue was paused for the summary only.
+                    turns::set_queue_paused(ctx, chat, false)?;
+                }
                 if turn_open {
                     // That agent's turn is open at the card (one it started
                     // itself, or the summary): the status is the turn's own
@@ -372,11 +385,6 @@ impl ChatService {
                     // goes when it has ended, never into it.
                     if before.status == ChatStatus::NeedsYou {
                         chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)?;
-                    }
-                    let wait: Wait = serde_json::from_str(&wait).unwrap_or_default();
-                    if wait.summarizing(before.status) {
-                        // The queue was held for the summary only.
-                        turns::set_queue_paused(ctx, chat, false)?;
                     }
                     return Ok(false);
                 }
@@ -528,16 +536,18 @@ impl ChatService {
                         .iter()
                         .any(|item| item.id == id)
                 {
-                    return Err(StoreError::Refused("the message left the queue"));
+                    // Its card has nothing to ask about any more.
+                    backends::release(ctx, chat)?;
+                    return Ok(None);
                 }
                 let applied = backends::apply(ctx, chat, seen, catch_up.as_deref())?.is_some();
                 if applied {
                     backends::discard_wait(ctx, chat)?;
                 }
-                Ok(applied)
+                Ok(Some(applied))
             })
             .await;
-        if !matches!(applied, Ok(true)) {
+        if !matches!(applied, Ok(Some(true))) {
             // Not switched: the next Send makes the session of the agent
             // the chat runs on.
             let mut sessions = lock(&self.sessions);
@@ -551,7 +561,8 @@ impl ChatService {
             drop(sending);
             return match applied {
                 Err(error) => Err(error.into()),
-                Ok(_) => Ok(Gate::Retry),
+                Ok(None) => Err(StoreError::Refused("the message left the queue").into()),
+                Ok(Some(_)) => Ok(Gate::Retry),
             };
         }
         if let Some((text, how)) = made {
@@ -962,8 +973,17 @@ impl ChatService {
                 // card, as when that agent is picked (#443). The message
                 // it held goes after the continued turn, as it is.
                 let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
-                if !record.switch_pending() {
-                    backends::release(ctx, chat)?;
+                if !record.switch_pending()
+                    && let Some(wait) = backends::release(ctx, chat)?
+                {
+                    // The held message is the user's, as in `set_agent`: it
+                    // goes after the continued turn, also when the chat was
+                    // stopped or its queue waited for a summary.
+                    turns::pause_automation(ctx, chat, false)?;
+                    let wait: Wait = serde_json::from_str(&wait).unwrap_or_default();
+                    if wait.held_queue() {
+                        turns::set_queue_paused(ctx, chat, false)?;
+                    }
                 }
                 turns::cancel_auto_continue(ctx, chat).map(|_| ())
             })
