@@ -483,6 +483,26 @@ impl Session {
         }
     }
 
+    /// Cancels approvals still waiting on the policy, one request's or all,
+    /// without a write: from here on none of them can be approved. Returns
+    /// the calls whose cards are still to be cancelled.
+    fn cancel_approvals(&self, request: Option<&RequestId>) -> Vec<InvocationId> {
+        let mut approvals = lock(&self.approvals);
+        let calls = match request {
+            Some(request) => approvals.calls.remove(request).into_iter().collect(),
+            None => {
+                approvals.accepting = false;
+                std::mem::take(&mut approvals.calls)
+                    .into_values()
+                    .collect::<Vec<_>>()
+            }
+        };
+        calls
+            .into_iter()
+            .filter_map(|pending| pending.gate.cancel().then_some(pending.invocation))
+            .collect()
+    }
+
     /// Ends the current turn's claim: a starting turn sends nothing.
     fn cancel_turn(&self) -> u64 {
         self.turn.fetch_add(1, Ordering::SeqCst) + 1
@@ -1353,27 +1373,46 @@ impl ChatService {
     async fn pause_automation(&self, chat: ChatId) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
-        self.store
+        // Before any write, which can take a while: an approval that comes
+        // after Stop doesn't count.
+        let cancelled = if record.status.is_active() {
+            session.stop_tool_calls();
+            session.cancel_approvals(None)
+        } else {
+            Vec::new()
+        };
+        let paused = self
+            .store
             .write(move |ctx| turns::pause_automation(ctx, chat, true))
-            .await?;
+            .await;
+        self.end_cancelled(cancelled).await;
+        // Its waiting calls are gone, so the turn is stopped also when the
+        // pause couldn't be stored.
+        self.stop_turn(chat, &session).await?;
+        Ok(paused?)
+    }
+
+    /// Stops the chat's turn, if one runs.
+    async fn stop_turn(&self, chat: ChatId, session: &Arc<Session>) -> Result<(), ChatError> {
         // At the turn boundary the handoff holds the sending lock while the
         // chat is idle. Cancel the queued command even during that handoff.
-        if self.stop_compaction(&session) && !self.record(chat).await?.status.is_active() {
+        if self.stop_compaction(session) && !self.record(chat).await?.status.is_active() {
             return Ok(());
         }
         let stopped = {
             let _sending = session.sending.lock().await;
-            self.stop_compaction(&session);
+            self.stop_compaction(session);
             if !self.record(chat).await?.status.is_active() {
                 return Ok(());
             }
             let stopped = session.cancel_turn();
+            // What came since, or in a turn that was only starting.
             session.stop_tool_calls();
+            self.stop_approvals(session, None).await;
             let _ = self
                 .store
                 .write(move |ctx| chats::revoke_title(ctx, chat))
                 .await;
-            self.stop_approvals(&session, None).await;
             stopped
         };
         // Let completion events proceed while the CLI acknowledges Stop.
@@ -1388,7 +1427,7 @@ impl ChatService {
             let _sending = session.sending.lock().await;
             if session.is_current(stopped) && self.record(chat).await?.status.is_active() {
                 self.end_turn(
-                    &session,
+                    session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
                     ChatStatus::Stopped,
                 )
@@ -2946,10 +2985,12 @@ impl ChatService {
                 }
             }
         };
-        let result = tokio::select! {
-            biased;
-            () = pending.gate.cancelled() => return,
-            result = invoke => result,
+        let Some(result) = pending
+            .gate
+            .run(&self.engine, pending.invocation, invoke)
+            .await
+        else {
+            return;
         };
         {
             let mut approvals = lock(&session.approvals);
@@ -3347,22 +3388,11 @@ impl ChatService {
     /// Stops approvals still waiting on the policy: one request's, or all.
     /// Their cards are cancelled; one already decided stays as it is.
     async fn stop_approvals(&self, session: &Session, request: Option<&RequestId>) {
-        let invocations: Vec<InvocationId> = {
-            let mut approvals = lock(&session.approvals);
-            let calls = match request {
-                Some(request) => approvals.calls.remove(request).into_iter().collect(),
-                None => {
-                    approvals.accepting = false;
-                    std::mem::take(&mut approvals.calls)
-                        .into_values()
-                        .collect::<Vec<_>>()
-                }
-            };
-            calls
-                .into_iter()
-                .filter_map(|pending| pending.gate.cancel().then_some(pending.invocation))
-                .collect()
-        };
+        self.end_cancelled(session.cancel_approvals(request)).await;
+    }
+
+    /// Cancels the cards of calls [`Session::cancel_approvals`] cancelled.
+    async fn end_cancelled(&self, invocations: Vec<InvocationId>) {
         for invocation in invocations {
             let _ = self.engine.stop(invocation).await;
         }

@@ -19,10 +19,12 @@ use aitvaras_agents::{
 };
 use aitvaras_chat::{ChatGateway, ChatLaunch, Helper, LaunchError, LaunchMode, Launched, Launcher};
 use aitvaras_model::{
-    ApprovalScope, ChatId, DecidedBy, Mode, Outcome, ProjectId, Risk, Tool, ToolDefinition,
-    ToolError, ToolOutput,
+    ApprovalScope, CardState, ChatId, DecidedBy, Grant, Mode, Outcome, ProjectId, Risk, Tool,
+    ToolDefinition, ToolError, ToolOutput,
 };
+use aitvaras_policy::DecisionError;
 use aitvaras_store::chats::ChatStatus;
+use aitvaras_store::ops::has_grant;
 use aitvaras_store::{approvals, mcp};
 use aitvaras_testkit::FakeAgent;
 use aitvaras_tools::devices::{DeviceDirectory, DeviceInfo, DevicesTool};
@@ -471,6 +473,56 @@ async fn stop_ends_a_waiting_tool_call() {
     let result = call(&client, "aitvaras_devices").await;
     assert_ne!(result.is_error, Some(true));
     assert_eq!(t.published.load(Ordering::SeqCst), 0);
+}
+
+/// #404: "Always allow" while a busy store holds up Stop's first write
+/// comes too late: the tool doesn't run and no grant is stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_while_stop_waits_for_the_store_doesnt_count() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_publish");
+    let card = t.s.pending_card().await;
+
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    t.s.store
+        .write_detached(move |_| {
+            let _ = held.recv();
+            Ok(())
+        })
+        .unwrap();
+    let stop = tokio::spawn({
+        let service = t.s.service.clone();
+        async move { service.stop(chat).await }
+    });
+    common::poll("Stop to reach the call", || {
+        !t.s.engine.is_stoppable(card.invocation)
+    })
+    .await;
+    let approval = tokio::spawn({
+        let engine = t.s.engine.clone();
+        async move { engine.approve(card.id, ApprovalScope::Project).await }
+    });
+    release.send(()).unwrap();
+    let answer = approval.await.unwrap();
+    assert!(
+        matches!(
+            answer,
+            Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+        ),
+        "{answer:?}"
+    );
+    stop.await.unwrap().unwrap();
+    assert_eq!(pending.await.unwrap().is_error, Some(true));
+    assert_eq!(t.published.load(Ordering::SeqCst), 0);
+    let grant = Grant {
+        project: card.project.unwrap(),
+        tool: card.tool,
+        definition_hash: card.definition_hash,
+    };
+    let granted = t.s.store.read(move |c| has_grant(c, &grant)).unwrap();
+    assert!(!granted);
 }
 
 #[tokio::test(flavor = "multi_thread")]

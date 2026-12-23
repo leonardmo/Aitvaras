@@ -1262,3 +1262,202 @@ async fn resume_keeps_the_usage_limit_after_a_move_notice() {
     wait_sent(&agent, 2).await;
     assert_eq!(agent.sent(), ["work", CONTINUE_TEXT]);
 }
+
+/// #404: "Always allow" on two waiting cards as soon as Stop has done
+/// anything that can be seen, before the calls that wait notice. It comes
+/// too late: each card and its entry are cancelled, no grant is stored and
+/// the agent gets no Allow. The runtime has one thread, held while the
+/// approvals run.
+#[tokio::test]
+async fn an_approval_right_after_stop_doesnt_count() {
+    use aitvaras_agents::{Answer, RequestId, RequestKind};
+    use aitvaras_model::{ApprovalScope, CardState, Grant, Mode, Outcome};
+    use aitvaras_policy::DecisionError;
+    use aitvaras_store::approvals;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    // In Ask, where a card's "Always allow" can store a grant.
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "go", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    for tool in ["Bash", "Write"] {
+        agent.emit(AgentEvent::Request {
+            id: RequestId(tool.into()),
+            call: None,
+            kind: RequestKind::Approval {
+                tool: tool.into(),
+                input: serde_json::json!({"command": "make", "file_path": "/etc/x"}),
+            },
+        });
+    }
+    let cards = s
+        .wait_until("both cards", |s| {
+            let cards = s.store.read(approvals::pending).unwrap();
+            (cards.len() == 2).then_some(cards)
+        })
+        .await;
+    assert!(cards.iter().all(|card| card.blocked.is_none()));
+
+    let mut stop = Box::pin(s.service.stop(chat));
+    loop {
+        let step = std::future::poll_fn(|cx| std::task::Poll::Ready(stop.as_mut().poll(cx))).await;
+        assert!(step.is_pending(), "Stop ended before it paused the chat");
+        // Its first write, without giving the other tasks a turn.
+        let seen = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            s.chat(chat).automation_paused
+        });
+        if seen {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    for card in &cards {
+        let (engine, id) = (s.engine.clone(), card.id);
+        let answer = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(engine.approve(id, ApprovalScope::Project))
+        })
+        .join()
+        .unwrap();
+        assert!(
+            matches!(
+                answer,
+                Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+            ),
+            "{answer:?}"
+        );
+    }
+
+    stop.await.unwrap();
+    for card in &cards {
+        let id = card.id;
+        let stored = s.store.read(move |c| approvals::get(c, id)).unwrap();
+        assert_eq!(stored.unwrap().state, CardState::Cancelled);
+        let grant = Grant {
+            project: ProjectId::GENERAL,
+            tool: card.tool.clone(),
+            definition_hash: card.definition_hash.clone(),
+        };
+        let granted = s
+            .store
+            .read(move |c| aitvaras_store::ops::has_grant(c, &grant))
+            .unwrap();
+        assert!(!granted, "{}", card.tool);
+    }
+    // Beside them only Stop's own entry.
+    let entries = s.entries().into_iter();
+    let calls = entries.filter(|e| e.tool != "chat.pause");
+    let outcomes: Vec<_> = calls.map(|e| e.outcome).collect();
+    assert_eq!(outcomes, [Outcome::Cancelled, Outcome::Cancelled]);
+    let allowed = |(_, answer): &(String, Answer)| matches!(answer, Answer::Allow { .. });
+    assert!(!agent.answers().iter().any(allowed));
+}
+
+/// Stop while the store is busy: an "Always allow" given while Stop still
+/// waits for its first write is refused too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_while_stop_waits_for_the_store_doesnt_count() {
+    use aitvaras_agents::{RequestId, RequestKind};
+    use aitvaras_model::{ApprovalScope, CardState, Mode};
+    use aitvaras_policy::DecisionError;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "go", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    agent.emit(AgentEvent::Request {
+        id: RequestId("r".into()),
+        call: None,
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: serde_json::json!({"command": "make"}),
+        },
+    });
+    let card = s.pending_card().await;
+
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    s.store
+        .write_detached(move |_| {
+            let _ = held.recv();
+            Ok(())
+        })
+        .unwrap();
+    let stop = tokio::spawn({
+        let service = s.service.clone();
+        async move { service.stop(chat).await }
+    });
+    common::poll("Stop to reach the call", || {
+        !s.engine.is_stoppable(card.invocation)
+    })
+    .await;
+    let approval = tokio::spawn({
+        let engine = s.engine.clone();
+        async move { engine.approve(card.id, ApprovalScope::Project).await }
+    });
+    release.send(()).unwrap();
+    let answer = approval.await.unwrap();
+    assert!(
+        matches!(
+            answer,
+            Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+        ),
+        "{answer:?}"
+    );
+    stop.await.unwrap().unwrap();
+}
+
+/// The store can't take Stop's pause (a full disk, say). Stop reports it,
+/// and the turn ends all the same: its waiting calls are gone, so it could
+/// not go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_the_turn_when_the_pause_cant_be_stored() {
+    use aitvaras_agents::{RequestId, RequestKind};
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "go").await;
+    agent.emit(AgentEvent::Request {
+        id: RequestId("r".into()),
+        call: None,
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: serde_json::json!({"command": "make"}),
+        },
+    });
+    s.pending_card().await;
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TRIGGER full BEFORE UPDATE OF automation_paused ON chats
+                 BEGIN SELECT RAISE(ABORT, 'full'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    assert!(s.service.stop(chat).await.is_err());
+    assert!(agent.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    agent.emit(turn_ended(TurnOutcome::Interrupted));
+    s.wait_until("the turn to end", |s| {
+        (s.chat(chat).status == ChatStatus::Stopped).then_some(())
+    })
+    .await;
+}

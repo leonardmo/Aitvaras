@@ -312,7 +312,8 @@ title generation, routine review, drafting a proposal, and the like.
     calls. An Allow for such a card after Stop comes too late: the card ends
     cancelled like the call's entry in the activity log, and "Always allow"
     stores nothing. An Allow given before Stop stands, but the stopped call
-    still doesn't run. A Deny in that moment is recorded as a denial.
+    still doesn't run. A Deny in that moment is recorded as a denial. The
+    same holds for the cards of the agent's own tools.
   - The chat's mode (Ask / Auto / Full access) applies to MCP tools like to
     the agent's own. A server has no mode of its own; per project it's on or
     off.
