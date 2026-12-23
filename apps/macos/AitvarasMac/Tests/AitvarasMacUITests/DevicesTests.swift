@@ -280,7 +280,26 @@ final class DevicesTests: XCTestCase {
         let broken = [login(open.id, .failed, message: "The browser said no.")]
         XCTAssertEqual(shown(first, broken, problem: refused).problem, "The browser said no.")
         XCTAssertEqual(
-            shown(work, failed, problem: SignInProblem(text: "Not reachable")).problem, "Not reachable")
+            shown(work, failed, problem: SignInProblem(text: "Not reachable", after: "e")).problem, "Not reachable")
+        // The answer was only late: the sign-in came through, and what
+        // became of it counts.
+        let late = SignInProblem(text: "Not reachable")
+        XCTAssertEqual(shown(first, [], problem: late).problem, "Not reachable")
+        XCTAssertEqual(shown(first, [open], problem: late), AccountSignIn(login: open))
+        XCTAssertEqual(shown(first, broken, problem: late).problem, "The browser said no.")
+        XCTAssertEqual(shown(first, [login("g", .cancelled)], problem: late), AccountSignIn())
+    }
+
+    /// The row names the site its button opens.
+    func testTheCodeRouteNamesItsOwnSite() {
+        var login = login(relays: true, acceptsCode: true)
+        login.fallbackLink = "https://code.example.org/device"
+        XCTAssertEqual(login.site(forCode: false), "claude.example.org")
+        XCTAssertEqual(login.site(forCode: true), "code.example.org")
+        login.fallbackLink = nil
+        XCTAssertEqual(login.site(forCode: true), "claude.example.org")
+        login.link = nil
+        XCTAssertNil(login.site(forCode: false))
     }
 
     /// A sign-in that can't even be asked for says so in its row, not in a

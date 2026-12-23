@@ -28,6 +28,9 @@ struct SignInProblem: Equatable {
     /// The sign-in it is about; `nil` when none could start. It has nothing
     /// to say once that one ended.
     var login: String?
+    /// The account's last sign-in when starting one failed. A newer one came
+    /// through after all, and speaks for itself.
+    var after: String?
 }
 
 /// What an account's row shows about signing in: the sign-in in progress, or
@@ -49,7 +52,10 @@ struct AccountSignIn: Equatable {
         } else if state == .signedIn {
             self.init()
         } else {
-            self.init(problem: (problem?.login == nil ? problem?.text : nil) ?? own.last.flatMap(Self.failure))
+            let couldntStart = problem.flatMap { problem in
+                problem.login == nil && (own.isEmpty || own.last?.id == problem.after) ? problem.text : nil
+            }
+            self.init(problem: couldntStart ?? own.last.flatMap(Self.failure))
         }
     }
 
@@ -202,15 +208,9 @@ struct SignInSteps<Approval: View>: View {
         }
     }
 
-    /// Where the button leads: the page for the code can be another site.
-    private var host: String? {
-        if usesCode, let page = login.fallbackLink { return URL(string: page)?.host() }
-        return login.link == nil ? nil : login.linkHost
-    }
-
     @ViewBuilder private var waiting: some View {
         if let problem = layout.problem { ProblemLine(text: problem) }
-        if let host {
+        if let host = login.site(forCode: usesCode) {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 Text(host)
                     .font(.system(size: AitvarasTokens.Text.title2, weight: .semibold))
@@ -330,6 +330,14 @@ struct SignInCardLayout: Equatable {
         problem = failed ? relayProblem : nil
         offersBrowser = !blocked
         codeOpen = blocked
+    }
+}
+
+extension LoginRow {
+    /// Where the button leads: the page for the code can be another site.
+    func site(forCode: Bool) -> String? {
+        if forCode, let page = fallbackLink { return URL(string: page)?.host() }
+        return link == nil ? nil : linkHost
     }
 }
 

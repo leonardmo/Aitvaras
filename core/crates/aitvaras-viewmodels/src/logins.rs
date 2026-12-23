@@ -1622,7 +1622,7 @@ mod tests {
             .store
             .write(|ctx| {
                 aitvaras_store::accounts::add(ctx, "codex", "", "a1")?;
-                aitvaras_store::accounts::add(ctx, "codex@work", "Work", "a2")
+                aitvaras_store::accounts::add(ctx, "codex", "Work", "work")
             })
             .await
             .unwrap();
@@ -1657,7 +1657,10 @@ mod tests {
         let logins = slow_logins(dir.path(), runner.clone());
         logins
             .store
-            .write(|ctx| aitvaras_store::accounts::add(ctx, "codex", "", "a1"))
+            .write(|ctx| {
+                aitvaras_store::accounts::add(ctx, "codex", "", "a1")?;
+                aitvaras_store::accounts::add(ctx, "codex", "Work", "a2")
+            })
             .await
             .unwrap();
         logins
@@ -1671,6 +1674,8 @@ mod tests {
         logins.end("l1", LoginStage::SignedIn, None);
         older.await.unwrap();
         assert_ne!(logins.account_state("codex"), SignInState::SignedOut);
+        // The other account's answer still counts.
+        assert_eq!(logins.account_state("codex@a2"), SignInState::SignedOut);
         runner.signed_in.store(true, SeqCst);
         logins.refresh(true).await;
         assert_eq!(logins.account_state("codex"), SignInState::SignedIn);
