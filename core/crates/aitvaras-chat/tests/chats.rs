@@ -2896,3 +2896,46 @@ async fn the_clis_own_turn_runs_in_a_waiting_ask_not_in_full_access() {
     assert_ne!(s.chat(chat).status, ChatStatus::Running);
     assert_eq!(s.chat(chat).mode, Mode::Ask);
 }
+
+/// #434: a held queue doesn't start its next message when the turn ends (a
+/// Move waits for that moment), only one hold exists per chat, and the
+/// hold's end lets the queue go on: the message runs then, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_queue_waits_and_goes_on_when_the_hold_ends() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    s.service.send(chat, "next").await.unwrap();
+    s.wait_until("the queued message", |s| {
+        (s.queue(chat).len() == 1).then_some(())
+    })
+    .await;
+
+    let hold = s.service.hold_queue(chat).expect("the first hold");
+    assert!(s.service.hold_queue(chat).is_none(), "one hold per chat");
+    agent.end_turn();
+    s.wait_until("the turn's end", |s| {
+        (s.chat(chat).status == ChatStatus::Idle).then_some(())
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert_eq!(agent.sent().len(), 1, "the queue waits");
+    assert_eq!(s.queue(chat).len(), 1);
+    assert_eq!(s.chat(chat).status, ChatStatus::Idle);
+
+    drop(hold);
+    s.wait_until("the queued message sent", |_| {
+        (agent.sent().len() == 2).then_some(())
+    })
+    .await;
+    assert_eq!(agent.sent()[1], "next");
+    assert!(s.queue(chat).is_empty());
+    assert!(s.service.hold_queue(chat).is_some(), "free again");
+}

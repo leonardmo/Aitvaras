@@ -352,6 +352,24 @@ impl ChatService {
         }
     }
 
+    /// Keeps the chat's queue from starting its next message until the
+    /// hold is dropped: for a Move that waits for the running turn, which
+    /// goes before the queue (devices-and-sync.md, "Move"). `None` while
+    /// another hold has the chat. Not stored: a restart ends the waiting
+    /// Move too.
+    pub fn hold_queue(self: &Arc<Self>, chat: ChatId) -> Option<QueueHold> {
+        lock(&self.queue_holds).insert(chat).then(|| QueueHold {
+            service: Arc::clone(self),
+            chat,
+        })
+    }
+
+    /// Lets the chat's queue go on: for a chat that arrived by a Move whose
+    /// queue was next on the source. Paused and held as everywhere.
+    pub fn start_queue(self: &Arc<Self>, chat: ChatId) {
+        self.kick_queue(chat);
+    }
+
     /// Sends the next queued message if the chat is idle (not paused).
     pub(super) fn kick_queue(self: &Arc<Self>, chat: ChatId) {
         let service = Arc::clone(self);
@@ -368,6 +386,11 @@ impl ChatService {
                 return;
             };
             if record.automation_paused || record.status != ChatStatus::Idle {
+                return;
+            }
+            // A Move waits for this chat to be idle: it goes first, and the
+            // queue moves with it. The hold's end drains again.
+            if lock(&self.queue_holds).contains(&chat) {
                 return;
             }
             let next = self
@@ -952,6 +975,29 @@ impl ChatService {
                 }
             }
         });
+    }
+}
+
+/// The chat's queue is held back for a Move ([`ChatService::hold_queue`]).
+/// Dropping it lets the queue go on: when the Move didn't happen, its next
+/// message starts then.
+pub struct QueueHold {
+    service: Arc<ChatService>,
+    chat: ChatId,
+}
+
+impl std::fmt::Debug for QueueHold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueueHold")
+            .field("chat", &self.chat)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for QueueHold {
+    fn drop(&mut self) {
+        lock(&self.service.queue_holds).remove(&self.chat);
+        self.service.kick_queue(self.chat);
     }
 }
 

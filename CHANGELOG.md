@@ -30,6 +30,9 @@ Notable changes per release. The format follows
   activity log.
 - Linux: no agent started when a file had the name of a folder the sandbox
   protects, such as `.docker` in the home folder or `.claude` in the project.
+- "Move when this turn ends" didn't happen when a message was queued: the
+  queue started the next turn first. The Move goes first now, and the queue
+  moves along and goes on where the chat arrives.
 
 ## [0.2.0] - 2026-12-22
 

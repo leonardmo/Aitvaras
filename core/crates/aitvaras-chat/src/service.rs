@@ -73,7 +73,7 @@ pub use switch::{
 };
 
 use flow::{Attaching, Opening, TurnStart};
-pub use flow::{CONTINUE_TEXT, Sent};
+pub use flow::{CONTINUE_TEXT, QueueHold, Sent};
 
 /// Live tool output and other frequent changes are stored at most this
 /// often; everything else is stored at once.
@@ -523,6 +523,8 @@ pub struct ChatService {
     input_ids: Arc<dyn IdSource>,
     runtime: Handle,
     sessions: Mutex<HashMap<ChatId, Arc<Session>>>,
+    /// Chats whose queue waits for a Move ([`ChatService::hold_queue`]).
+    queue_holds: Mutex<HashSet<ChatId>>,
     launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
     /// Every git command of this device goes through its locks.
@@ -571,6 +573,7 @@ impl ChatService {
             input_ids,
             runtime: Handle::current(),
             sessions: Mutex::new(HashMap::new()),
+            queue_holds: Mutex::new(HashSet::new()),
             launch_folders,
             context: std::sync::OnceLock::new(),
             git,

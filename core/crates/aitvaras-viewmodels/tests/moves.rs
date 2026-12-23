@@ -914,6 +914,332 @@ async fn a_move_during_a_handover_summary_says_so() {
     assert!(!server.owns(&chat) && !server.arriving(&chat));
 }
 
+/// #434: "Move when this turn ends" happens when the turn ends, before the
+/// queue: a message queued during that turn doesn't start the next turn
+/// here, it moves along and waits on the other device, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_after_the_turn_goes_before_the_queue() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
+    mac.core
+        .send_message(&chat, "Then add tests")
+        .await
+        .unwrap();
+    eventually(|| {
+        mac.store()
+            .read(|conn| turns::queue(conn, id))
+            .is_ok_and(|queue| queue.len() == 1)
+    })
+    .await;
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::AfterTurn);
+
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+    assert!(!mac.owns(&chat));
+    assert_eq!(agent.sent().len(), 1, "the queued message didn't run here");
+    // It was next: it goes on there, once, without anyone asking.
+    let there = server.launcher.latest().await;
+    eventually(|| there.sent().len() == 1).await;
+    assert_eq!(there.sent(), ["Then add tests"]);
+    eventually(|| {
+        server
+            .store()
+            .read(|conn| turns::queue(conn, id))
+            .is_ok_and(|queue| queue.is_empty())
+    })
+    .await;
+    there.end_turn();
+    eventually(|| server.status(&chat) == Some(chats::ChatStatus::Idle)).await;
+    assert_eq!(there.sent().len(), 1, "sent once");
+    assert_eq!(server.launcher.launched(), 1);
+}
+
+/// #434: the same with the agent's preparation turn. A message queued
+/// while the agent prepares doesn't start a turn between the preparation
+/// and the Move; it goes on where the chat arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_queued_during_the_preparation_moves_along() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Preparing);
+    eventually(|| agent.sent().len() == 2).await;
+    mac.core
+        .send_message(&chat, "Then add tests")
+        .await
+        .unwrap();
+
+    agent.emit(message("m2", "Committed everything."));
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+    assert_eq!(agent.sent().len(), 2, "no turn between them");
+    let there = server.launcher.latest().await;
+    eventually(|| there.sent().len() == 1).await;
+    assert_eq!(there.sent(), ["Then add tests"]);
+}
+
+/// #434: only a queue that was next goes on by itself. A chat whose last
+/// turn failed keeps its queued message waiting on the source, so it
+/// waits where the chat arrives too: nothing starts there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_chats_queue_waits_where_it_arrives() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    // Queued while the turn runs, and that turn fails: a failed turn
+    // never starts the queue, so nothing races with the Move.
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
+    mac.core
+        .send_message(&chat, "Then add tests")
+        .await
+        .unwrap();
+    agent.emit(aitvaras_testkit::agent::turn_ended(
+        aitvaras_agents::TurnOutcome::Failed(aitvaras_agents::FailureKind::Provider),
+    ));
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Failed)).await;
+    assert_eq!(agent.sent().len(), 1);
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(server.launcher.launched(), 0, "nothing started");
+    let queue = server.store().read(|conn| turns::queue(conn, id)).unwrap();
+    assert_eq!(queue.len(), 1);
+    // Paused, as a failed chat's queue is: a turn the agent starts there
+    // doesn't release it, only the user's own.
+    assert!(
+        server
+            .store()
+            .read(|conn| turns::queue_paused(conn, id))
+            .unwrap()
+    );
+}
+
+/// #434: a message the user is still editing keeps the whole queue for
+/// the user. The edit doesn't move along, so nothing starts where the
+/// chat arrives and the queue is paused there: the half-edited message
+/// never goes out by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_being_edited_keeps_the_moved_queue_waiting() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
+    mac.core.send_message(&chat, "First").await.unwrap();
+    mac.core.send_message(&chat, "Second").await.unwrap();
+    eventually(|| {
+        mac.store()
+            .read(|conn| turns::queue(conn, id))
+            .is_ok_and(|queue| queue.len() == 2)
+    })
+    .await;
+    mac.store()
+        .write(move |ctx| {
+            let second = turns::queue(ctx.conn(), id)?[1].id;
+            turns::set_held(ctx, id, second, true)
+        })
+        .await
+        .unwrap();
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(agent.sent().len(), 1, "nothing more ran on the source");
+    assert_eq!(server.launcher.launched(), 0, "nothing started");
+    let (queue, paused) = server
+        .store()
+        .read(|conn| Ok((turns::queue(conn, id)?, turns::queue_paused(conn, id)?)))
+        .unwrap();
+    assert_eq!(
+        queue.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(),
+        ["First", "Second"]
+    );
+    assert!(paused);
+}
+
+/// #434: the queue goes on by itself only when the chat arrived whole.
+/// Here the target's checkout changed while the Move's last answer was
+/// lost, so the chat's branch can't be checked out: a queued message
+/// must not run unattended in that checkout. It waits, paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_queue_doesnt_start_where_the_branch_couldnt_be_checked_out() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let clone = server.dir.path().join("clone");
+    git(
+        server.dir.path(),
+        &["clone", "-q", &repo.to_string_lossy(), "clone"],
+    );
+    server
+        .core
+        .set_project_folder(&project, Some(clone.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
+    mac.core
+        .send_message(&chat, "Commit everything")
+        .await
+        .unwrap();
+    // The target never hears that the Move committed, until asked again.
+    server.mesh.fail("moveReady", true, 1);
+    server.mesh.fail("moveOutcome", false, usize::MAX);
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    agent.end_turn();
+    eventually(|| !mac.owns(&chat)).await;
+    assert!(!server.owns(&chat));
+    // Meanwhile the user edits the target's checkout.
+    std::fs::write(clone.join("app.txt"), "local edit\n").unwrap();
+    server.mesh.rules.lock().unwrap().clear();
+
+    eventually(|| server.owns(&chat)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let note = server.catch_up(&chat).unwrap_or_default();
+    assert!(note.contains("couldn't be checked out"), "{note}");
+    assert_eq!(server.launcher.launched(), 0, "nothing started");
+    let (queue, paused) = server
+        .store()
+        .read(|conn| Ok((turns::queue(conn, id)?, turns::queue_paused(conn, id)?)))
+        .unwrap();
+    assert_eq!(queue.len(), 1);
+    assert!(paused);
+    assert_eq!(
+        std::fs::read_to_string(clone.join("app.txt")).unwrap(),
+        "local edit\n"
+    );
+}
+
+/// #434: when the Move that waited for the turn doesn't happen, the queue
+/// goes on here: the queued message runs after the notice, once, and
+/// nothing reached the other device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_that_fails_after_the_turn_lets_the_queue_go_on() {
+    use aitvaras_store::turns;
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
+    mac.core
+        .send_message(&chat, "Then add tests")
+        .await
+        .unwrap();
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::AfterTurn);
+    // The server loses its folder before the turn ends: the Move fails.
+    server
+        .core
+        .set_project_folder(&project, None)
+        .await
+        .unwrap();
+    agent.end_turn();
+
+    eventually(|| agent.sent().len() == 2).await;
+    assert_eq!(agent.sent()[1], "Then add tests");
+    let rows: Vec<String> = mac
+        .store()
+        .read(|conn| chats::range(conn, id, 0, u64::MAX >> 1))
+        .unwrap()
+        .into_iter()
+        .map(|r| r.json)
+        .collect();
+    let notice = rows
+        .iter()
+        .position(|r| r.contains("The Move didn't happen"))
+        .expect("the notice");
+    let message = rows
+        .iter()
+        .position(|r| r.contains("Then add tests"))
+        .expect("the message");
+    assert!(notice < message, "{rows:#?}");
+    assert!(mac.owns(&chat));
+    assert!(!server.owns(&chat) && !server.arriving(&chat));
+    assert!(
+        mac.store()
+            .read(|conn| turns::queue(conn, id))
+            .unwrap()
+            .is_empty()
+    );
+    agent.end_turn();
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
+    assert_eq!(agent.sent().len(), 2, "sent once");
+}
+
 /// A Move that waited for the turn and then failed leaves a notice in the
 /// transcript, and the chat's next message goes after it, never over it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

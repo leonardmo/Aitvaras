@@ -698,9 +698,14 @@ impl Mover {
                 "A Move of this chat is already waiting for a turn to end.",
             ));
         }
+        // The Move goes before the queue: a queued message doesn't start
+        // the next turn when this one (or the preparation) ends, it moves
+        // along. If the Move doesn't happen, the queue goes on.
+        let hold = self.core()?.chats().hold_queue(chat);
         let mover = Arc::clone(self);
         let task = tokio::spawn(async move {
             let _waiting = Waiting(Arc::clone(&mover), chat);
+            let _hold = hold;
             if running && mover.turn_end(chat).await.is_none() {
                 return;
             }
@@ -868,6 +873,21 @@ impl Mover {
         }
         let differences = self.accept(&checked, &options, &to_name)?;
 
+        // Whether the queue would go on here now: idle, nothing paused, a
+        // message ready, none being edited. Only a Move that held the
+        // queue back finds that.
+        let queue_next = self
+            .read(move |conn| {
+                let idle = chats::get(conn, chat)?
+                    .is_some_and(|r| r.status == ChatStatus::Idle && !r.automation_paused);
+                // A message being edited keeps the whole queue for the user:
+                // the edit doesn't move along.
+                Ok(idle
+                    && !turns::queue_paused(conn, chat)?
+                    && turns::next_ready(conn, chat)?.is_some()
+                    && !turns::queue(conn, chat)?.iter().any(|q| q.held))
+            })
+            .await?;
         let id = Uuid::new_v4();
         let frozen = core.chats().freeze(chat, id, &to.to_hex()).await?;
         match self
@@ -880,6 +900,7 @@ impl Mover {
                 options,
                 differences,
                 &checked.git_have,
+                queue_next,
             )
             .await
         {
@@ -967,6 +988,7 @@ impl Mover {
         options: MoveOptions,
         differences: Option<FolderDifferences>,
         git_have: &[String],
+        queue_next: bool,
     ) -> Result<(), CoreError> {
         let rows = core.chats().export_rows(frozen.id).await?;
         // The queue and wake-ups move with the chat (chat.md, "Queue",
@@ -1108,6 +1130,7 @@ impl Mover {
             queue,
             wakeups,
             automation_paused: frozen.automation_paused,
+            queue_next,
         };
         let digest = offer_digest(&offer);
         let (done, mut ended) = watch::channel(None);
@@ -1854,6 +1877,7 @@ impl Mover {
             return;
         };
         let offer = &arrival.offer;
+        let mut checked_out = true;
         let mut lines = vec![format!(
             "[Aitvaras] This chat moved from {} to {}. You run here with a fresh session.",
             clean(&offer.from_name),
@@ -1932,10 +1956,13 @@ impl Mover {
                             format!("The branch `{name}` came along.")
                         });
                     }
-                    Err(error) => lines.push(format!(
-                        "The branch couldn't be checked out here ({error}); it waits as \
-                         {waits}."
-                    )),
+                    Err(error) => {
+                        checked_out = false;
+                        lines.push(format!(
+                            "The branch couldn't be checked out here ({error}); it waits as \
+                             {waits}."
+                        ));
+                    }
                 }
                 if *left_out_count > 0 {
                     let more = left_out_count.saturating_sub(left_out.len() as u64);
@@ -2008,7 +2035,13 @@ impl Mover {
             Ok(queue) => queue,
             Err(_) => return, // Keep the ready Move for recovery and retry.
         };
+        // The queue goes on here by itself only when it was next on the
+        // source and the chat arrived whole: not a recovered copy, not
+        // without its branch. Any other queue arrives paused, so nothing
+        // of it goes out before the user's own next turn.
+        let starts = offer.queue_next && recovered_as.is_none() && checked_out;
         let carried = Carried {
+            queue_paused: !starts && !offer.queue.is_empty(),
             queue: offer.queue.clone(),
             queue_attachments,
             wakeups: offer
@@ -2018,6 +2051,9 @@ impl Mover {
                 .collect(),
         };
         if self.own(id, recovered_as, note, Some(carried)).await {
+            if starts && let (Some(chat), Ok(core)) = (chat, self.core()) {
+                core.chats().start_queue(chat);
+            }
             let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
             if recovered_as.is_some()
                 && let (Some(chat), Ok(core)) = (chat, self.core())
@@ -2060,6 +2096,9 @@ impl Mover {
                         &carried.queue_attachments,
                         &carried.wakeups,
                     )?;
+                    if carried.queue_paused {
+                        turns::set_queue_paused(ctx, chat, true)?;
+                    }
                 }
                 Ok(owned)
             })
@@ -2294,6 +2333,8 @@ impl Tool for MoveTool {
 
 /// The chat's own state that came with a Move.
 struct Carried {
+    /// The queue waits for the user's own next turn.
+    queue_paused: bool,
     queue: Vec<String>,
     queue_attachments: Vec<Vec<aitvaras_agents::AttachmentRef>>,
     wakeups: Vec<(Option<u64>, String)>,

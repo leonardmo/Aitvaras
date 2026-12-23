@@ -2449,8 +2449,13 @@ async fn a_move_carries_original_scaled_and_queued_attachments() {
         }],
     )
     .await;
+    // Being edited: it waits where the chat arrives, instead of going on
+    // there as a queue that was next does.
     mac.store()
-        .write(move |ctx| turns::enqueue_with(ctx, chat, "", &[waiting]))
+        .write(move |ctx| {
+            let queued = turns::enqueue_with(ctx, chat, "", &[waiting])?;
+            turns::set_held(ctx, chat, queued, true)
+        })
         .await
         .unwrap();
 

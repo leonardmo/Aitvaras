@@ -352,6 +352,11 @@ pub struct MoveOffer {
     pub wakeups: Vec<MovedWakeup>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automation_paused: bool,
+    /// The queue's next message would have started on the source now (a
+    /// Move that waited for the turn went before it): it starts on the
+    /// target. Older peers never say so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue_next: bool,
 }
 
 /// A wake-up that moves with its chat.
