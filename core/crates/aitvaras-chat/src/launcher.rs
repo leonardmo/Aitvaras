@@ -481,6 +481,9 @@ impl CliLauncher {
         spec.model = self.model.clone();
         spec.policy = PermissionPolicy::Ask;
         spec.one_shot = true;
+        // It judges by what it is given; the call it reads never leaves in
+        // a search.
+        spec.web = false;
         Ok(spec)
     }
 
@@ -859,6 +862,12 @@ mod tests {
         assert!(
             !codex_args.iter().any(|arg| arg.contains("mcp_servers.")),
             "{codex_args:?}"
+        );
+        // No search either: the call it reads stays with it.
+        assert!(
+            codex_args
+                .iter()
+                .any(|arg| arg == "web_search=\"disabled\"")
         );
         for args in [&claude_args, &codex_args] {
             assert!(

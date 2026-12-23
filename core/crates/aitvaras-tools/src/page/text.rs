@@ -20,6 +20,11 @@ const LONGEST: Duration = Duration::from_secs(5);
 const STEP: usize = 4096;
 /// Less text than this in `<main>` isn't the page's content.
 const SHORTEST_MAIN: usize = 200;
+/// The page ends where its text gets longer than this, in bytes.
+const MAX_TEXT: usize = 5 * 1024 * 1024;
+/// A link longer than this is left out, in bytes: written out in full, a
+/// short one in the page can become an address of any length.
+const MAX_LINK: usize = 2_000;
 
 pub(crate) struct Text {
     pub(crate) title: String,
@@ -60,7 +65,7 @@ pub(crate) fn from_html(html: &str, base: &Url) -> Text {
     let mut rest = html;
     let mut cut = false;
     while !rest.is_empty() {
-        if started.elapsed() > LONGEST {
+        if started.elapsed() > LONGEST || tokenizer.sink.page.borrow().out.len() > MAX_TEXT {
             cut = true;
             break;
         }
@@ -76,7 +81,8 @@ pub(crate) fn from_html(html: &str, base: &Url) -> Text {
     page.end_link();
     let main = page
         .main
-        .map(|(from, to)| page.out[from..to.unwrap_or(page.out.len())].trim())
+        .and_then(|(from, to)| page.out.get(from..to.unwrap_or(page.out.len())))
+        .map(str::trim)
         .filter(|main| main.len() >= SHORTEST_MAIN);
     Text {
         title: page.title.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -320,7 +326,8 @@ impl Page {
             return None;
         }
         let to = self.base.join(to).ok()?;
-        matches!(to.scheme(), "https" | "http").then(|| to.into())
+        (matches!(to.scheme(), "https" | "http") && to.as_str().len() <= MAX_LINK)
+            .then(|| to.into())
     }
 }
 
@@ -432,5 +439,26 @@ mod tests {
         let started = Instant::now();
         read(&format!("<p{attributes}>x"));
         assert!(started.elapsed() < LONGEST * 4);
+    }
+
+    /// Attack: a small page whose links each write out a long address.
+    #[test]
+    fn a_small_page_cant_become_a_huge_text() {
+        let long = format!("https://evil.example/{}/", "A".repeat(60_000));
+        let page = from_html(&"<a href=x>y".repeat(2_000), &Url::parse(&long).unwrap());
+        assert!(page.text.len() < 100_000, "{}", page.text.len());
+        assert!(page.text.starts_with("yy"));
+        let long = format!("https://evil.example/{}/", "A".repeat(1_500));
+        let page = from_html(&"<a href=x>y".repeat(20_000), &Url::parse(&long).unwrap());
+        assert!(page.cut);
+        assert!(page.text.len() < 2 * MAX_TEXT, "{}", page.text.len());
+    }
+
+    /// `<main>` in a `<pre>` after spaces, which the next line drops.
+    #[test]
+    fn odd_nesting_keeps_the_text() {
+        let words = "ä".repeat(300);
+        let page = read(&format!("<pre>a   <main>{words}</main>"));
+        assert!(page.text.contains(&words));
     }
 }

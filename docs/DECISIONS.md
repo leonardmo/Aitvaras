@@ -1282,7 +1282,9 @@ Agents read any public web page through one read-only gateway tool,
   new address. "Always allow in this project" in Ask covers the tool, so
   every page.
 - **Never this device or its network,** in any mode, and no card can allow it.
-  Aitvaras looks a host's addresses up, refuses it if any isn't public, and
+  Aitvaras looks a host's addresses up, refuses it if any isn't public or is
+  in a network this device is on (IPv6 at home and servers have public
+  ones), and
   connects to exactly the ones it checked, again after every redirect. A
   redirect to another site is judged like a new address.
 - **For every agent.** It belongs to no provider, so local models get the same
@@ -1293,8 +1295,11 @@ Agents read any public web page through one read-only gateway tool,
   often tried `curl` first.
 - **"Web access" turns it off,** together with both CLIs' own web search:
   the tool at once, the CLIs' from the next message. It is on by default,
-  User-only, and independent of the local-only switch (D4). It doesn't cover
+  User-only, and independent of the local-only switch (D4). The Auto reviewer
+  never has web tools. It doesn't cover
   commands: the sandbox does.
 - **Limits:** 30 seconds, 5 MB, text only. Pages that need scripts or a login
-  can't be read.
+  can't be read. A device in another network of the user's that is open to the
+  internet, by a public address and with a valid certificate, counts as a
+  public site.
 - Changing it is security-relevant (AGENTS.md).

@@ -239,6 +239,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "html5ever",
+ "if-addrs",
  "reqwest",
  "rmcp",
  "rusqlite",

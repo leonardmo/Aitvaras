@@ -276,7 +276,8 @@ title generation, routine review, drafting a proposal, and the like.
   out in local-only mode. Agents use it to say where work could run; the
   per-turn fact line names the devices without it.
 - **`aitvaras_open_page` (D36)** returns a public web page's text as
-  Markdown, 40,000 characters at a time (`start` continues). Private and
+  Markdown, 36,000 bytes at a time (`start` continues), which both CLIs
+  pass on uncut. Private and
   loopback addresses, other schemes and addresses with a login are refused
   before any card. An error (404, a file, a timeout) is a sentence the agent
   can act on. The "Web access" setting takes the tool away.
