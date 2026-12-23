@@ -81,8 +81,10 @@ Claude Code and Codex run with Aitvaras's own folders,
 `~/.codex`, so sign them in with `aitvarasd login claude` and
 `aitvarasd login codex` (`docker exec -it aitvarasd aitvarasd login claude`,
 or from a paired app), not with `claude` or
-`codex` directly. `aitvarasd login codex --add Work` adds another account of
-the same agent, and `aitvarasd accounts` lists them all.
+`codex` directly. `aitvarasd accounts` lists the accounts. In the image each
+agent has only its first account for now: another one
+(`aitvarasd login codex --add Work`) can't be added, nor an agent that was
+removed, because the service can't prepare its folder (#452).
 
 What the CLIs load in the volume (in `.aitvaras/claude`:
 `settings.json`, `settings.local.json`, `remote-settings.json`,

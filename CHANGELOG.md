@@ -23,6 +23,11 @@ Notable changes per release. The format follows
 
 - "The reviewer would have stopped this" was hidden inside the activity panel
   when the call had no other warning; the call now stays in the chat.
+- An account whose folder can't be made isn't added any more, and the error
+  says why. In the Docker image that is every account after an agent's first
+  one, also when the first was removed.
+- Removing an agent says so when it couldn't be signed out, not only in the
+  activity log.
 - Linux: no agent started when a file had the name of a folder the sandbox
   protects, such as `.docker` in the home folder or `.claude` in the project.
 

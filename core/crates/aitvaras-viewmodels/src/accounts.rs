@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chats::{ChatAgent, ChatModel};
 use crate::error::CoreError;
-use crate::logins::{CliRow, LoginRow, Logins, SignInCli, SignInState};
+use crate::logins::{CliRow, LoginRow, Logins, SignInCli, SignInState, SignOut};
 
 /// The policy tool that adds, renames and removes accounts.
 pub const ACCOUNTS_TOOL: &str = "agent.accounts";
@@ -179,6 +179,7 @@ impl AccountsTool {
 fn failed(error: StoreError) -> ToolError {
     ToolError::Failed(match error {
         StoreError::Refused(why) => format!("This can't be done: {why}."),
+        StoreError::Invalid(why) => format!("This can't be done: {why}."),
         StoreError::NotFound(_) => "This account isn't here any more.".to_owned(),
         other => other.to_string(),
     })
@@ -223,8 +224,14 @@ impl Tool for AccountsTool {
                     .chars()
                     .take(12)
                     .collect();
+                let logins = Arc::clone(&self.logins);
                 self.store
-                    .write(move |ctx| accounts::add(ctx, agent_name(kind), &name, &own))
+                    .write(move |ctx| {
+                        let account = accounts::add(ctx, agent_name(kind), &name, &own)?;
+                        // In the same write: without its home the account
+                        // could never be used, so it isn't added.
+                        logins.prepare(&account.id).map_err(StoreError::Invalid)
+                    })
                     .await
                     .map_err(failed)?;
                 format!("Added {}", agent_title(kind))
@@ -244,13 +251,18 @@ impl Tool for AccountsTool {
                     .await
                     .map_err(failed)?;
                 self.logins.end_for(&account).await;
-                if !self.logins.sign_out(&account).await {
-                    detail = Some(format!(
-                        "{title} couldn't be signed out. Its sign-in stays in the CLI's folder \
-                         on this device, unused."
-                    ));
+                match self.logins.sign_out(&account).await {
+                    SignOut::Done => format!("Removed {title}"),
+                    SignOut::Kept => format!("Removed {title} without signing it out"),
+                    SignOut::Failed(why) => {
+                        // `Core::remove_agent` tells the user.
+                        detail = Some(format!(
+                            "{title} is removed, but couldn't be signed out: {why}. Its sign-in \
+                             stays in the CLI's folder there, unused."
+                        ));
+                        format!("Removed {title}")
+                    }
                 }
-                format!("Removed {title}")
             }
         };
         // The new list, and its sign-in state.

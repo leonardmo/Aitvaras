@@ -263,7 +263,11 @@ async fn removing_works_when_the_sign_out_fails_and_says_so() {
         .unwrap();
     d.until("the agent", |v| v.accounts.first().cloned()).await;
     std::fs::write(d.home.join("logout-fails"), "").unwrap();
-    d.core.remove_agent("claude", None).await.unwrap();
+    // The one who removed it reads it at once, not only in the log.
+    let told = d.core.remove_agent("claude", None).await.unwrap_err();
+    let told = told.to_string();
+    assert!(told.contains("Claude Code is removed, but"), "{told}");
+    assert!(told.contains("own sign-out failed"), "{told}");
     d.until("the removal", |v| v.accounts.is_empty().then_some(()))
         .await;
     let log = d
@@ -288,6 +292,78 @@ async fn removing_works_when_the_sign_out_fails_and_says_so() {
         .await;
     assert!(again.id.starts_with("claude@"));
     assert_ne!(again.state, SignInState::SignedIn, "a new account");
+}
+
+/// Where Aitvaras keeps the CLI homes belongs to someone else, as in the
+/// container image: nothing new can be made there (#452).
+fn lock_homes(home: &Path, locked: bool) {
+    let dir = home.join(".aitvaras");
+    let mode = if locked { 0o555 } else { 0o755 };
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_whose_folder_cant_be_made_isnt_added() {
+    let d = device(&["codex"]).await;
+    std::fs::create_dir_all(d.home.join(".aitvaras/codex")).unwrap();
+    lock_homes(&d.home, true);
+    d.core.add_agent(ChatAgent::Codex, "", None).await.unwrap();
+    let refused = d.core.add_agent(ChatAgent::Codex, "Work", None).await;
+    let refused = refused.unwrap_err().to_string();
+    let folder = d.home.join(".aitvaras/accounts/codex-");
+    assert!(refused.contains(folder.to_str().unwrap()), "{refused}");
+    assert!(refused.contains("Permission denied"), "{refused}");
+    let there = d.core.check_accounts(Duration::from_secs(20)).await;
+    let there: Vec<_> = there.unwrap().into_iter().map(|a| a.id).collect();
+    assert_eq!(there, ["codex"], "the failed one isn't kept");
+
+    // Its name is free again once the folder can be made.
+    lock_homes(&d.home, false);
+    d.core
+        .add_agent(ChatAgent::Codex, "Work", None)
+        .await
+        .unwrap();
+}
+
+/// One added before that was checked: it can be told apart from one still
+/// being checked, says what is wrong, and goes away without an error.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_without_its_folder_says_why_and_can_be_removed() {
+    let d = device(&["codex"]).await;
+    d.core.add_agent(ChatAgent::Codex, "", None).await.unwrap();
+    d.core
+        .add_agent(ChatAgent::Codex, "Work", None)
+        .await
+        .unwrap();
+    let work = d
+        .until("the account", |v| {
+            let work = v.accounts.iter().find(|a| a.name == "Work")?;
+            (work.state == SignInState::SignedOut).then(|| work.id.clone())
+        })
+        .await;
+    std::fs::remove_dir_all(d.home.join(".aitvaras/accounts")).unwrap();
+    lock_homes(&d.home, true);
+    let there = d.core.check_accounts(Duration::from_secs(20)).await;
+    let there = there.unwrap();
+    let state = there.iter().find(|a| a.id == work).unwrap().state;
+    assert_eq!(state, SignInState::SignedOut);
+
+    let _ = d
+        .core
+        .start_login(SignInCli::Codex, Some(work.clone()))
+        .await;
+    let why = d
+        .until("the reason", |v| {
+            v.logins
+                .iter()
+                .find(|l| l.stage == LoginStage::Failed)?
+                .message
+                .clone()
+        })
+        .await;
+    assert!(why.contains("can't be used: Permission denied"), "{why}");
+    d.core.remove_agent(&work, None).await.unwrap();
+    lock_homes(&d.home, false);
 }
 
 /// An open sign-in ends with its account: it could sign a removed account

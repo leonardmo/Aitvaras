@@ -23,7 +23,7 @@ use aitvaras_chat::{
 };
 use aitvaras_model::{
     ApprovalScope, CardId, ChatId, IdSource, InvocationId, Mode, Notifier, ProjectId, Provenance,
-    RandomIds, Trigger,
+    RandomIds, ToolOutput, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
 use aitvaras_store::accepted::{self, DeviceRole};
@@ -2010,7 +2010,7 @@ impl Core {
             agent,
             name: name.to_owned(),
         };
-        self.change_accounts(change, requested_by).await
+        self.change_accounts(change, requested_by).await.map(drop)
     }
 
     pub async fn rename_agent(
@@ -2024,11 +2024,12 @@ impl Core {
             account: account.to_owned(),
             name: name.to_owned(),
         };
-        self.change_accounts(change, requested_by).await
+        self.change_accounts(change, requested_by).await.map(drop)
     }
 
     /// Takes an account out of use and signs it out. Its chats stay
-    /// readable. Refused while a turn runs on it.
+    /// readable. Refused while a turn runs on it. An error too when it was
+    /// removed but its sign-in is still there: the user has to know.
     pub async fn remove_agent(
         &self,
         account: &str,
@@ -2038,7 +2039,10 @@ impl Core {
             title: self.account_title(account).await?,
             account: account.to_owned(),
         };
-        self.change_accounts(change, requested_by).await
+        match self.change_accounts(change, requested_by).await?.detail {
+            Some(message) => Err(CoreError::Invalid { message }),
+            None => Ok(()),
+        }
     }
 
     async fn account_title(&self, account: &str) -> Result<String, CoreError> {
@@ -2058,11 +2062,12 @@ impl Core {
         &self,
         change: crate::accounts::Change,
         requested_by: Option<&DeviceId>,
-    ) -> Result<(), CoreError> {
+    ) -> Result<ToolOutput, CoreError> {
         let input = serde_json::to_value(change).map_err(|error| CoreError::Invalid {
             message: error.to_string(),
         })?;
-        self.user_call(crate::accounts::ACCOUNTS_TOOL, input, None, requested_by)
+        let tool = crate::accounts::ACCOUNTS_TOOL;
+        self.user_call_output(tool, input, None, requested_by, None)
             .await
     }
 
@@ -2088,6 +2093,19 @@ impl Core {
         requested_by: Option<&DeviceId>,
         message: Option<(ChatId, uuid::Uuid)>,
     ) -> Result<(), CoreError> {
+        self.user_call_output(tool, input, project, requested_by, message)
+            .await
+            .map(drop)
+    }
+
+    async fn user_call_output(
+        &self,
+        tool: &str,
+        input: serde_json::Value,
+        project: Option<aitvaras_model::ProjectId>,
+        requested_by: Option<&DeviceId>,
+        message: Option<(ChatId, uuid::Uuid)>,
+    ) -> Result<ToolOutput, CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
         let mut reference = requested_by.map(|device| {
             format!(
@@ -2114,7 +2132,7 @@ impl Core {
             mode: Mode::Auto,
         };
         match self.engine.invoke(id, call).await {
-            Ok(aitvaras_policy::CallResult::Succeeded(_)) => Ok(()),
+            Ok(aitvaras_policy::CallResult::Succeeded(output)) => Ok(output),
             Ok(other) => Err(CoreError::Invalid {
                 message: other.message_for_agent(),
             }),

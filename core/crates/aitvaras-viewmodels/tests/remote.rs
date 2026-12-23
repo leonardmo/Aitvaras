@@ -18,7 +18,7 @@ use aitvaras_peer::protocol::{Envelope, Request, Response};
 use aitvaras_peer::{Compatibility, PROTOCOL, ProtocolVersion};
 use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
-use aitvaras_viewmodels::logins::LoginRunner;
+use aitvaras_viewmodels::logins::{LoginRunner, SignOut};
 use aitvaras_viewmodels::{
     AgentSource, ChatAgent, ChatMode, Core, CoreConfig, CoreError, DeviceDetails, DeviceLink,
     DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage, MeshSetup,
@@ -87,17 +87,17 @@ impl LoginRunner for FakeRunner {
     fn installed(&self, _cli: LoginCli) -> bool {
         true
     }
-    async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> bool {
-        true
+    async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> SignOut {
+        SignOut::Done
     }
     fn command(
         &self,
         cli: LoginCli,
         account: Option<&str>,
         scratch: PathBuf,
-    ) -> Option<LoginCommand> {
+    ) -> Result<LoginCommand, String> {
         assert!(account.is_none(), "these tests use the first account");
-        Some(LoginCommand {
+        Ok(LoginCommand {
             cli,
             program: self.script.clone(),
             args: vec![],
@@ -3519,6 +3519,7 @@ mod conversations {
 struct AccountRunner {
     signed_in: Mutex<Vec<Option<String>>>,
     signed_out: Mutex<Vec<Option<String>>>,
+    stuck: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -3526,24 +3527,27 @@ impl LoginRunner for AccountRunner {
     fn installed(&self, cli: LoginCli) -> bool {
         cli == LoginCli::ClaudeCode
     }
-    async fn sign_out(&self, _cli: LoginCli, account: Option<&str>) -> bool {
+    async fn sign_out(&self, _cli: LoginCli, account: Option<&str>) -> SignOut {
         self.signed_out
             .lock()
             .unwrap()
             .push(account.map(str::to_owned));
-        true
+        if self.stuck.load(std::sync::atomic::Ordering::SeqCst) {
+            return SignOut::Failed("it hangs".to_owned());
+        }
+        SignOut::Done
     }
     fn command(
         &self,
         cli: LoginCli,
         account: Option<&str>,
         scratch: PathBuf,
-    ) -> Option<LoginCommand> {
+    ) -> Result<LoginCommand, String> {
         self.signed_in
             .lock()
             .unwrap()
             .push(account.map(str::to_owned));
-        Some(LoginCommand {
+        Ok(LoginCommand {
             cli,
             program: "/usr/bin/true".into(),
             args: vec![],
@@ -3665,6 +3669,14 @@ async fn a_devices_agents_are_managed_from_another_one() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(server.launcher.launched(), launched);
+
+    // A sign-out that fails there is told here.
+    runner
+        .stuck
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let told = remote.remove_agent("claude").await.unwrap_err().to_string();
+    assert!(told.contains("couldn't be signed out: it hangs"), "{told}");
+    wait_on(&mut rx, || accounts().is_empty()).await;
 
     let log = server
         .core
