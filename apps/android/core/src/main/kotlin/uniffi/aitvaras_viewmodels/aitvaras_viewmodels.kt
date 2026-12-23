@@ -7899,7 +7899,7 @@ data class AgentsView (
     var `clis`: List<CliRow>
     , 
     /**
-     * Sign-ins in progress or just ended.
+     * Sign-ins in progress, and how each account's last one ended.
      */
     var `logins`: List<LoginRow>
     
@@ -8927,7 +8927,7 @@ data class DeviceDetails (
     var `clis`: List<CliRow>
     , 
     /**
-     * Sign-ins in progress or just ended.
+     * Sign-ins in progress, and how each account's last one ended.
      */
     var `logins`: List<LoginRow>
     , 

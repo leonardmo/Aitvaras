@@ -35,10 +35,15 @@ struct ApprovalCardBox: View {
                 request: RequestContent(
                     tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
                     warnings: view.warnings).stopped(view.blocked, unreviewed: view.unreviewed),
-                place: [view.projectName, card.deviceName.map { "on \($0)" }]
-                    .compactMap(\.self).joined(separator: " "),
+                place: Self.place(project: view.projectName, device: card.deviceName),
                 buttons: buttons),
             inputs: inputs)
+    }
+
+    /// What follows "On": the project, the device, or one on the other.
+    static func place(project: String?, device: String?) -> String? {
+        guard let project, let device else { return project ?? device }
+        return "\(project) on \(device)"
     }
 
     private var buttons: [RowButton] {
