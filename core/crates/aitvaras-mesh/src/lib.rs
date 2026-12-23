@@ -38,7 +38,7 @@ pub use mesh::{
 };
 pub use pairing::{PAIRING_WINDOW, PairingLink};
 pub use port::is_port_free;
-pub use quic::{QuicConfig, QuicMesh, QuicStats};
+pub use quic::{Pace, QuicConfig, QuicMesh, QuicStats};
 pub use secrets::{FileSecretStore, MemorySecretStore, SecretStore};
 pub use signing::verify;
 pub use trust::TrustStore;

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aitvaras_mesh::{
-    CONNECT_TIMEOUT, DeviceId, DeviceIdentity, Incoming, MAX_MESSAGE_BYTES, Mesh, MeshError,
+    CONNECT_TIMEOUT, DeviceId, DeviceIdentity, Incoming, MAX_MESSAGE_BYTES, Mesh, MeshError, Pace,
     PairingError, PairingLink, QuicConfig, QuicMesh, TrustStore,
 };
 use tokio::net::UdpSocket;
@@ -1956,4 +1956,225 @@ async fn a_new_port_answers_beside_the_first() {
         .await
         .expect("start");
     assert!(server.set_port(free.port()).is_err());
+}
+
+const MS: fn(u64) -> Duration = Duration::from_millis;
+
+/// Fast enough to watch, slow enough for a busy machine.
+fn quick() -> Pace {
+    Pace {
+        every: MS(150),
+        within: MS(1500),
+        resting_every: Duration::from_secs(60),
+        resting_within: MS(1500),
+    }
+}
+
+/// A listener and a phone that reaches it only through a relay, which can
+/// go silent and counts what it passes on.
+struct Line {
+    server: QuicMesh,
+    phone: QuicMesh,
+    on: Arc<AtomicBool>,
+    packets: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+async fn line(pace: Pace) -> Line {
+    let start = |mut config: QuicConfig| {
+        config.pace = pace;
+        let id = DeviceIdentity::generate().expect("identity");
+        QuicMesh::start(id, TrustStore::new(), config)
+    };
+    let (server, rx) = start(QuicConfig::listener(loopback()))
+        .await
+        .expect("server");
+    echo(rx);
+    let (phone, rx) = start(QuicConfig::outgoing_only(loopback()))
+        .await
+        .expect("phone");
+    echo(rx);
+    let target = server.local_addr().expect("addr");
+    let sock = UdpSocket::bind(loopback()).await.expect("relay");
+    let relay = sock.local_addr().expect("addr");
+    let on = Arc::new(AtomicBool::new(true));
+    let packets = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (passes, passed) = (on.clone(), packets.clone());
+    tokio::spawn(async move {
+        let mut client = None;
+        let mut buf = vec![0u8; 65_536];
+        while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+            if from != target {
+                client = Some(from);
+            }
+            let to = if from == target { client } else { Some(target) };
+            if let (true, Some(to)) = (passes.load(Ordering::SeqCst), to) {
+                passed.fetch_add(1, Ordering::SeqCst);
+                let _ = sock.send_to(&buf[..n], to).await;
+            }
+        }
+    });
+    phone
+        .pair(&server.open_pairing(vec![relay]))
+        .await
+        .expect("pair");
+    Line {
+        server,
+        phone,
+        on,
+        packets,
+    }
+}
+
+impl Line {
+    fn rests(&self) -> bool {
+        self.server
+            .resting()
+            .borrow()
+            .contains(&self.phone.local_id())
+    }
+
+    /// What passes within a second, once what is on its way has arrived.
+    async fn packets_in_a_second(&self) -> usize {
+        tokio::time::sleep(MS(500)).await;
+        let before = self.packets.load(Ordering::SeqCst);
+        tokio::time::sleep(MS(1000)).await;
+        self.packets.load(Ordering::SeqCst) - before
+    }
+
+    async fn close(&self) {
+        self.server.close().await;
+        self.phone.close().await;
+    }
+}
+
+/// A phone whose app isn't on screen is left alone between the rare
+/// checks, over the same connection, and still reached at once.
+#[tokio::test]
+async fn a_resting_device_gets_no_packets_it_doesnt_need() {
+    let l = line(quick()).await;
+    assert!(l.packets_in_a_second().await >= 4, "kept up while in use");
+
+    l.phone.set_resting(true);
+    until("the server knows", || l.rests()).await;
+    assert_eq!(l.packets_in_a_second().await, 0, "woken for nothing");
+    let news = l
+        .server
+        .request(l.phone.local_id(), b"news".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(news.expect("reached"), b"echo:news");
+
+    l.phone.set_resting(false);
+    until("in use again", || !l.rests()).await;
+    assert!(l.packets_in_a_second().await >= 4, "kept up again");
+    assert_eq!(l.phone.stats().connect_attempts, 1, "one connection");
+    l.close().await;
+}
+
+/// The other device finds out that a phone is gone, in use or resting, and
+/// then doesn't believe it rests any more.
+#[tokio::test]
+async fn a_device_that_went_silent_is_noticed_resting_or_not() {
+    for rests in [false, true] {
+        let l = line(Pace {
+            resting_every: MS(300),
+            ..quick()
+        })
+        .await;
+        l.phone.set_resting(rests);
+        until("the server knows", || l.rests() == rests).await;
+        tokio::time::sleep(MS(1000)).await;
+        assert_eq!(l.server.open_connections(), 1, "it answers, so it stays");
+        l.on.store(false, Ordering::SeqCst);
+        until("noticed", || l.server.open_connections() == 0).await;
+        until("forgotten", || !l.rests()).await;
+        l.close().await;
+    }
+}
+
+/// After a sleep the phone asks: a connection that died meanwhile ends, and
+/// the next one tells the other device again that the phone rests.
+#[tokio::test]
+async fn a_dead_connection_is_found_on_waking_and_the_next_one_rests_too() {
+    let l = line(quick()).await;
+    l.phone.set_resting(true);
+    until("the server knows", || l.rests()).await;
+    l.phone.check_connections().await;
+    assert_eq!(l.phone.open_connections(), 1, "a live one stays");
+
+    l.on.store(false, Ordering::SeqCst);
+    tokio::time::timeout(DEADLINE, l.phone.check_connections())
+        .await
+        .expect("answers in time");
+    until("ended", || l.phone.open_connections() == 0).await;
+    l.server.check_connections().await;
+    until("forgotten", || !l.rests()).await;
+
+    l.on.store(true, Ordering::SeqCst);
+    l.phone
+        .request(l.server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await
+        .expect("reconnects");
+    until("it knows again", || l.rests()).await;
+    l.close().await;
+}
+
+/// A device says only of itself that it rests, and saying so keeps nothing
+/// open: removed, it's cut off at once.
+#[tokio::test]
+async fn resting_counts_for_the_device_itself_and_not_against_its_removal() {
+    let l = line(quick()).await;
+    let (other, rx) = phone().await;
+    echo(rx);
+    other.pair(&link_for(&l.server)).await.expect("pair");
+    l.phone.set_resting(true);
+    until("the server knows", || l.rests()).await;
+    assert_eq!(
+        l.server.resting().borrow().len(),
+        1,
+        "the other one is in use"
+    );
+
+    l.server.revoke(&l.phone.local_id());
+    until("cut off", || !l.rests()).await;
+    let hi = l
+        .phone
+        .request(l.server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(hi, Err(MeshError::NotPaired(l.server.local_id())));
+    assert!(!l.rests(), "a removed device's word counts for nothing");
+    let there = l
+        .server
+        .request(other.local_id(), b"yo".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(there.expect("still there"), b"echo:yo");
+    other.close().await;
+    l.close().await;
+}
+
+/// A paired device that says again and again that it rests and doesn't
+/// can't hide that another one is gone.
+#[tokio::test]
+async fn a_restless_device_cant_hide_that_another_one_is_gone() {
+    let l = line(quick()).await;
+    let (restless, rx) = phone().await;
+    echo(rx);
+    restless.pair(&link_for(&l.server)).await.expect("pair");
+    let flips = {
+        let restless = restless.clone();
+        tokio::spawn(async move {
+            let mut rests = false;
+            loop {
+                rests = !rests;
+                restless.set_resting(rests);
+                tokio::time::sleep(MS(30)).await;
+            }
+        })
+    };
+    let mut seen = l.server.resting();
+    seen.changed().await.expect("it does flip");
+    l.on.store(false, Ordering::SeqCst);
+    until("noticed", || l.server.open_connections() == 1).await;
+    flips.abort();
+    restless.close().await;
+    l.close().await;
 }
