@@ -130,7 +130,8 @@ fn proposal_schema() -> Value {
                  "properties": {"kind": {"const": "set_mcp_tool_mark"}, "server": {"type": "string"}, "tool": {"type": "string"},
                                 "risk": {"enum": ["read", "reversibleWrite", "confirmable"]}}},
                 {"type": "object", "required": ["kind", "name", "transport", "scope"], "additionalProperties": false,
-                 "properties": {"kind": {"const": "add_mcp_server"}, "name": {"type": "string"},
+                 "properties": {"kind": {"const": "add_mcp_server"},
+                    "name": {"type": "string", "description": "1 to 24 lowercase letters, digits, hyphens or single underscores."},
                     "transport": {"oneOf": [
                         {"type": "object", "required": ["type", "url", "headers"], "additionalProperties": false,
                          "properties": {"type": {"const": "http"}, "url": {"type": "string"}, "headers": fields}},

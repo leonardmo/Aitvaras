@@ -38,7 +38,6 @@ for agent in $agents; do
             printf 'export CLAUDE_CONFIG_DIR=%q\n' "${AITVARAS_RECORD_HOME:-$HOME/.aitvaras-record}/claude"
             printf 'exec %q "$@" --model %q\n' "$cli" "$claude_model"
         else
-            printf 'export CODEX_HOME=%q\n' "${AITVARAS_RECORD_HOME:-$HOME/.aitvaras-record}/codex"
             printf 'exec %q -c model=%q -c model_reasoning_effort=low "$@"\n' "$cli" "$codex_model"
         fi
     } > "$tmp/$agent"
@@ -48,19 +47,25 @@ done
 
 cargo build -q --locked -p aitvaras-tools -p aitvarasd --bins || exit 1
 cargo test -q --locked -p aitvaras-viewmodels --test live_gateway --no-run || exit 1
+# Aitvaras gives Codex the folder `.aitvaras/codex` in the home folder and
+# keeps the rest closed to it, so the profile has to be there: a home folder
+# of its own, whose `.aitvaras` is the profile.
+mkdir "$tmp/home" && ln -s "${AITVARAS_RECORD_HOME:-$HOME/.aitvaras-record}" "$tmp/home/.aitvaras" || exit 1
+codex_env=("HOME=$tmp/home" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}")
 bin="${CARGO_TARGET_DIR:-$PWD/target}/debug"
 export PATH="$tmp:$PATH" AITVARAS_LIVE_FAKE="$bin/aitvaras-mcp-fake"
 failed=0 blocked=0
 for agent in $agents; do
     test=a_codex_chat_$does
-    [[ $agent == claude ]] && test=a_claude_code_chat_$does
+    own=("${codex_env[@]}")
+    [[ $agent == claude ]] && test=a_claude_code_chat_$does own=()
     for ((i = 1; i <= runs; i++)); do
         # Both helpers: the Mac app's, then the server's.
         helper="$bin/aitvaras-mcp"
         ((i % 2)) || helper="$bin/aitvarasd mcp"
         log="$tmp/$agent-$i.log"
         # The count matters: a filter that matches nothing also succeeds.
-        if AITVARAS_LIVE_HELPER="$helper" cargo test -q --locked -p aitvaras-viewmodels \
+        if env ${own[@]+"${own[@]}"} AITVARAS_LIVE_HELPER="$helper" cargo test -q --locked -p aitvaras-viewmodels \
             --test live_gateway -- --ignored --nocapture --exact "$test" > "$log" 2>&1 &&
             grep -q '^test result: ok\. 1 passed' "$log"; then
             echo "$agent $i/$runs: passed"
