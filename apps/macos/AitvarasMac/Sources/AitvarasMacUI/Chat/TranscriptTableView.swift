@@ -47,13 +47,14 @@ final class TranscriptTableView: NSTableView {
         default: .field
         }
         guard let start = place(at: point, unit: unit) else { return selection.clear() }
-        if event.modifierFlags.contains(.shift) {
+        let extends = event.modifierFlags.contains(.shift)
+        if extends {
             selection.move(to: start.start) { fieldsOfRow($0) != nil }
         } else {
             selection.start(at: start.start, to: start.end)
         }
         showSelection()
-        let link = event.clickCount == 1 ? link(at: point) : nil
+        let link = event.clickCount == 1 && !extends ? link(at: point) : nil
         if track(from: event, unit: unit) { return }
         if let link { link.field.open(link.link) }
     }

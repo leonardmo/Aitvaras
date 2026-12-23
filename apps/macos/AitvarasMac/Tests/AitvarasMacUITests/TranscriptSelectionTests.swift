@@ -266,6 +266,10 @@ final class TranscriptSelectionTests: XCTestCase {
         drag(h, from: point(field, x: 1), to: [point(field, x: 60), point(field, x: 600)])
         XCTAssertEqual(opened, ["src/main.rs"], "a drag opens nothing")
         XCTAssertEqual(copied(h), "Read  src/main.rs")
+        drag(h, from: point(field, x: 1), to: [])
+        drag(h, from: point(field, x: 80), to: [], modifiers: .shift)
+        XCTAssertEqual(opened, ["src/main.rs"], "⇧ click only selects")
+        XCTAssertNotNil(copied(h))
     }
 
     /// Only the link itself opens: the field is as wide as the column.
@@ -292,6 +296,20 @@ final class TranscriptSelectionTests: XCTestCase {
         // A field taller than its text, as a row with a tall neighbor.
         web.setFrameSize(NSSize(width: web.bounds.width, height: web.bounds.height + 60))
         XCTAssertNil(link(50, web.isFlipped ? web.bounds.height - 4 : 4), "below the last line")
+    }
+
+    func testRowsLeavingAtTheEndAreStillCopied() throws {
+        let h = TranscriptHarness(width: 700)
+        show((1...8).map { answer($0, "Row \($0).") }, in: h)
+        func text(_ rows: ClosedRange<Int>) -> String { rows.map { "Row \($0)." }.joined(separator: "\n\n") }
+        drag(h, from: point(try XCTUnwrap(fields(h, 2).first), x: 1), to: [point(try XCTUnwrap(fields(h, 7).first), x: 500)])
+        h.apply([.trimBack(count: 3)])
+        XCTAssertEqual(copied(h), text(2...7))
+        show((1...8).map { answer($0, "Row \($0).") }, in: h)
+        drag(h, from: point(try XCTUnwrap(fields(h, 7).first), x: 500), to: [])
+        h.apply([.trimBack(count: 3)])
+        drag(h, from: point(try XCTUnwrap(fields(h, 2).first), x: 1), to: [], modifiers: .shift)
+        XCTAssertEqual(copied(h), text(2...7))
     }
 
     /// ⇧ click goes from where the last click was, and never leaves out
