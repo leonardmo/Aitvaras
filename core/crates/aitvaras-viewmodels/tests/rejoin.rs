@@ -52,6 +52,10 @@ struct Keychain {
     inner: MemorySecretStore,
     /// Fails the store calls from this one on (1 is the next one).
     fail_from: AtomicUsize,
+    /// After this many more store calls, another program locks the
+    /// database at the path, and lets go once this is dropped.
+    lock_after: std::sync::Mutex<Option<(usize, PathBuf)>>,
+    locked: std::sync::Mutex<Option<rusqlite::Connection>>,
 }
 
 impl Keychain {
@@ -88,7 +92,18 @@ impl SecretStore for Keychain {
             1 => return Err(MeshError::SecretStore("locked".into())),
             n => self.fail_from.store(n - 1, Ordering::SeqCst),
         }
-        self.inner.store(name, value)
+        self.inner.store(name, value)?;
+        let mut lock_after = self.lock_after.lock().unwrap();
+        if let Some((left, path)) = lock_after.as_mut() {
+            *left -= 1;
+            if *left == 0 {
+                let other = rusqlite::Connection::open(path).unwrap();
+                other.execute_batch("BEGIN IMMEDIATE").unwrap();
+                *self.locked.lock().unwrap() = Some(other);
+                *lock_after = None;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -669,6 +684,26 @@ async fn a_key_change_that_breaks_off_keeps_no_old_pairing() {
     mac.keys.fail_from(0);
     mac.core.pair(&link).await.unwrap();
     assert_eq!(mac.id(), new);
+}
+
+/// The same when the database is what fails, after the new key is settled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_locked_database_during_a_key_change_keeps_no_old_pairing() {
+    let (_server, mac, _phone, _net, _project) = three().await;
+    let old = mac.id();
+    assert!(!mac.mesh.trust().pinned().is_empty());
+    let database = mac.dir.path().join("core.sqlite");
+    // Both keys, then the new one alone.
+    *mac.keys.lock_after.lock().unwrap() = Some((2, database));
+    mac.core.prepare_pairing(true).await.unwrap_err();
+    assert!(mac.keys.holds_one_key(), "the new key is settled");
+    assert_eq!(mac.id(), old);
+    assert_eq!(mac.mesh.trust().pinned(), []);
+    let saved = aitvaras_peer::Peers::load(&mac.peers_file());
+    assert_eq!(saved, aitvaras_peer::Peers::default());
+    mac.keys.locked.lock().unwrap().take();
+    assert!(mac.core.prepare_pairing(false).await.unwrap());
+    assert_ne!(mac.id(), old);
 }
 
 /// The new key counts, and the start that should finish the change can't:

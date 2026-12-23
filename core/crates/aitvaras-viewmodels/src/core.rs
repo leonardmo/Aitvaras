@@ -1416,7 +1416,7 @@ impl Core {
                 settled.map(|()| identity)
             })
         };
-        let mut identity = settled().await?;
+        let identity = settled().await?;
         // Another ID here is an earlier change of keys that broke off
         // before the mesh took the new one: that one is used.
         if identity.id() == me {
@@ -1424,25 +1424,27 @@ impl Core {
                 return Ok(false);
             }
             rekey::replace(&self.store, secrets.clone(), mesh.network.clone(), identity).await?;
-            identity = settled().await.inspect_err(|_| mesh.drop_pairings())?;
         }
-        // Not a key this device changed to, but one it found in the secret
-        // store: the earlier one was lost, so it starts over, like at a
-        // start (`attach_mesh`).
-        let (hex, role) = (identity.id().to_hex(), mesh.joiner.role);
-        self.store
-            .write(move |ctx| {
-                if accepted::other_key(ctx.conn(), &hex)?.is_some() {
-                    ctx.start_accepting(&hex, role, &[])?;
-                }
-                Ok(())
-            })
-            .await?;
-        mesh.network.remove(&me);
-        mesh.network
-            .replace_identity(identity)
-            .inspect_err(|_| mesh.drop_pairings())
-            .map_err(rekey::failed)?;
+        let taken = async {
+            let identity = settled().await?;
+            // Not a key this device changed to, but one it found in the
+            // secret store: the earlier one was lost, so it starts over,
+            // like at a start (`attach_mesh`).
+            let (hex, role) = (identity.id().to_hex(), mesh.joiner.role);
+            self.store
+                .write(move |ctx| {
+                    if accepted::other_key(ctx.conn(), &hex)?.is_some() {
+                        ctx.start_accepting(&hex, role, &[])?;
+                    }
+                    Ok(())
+                })
+                .await?;
+            mesh.network.remove(&me);
+            mesh.network
+                .replace_identity(identity)
+                .map_err(rekey::failed)
+        };
+        taken.await.inspect_err(|_| mesh.drop_pairings())?;
         mesh.forget_pairings()?;
         mesh.group.send_modify(|g| g.turn += 1);
         Ok(true)
