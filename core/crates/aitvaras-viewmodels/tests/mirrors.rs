@@ -3491,7 +3491,7 @@ async fn copies_wanted_again_before_the_write_stay() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tool_rows_name_their_files_only_where_the_files_are() {
     use aitvaras_viewmodels::TranscriptItem;
-    let (server, mac, phone, _net, project) = three().await;
+    let (server, mac, _phone, _net, project) = three().await;
     let path = "docs/a  b.md";
     // Both devices have a folder for the project: the copy's device too,
     // and its folder is not where this chat's files are.
@@ -3559,15 +3559,4 @@ async fn tool_rows_name_their_files_only_where_the_files_are() {
     let _served = remote.subscribe_transcript(&chat.to_string(), window, served.clone());
     eventually(|| served.window().seqs() == [1, 2, 3]).await;
     assert_eq!(files(&served), (Vec::new(), Vec::new()), "served elsewhere");
-
-    // The phone has no folder for the project: nothing to preview there,
-    // also in a chat of its own.
-    let chat = phone.chat(&project, "Notes", rows()).await;
-    let bare = common::chat::TranscriptMirror::new();
-    let _bare = phone
-        .core
-        .subscribe_transcript(&chat.to_string(), window, bare.clone())
-        .unwrap();
-    eventually(|| bare.window().seqs() == [1, 2, 3]).await;
-    assert_eq!(files(&bare), (Vec::new(), Vec::new()), "no folder");
 }

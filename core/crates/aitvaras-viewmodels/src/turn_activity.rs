@@ -147,6 +147,8 @@ struct Call {
     detail: String,
     /// The files a Read or an edit names.
     files: Vec<String>,
+    /// The files an edit counts as changed.
+    counted: Vec<String>,
     /// Stays a row of its own: a warning (D30) or a memory operation.
     visible: bool,
 }
@@ -472,7 +474,7 @@ impl Turn<'_> {
                         grouped.insert(*seq);
                     }
                     if call.kind == ActivityKind::Edit && call.state == ToolRowState::Succeeded {
-                        files.extend(call.files.iter().map(String::as_str));
+                        files.extend(call.counted.iter().map(String::as_str));
                     }
                     entries.push(ActivityEntry {
                         seq: *seq,
@@ -629,16 +631,20 @@ fn brief(row: Row) -> Brief {
                     lines(all[all.len().saturating_sub(MAX_LINES)..].iter().copied())
                 }
             };
-            let files = call_files(&name, &input);
-            let text = if changed_paths(&input).is_empty() {
-                one_line(&name, &input)
+            let files = call_files(&name, &input, state == ToolRowState::Succeeded);
+            // What the edit count goes by: a file edited and then renamed
+            // is one file, under the name the edits found it by.
+            let changed = changed_paths(&input, false);
+            let (text, counted) = if kind == ActivityKind::Edit && !changed.is_empty() {
+                (files.join(", "), changed)
             } else {
-                files.join(", ")
+                (one_line(&name, &input), files.clone())
             };
             Brief::Call(Call {
                 kind,
                 text,
                 files,
+                counted,
                 state,
                 detail,
                 visible: !warnings.is_empty() || flagged.is_some() || is_memory_call(&name, &input),
@@ -675,10 +681,11 @@ fn named_path(input: &Value) -> Option<String> {
 
 /// The files a Read or an edit names, as the call has them: the row's
 /// line collapses spaces and is cut. A call that names none has no file.
-pub(crate) fn call_files(tool: &str, input: &Value) -> Vec<String> {
+/// `done`: the call succeeded, so a file it renamed has its new name.
+pub(crate) fn call_files(tool: &str, input: &Value, done: bool) -> Vec<String> {
     match kind(tool) {
         ActivityKind::Edit => {
-            let paths = changed_paths(input);
+            let paths = changed_paths(input, done);
             if paths.is_empty() {
                 named_path(input).into_iter().collect()
             } else {
@@ -690,24 +697,27 @@ pub(crate) fn call_files(tool: &str, input: &Value) -> Vec<String> {
     }
 }
 
-/// The files in a Codex edit. A renamed file is where it is now: under
-/// its new name (`move_path`, in either spelling and place).
-fn changed_paths(input: &Value) -> Vec<String> {
+/// The files in a Codex edit. With `renamed`, a file the edit renames is
+/// where it is afterwards: under its new name (`move_path`, in either
+/// spelling and place). A rename that didn't happen leaves the old name.
+fn changed_paths(input: &Value, renamed: bool) -> Vec<String> {
     input["changes"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|change| {
-            [
+            let moved = [
                 &change["move_path"],
                 &change["movePath"],
                 &change["kind"]["move_path"],
                 &change["kind"]["movePath"],
-                &change["path"],
-            ]
-            .into_iter()
-            .find_map(|path| path.as_str().filter(|path| !path.is_empty()))
-            .map(str::to_owned)
+            ];
+            moved
+                .into_iter()
+                .filter(|_| renamed)
+                .chain([&change["path"]])
+                .find_map(|path| path.as_str().filter(|path| !path.is_empty()))
+                .map(str::to_owned)
         })
         .collect()
 }
@@ -947,6 +957,41 @@ mod tests {
         assert_eq!(panel.entries[0].text, "new.rs");
         assert_eq!(files[4], ["kept.rs"]);
         assert_eq!(files[5], ["kept.rs"]);
+        assert_eq!(panel.files, 2, "old.rs and kept.rs: a rename adds no file");
+
+        // A rename that was denied or failed didn't happen: the old name.
+        let rename = json!({"changes": [{"path": "old.rs", "kind": {"move_path": "new.rs"}}]});
+        for state in [
+            json!({"denied": {"reason": "no"}}),
+            json!("failed"),
+            json!("running"),
+        ] {
+            let rows = [
+                user(),
+                tool("Bash", "succeeded", "ls"),
+                tool("Bash", "succeeded", "pwd"),
+                json!({"row": "tool", "call": "c", "name": "edit", "input": rename,
+                    "state": state, "output": ""}),
+            ];
+            let panel = place(&rows, state == "running")[&1]
+                .activity
+                .clone()
+                .unwrap();
+            let entry = panel.entries.last().unwrap();
+            assert_eq!(entry.name, "edit");
+            assert_eq!(entry.files, ["old.rs"], "{state}");
+            assert_eq!(entry.text, "old.rs", "{state}");
+        }
+
+        // Another tool whose input happens to have `changes` keeps its line.
+        let other = json!({"row": "tool", "call": "m", "name": "mcp__x__apply", "state": "succeeded",
+            "output": "", "input": {"changes": [{"path": "a.md"}]}});
+        let panel = place(&[user(), other, tool("Bash", "succeeded", "ls")], false)[&1]
+            .activity
+            .clone()
+            .unwrap();
+        assert!(panel.entries[0].files.is_empty());
+        assert!(!panel.entries[0].text.is_empty(), "its line stays");
     }
 
     /// #403: where the chat's files aren't, the entries keep their text

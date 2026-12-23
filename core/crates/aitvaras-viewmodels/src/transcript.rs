@@ -773,7 +773,11 @@ impl Context<'_> {
                     flagged: flagged.clone(),
                     memory,
                     files: if self.files_here {
-                        crate::turn_activity::call_files(name, input)
+                        crate::turn_activity::call_files(
+                            name,
+                            input,
+                            state == ToolRowState::Succeeded,
+                        )
                     } else {
                         Vec::new()
                     },
@@ -1183,8 +1187,9 @@ impl Screen for TranscriptScreen {
                 Some(record) => chats::folder(conn, record.project)?.map(PathBuf::from),
                 None => None,
             };
-            // A file can be previewed where the chat's folder is.
-            let files_here = self.local && !self.mirror && folder.is_some();
+            // The chat's files are where it runs: not in a copy of another
+            // device's chat, and not on a screen served elsewhere.
+            let files_here = self.local && !self.mirror;
             let range = request.range(total);
             self.turns = {
                 let mut turns = std::mem::take(&mut self.turns);

@@ -64,14 +64,6 @@ async fn patches_as_json() {
 async fn chat_patches_as_json() {
     let c = open_chats().await;
     let core = &c.h.core;
-    // With a folder the chat's files are here, so its rows name them.
-    let folder = tempfile::tempdir().unwrap();
-    core.set_project_folder(
-        &ProjectId::GENERAL.to_string(),
-        Some(folder.path().to_string_lossy().into_owned()),
-    )
-    .await
-    .unwrap();
     let chat = core
         .start_chat(
             &ProjectId::GENERAL.to_string(),

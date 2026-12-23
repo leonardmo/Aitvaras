@@ -887,6 +887,49 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
         })
         .await;
 }
+/// Review of #403: General has a folder of its own without one being
+/// chosen, and its chats' files are there. A Read in such a chat names its
+/// file in the row and in the turn panel, and Quick Look finds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_in_general_names_its_files_without_a_chosen_folder() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Read".into(),
+        input: serde_json::json!({ "file_path": "a.md" }),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "c1".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::json!("text"),
+    });
+    let named = |mirror: &TranscriptMirror| {
+        let rows = mirror.window().rows;
+        let row = rows.iter().any(|row| {
+            matches!(&row.item, TranscriptItem::Tool { files, state: ToolRowState::Succeeded, .. }
+                if files == &["a.md".to_owned()])
+        });
+        let panel = rows
+            .iter()
+            .filter_map(|row| row.activity.as_ref())
+            .flat_map(|activity| activity.entries.iter())
+            .any(|entry| entry.files == ["a.md".to_owned()]);
+        row && panel
+    };
+    mirror.deliveries.until(|| named(&mirror)).await;
+    core.shutdown().await;
+}
+
 /// #402: a file's name may hold `#`, `?` or `%`. A path is tried as it is
 /// written before it is read as a link target, so such files open; a link
 /// with a fragment, a query or `%20` still finds its file.
@@ -938,7 +981,19 @@ async fn chat_files_with_marks_in_their_names_are_found() {
             "{asked}"
         );
     }
-    for asked in ["gone #2.md", "C#/../../secret.md", "#", "?"] {
+    // Outside the folder stays outside, however it is spelled or reached.
+    std::fs::write(root.path().join("secret.md"), "x").unwrap();
+    std::os::unix::fs::symlink(root.path().join("secret.md"), folder.join("out #1.md")).unwrap();
+    for asked in [
+        "gone #2.md",
+        "C#/../../secret.md",
+        "%2e%2e/secret.md",
+        "..%2fsecret.md",
+        "out #1.md",
+        "out%20%231.md",
+        "#",
+        "?",
+    ] {
         assert_eq!(core.chat_file(&chat, asked).await.unwrap(), None, "{asked}");
     }
     core.shutdown().await;
