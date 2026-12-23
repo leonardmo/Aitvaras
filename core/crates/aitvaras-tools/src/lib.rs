@@ -21,9 +21,12 @@
 //!   gateway tools, `find_tools` and `call_tool`, reach any current tool.
 //! - [`own`]: Aitvaras's own tools, added with [`Gateway::add_tool`];
 //!   [`devices`] and [`memory`] are.
+//! - [`page`]: `aitvaras_open_page`, a public web page as text. Which
+//!   addresses need the reviewer is in [`address`].
 //! - [`outside`]: `run_outside_sandbox`, one command outside Aitvaras's
 //!   sandbox, which always asks (D31).
 
+pub mod address;
 pub mod devices;
 mod gateway;
 pub mod helper;
@@ -31,6 +34,7 @@ pub mod launch;
 pub mod memory;
 pub mod outside;
 pub mod own;
+pub mod page;
 pub mod secrets;
 mod session;
 pub mod socket;
@@ -41,6 +45,7 @@ pub mod upstream;
 pub use gateway::{Gateway, GatewayError, GatewayServer, LaunchConnection};
 pub use launch::{CallReviewer, CallState, GatewayToken, LaunchContext, LaunchRegistration};
 pub use own::AitvarasTool;
+pub use page::PageTool;
 pub use secrets::{McpSecrets, MemorySecrets, SecretWriteError};
 pub use upstream::Timeouts;
 

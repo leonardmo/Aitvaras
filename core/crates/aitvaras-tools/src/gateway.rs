@@ -8,7 +8,7 @@ use aitvaras_model::{
     DefinitionHash, Grant, InvocationId, ProjectId, Provenance, StoredMark, Tool, ToolDefinition,
     Trigger,
 };
-use aitvaras_policy::{CallResult, Engine, ToolCall};
+use aitvaras_policy::{CallResult, CallReview, Engine, ReviewVerdict, ToolCall};
 use aitvaras_store::mcp::{self, McpServerRecord};
 use aitvaras_store::ops::active_grants;
 use aitvaras_store::{Change, Store, StoreError};
@@ -717,6 +717,10 @@ impl Inner {
             },
             mode: state.mode,
         };
+        let screening = tool.screen(&call.input);
+        if let aitvaras_model::Screening::Refused(reason) = screening {
+            return Ok(CallResult::Failed(reason));
+        }
         let invoke = async {
             if tool.stages_proposal() {
                 return self.engine.invoke_scoped_write(id, tool, call).await;
@@ -729,6 +733,7 @@ impl Inner {
                 .context
                 .reviewer
                 .as_ref()
+                .filter(|_| screening != aitvaras_model::Screening::Ordinary)
                 .filter(|_| {
                     aitvaras_policy::reviews(call.mode, definition.risk, definition.always_asks)
                         // Full access: the reviewer looks without holding the
@@ -739,7 +744,13 @@ impl Inner {
                             definition.always_asks,
                         ) && call.mode == aitvaras_model::Mode::FullAccess
                 })
-                .and_then(|reviewer| (reviewer.0)(definition, &call));
+                .and_then(|reviewer| (reviewer.0)(definition, &call))
+                .or_else(|| {
+                    // Nobody to judge it: the user does.
+                    (screening == aitvaras_model::Screening::Suspicious
+                        && call.mode == aitvaras_model::Mode::Auto)
+                        .then(|| Arc::new(NoReviewer) as Arc<dyn CallReview>)
+                });
             match reviewer {
                 Some(reviewer) => self.engine.invoke_reviewed(id, tool, call, reviewer).await,
                 None => self.engine.invoke_tool(id, tool, call).await,
@@ -780,6 +791,18 @@ impl Inner {
         for peer in peers {
             // Clients that ignore it use `find_tools`.
             let _ = peer.notify_tool_list_changed().await;
+        }
+    }
+}
+
+/// Stands in for a missing reviewer where a call must not run unseen.
+struct NoReviewer;
+
+#[async_trait::async_trait]
+impl CallReview for NoReviewer {
+    async fn review(&self) -> ReviewVerdict {
+        ReviewVerdict::Block {
+            reason: "This looks unusual, and no reviewer could check it.".to_owned(),
         }
     }
 }

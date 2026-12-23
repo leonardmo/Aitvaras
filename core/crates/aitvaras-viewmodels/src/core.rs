@@ -651,6 +651,7 @@ impl Core {
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
+            gateway.add_tool(Arc::new(aitvaras_tools::PageTool::new(core.store.clone())));
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
                 gateway.add_tool(Arc::new(tool));
             }
