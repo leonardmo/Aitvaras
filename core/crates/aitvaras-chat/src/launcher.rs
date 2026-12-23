@@ -8,7 +8,7 @@ use aitvaras_agents::launch::{self, LaunchSpec, Profile};
 use aitvaras_agents::sandbox::{self, Host};
 use aitvaras_agents::{
     Agent, AgentKind, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart, Transport,
-    claude, codex,
+    claude, codex, user_shell,
 };
 use aitvaras_model::{Mode, ProjectId};
 use aitvaras_store::Store;
@@ -487,7 +487,8 @@ impl CliLauncher {
             .ok_or(LaunchError::NotInstalled(kind))?;
         self.ensure_home(kind, &SessionStart::New)?;
         let spec = self.review_spec()?;
-        self.spawn(kind, program, &spec, &SessionStart::New, &self.host(), None)
+        let host = self.host();
+        self.spawn(kind, program, &spec, &SessionStart::New, &host, None, &[])
     }
 
     /// Aitvaras's own folder for the CLI (`launch::CLAUDE_HOME`,
@@ -534,7 +535,9 @@ impl CliLauncher {
     }
 
     /// Starts the CLI's process for `spec` and wraps it in its adapter;
-    /// the session isn't started yet.
+    /// the session isn't started yet. `shell` is what the user's shell
+    /// files set ([`user_shell::read`]).
+    #[allow(clippy::too_many_arguments)]
     fn spawn(
         &self,
         kind: AgentKind,
@@ -543,15 +546,21 @@ impl CliLauncher {
         start: &SessionStart,
         host: &Host,
         hook: Option<Arc<dyn claude::EditHook>>,
+        shell: &[(String, String)],
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         let args = match kind {
             AgentKind::Claude => claude::arguments(spec, start),
             AgentKind::Codex => codex::arguments(spec),
         };
         let mut env = launch::child_env(kind, &self.parent_env, spec);
-        let path = self.child_path(&program);
+        let path = first_in_path(shell, &self.child_path(&program));
         env.retain(|(key, _)| key != "PATH");
         env.push(("PATH".to_owned(), path));
+        for (key, value) in shell {
+            if !env.iter().any(|(set, _)| set == key) {
+                env.push((key.clone(), value.clone()));
+            }
+        }
         let sandbox = sandbox::for_launch(kind, spec, host);
         if let Some(sandbox) = &sandbox {
             sandbox::program_reachable(sandbox, &program).map_err(|reason| {
@@ -634,6 +643,13 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
+        // Outside the sandbox both CLIs read the shell files themselves.
+        let shell = match sandbox::for_launch(kind, &spec, &host) {
+            Some(sandbox) if spec.policy != PermissionPolicy::Lockdown => {
+                user_shell::read(&self.parent_env, &sandbox).await
+            }
+            _ => Vec::new(),
+        };
         let agent = self.spawn(
             kind,
             program,
@@ -641,6 +657,7 @@ impl CliLauncher {
             &start,
             &host,
             chat.and_then(|c| c.edit_hook.clone()),
+            &shell,
         )?;
         if let Err(error) = agent.start(start).await {
             agent.shutdown().await;
@@ -655,6 +672,22 @@ impl CliLauncher {
             missing_tools,
         })
     }
+}
+
+/// The user's shell's `PATH` in front of `rest`, each folder once.
+fn first_in_path(shell: &[(String, String)], rest: &str) -> String {
+    let own = shell.iter().find(|(key, _)| key == "PATH");
+    let mut dirs: Vec<&str> = Vec::new();
+    for dir in own
+        .map_or("", |(_, path)| path)
+        .split(':')
+        .chain(rest.split(':'))
+    {
+        if !dir.is_empty() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs.join(":")
 }
 
 /// What the chat can display, appended to every chat agent's own
@@ -850,6 +883,56 @@ mod tests {
                     .unwrap_or_else(|error| panic!("{name}: {error}"));
                 assert_eq!(got == "secret", !moved, "{}: {got}", folder.display());
             }
+        }
+    }
+
+    /// A sandboxed chat's CLI gets the user's shell's `PATH` first and its
+    /// tool folders; Full access outside the sandbox reads them by itself.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_sandboxed_chat_starts_with_the_users_shell_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, home, project] = ["bin", "home", "project"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        std::fs::write(
+            home.join(".zshrc"),
+            "export PATH=/my/tools:$PATH JAVA_HOME=/my/java ANTHROPIC_API_KEY=secret\n",
+        )
+        .unwrap();
+        let cli_home = root.join("cli");
+        std::fs::create_dir(&cli_home).unwrap();
+        let claude = bin.join("claude");
+        let script = format!("#!/bin/sh\n/usr/bin/env > '{}'/got\n", cli_home.display());
+        std::fs::write(&claude, script).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (mode, sandboxed) in [(Mode::Auto, true), (Mode::FullAccess, false)] {
+            let mut launcher = CliLauncher::from_environment();
+            launcher.home = Some(home.clone());
+            launcher.profile.home = Some(cli_home.clone());
+            launcher.parent_env = vec![
+                ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+                ("HOME".into(), home.to_string_lossy().into_owned()),
+                ("SHELL".into(), "/bin/zsh".into()),
+            ];
+            let mode = LaunchMode {
+                mode,
+                user_started: true,
+            };
+            // The script ends without a word, so the start fails.
+            let chat = launcher.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
+            assert!(chat.await.is_err());
+            let got = std::fs::read_to_string(cli_home.join("got")).unwrap();
+            let first = got.lines().any(|line| line.starts_with("PATH=/my/tools:"));
+            assert_eq!(first, sandboxed, "{got}");
+            let java = got.lines().any(|line| line == "JAVA_HOME=/my/java");
+            assert_eq!(java, sandboxed, "{got}");
+            assert!(!got.contains("secret"), "{got}");
         }
     }
 

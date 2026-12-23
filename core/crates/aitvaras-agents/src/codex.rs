@@ -98,6 +98,12 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
     );
     // One memory, Aitvaras's (D20). `AGENTS.md` still loads.
     set("features.memories".into(), json!(false));
+    if !spec.unsandboxed {
+        // No snapshot of the user's shell in the sandbox (#400), and a
+        // login shell would put the system's folders first in `PATH`. The
+        // launch has the shell's own already ([`crate::user_shell`]).
+        set("allow_login_shell".into(), json!(false));
+    }
     if spec.one_shot || spec.policy == PermissionPolicy::Lockdown {
         set("features.shell_tool".into(), json!(false));
         set("features.unified_exec".into(), json!(false));

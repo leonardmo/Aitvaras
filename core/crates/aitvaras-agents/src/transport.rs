@@ -78,12 +78,16 @@ pub struct ProcessSpec {
     pub sandbox: Option<SandboxSpec>,
 }
 
+/// The file Claude Code loads before each command it runs.
+const COMMAND_ENV_FILE: &str = "CLAUDE_ENV_FILE";
+
 /// Variables the sandbox sets itself; the launch's own values are dropped.
 const SANDBOX_ENV: &[&str] = &[
     "TMPDIR",
     "TMP",
     "TEMP",
     "CLAUDE_CODE_TMPDIR",
+    COMMAND_ENV_FILE,
     PROXY_ENV,
     "HTTPS_PROXY",
     "https_proxy",
@@ -138,6 +142,17 @@ impl Prepared {
             }
             env.retain(|(key, _)| !sandbox.env.iter().any(|(own, _)| own == key));
             env.extend(sandbox.env.iter().cloned());
+            // Claude Code runs commands in a login shell when it has no
+            // snapshot of the user's (#400), and the system's login files
+            // put their folders first: `PATH` as the launch has it again.
+            if env.iter().any(|(key, _)| key == "CLAUDE_CONFIG_DIR")
+                && let Some((_, path)) = env.iter().find(|(key, _)| key == "PATH")
+            {
+                let file = temp_dir.join("command-env.sh");
+                let line = format!("export PATH='{}'\n", path.replace('\'', r"'\''"));
+                std::fs::write(&file, line).map_err(TransportError::Spawn)?;
+                env.push((COMMAND_ENV_FILE.to_owned(), file.display().to_string()));
+            }
             policy.network = Network::Off;
             if !sandbox.hosts.entries().is_empty() || sandbox.gateway.is_some() {
                 let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())

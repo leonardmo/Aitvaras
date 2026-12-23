@@ -723,7 +723,12 @@ command comes with something they can judge.
   `shell-snapshots`, Codex's `shell_snapshots`) and what Claude Code's hooks
   set for a session (`session-env`). In the sandbox, commands therefore run
   without the user's shell aliases and functions, and a hook can't set
-  variables for later commands. Not in container mode. Before
+  variables for later commands (`CLAUDE_ENV_FILE`). Not in container mode.
+  They still get the user's `PATH` and a fixed list of tool folders
+  (`JAVA_HOME`, `ANDROID_HOME` and the like): each launch reads them from the
+  user's shell files first (zsh, bash and fish, at most 5 s), inside its own
+  sandbox, because an agent may have changed what those load. Other
+  variables stay behind, because they may be API keys (D13). Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI

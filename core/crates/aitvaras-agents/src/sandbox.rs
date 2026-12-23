@@ -418,7 +418,8 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
 /// hooks set for a session, again when it resumes. All sessions of an
 /// account share these folders. Without them commands run as well, only
 /// without the user's shell aliases and functions, and a hook can't set
-/// variables for later commands.
+/// variables for later commands. `PATH` and the tool folders come from
+/// [`crate::user_shell`].
 fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
