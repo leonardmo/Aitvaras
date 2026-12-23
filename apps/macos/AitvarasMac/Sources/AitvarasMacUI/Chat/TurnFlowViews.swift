@@ -52,13 +52,9 @@ struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
-    @State private var editing: String?
-    /// The chat the edited message is in: the open chat can change under
-    /// the editor.
-    @State private var editingIn: OpenChat?
-    @State private var draft = ""
-    /// The message as it was when the edit began.
-    @State private var original = ""
+    /// The edit of one of them. The composer owns it, because this strip
+    /// goes away with the last queued message.
+    let edit: QueueEdit
     @State private var busy = false
 
     var body: some View {
@@ -74,38 +70,15 @@ struct QueueStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Queued messages")
-        .task(id: editing) {
-            guard let id = editing, let chat = editingIn else { return }
+        .task(id: edit.id) {
+            guard edit.id != nil else { return }
             while true {
-                do { try await Task.sleep(for: Self.renewEvery) } catch { return }
-                // Not into a Save or Cancel on its way. A renewal that fails
-                // is tried again: Save says what's wrong.
+                do { try await Task.sleep(for: QueueEdit.renewEvery) } catch { return }
+                // Not into a Save or Cancel on its way.
                 if busy { continue }
-                try? await chat.target.turn(chat: chat.id, action: .holdQueued(id: id))
+                await edit.renew()
             }
         }
-        .onChange(of: queue.map(\.id)) { _, ids in
-            // Sent or deleted from elsewhere, or its lease ended while this
-            // Mac slept: nothing left to edit. What was typed isn't lost.
-            guard let id = editing, !ids.contains(id) else { return }
-            editing = nil
-            if draft != original, !draft.isEmpty {
-                session.draft = session.draft.isEmpty ? draft : draft + "\n" + session.draft
-            }
-        }
-        .onChange(of: session.openChat?.id) { release() }
-        .onDisappear { release() }
-    }
-
-    /// Well inside the core's lease of a minute.
-    static let renewEvery = Duration.seconds(20)
-
-    /// The editor went away without Save or Cancel: the message waits as
-    /// it was, in the chat it is in.
-    private func release() {
-        guard let id = editing, let chat = editingIn else { return }
-        editing = nil
-        Task { try? await chat.target.turn(chat: chat.id, action: .releaseQueued(id: id)) }
     }
 
     static let pausedText = "Paused. Send one now, or send a message to go on."
@@ -115,13 +88,13 @@ struct QueueStrip: View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "clock")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            if editing == message.id {
-                TextField("Message", text: $draft)
+            if edit.id == message.id {
+                TextField("Message", text: Bindable(edit).draft)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { save(message) }
                 Button("Save") { save(message) }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Cancel") { act(.releaseQueued(id: message.id)) { editing = nil } }
+                    .disabled(edit.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel") { act(.releaseQueued(id: message.id)) { edit.finish() } }
             } else {
                 Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
                     .lineLimit(1)
@@ -145,14 +118,16 @@ struct QueueStrip: View {
                 }
                 if message.waitingOn == nil {
                     Button {
-                        draft = message.text
-                        original = message.text
-                        editingIn = session.openChat
-                        act(.holdQueued(id: message.id)) { editing = message.id }
+                        guard let chat = session.openChat else { return }
+                        act(.holdQueued(id: message.id)) {
+                            edit.begin(id: message.id, text: message.text, chat: chat.id) { action in
+                                try await chat.target.turn(chat: chat.id, action: action)
+                            }
+                        }
                     } label: {
                         Label("Edit", systemImage: "pencil")
                     }
-                    .disabled(editing != nil)
+                    .disabled(edit.id != nil)
                 }
                 Button { act(.deleteQueued(id: message.id)) } label: {
                     Label("Delete", systemImage: "xmark")
@@ -169,7 +144,8 @@ struct QueueStrip: View {
     }
 
     private func save(_ message: QueuedMessage) {
-        act(.saveQueued(id: message.id, text: draft)) { editing = nil }
+        edit.saveSent()
+        act(.saveQueued(id: message.id, text: edit.draft)) { edit.finish() }
     }
 
     private func act(_ action: TurnAction, then done: @escaping () -> Void = {}) {
@@ -178,6 +154,83 @@ struct QueueStrip: View {
             if await session.turn(action) { done() }
             busy = false
         }
+    }
+}
+
+/// The edit of a queued message (chat.md, "Queue"). The core holds the
+/// message on a lease of a minute: the editor renews it while it is open
+/// and gives it back when it goes away (#463).
+@MainActor
+@Observable
+final class QueueEdit {
+    /// The message being edited.
+    private(set) var id: String?
+    var draft = ""
+    /// The message as it was when the edit began.
+    @ObservationIgnored private var original = ""
+    /// The chat it is in: the open chat can change under the editor.
+    @ObservationIgnored private var chat: String?
+    /// A Save was sent. Its text may have gone out although no answer came,
+    /// so it is never put into the message field as well.
+    @ObservationIgnored private var saved = false
+    @ObservationIgnored private var send: @MainActor (TurnAction) async throws -> Void = { _ in }
+
+    /// Well inside the core's lease of a minute.
+    static let renewEvery = Duration.seconds(20)
+
+    /// What the composer shows: the open chat and its queue.
+    struct Shown: Equatable {
+        let chat: String?
+        let queue: [String]
+    }
+
+    /// The core holds the message: the editor opens. `send` does an action
+    /// in the message's chat.
+    func begin(
+        id: String, text: String, chat: String, send: @escaping @MainActor (TurnAction) async throws -> Void
+    ) {
+        self.id = id
+        self.chat = chat
+        self.send = send
+        draft = text
+        original = text
+        saved = false
+    }
+
+    func saveSent() { saved = true }
+
+    /// Save or Cancel went through.
+    func finish() { id = nil }
+
+    /// A renewal that fails is tried again: Save says what's wrong.
+    func renew() async {
+        guard let id else { return }
+        try? await send(.holdQueued(id: id))
+    }
+
+    /// The open chat or its queue changed. Returns what was typed when the
+    /// message left the queue under the editor (sent or deleted from
+    /// elsewhere, or its lease ended while this Mac slept): it belongs
+    /// into the message field. In another chat the edit is given back.
+    func changed(chat open: String?, queue: [String]) -> String? {
+        guard let id else { return nil }
+        guard open == chat else {
+            abandon()
+            return nil
+        }
+        guard !queue.contains(id) else { return nil }
+        self.id = nil
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved || typed.isEmpty || draft == original ? nil : draft
+    }
+
+    /// The editor went away without Save or Cancel: the message waits as
+    /// it was.
+    func abandon() {
+        guard let id else { return }
+        self.id = nil
+        let send = send
+        Task { try? await send(.releaseQueued(id: id)) }
     }
 }
 

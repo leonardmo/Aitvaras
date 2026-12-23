@@ -529,6 +529,9 @@ struct Composer: View {
     @State private var chromeHeight: CGFloat = 0
     /// Raised to put the caret in the message field.
     @State private var focusRequest = 0
+    /// The edit of a queued message. Here, because the queue strip goes
+    /// away with the last queued message.
+    @State private var queueEdit = QueueEdit()
 
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
@@ -673,7 +676,7 @@ struct Composer: View {
                 ReviewStrip(reviews: reviews)
             }
             if let queue = live?.queue, !queue.isEmpty {
-                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false)
+                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, edit: queueEdit)
             }
             if let handover = live?.handover {
                 if let card = handover.card {
@@ -801,6 +804,11 @@ struct Composer: View {
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
             worktree = await session.suggestsWorktree(in: id)
         }
+        .onChange(of: QueueEdit.Shown(chat: session.openChat?.id, queue: live?.queue.map(\.id) ?? [])) { _, shown in
+            guard let typed = queueEdit.changed(chat: shown.chat, queue: shown.queue) else { return }
+            session.draft = session.draft.isEmpty ? typed : typed + "\n" + session.draft
+        }
+        .onDisappear { queueEdit.abandon() }
         .onChange(of: session.pendingMove, initial: true) {
             guard let destination = session.pendingMove, session.openChat != nil else { return }
             session.pendingMove = nil

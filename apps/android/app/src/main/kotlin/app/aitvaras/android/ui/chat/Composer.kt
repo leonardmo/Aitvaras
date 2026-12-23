@@ -304,13 +304,15 @@ private fun Queue(
         val done = remember(message.id) { mutableStateOf(false) }
         var saving by remember(message.id) { mutableStateOf(false) }
         val cancelled = remember(message.id) { mutableStateOf(false) }
+        // A Save was sent. Its text may have gone out although no answer came, so it never goes to the field as well.
+        val tried = remember(message.id) { mutableStateOf(false) }
         val typed = rememberUpdatedState(text.text)
         // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
         DisposableEffect(message.id) {
             onDispose {
                 if (!done.value) quietly(TurnAction.ReleaseQueued(message.id))
                 // The dialog went away under the user (the queue emptied, the chat was left): what was typed goes to the field.
-                if (!done.value && !cancelled.value && typed.value.isNotBlank() && typed.value != message.text) keep(typed.value)
+                if (!done.value && !cancelled.value && !tried.value && typed.value.isNotBlank() && typed.value != message.text) keep(typed.value)
             }
         }
         // The hold is a lease of a minute in the core, so an app that is killed doesn't keep it (#463).
@@ -324,11 +326,17 @@ private fun Queue(
             cancelled.value = true
             editing = null
         }
+        // Sent or deleted from elsewhere, or its lease ended while the app was in the background: nothing left to edit.
+        val gone = queue.none { it.id == message.id }
+        LaunchedEffect(gone) {
+            if (gone && !tried.value) editing = null
+        }
         Ask(
             "Edit message", ::release,
             confirm = {
                 AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.text.isNotBlank() && !saving) {
                     saving = true
+                    tried.value = true
                     // It closes once the text has arrived, so an unreachable device loses nothing.
                     save(message, text.text) { saved ->
                         saving = false

@@ -264,18 +264,17 @@ impl ChatService {
                 }
                 leases.remove(&(chat, id));
             }
-            // A moving chat's queue can't change. The Move may fail and
-            // leave the chat here, so the lease goes on until then.
-            if service
-                .record(chat)
-                .await
-                .is_ok_and(|record| record.status == ChatStatus::Moving)
+            // Gone from the queue: nothing to release. A moving chat's
+            // queue can't change, but the Move may fail and leave the chat
+            // here, so the lease goes on until then.
+            if service.release_queued(chat, id).await.is_err()
+                && service
+                    .record(chat)
+                    .await
+                    .is_ok_and(|record| record.status == ChatStatus::Moving)
             {
                 service.lease_edit(chat, id);
-                return;
             }
-            // Gone from the queue: nothing to release.
-            let _ = service.release_queued(chat, id).await;
         });
     }
 
