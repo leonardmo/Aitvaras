@@ -528,13 +528,25 @@ async fn a_scrolled_back_window_stays_put_while_the_agent_writes() {
         .await
         .unwrap();
     let agent = c.launcher.latest().await;
-    for n in 1..=30 {
-        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
-    }
     let mirror = TranscriptMirror::new();
     let sub = core
         .subscribe_transcript(&chat, WindowRequest::Tail { rows: 10 }, mirror.clone())
         .unwrap();
+    // The acknowledgement changes the first row. It has to be stored before
+    // the other messages, so that it can't reach the window that shows that
+    // row later. A window that opens while it is stored can get it twice.
+    mirror
+        .deliveries
+        .until(|| {
+            matches!(
+                mirror.window().rows.first().map(|r| &r.item),
+                Some(TranscriptItem::User { accepted: true, .. })
+            )
+        })
+        .await;
+    for n in 1..=30 {
+        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
+    }
     mirror
         .deliveries
         .until(|| mirror.window().total == 31)
@@ -548,15 +560,7 @@ async fn a_scrolled_back_window_stays_put_while_the_agent_writes() {
     });
     mirror
         .deliveries
-        // The initial acknowledgement can otherwise appear as a late
-        // change to the visible window during the counts-only check.
-        .until(|| {
-            mirror.window().seqs() == (1..=10).collect::<Vec<_>>()
-                && matches!(
-                    mirror.window().rows.first().map(|r| &r.item),
-                    Some(TranscriptItem::User { accepted: true, .. })
-                )
-        })
+        .until(|| mirror.window().seqs() == (1..=10).collect::<Vec<_>>())
         .await;
     let seen = mirror.patches().len();
     for n in 31..=35 {
