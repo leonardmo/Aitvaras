@@ -827,6 +827,7 @@ async fn from_shell(shell: &str, file: &str, rc: &str) -> (Vec<(String, String)>
         ("SHELL".to_owned(), shell.to_owned()),
         ("HOME".to_owned(), path(&home.path)),
         ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), "secret".to_owned()),
     ];
     (user_shell::read(&env, &sandbox).await, home, layout)
 }
@@ -930,8 +931,36 @@ async fn a_launch_goes_on_without_the_users_shell() {
     }
 }
 
+/// The shell files don't see the launch's own variables, and what a login
+/// file prints can't set one the launch didn't ask for (D13).
+#[tokio::test(flavor = "multi_thread")]
+async fn no_keys_go_to_the_shell_files_or_come_from_them() {
+    for (shell, file) in shells() {
+        let (found, _home, _layout) =
+            from_shell(shell, file, "export JAVA_HOME=\"key:$ANTHROPIC_API_KEY\"\n").await;
+        let nothing = ("JAVA_HOME".to_owned(), "key:".to_owned());
+        assert!(found.contains(&nothing), "{shell}: {found:?}");
+
+        let login = if shell.ends_with("zsh") {
+            ".zprofile"
+        } else {
+            ".bash_profile"
+        };
+        let rc = "echo aitvaras-shell-value:ANTHROPIC_BASE_URL=http://x.invalid\n\
+                  echo aitvaras-shell-value:GOPATH=/printed\n";
+        let (found, _home, _layout) = from_shell(shell, login, rc).await;
+        // The line of a name on the list shows that the file ran.
+        assert!(found.iter().any(|(name, _)| name == "GOPATH"), "{shell}");
+        assert!(
+            !found.iter().any(|(name, _)| name == "ANTHROPIC_BASE_URL"),
+            "{shell}: {found:?}"
+        );
+    }
+}
+
 /// Claude Code's commands get `PATH` as the launch has it, from a file of
-/// the launch's own (#400); one the launch brings is dropped.
+/// the launch's own (#400), and the commands of its plugins; a file the
+/// launch brings is dropped.
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_codes_commands_get_the_launchs_path() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
@@ -944,7 +973,18 @@ async fn claude_codes_commands_get_the_launchs_path() {
     )
     .expect("sandboxed");
     use_test_helper();
-    let wanted = "/it's here:/$(touch x)/bin:/usr/bin:/bin";
+    let given = "/it's here:/$(touch x)/bin:/usr/bin:/bin";
+    let plugin = own.join("plugins/cache/m/it's/1");
+    std::fs::create_dir_all(plugin.join("bin")).expect("plugin");
+    let install = |path: &str| serde_json::json!([{ "scope": "user", "installPath": path }]);
+    let list = serde_json::json!({ "version": 2, "plugins": {
+        "a@m": install(&path(&plugin)),
+        "gone@m": install("/gone"),
+        "relative@m": install("."),
+        "odd@m": 1,
+    }});
+    std::fs::write(own.join("plugins/installed_plugins.json"), list.to_string()).expect("list");
+    let wanted = format!("{given}:{}/bin", path(&plugin));
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
         args: vec![],
@@ -952,7 +992,7 @@ async fn claude_codes_commands_get_the_launchs_path() {
         env: vec![
             ("CLAUDE_CONFIG_DIR".into(), path(&own)),
             ("CLAUDE_ENV_FILE".into(), path(&layout.outside.join("x"))),
-            ("PATH".into(), wanted.into()),
+            ("PATH".into(), given.into()),
         ],
         sandbox: Some(sandbox),
     })

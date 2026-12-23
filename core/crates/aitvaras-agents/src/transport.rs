@@ -148,9 +148,12 @@ impl Prepared {
             // Claude Code runs commands in a login shell when it has no
             // snapshot of the user's (#400), and the system's login files
             // put their folders first: `PATH` as the launch has it again.
-            if env.iter().any(|(key, _)| key == "CLAUDE_CONFIG_DIR")
-                && let Some((_, path)) = env.iter().find(|(key, _)| key == "PATH")
-            {
+            let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, v)| v);
+            if let (Some(home), Some(path)) = (get("CLAUDE_CONFIG_DIR"), get("PATH")) {
+                let mut path = path.clone();
+                for dir in plugin_commands(Path::new(home)) {
+                    path = format!("{path}:{dir}");
+                }
                 let file = temp_dir.join("command-env.sh");
                 let line = format!("export PATH='{}'\n", path.replace('\'', r"'\''"));
                 std::fs::write(&file, line).map_err(TransportError::Spawn)?;
@@ -207,6 +210,26 @@ impl Prepared {
             placeholders,
         })
     }
+}
+
+/// The `bin` folders of the plugins installed in Claude Code's home, whose
+/// commands it finds only through its shell snapshot. They go last in
+/// `PATH`, so none takes the place of another command. A plugin the user
+/// switched off counts too: its command is there, but nothing names it.
+fn plugin_commands(home: &Path) -> Vec<String> {
+    let installed: serde_json::Value = std::fs::read(home.join("plugins/installed_plugins.json"))
+        .ok()
+        .and_then(|file| serde_json::from_slice(&file).ok())
+        .unwrap_or_default();
+    installed["plugins"]
+        .as_object()
+        .into_iter()
+        .flat_map(|plugins| plugins.values())
+        .flat_map(|installs| installs.as_array().into_iter().flatten())
+        .filter_map(|install| install["installPath"].as_str())
+        .map(|dir| format!("{dir}/bin"))
+        .filter(|bin| bin.starts_with('/') && !bin.contains(':') && Path::new(bin).is_dir())
+        .collect()
 }
 
 /// The launch's own folder with the `apply_patch` command scripts may use.

@@ -730,7 +730,9 @@ command comes with something they can judge.
   user's shell files first (zsh and bash; fish is untested; at most 5 s, then
   without them), inside its own
   sandbox, because an agent may have changed what those load. Other
-  variables stay behind, because they may be API keys (D13). Codex's `tmp`,
+  variables stay behind, because they may be API keys (D13). Claude Code's
+  commands also find what its installed plugins ship in `bin`, last in
+  `PATH`. Codex's `tmp`,
   where it keeps a session's helper commands, is read-only as well: each
   launch gets its own `apply_patch` in its temp folder instead. So is Claude
   Code's `rm-guard` folder, also except in container mode. Before
