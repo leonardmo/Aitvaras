@@ -55,6 +55,9 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- Asked to connect a service or change a setting, Claude Code and Codex now
+  propose it in the chat instead of sending you to a terminal or to `/mcp`,
+  which never reached Aitvaras's chats.
 - At the card that asks how to hand a long chat to another agent: picking
   the old agent again while it was working sent the waiting message into
   its open turn; "Continue with" the old agent on a stopped chat left the

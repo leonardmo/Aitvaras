@@ -5,8 +5,8 @@ use std::{collections::BTreeMap, fmt, sync::Arc};
 use aitvaras_model::settings::{REGISTRY, SettingKind, ValueType};
 use aitvaras_model::{
     ApprovalScope, CONFIGURATION_PROPOSAL_TOOL, DecidedBy, InvocationId, McpTransport, Mode,
-    Outcome, ProjectId, Provenance, Risk, SettingValue, Tool, ToolDefinition, ToolError,
-    ToolOutput, Trigger,
+    Outcome, ProjectId, Provenance, READ_SETTINGS_TOOL, Risk, SettingValue, Tool, ToolDefinition,
+    ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, Engine, ToolCall};
 use aitvaras_store::proposals::{self, ChangeRequest, Decision, Proposal, ServerCheck, Status};
@@ -52,13 +52,13 @@ impl AitvarasTool for ConfigurationTool {
             (
                 CONFIGURATION_PROPOSAL_TOOL,
                 "Draft a configuration proposal",
-                "When asked to configure Aitvaras, submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. For credentials in MCP headers and environment, supply only field names so the user can fill them on the card. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
+                "Change Aitvaras's settings, projects, permissions and MCP servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. Signing in to an MCP server in the browser isn't available in Aitvaras yet: say so when asked, and when you know the server takes nothing else. If the server takes a key, supply only the names of its header or environment fields so the user can fill them on the card. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
                 Risk::ReversibleWrite,
                 proposal_schema(),
             )
         } else {
             (
-                "aitvaras_read_settings",
+                READ_SETTINGS_TOOL,
                 "Read Aitvaras settings",
                 "Read Aitvaras's settings, allowed values and projects. The current project's settings are returned by default. You may specify a project UUID to read its settings. Secrets are never returned.",
                 Risk::Read,
@@ -130,7 +130,8 @@ fn proposal_schema() -> Value {
                  "properties": {"kind": {"const": "set_mcp_tool_mark"}, "server": {"type": "string"}, "tool": {"type": "string"},
                                 "risk": {"enum": ["read", "reversibleWrite", "confirmable"]}}},
                 {"type": "object", "required": ["kind", "name", "transport", "scope"], "additionalProperties": false,
-                 "properties": {"kind": {"const": "add_mcp_server"}, "name": {"type": "string"},
+                 "properties": {"kind": {"const": "add_mcp_server"},
+                    "name": {"type": "string", "description": "1 to 24 lowercase letters, digits, hyphens or single underscores."},
                     "transport": {"oneOf": [
                         {"type": "object", "required": ["type", "url", "headers"], "additionalProperties": false,
                          "properties": {"type": {"const": "http"}, "url": {"type": "string"}, "headers": fields}},
