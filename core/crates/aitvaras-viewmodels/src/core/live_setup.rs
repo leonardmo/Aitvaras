@@ -105,7 +105,8 @@ async fn sets_servers_up_in_aitvaras(agent: ChatAgent, kind: AgentKind) {
         AgentKind::Claude => CLAUDE_MODEL,
         AgentKind::Codex => CODEX_MODEL,
     };
-    core.refresh_agent_models(agent).await.unwrap();
+    // None listed (the CLI is signed out): the launch then says so.
+    let listed = !core.refresh_agent_models(agent).await.unwrap().is_empty();
 
     let mut misses = Vec::new();
     let mut first: Option<String> = None;
@@ -130,7 +131,7 @@ async fn sets_servers_up_in_aitvaras(agent: ChatAgent, kind: AgentKind) {
                     Some(ChatMode::Auto),
                     false,
                     &[],
-                    Some(model.into()),
+                    listed.then(|| model.into()),
                     None,
                 )
                 .await
