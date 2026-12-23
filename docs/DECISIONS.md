@@ -717,7 +717,8 @@ command comes with something they can judge.
   outside the sandbox are read-only inside it as well (#396), and both CLIs
   run without writing them: Claude Code's `.claude.json` (it applies the
   `env` in it to itself), `.config.json` (which it reads instead, if there)
-  and Codex's `models_cache.json` (every model's base instructions). Before
+  and Codex's `models_cache.json` (every model's base instructions). So is
+  Claude Code's `rm-guard` folder, except in container mode. Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI
