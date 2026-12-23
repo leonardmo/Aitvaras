@@ -45,7 +45,9 @@ Run the app against a throwaway profile, never your real one; see
 The maintainer cuts releases:
 
 1. Move the `Unreleased` items in [CHANGELOG.md](CHANGELOG.md) under a new
-   version heading and merge that change.
+   version heading (`## [X.Y.Z] - YYYY-MM-DD`) and merge that change. Both
+   release workflows check for it, and that nothing is left under
+   `Unreleased`, before they build anything.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 **Version numbers** (D32): Semantic Versioning, one number for every

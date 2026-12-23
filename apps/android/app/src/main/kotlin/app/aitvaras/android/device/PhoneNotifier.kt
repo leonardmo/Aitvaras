@@ -1,0 +1,81 @@
+package app.aitvaras.android.device
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import app.aitvaras.android.MainActivity
+import app.aitvaras.android.R
+import uniffi.aitvaras_ffi.NotificationRequest
+import uniffi.aitvaras_ffi.NotificationSink
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
+
+/**
+ * Posts notifications (android.md, "Notifications"). They never carry an
+ * Approve button and never the command: the user answers on the card, which
+ * shows everything the approval covers.
+ */
+class PhoneNotifier(private val context: Context) : NotificationSink {
+    private val manager = context.getSystemService(NotificationManager::class.java)
+
+    init {
+        manager.createNotificationChannels(
+            listOf(
+                NotificationChannel(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(CHATS, "Chats", NotificationManager.IMPORTANCE_DEFAULT),
+            ),
+        )
+    }
+
+    /** What this phone's own core says, such as a device that waits to join. */
+    override fun post(notification: NotificationRequest) =
+        show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null, locked = "News from your devices")
+
+    /** A device that asked to join doesn't wait any more. The core names the notification this way. */
+    fun withdrawWaiting(device: String) = manager.cancel("device-waiting-$device", 0)
+
+    /** News of a chat on a paired device. */
+    fun post(device: String, deviceName: String, chat: ChatSummary) {
+        val text = when (chat.state) {
+            ChatState.NEEDS_YOU -> "Needs you on $deviceName"
+            ChatState.FAILED -> "Failed on $deviceName"
+            ChatState.STOPPED -> "Stopped on $deviceName"
+            else -> "Finished on $deviceName"
+        }
+        val open = Intent(context, MainActivity::class.java).putExtra(DEVICE, device).putExtra(CHAT, chat.id)
+        show(id(device, chat.id), if (chat.state == ChatState.NEEDS_YOU) NEEDS_YOU else CHATS, chat.title, text, open, if (chat.state == ChatState.NEEDS_YOU) "A chat needs you" else "News from a chat")
+    }
+
+    fun withdraw(device: String, chat: String) = manager.cancel(id(device, chat), 0)
+
+    private fun show(id: String, channel: String, title: String, text: String, open: Intent?, locked: String) {
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 33) return
+        // One request code per subject, or Android would open the last chat from every notification.
+        val tap = PendingIntent.getActivity(
+            context, id.hashCode(), open ?: Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val hidden = builder(channel).setContentTitle(locked).build()
+        manager.notify(
+            id, 0,
+            builder(channel).setContentTitle(title).setContentText(text).setContentIntent(tap).setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden).build(),
+        )
+    }
+
+    private fun builder(channel: String) = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_launcher_mono)
+
+    companion object {
+        const val DEVICE = "device"
+        const val CHAT = "chat"
+        private const val NEEDS_YOU = "needs-you"
+        private const val CHATS = "chats"
+
+        private fun id(device: String, chat: String) = "chat-$device-$chat"
+    }
+}

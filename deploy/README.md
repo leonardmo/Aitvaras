@@ -81,8 +81,10 @@ Claude Code and Codex run with Aitvaras's own folders,
 `~/.codex`, so sign them in with `aitvarasd login claude` and
 `aitvarasd login codex` (`docker exec -it aitvarasd aitvarasd login claude`,
 or from a paired app), not with `claude` or
-`codex` directly. `aitvarasd login codex --add Work` adds another account of
-the same agent, and `aitvarasd accounts` lists them all.
+`codex` directly. `aitvarasd accounts` lists the accounts. In the image each
+agent has only its first account for now: another one
+(`aitvarasd login codex --add Work`) can't be added, nor an agent that was
+removed, because the service can't prepare its folder (#452).
 
 What the CLIs load in the volume (in `.aitvaras/claude`:
 `settings.json`, `settings.local.json`, `remote-settings.json`,
@@ -146,14 +148,20 @@ pairing links carry, so no other machine can pair with it.
 |---|---|
 | `aitvarasd run` | The service (what the unit runs). |
 | `aitvarasd pair` | Opens a ten-minute, single-use pairing window and prints its QR code and link. The service log shows them too. If you already have a device with a screen, approve the new one there. |
+| `aitvarasd pair --new-key` | The same, but always gives this server a new key first. Use it when the server was removed on another device and doesn't know: a removed key can't be paired again. The server then needs your OK like a new device. |
 | `aitvarasd status` | Device id, port, paired devices, devices waiting for your OK, setup and update state. |
 | `aitvarasd unpair <device id>` | Removes a paired or waiting device and cuts its connection. |
+| `aitvarasd allow <device id>` | Lets a paired device use this server: run chats here and change its settings (**May use this device** in the app). `status` shows the id. |
 | `aitvarasd stop-waiting` | While the server waits for your OK after pairing: stops waiting and forgets the devices it paired with, on the server only. Your other devices aren't told. Pair again to join. |
+| `aitvarasd accounts` | Lists the agents set up here, their accounts and whether they're signed in. |
+| `aitvarasd login <claude\|codex>` | Signs the agent in from this terminal, and sets it up if it isn't yet. `--account <name>` signs in one of several accounts, `--add <name>` adds another one. |
+| `aitvarasd login gh` | Signs the GitHub CLI in. It has no accounts here. |
 | `aitvarasd probe` | Checks for `claude`, `codex` and `gh`, with the official install command for each missing one. |
 | `aitvarasd version` | Prints the version. |
 
-`pair`, `status` and `unpair` talk to the running service through
-`control.sock` in the state directory, which only its own user can open.
+All but `run`, `login gh`, `probe` and `version` talk to the running service
+through `control.sock` in the state directory, which only its own user can
+open.
 
 ## State and logs
 

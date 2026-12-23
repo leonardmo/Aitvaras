@@ -23,6 +23,14 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+  # The Android app (apps/android).
+  - package-ecosystem: gradle
+    directory: /apps/android
+    schedule:
+      interval: weekly
+    groups:
+      gradle-minor:
+        update-types: [minor, patch]
   - package-ecosystem: swift
     directory: /
     schedule:

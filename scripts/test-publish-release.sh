@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests what a release run does to the GitHub Release and which versions
-# builds get (scripts/publish-release.sh, scripts/server-version.sh, the
-# conditions in the release workflows), with a stand-in for `gh`. Nothing
+# builds get (scripts/publish-release.sh, scripts/server-version.sh,
+# scripts/check-changelog.sh, the conditions in the release workflows), with a stand-in for `gh`. Nothing
 # reaches GitHub. Runs in CI ("Privacy & commit hygiene").
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -236,6 +236,53 @@ is "server-release.yml: a manifest needs both halves of the key" "$(grep -c "HAS
 is "server-release.yml: one image job at a time, for all tags" "$(grep -c '^      group: publish-image$' <<< "$workflow")" 1
 is "server-release.yml: the files wait for the image" "$(awk '/^  publish:/ { on = 1 } on && /^    needs:/ { print; exit }' <<< "$workflow")" "    needs: [build, image]"
 is "mac-release.yml has no manual run" "$(sed 's/#.*//' "$root/.github/workflows/mac-release.yml" | grep -c workflow_dispatch || true)" 0
+
+echo "changelog"
+# Each workflow's own Version step, run in the repository made above.
+mkdir -p "$tmp/repo/scripts"
+cp "$root"/scripts/{check-changelog,mac-version,server-version}.sh "$tmp/repo/scripts/"
+cd "$tmp/repo"
+version_step() { # <workflow>: the step's script
+    awk '/^      - / { on = ($0 ~ /name: Version$/); body = 0 }
+        on && body { sub(/^          /, ""); print }
+        on && /^        run: \|$/ { body = 1 }' "$root/.github/workflows/$1"
+}
+tag_run() { # <workflow> [<tag> [<event>]] → the version it goes on with, or "stops"
+    : > "$tmp/output"
+    version_step "$1" > "$tmp/version.sh"
+    REF_TYPE=tag REF_NAME=${2:-v1.2.3} EVENT=${3:-push} GITHUB_OUTPUT="$tmp/output" \
+        bash -e "$tmp/version.sh" > "$tmp/out" 2>&1 && sed 's/^version=//' "$tmp/output" || echo stops
+}
+for name in mac-release.yml server-release.yml; do
+    printf '## [Unreleased]\n\n### Fixed\n\n## [1.2.3] - 2026-01-31\n\n- A bug.\n\n## [1.2.2] - 2026-01-01\n' > CHANGELOG.md
+    is "$name: a version with its heading" "$(tag_run "$name")" 1.2.3
+    while IFS='|' read -r what text; do
+        printf '%b' "$text" > CHANGELOG.md
+        is "$name: $what" "$(tag_run "$name")" stops
+        grep -q '::error::CHANGELOG.md ' "$tmp/out" || wrong "$name: $what, but not because of the changelog"
+    done <<'CASES'
+only Unreleased|## [Unreleased]\n\n- 1.2.3 is next\n
+an empty changelog|
+another version|## [1.2.30] - 2026-01-31\n## [11.2.3] - 2026-01-31\n## [1.2.3.4] - 2026-01-31\n
+a version that only looks alike|## [1x2y3] - 2026-01-31\n
+no date|## [1.2.3]\n
+a date still to fill in|## [1.2.3] - YYYY-MM-DD\n
+a smaller heading|### [1.2.3] - 2026-01-31\n
+entries still under Unreleased|## [Unreleased]\n\n### Fixed\n\n- A bug.\n\n## [1.2.3] - 2026-01-31\n
+the heading twice|## [1.2.3] - 2026-01-31\n## [1.2.3] - 2026-02-01\n
+CASES
+    rm CHANGELOG.md
+    is "$name: no changelog at all" "$(tag_run "$name")" stops
+    is "$name: the check comes before anything is built" \
+        "$(sed 's/#.*//' "$root/.github/workflows/$name" | grep -oE 'check-changelog|cargo build|brew install|xcodebuild|docker build|make ' | head -n 1)" check-changelog
+done
+is "server-release.yml: a manual run needs no heading" "$(tag_run server-release.yml main workflow_dispatch)" 0.1.0+2
+# The file's own headings; what waits under Unreleased is fine between releases.
+for released in $(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$root/CHANGELOG.md"); do
+    sed '/^## \[Unreleased\]/,/^## \[[0-9]/{/^- /d;}' "$root/CHANGELOG.md" > CHANGELOG.md
+    scripts/check-changelog.sh "$released" > /dev/null && ok "CHANGELOG.md: $released" || wrong "CHANGELOG.md: $released"
+done
+cd "$root"
 
 [ "$FAILED" -eq 0 ] && echo "✓ release publishing tests passed"
 exit "$FAILED"

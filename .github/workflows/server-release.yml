@@ -70,6 +70,10 @@ jobs:
             echo "::error::not a release version: $version"
             exit 1
           fi
+          # A manual run publishes nothing, so it needs no entry.
+          if [ "$EVENT" = push ]; then
+            scripts/check-changelog.sh "$version"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Build

@@ -13,4 +13,8 @@ if command -v apparmor_parser >/dev/null; then
     sed "s|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-sandbox-ci $helpers |" \
         deploy/apparmor/aitvaras-sandbox | sudo tee /etc/apparmor.d/aitvaras-sandbox-ci
     sudo apparmor_parser -r /etc/apparmor.d/aitvaras-sandbox-ci
+    # One test mounts file systems of its own around the helper.
+    sed "s|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-unshare-ci /usr/bin/unshare |" \
+        deploy/apparmor/aitvaras-sandbox | sudo tee /etc/apparmor.d/aitvaras-unshare-ci
+    sudo apparmor_parser -r /etc/apparmor.d/aitvaras-unshare-ci
 fi

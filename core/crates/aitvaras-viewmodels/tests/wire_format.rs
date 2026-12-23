@@ -300,7 +300,8 @@ async fn chat_patches_as_json() {
 #[test]
 fn remote_messages_as_json() {
     use aitvaras_viewmodels::remote::wire::{
-        Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHandover, WireHead, WireRow,
+        Action, AppMessage, MirrorEntry, OfferedAttachment, PartInfo, Reply, ScreenSpec,
+        WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
         AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, ChatMode, CliRow, CoreError,
@@ -458,6 +459,27 @@ fn remote_messages_as_json() {
                 mode: None,
                 model: Some("big-1".into()),
                 effort: Some("high".into()),
+            },
+        },
+        AppMessage::Action {
+            action: Action::StartChatWithOptions {
+                project: "p".into(),
+                agent: ChatAgent::Codex,
+                text: "Look at this".into(),
+                mode: Some(ChatMode::Ask),
+                model: None,
+                effort: None,
+                account: Some("codex:work".into()),
+                worktree: true,
+                transfer: uuid::Uuid::nil(),
+                attachments: vec![OfferedAttachment {
+                    id: uuid::Uuid::nil(),
+                    name: "notes.txt".into(),
+                    info: PartInfo {
+                        bytes: 3,
+                        sha256: "ab".into(),
+                    },
+                }],
             },
         },
         AppMessage::Action {

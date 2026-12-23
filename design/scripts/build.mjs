@@ -191,6 +191,120 @@ extension SwiftUI.Color {
 `;
 }
 
+// ---------- Kotlin (Compose) ----------
+
+const kotlinKeywords = new Set(['as', 'break', 'class', 'continue', 'do', 'else', 'false', 'for', 'fun', 'if', 'in', 'interface', 'is', 'null', 'object', 'package', 'return', 'super', 'this', 'throw', 'true', 'try', 'typealias', 'typeof', 'val', 'var', 'when', 'while']);
+const kotlinName = (s) => (kotlinKeywords.has(s) ? `\`${s}\`` : s);
+const hex = (c) => {
+  const [r, g, b, a] = parseColor(c);
+  return `ComposeColor(0x${[Math.round(a * 255), r, g, b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('').toUpperCase()})`;
+};
+const kotlinColor = (l, d) => (l === d ? hex(l) : `Adaptive(${hex(l)}, ${hex(d)})`);
+const float = (n) => `${num(n)}f`;
+
+export function kotlinMember(t, name) {
+  const doc = t.description ? `/** ${t.description.replaceAll('*/', '* /')} */\n` : '';
+  const val = (value) => `${doc}val ${kotlinName(name)} = ${value}`;
+  switch (t.type) {
+    // A color that belongs to an appearance is always Adaptive, also when both
+    // appearances have the same value today, so changing one never breaks an app.
+    case 'color': return val(t.modal ? `Adaptive(${hex(t.light)}, ${hex(t.dark)})` : kotlinColor(t.light, t.dark));
+    case 'gradient': {
+      const stops = (list) => `listOf(${list.map((s) => `${float(s.position)} to ${hex(s.color)}`).join(', ')})`;
+      return val(`Adaptive(\n    ${stops(t.light)},\n    ${stops(t.dark)},\n)`);
+    }
+    case 'dimension': return val(`${num(px(t.light))}.dp`);
+    case 'number': return val(t.modal ? `Adaptive(${float(t.light)}, ${float(t.dark)})` : float(t.light));
+    case 'duration': return val(`${Math.round(ms(t.light) * 1000)}`);
+    case 'fontWeight': return val(`ComposeFontWeight(${t.light})`);
+    case 'cubicBezier': return val(`CubicBezierEasing(${t.light.map(float).join(', ')})`);
+    case 'shadow': return val(`ShadowStyle(${hex(t.light.color)}, ${num(px(t.light.offsetX))}.dp, ${num(px(t.light.offsetY))}.dp, ${num(px(t.light.blur))}.dp)`);
+    // Compose takes stiffness for a mass of 1; the tokens have the response time.
+    case 'spring': return val(`SpringStyle(${float(t.light.dampingFraction)}, ${float((2 * Math.PI / t.light.response) ** 2)})`);
+    case 'fontFamily': return null; // Android uses its system fonts.
+    default: throw new Error(`no Kotlin mapping for type ${t.type} (${t.key})`);
+  }
+}
+
+export function kotlin(tokens) {
+  const tree = {};
+  for (const t of tokens) {
+    let node = tree;
+    t.path.slice(0, -1).forEach((p) => { node = node[p] ??= {}; });
+    (node.$tokens ??= []).push(t);
+  }
+  const emit = (node, depth) => {
+    const pad = '    '.repeat(depth);
+    let out = '';
+    for (const t of node.$tokens ?? []) {
+      const m = kotlinMember(t, memberName(t.path.at(-1), t.path.at(-2) ?? ''));
+      if (m) out += m.split('\n').map((l) => pad + l).join('\n') + '\n';
+    }
+    for (const [k, child] of Object.entries(node)) {
+      if (k === '$tokens') continue;
+      out += `${pad}object ${typeName(k)} {\n${emit(child, depth + 1)}${pad}}\n`;
+    }
+    return out;
+  };
+  return `// ${header}
+@file:Suppress("ktlint", "unused")
+
+package app.aitvaras.tokens
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.text.font.FontWeight as ComposeFontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** Whether the app shows its dark appearance; the theme sets it. */
+val LocalDarkAppearance = staticCompositionLocalOf { false }
+
+/** A value with one version per appearance: \`token()\` is the current one. */
+data class Adaptive<T>(val light: T, val dark: T) {
+    @Composable
+    @ReadOnlyComposable
+    operator fun invoke(): T = if (LocalDarkAppearance.current) dark else light
+}
+
+data class ShadowStyle(val color: ComposeColor, val x: Dp, val y: Dp, val blur: Dp)
+
+data class SpringStyle(val dampingRatio: Float, val stiffness: Float) {
+    fun <T> spec(): SpringSpec<T> = spring(dampingRatio, stiffness)
+}
+
+/** Sizes in dp, durations in milliseconds. */
+object AitvarasTokens {
+${emit(tree, 1)}}
+`;
+}
+
+function kotlinGlyphs(set) {
+  return `// ${header.replace('design/tokens', 'design/glyphs.json').replace('change the tokens', 'change that file')}
+@file:Suppress("ktlint", "unused")
+
+package app.aitvaras.tokens
+
+/** The fixed glyph set. \`symbol\` is the Material Symbols Outlined name. */
+enum class AitvarasGlyph(val id: String, val category: String, val use: String, val symbol: String) {
+${set.glyphs.map((g) => `    ${g.name.split(/[-_]/).map(typeName).join('')}(${[g.name, g.category, g.use, g.material].map((s) => JSON.stringify(s).replaceAll('$', '\\$')).join(', ')}),`).join('\n')}
+    ;
+
+    companion object {
+        private val byId = entries.associateBy { it.id }
+
+        /** The glyph with this name, or the plain chat bubble for any other. */
+        fun of(id: String?): AitvarasGlyph = byId[id] ?: byId.getValue(${JSON.stringify(set.fallback)})
+    }
+}
+`;
+}
+
 // ---------- catalog data ----------
 
 function catalog(tokens) {
@@ -364,6 +478,8 @@ export async function generate() {
       'generated/swift/AitvarasTokens.swift': swift(tokens),
       'generated/swift/AitvarasGlyphs.swift': swiftGlyphs(glyphs),
       'generated/swift/AitvarasMotion.swift': swiftMotion(choreo, tokens),
+      'generated/kotlin/app/aitvaras/tokens/AitvarasTokens.kt': kotlin(tokens),
+      'generated/kotlin/app/aitvaras/tokens/AitvarasGlyphs.kt': kotlinGlyphs(glyphs),
       'generated/catalog/tokens.json': catalog(tokens),
       'generated/catalog/glyphs.json': catalogGlyphs(glyphs),
     },

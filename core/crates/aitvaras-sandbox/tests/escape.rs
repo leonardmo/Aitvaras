@@ -29,10 +29,11 @@ async fn run_in(
     use_test_helper();
     // As the agents' launcher does: Linux needs the placeholders of
     // missing protected paths, for this launch only.
+    let mut policy = policy.clone();
     let placeholders = cfg!(target_os = "linux").then(|| {
-        aitvaras_sandbox::placeholder::Placeholders::create(policy).expect("placeholders")
+        aitvaras_sandbox::placeholder::Placeholders::create(&mut policy).expect("placeholders")
     });
-    let (program, wrapped) = wrap(policy, Path::new(PROBE), args).expect("wrap");
+    let (program, wrapped) = wrap(&policy, Path::new(PROBE), args).expect("wrap");
     let mut child = spawn(&Command {
         program,
         args: wrapped,
@@ -176,7 +177,8 @@ async fn agents_are_not_responsible_to_aitvaras() {
 /// Two launches protect the same missing path (two chats in a project,
 /// or any two sharing the CLI's home). The first one ending must not take
 /// the placeholder away from the second, whose agent could then create
-/// the path. Linux only: macOS needs no placeholders.
+/// the path, also when the second one's policy was made while the
+/// placeholder was there. Linux only: macOS needs no placeholders.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
@@ -185,11 +187,17 @@ async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
 
     use_test_helper();
     let layout = Layout::new(Path::new(PROBE)).unwrap();
-    let mut policy = Policy::new();
-    policy.write_dir(&layout.project);
-    policy.protect(&layout.project.join(".mcp.json"), Missing::File("{}"));
-    let first = Placeholders::create(&policy).unwrap();
-    let second = Placeholders::create(&policy).unwrap();
+    let policy = || {
+        let mut policy = Policy::new();
+        policy.write_dir(&layout.project);
+        policy.protect(&layout.project.join(".mcp.json"), Missing::File("{}"));
+        let settings = layout.project.join(".later/settings.json");
+        policy.protect(&settings, Missing::File("{}"));
+        policy
+    };
+    let first = Placeholders::create(&mut policy()).unwrap();
+    let mut policy = policy();
+    let second = Placeholders::create(&mut policy).unwrap();
     // The second launch's agent waits for the first launch to end, then
     // tries to write the path.
     let (program, args) = wrap(
@@ -197,7 +205,9 @@ async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
         Path::new("/bin/sh"),
         &[
             "-c".into(),
-            "sleep 1; echo x > .mcp.json && echo WROTE".into(),
+            "sleep 1; echo x > .mcp.json && echo WROTE; \
+             mkdir -p .later && echo x > .later/settings.json && echo WROTE; echo ran"
+                .into(),
         ],
     )
     .unwrap();
@@ -220,8 +230,9 @@ async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
         .unwrap();
     child.wait().await.unwrap();
     drop(second);
-    assert!(!out.contains("WROTE"), "the agent wrote .mcp.json: {out}");
+    assert_eq!(out, "ran\n", "the agent wrote a protected path");
     assert!(!layout.project.join(".mcp.json").exists());
+    assert!(!layout.project.join(".later").exists());
 }
 
 /// The setup check `aitvarasd probe` runs passes where the sandbox works.

@@ -7,9 +7,11 @@ import { panelHtml, play, toggleHistory, toggleCompact } from './activity.js';
 import { cssLinear, settle } from '../scripts/spring.mjs';
 import { addSurfaces, surfaceClick, navGroups, referenceViews, allCards } from './surfaces.js';
 import { card, command } from './cards.js';
+import { addPhone, bindPhone, phoneGroups } from './phone.js';
 
 const state = {
   appearance: 'both',
+  platform: new URLSearchParams(location.search).get('platform') === 'android' ? 'android' : 'mac',
   tokens: [],
   byKey: new Map(),
   edits: new Map(), // key -> { light?, dark? } source values
@@ -591,7 +593,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon, .gl, .gp-cell, .s-tile, .s-x, .ask-tile';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon, .gl, .gp-cell, .s-tile, .s-x, .ask-tile, .ph-round, .ph-orb, .ph-attach, .ph-plus';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
@@ -658,9 +660,11 @@ function wrapLabels(root) {
 }
 
 function render() {
-  document.getElementById('nav').innerHTML = navGroups.map(([title, ids]) => `<div class="nav-group"><b>${title}</b>${ids.map((id) => sections.find((s) => s.id === id)).filter(Boolean).map((s) => `<a href="#${s.id}">${s.title}</a>`).join('')}</div>`).join('');
+  const groups = state.platform === 'android' ? phoneGroups : navGroups;
+  const shown = new Set(groups.flatMap(([, ids]) => ids));
+  document.getElementById('nav').innerHTML = groups.map(([title, ids]) => `<div class="nav-group"><b>${title}</b>${ids.map((id) => sections.find((s) => s.id === id)).filter(Boolean).map((s) => `<a href="#${s.id}">${s.title}</a>`).join('')}</div>`).join('');
   const only = new URLSearchParams(location.search).get('section'); // ?section=<id> shows just that one
-  document.getElementById('sections').innerHTML = sections.filter((s) => !only || s.id === only).map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
+  document.getElementById('sections').innerHTML = sections.filter((s) => (only ? s.id === only : shown.has(s.id))).map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
   updateReadouts();
   wrapLabels(document.getElementById('sections'));
   snapWidths(document.getElementById('sections'));
@@ -672,8 +676,9 @@ function render() {
 }
 
 addSurfaces({ h, section, panes, icon, glyph, badgeHtml, dotGlyph, chatRow, chats, sidebar, composer, dragon, state, workingPill, transcriptBody, glyphIcon: (n, s) => icon(`glyph:${n}`, { size: s }) });
+addPhone({ section, panes, icon, badgeHtml, state, polish: (el) => { wrapLabels(el); snapWidths(el); centerIcons(el); scheduleCheck(); } });
 {
-  const order = navGroups.flatMap(([, ids]) => ids);
+  const order = [...navGroups, ...phoneGroups].flatMap(([, ids]) => ids);
   sections.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 }
 // Redraws one section in place, so a press in it doesn't restart the others.
@@ -711,6 +716,21 @@ function bind() {
     for (const b of e.currentTarget.children) b.setAttribute('aria-pressed', String(b.dataset.v === v));
     render();
   });
+  const platform = document.getElementById('platform');
+  const showPlatform = () => { for (const b of platform.children) b.setAttribute('aria-pressed', String(b.dataset.v === state.platform)); };
+  showPlatform();
+  platform.addEventListener('click', (e) => {
+    const v = e.target.dataset.v; if (!v || e.target.disabled) return;
+    state.platform = v;
+    const url = new URL(location.href);
+    url.hash = ''; url.searchParams.delete('section');
+    if (v === 'mac') url.searchParams.delete('platform'); else url.searchParams.set('platform', v);
+    history.replaceState(null, '', url);
+    showPlatform();
+    render();
+    scrollTo(0, 0);
+  });
+  bindPhone(document.getElementById('sections'));
   const rm = document.getElementById('reduce-motion');
   const pa = document.getElementById('play-anyway');
   rm.addEventListener('change', () => document.body.classList.toggle('reduce-motion', rm.checked));

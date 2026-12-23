@@ -21,7 +21,8 @@
 pub mod escape;
 #[cfg(target_os = "linux")]
 pub mod linux;
-#[cfg(unix)]
+// Only the server's setup check uses it; Android's libc lacks part of it.
+#[cfg(all(unix, not(target_os = "android")))]
 pub mod locked;
 pub mod placeholder;
 mod policy;
@@ -176,7 +177,7 @@ pub fn self_test_as(container: bool) -> Result<(), String> {
     policy.protect(&root.join("protected"), Missing::File(""));
     policy.protect(&root.join("missing"), Missing::File(""));
     let _placeholders = if cfg!(target_os = "linux") {
-        Some(placeholder::Placeholders::create(&policy).map_err(|e| e.to_string())?)
+        Some(placeholder::Placeholders::create(&mut policy).map_err(|e| e.to_string())?)
     } else {
         None
     };

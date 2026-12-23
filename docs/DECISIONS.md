@@ -638,7 +638,17 @@ command comes with something they can judge.
   names can be listed, never its contents (Landlock rules cover whole
   trees, and `ls ~` has to keep working), and a folder on the way to a
   denied path inside a project gets no new files directly in it. Linux
-  allows only TCP among IP sockets (no MPTCP or SCTP, which would get
+  has no Landlock rule for changing a file's permissions, so the helper
+  mounts denied paths read-only: an agent can't open a key to the machine's
+  other users. It can still change the permissions of the user's other files,
+  those it may read anyway, of a denied file that another program puts in
+  place while it runs, of the folders around its own folders inside a
+  denied one (Aitvaras's state folder, whose files the shipped services
+  create for this user only), and in container mode of every denied one.
+  Landlock goes by the file, not its name, so a file an agent could read
+  when it started stays readable when another program moves it to a denied
+  path.
+  Linux allows only TCP among IP sockets (no MPTCP or SCTP, which would get
   past Landlock). No sandbox reaches a Unix socket, on any platform (one
   on the D-Bus session bus would be a way out): the MCP gateway is reached
   through the launch's proxy, which tunnels a reserved name to its socket,
@@ -1036,7 +1046,9 @@ background process, or a job that runs on a schedule or a trigger.
      yet, so D4's local-only mode comes with M1.1.
    - **M1.1:** what is left to replace the Swift app.
 2. Meeting mode on Mac.
-3. Android (after a feasibility spike for on-device CLI agents), as a full peer.
+3. Android as a full peer. It starts next to M1.1 instead of after meeting
+   mode, without agents on the phone: chats run on the user's Mac or server.
+   Agents on the phone follow the feasibility spike (#110).
 4. Web UI + Tauri desktop app (Windows/Linux, and browser access to the server).
 5. iOS: client plus capability provider; it can't run CLI agents.
 

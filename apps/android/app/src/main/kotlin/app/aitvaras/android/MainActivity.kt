@@ -1,0 +1,70 @@
+package app.aitvaras.android
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.fragment.app.FragmentActivity
+import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.session.SavedPlace
+import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.Root
+
+// A FragmentActivity, because the system's user check (biometric) needs one.
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val app = application as AitvarasApp
+        setContent {
+            val dark = when (app.look) {
+                Look.Light -> false
+                Look.Dark -> true
+                Look.System -> isSystemInDarkTheme()
+            }
+            // The system's own icons over the content follow the app's look, not the phone's.
+            DisposableEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(SystemBarStyle.auto(clear, clear) { dark }, SystemBarStyle.auto(clear, clear) { dark })
+                onDispose {}
+            }
+            AitvarasTheme(dark) { Root(app.session, app.problem) }
+        }
+        // Not again after a rotation: the user may have left the chat since.
+        if (savedInstanceState == null) openFrom(intent) else app.restore(savedInstanceState.place())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val session = (application as AitvarasApp).session ?: return
+        val chat = session.chat
+        outState.putString(PhoneNotifier.DEVICE, chat?.device?.id)
+        outState.putString(PhoneNotifier.CHAT, chat?.id)
+        // Android refuses a saved state of about 1 MB, for the whole app.
+        outState.putString(DRAFT, chat?.draft?.take(MAX_SAVED))
+        outState.putString(NEW_DRAFT, session.newDraft.take(MAX_SAVED))
+    }
+
+    private fun Bundle.place() =
+        SavedPlace(getString(PhoneNotifier.DEVICE), getString(PhoneNotifier.CHAT), getString(DRAFT).orEmpty(), getString(NEW_DRAFT).orEmpty())
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    private fun openFrom(intent: Intent) {
+        val device = intent.getStringExtra(PhoneNotifier.DEVICE) ?: return
+        val chat = intent.getStringExtra(PhoneNotifier.CHAT) ?: return
+        (application as AitvarasApp).open(device, chat)
+    }
+
+    private companion object {
+        const val DRAFT = "draft"
+        const val NEW_DRAFT = "newDraft"
+        const val MAX_SAVED = 100_000
+    }
+}

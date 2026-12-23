@@ -604,6 +604,7 @@ fn brief(row: Row) -> Brief {
             state,
             output,
             warnings,
+            flagged,
             ..
         } => {
             let kind = kind(&name);
@@ -636,7 +637,7 @@ fn brief(row: Row) -> Brief {
                 files,
                 state,
                 detail,
-                visible: !warnings.is_empty() || is_memory_call(&name, &input),
+                visible: !warnings.is_empty() || flagged.is_some() || is_memory_call(&name, &input),
                 name,
             })
         }
@@ -970,6 +971,16 @@ mod tests {
             "the sample has a known warning"
         );
         assert_eq!(grouped(&place(&rows, false)), [2]);
+    }
+
+    #[test]
+    fn a_call_the_reviewer_would_have_stopped_stays_a_row() {
+        // It has no warning, so the reviewer's note is its only mark (D33).
+        let mut flagged = tool("Bash", "succeeded", "scp app.db other:");
+        flagged["flagged"] = json!("Copies the database to another host");
+        let rows = [user(), tool("Bash", "succeeded", "ls"), flagged];
+        assert_eq!(grouped(&place(&rows, false)), [2]);
+        assert_eq!(grouped(&place(&rows, true)), [2]);
     }
 
     #[test]

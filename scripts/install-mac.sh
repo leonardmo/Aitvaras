@@ -50,7 +50,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 app_name="Aitvaras"
-# Before 0.1.1 the app was called "Aitvaras Next"; an install replaces that copy.
+# Before 0.2.0 the app was called "Aitvaras Next"; an install replaces that copy.
 old_name="Aitvaras Next"
 bundle_id=app.aitvaras.next
 keychain=${AITVARAS_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/aitvaras-signing.keychain-db}

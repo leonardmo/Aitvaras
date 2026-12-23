@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what the user opens in another app or takes with the camera. Never the state folder. -->
+<paths>
+    <cache-path name="open" path="open/" />
+    <cache-path name="camera" path="camera/" />
+</paths>

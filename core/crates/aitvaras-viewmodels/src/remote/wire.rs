@@ -454,6 +454,23 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
     },
+    /// A new chat in a worktree of its own, with files, or both. A distinct
+    /// tag, so an older owner refuses instead of starting it in the
+    /// project's checkout or without the files.
+    StartChatWithOptions {
+        project: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        worktree: bool,
+        /// Where the files can be fetched from while this call runs.
+        transfer: uuid::Uuid,
+        attachments: Vec<OfferedAttachment>,
+    },
     SetChatMode {
         chat: String,
         mode: ChatMode,

@@ -930,6 +930,8 @@ async fn a_move_after_the_turn_goes_before_the_queue() {
     let id: ChatId = chat.parse().unwrap();
     let agent = mac.launcher.latest().await;
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
     mac.core
         .send_message(&chat, "Then add tests")
         .await
@@ -1016,6 +1018,8 @@ async fn a_failed_chats_queue_waits_where_it_arrives() {
     let id: ChatId = chat.parse().unwrap();
     let agent = mac.launcher.latest().await;
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
     mac.core
         .send_message(&chat, "Then add tests")
         .await
@@ -1062,6 +1066,8 @@ async fn a_message_being_edited_keeps_the_moved_queue_waiting() {
     let id: ChatId = chat.parse().unwrap();
     let agent = mac.launcher.latest().await;
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
     mac.core.send_message(&chat, "First").await.unwrap();
     mac.core.send_message(&chat, "Second").await.unwrap();
     eventually(|| {
@@ -1130,6 +1136,8 @@ async fn a_queue_doesnt_start_where_the_branch_couldnt_be_checked_out() {
     let id: ChatId = chat.parse().unwrap();
     let agent = mac.launcher.latest().await;
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
     mac.core
         .send_message(&chat, "Commit everything")
         .await
@@ -1181,6 +1189,8 @@ async fn a_move_that_fails_after_the_turn_lets_the_queue_go_on() {
     let id: ChatId = chat.parse().unwrap();
     let agent = mac.launcher.latest().await;
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    // Its first message is out: nothing below overtakes the turn's start.
+    eventually(|| agent.sent().len() == 1).await;
     mac.core
         .send_message(&chat, "Then add tests")
         .await

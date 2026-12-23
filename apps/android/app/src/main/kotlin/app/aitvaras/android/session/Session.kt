@@ -1,0 +1,548 @@
+package app.aitvaras.android.session
+
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.selected
+import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.ui.chats.ChatOnDevice
+import app.aitvaras.android.ui.chats.DeviceChats
+import app.aitvaras.android.ui.chats.byUse
+import app.aitvaras.android.ui.chats.mergedChats
+import app.aitvaras.android.ui.group
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.aitvaras_ffi.AitvarasCore
+import uniffi.aitvaras_ffi.CoreOptions
+import uniffi.aitvaras_ffi.RemoteCore
+import uniffi.aitvaras_ffi.ScreenSubscription
+import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.ActivityListener
+import uniffi.aitvaras_viewmodels.ActivityPatch
+import uniffi.aitvaras_viewmodels.ApprovalCardView
+import uniffi.aitvaras_viewmodels.ApprovalsListener
+import uniffi.aitvaras_viewmodels.ApprovalsPatch
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ChatsListener
+import uniffi.aitvaras_viewmodels.ChatsPatch
+import uniffi.aitvaras_viewmodels.CoreException
+import uniffi.aitvaras_viewmodels.DeviceDetails
+import uniffi.aitvaras_viewmodels.DeviceKeyStore
+import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.DeviceListener
+import uniffi.aitvaras_viewmodels.DevicePatch
+import uniffi.aitvaras_viewmodels.DeviceRow
+import uniffi.aitvaras_viewmodels.DevicesListener
+import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.GrantRow
+import uniffi.aitvaras_viewmodels.GroupListener
+import uniffi.aitvaras_viewmodels.GroupPatch
+import uniffi.aitvaras_viewmodels.GroupState
+import uniffi.aitvaras_viewmodels.GroupView
+import uniffi.aitvaras_viewmodels.HandoverChoice
+import uniffi.aitvaras_viewmodels.KeyStoreException
+import uniffi.aitvaras_viewmodels.McpServerRow
+import uniffi.aitvaras_viewmodels.McpServersListener
+import uniffi.aitvaras_viewmodels.McpServersPatch
+import uniffi.aitvaras_viewmodels.MirroredChat
+import uniffi.aitvaras_viewmodels.MirrorsListener
+import uniffi.aitvaras_viewmodels.MirrorsPatch
+import uniffi.aitvaras_viewmodels.OpenException
+import uniffi.aitvaras_viewmodels.PairingOffer
+import uniffi.aitvaras_viewmodels.PermissionsListener
+import uniffi.aitvaras_viewmodels.PermissionsPatch
+import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectsListener
+import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.SettingRow
+import uniffi.aitvaras_viewmodels.SettingsListener
+import uniffi.aitvaras_viewmodels.SettingsPatch
+import uniffi.aitvaras_viewmodels.TranscriptLive
+import uniffi.aitvaras_viewmodels.TurnAction
+import uniffi.aitvaras_viewmodels.WaitingDevice
+
+/** The four places of the navigation bar (android.md, "Shape"). */
+enum class Place { Chats, Memory, Activity, Settings }
+
+/**
+ * The open core and the screens the app shows. Used on the main thread only;
+ * the core calls its listeners on its own threads, and [main] runs in order,
+ * so batches arrive in order.
+ */
+class Session(
+    val core: AitvarasCore, private val notifier: PhoneNotifier, val files: SharedFiles, private val main: CoroutineScope,
+) {
+    val projects = KeyedList<ProjectRow>()
+
+    var group by mutableStateOf(GroupView(GroupState.Alone, emptyList(), false))
+        private set
+
+    /** The paired devices, in the core's order. */
+    var devices by mutableStateOf<List<PairedDevice>>(emptyList())
+        private set
+    var devicesLoaded by mutableStateOf(false)
+        private set
+
+    /** Why this phone can't reach other devices, when it can't. */
+    var devicesProblem by mutableStateOf<String?>(null)
+        private set
+
+    /** The last action that failed, in words for the user. */
+    var lastError by mutableStateOf<String?>(null)
+
+    var place by mutableStateOf(Place.Chats)
+        private set
+    var chat by mutableStateOf<OpenChat?>(null)
+        private set
+
+    fun show(place: Place) {
+        closeChat()
+        endSearch()
+        projectActions.close()
+        settingsPage = null
+        this.place = place
+    }
+
+    /** Opens a chat on [device], or without one the copy kept here. */
+    fun open(device: PairedDevice?, id: String) {
+        if (chat?.id == id && chat?.device === device) return
+        closeChat()
+        try {
+            chat = OpenChat(id, device, this, main)
+        } catch (error: Exception) {
+            lastError = error.words()
+        }
+    }
+
+    fun open(row: ChatOnDevice) {
+        open(if (row.copy) null else devices.firstOrNull { it.id == row.device } ?: return, row.chat.id)
+    }
+
+    /** Messages that aren't sent yet, by chat. */
+    val drafts = mutableStateMapOf<String, String>()
+
+    private val cardInputs = mutableMapOf<Pair<String, String>, CardInputs>()
+
+    /** What the user put into a card of [chat], by the request that asked. */
+    fun cardInputs(chat: String, request: String): CardInputs = cardInputs.getOrPut(chat to request) { CardInputs() }
+
+    /** The first message of a chat that isn't started yet. */
+    var newDraft by mutableStateOf("")
+
+    /** Chats with a message on its way, also while they are closed: reopened, they don't send it again. */
+    val sending = mutableStateMapOf<String, Unit>()
+    var startingChat by mutableStateOf(false)
+
+    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor. */
+    fun answerHandover(device: PairedDevice, chat: String, live: TranscriptLive, choice: HandoverChoice) {
+        val waiting = waitingText(live)
+        act {
+            device.core.turnAction(chat, TurnAction.Handover(choice))
+            if (choice == HandoverChoice.CANCEL && waiting != null) drafts[chat] = putBack(waiting, drafts[chat].orEmpty())
+        }
+    }
+
+    /** After Android ended the app: the chat that was open, and what was typed. */
+    fun restore(saved: SavedPlace) {
+        if (saved.newDraft.isNotEmpty() && newDraft.isEmpty()) newDraft = saved.newDraft
+        val chat = saved.chat ?: return
+        if (saved.draft.isNotEmpty() && drafts[chat].isNullOrEmpty()) drafts[chat] = saved.draft
+        saved.device?.let { openWhenKnown(it, chat) }
+    }
+
+    private val attachments = mutableMapOf<String, Attachments>()
+
+    /** The files of [chat]'s next message. Like its text, they outlive the open chat. */
+    fun attachments(chat: String): Attachments = attachments.getOrPut(chat) {
+        val stage = object : FileStage {
+            override suspend fun stage(path: String) = core.stageAttachment(path)
+            override suspend fun discard(id: String) = core.discardAttachment(id)
+        }
+        Attachments(stage, files, main)
+    }
+
+    /** The files of the first message of a chat that isn't started yet. */
+    val newAttachments get() = attachments("")
+
+    /** Other devices' chats kept on this phone, read-only. */
+    val copies = KeyedList<MirroredChat>()
+
+    fun copy(chat: String): MirroredChat? = copies.rows.firstOrNull { it.chat.id == chat }
+
+    /** Every chat this phone can show, newest first. */
+    val allChats: List<ChatOnDevice>
+        get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.isOnline) }, copies.rows)
+
+    /** The search over all chats, while it is open. It stays under a chat opened from it. */
+    var search by mutableStateOf<ChatFinder?>(null)
+        private set
+
+    fun startSearch() {
+        search = ChatFinder(null, main) { core.searchChats(it) }
+    }
+
+    fun endSearch() {
+        search = null
+    }
+
+    /**
+     * Keeps the open chat readable: the copy while its device is away, the
+     * chat itself once the device is back. A phone's connection drops for a
+     * moment all the time, so it waits before it goes to the copy.
+     */
+    private fun followChat() {
+        val open = chat ?: return
+        val live = devices.firstOrNull { it.isOnline && it.chat(open.id) != null }
+        if (open.device == null) {
+            if (live != null) reopen(live)
+        } else if (!open.device.isOnline) main.launch {
+            delay(AWAY_MS)
+            if (chat === open && !open.device.isOnline && copy(open.id) != null) reopen(null)
+        }
+    }
+
+    /** The same chat from elsewhere; an open search in it goes on. */
+    private fun reopen(device: PairedDevice?) {
+        val before = chat ?: return
+        open(device, before.id)
+        if (before.finds) chat?.find(before.finder.query, before.finder.options, before.finder.selected)
+    }
+
+    fun closeChat() {
+        val closing = chat ?: return
+        chat = null
+        main.launch { closing.close() }
+    }
+
+    val settings = KeyedList<SettingRow>()
+
+    /** The "Always allow" grants, on every device. */
+    val grants = KeyedList<GrantRow>()
+
+    /** The MCP servers, the same on every device. */
+    val servers = KeyedList<McpServerRow>()
+    val projectActions = ProjectActions(this, main)
+
+    /** A chat the user is about to move to another device. */
+    var moving by mutableStateOf<MoveRequest?>(null)
+
+    fun moveTargets(from: PairedDevice): List<PairedDevice> = devices.filter { it !== from && it.takesChats }
+
+    /** Opens the moved chat on its new device as soon as its row is there. */
+    fun follow(move: MoveRequest) = main.launch {
+        repeat(100) {
+            if (move.to.chat(move.chat.id) != null) {
+                if (chat?.id == move.chat.id) open(move.to, move.chat.id)
+                return@launch
+            }
+            delay(100)
+        }
+    }
+
+    val memories = Memories(core, main)
+    private var activitySubscription: WindowScreenSubscription? = null
+    val activity = ActivityLog { activitySubscription?.setWindow(it) }
+
+    /** What waits for the user on any device, with the device that asks. */
+    val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.approvals.rows.map { WaitingCard(device, it) } }
+
+    /** The link this phone shows to add a device. A one-time secret, so only in memory. */
+    var pairingOffer by mutableStateOf<PairingOffer?>(null)
+        private set
+
+    /** Call it after the user's check. */
+    suspend fun showPairingCode() {
+        pairingOffer = core.openPairing()
+    }
+
+    fun hidePairingCode() {
+        pairingOffer = null
+        core.closePairing()
+    }
+
+    /** Devices this phone can let in. */
+    val devicesToLetIn: List<WaitingDevice> get() = group.waiting.filter { it.canApprove }
+
+    /** The page of Settings that is open; none shows the list. */
+    var settingsPage by mutableStateOf<String?>(null)
+
+    /** Opens a device's page, where its access switch is. */
+    fun showDevice(device: PairedDevice) {
+        leaveNewChat()
+        show(Place.Settings)
+        settingsPage = device.id
+    }
+
+    /** The new chat being written, while its screen is open. */
+    var newChat by mutableStateOf<NewChat?>(null)
+        private set
+
+    /** Without a [project] it starts on the one used last. */
+    fun startNewChat(project: String? = null) {
+        val row = projects.rows.firstOrNull { it.id == project } ?: byUse(projects.rows, allChats).firstOrNull() ?: return
+        newChat = NewChat(this, row)
+    }
+
+    fun leaveNewChat() {
+        newChat = null
+    }
+
+    fun set(setting: SettingRow, json: String) = act { core.setSetting(setting.id, null, json) }
+
+    private val subscriptions = mutableListOf<ScreenSubscription>()
+
+    init {
+        subscriptions += core.subscribeSettings(null, object : SettingsListener {
+            override fun onPatches(patches: List<SettingsPatch>) = deliver { settings.apply(patches.map { it.edit() }) }
+        })
+        subscriptions += core.subscribePermissions(object : PermissionsListener {
+            override fun onPatches(patches: List<PermissionsPatch>) = deliver { grants.apply(patches.map { it.edit() }) }
+        })
+        subscriptions += core.subscribeMcpServers(object : McpServersListener {
+            override fun onPatches(patches: List<McpServersPatch>) = deliver { servers.apply(patches.map { it.edit() }) }
+        })
+        activitySubscription = core.subscribeActivity(ActivityLog.tail, object : ActivityListener {
+            override fun onPatches(patches: List<ActivityPatch>) = deliver { activity.apply(patches) }
+        })
+        subscriptions += core.subscribeProjects(object : ProjectsListener {
+            override fun onPatches(patches: List<ProjectsPatch>) = deliver { projects.apply(patches.map { it.edit() }) }
+        })
+        subscriptions += core.subscribeMirrors(object : MirrorsListener {
+            override fun onPatches(patches: List<MirrorsPatch>) = deliver {
+                copies.apply(patches.map { it.edit() })
+                followChat()
+            }
+        })
+    }
+
+    /** Whether the app is on screen. Nothing is news about the chat the user looks at. */
+    var inFront = false
+
+    private fun tell(device: PairedDevice, change: ChatNews) {
+        followChat()
+        for (chat in change.settled) notifier.withdraw(device.id, chat)
+        val on = settings.rows.firstOrNull { it.id == "device.notifications" }?.let { SettingValues.bool(it.valueJson) } ?: true
+        if (!on) return
+        for (chat in change.news) if (!(inFront && this.chat?.id == chat.id)) notifier.post(device.id, device.row.name, chat)
+    }
+
+    /** A chat to open once its device has been read from the core (a tapped notification). */
+    private var wanted: Pair<String, String>? = null
+
+    fun openWhenKnown(device: String, chat: String) {
+        wanted = device to chat
+        openWanted()
+    }
+
+    private fun openWanted() {
+        val (device, chat) = wanted ?: return
+        open(devices.firstOrNull { it.id == device } ?: return, chat)
+        wanted = null
+        leaveNewChat()
+        notifier.withdraw(device, chat)
+    }
+
+    private fun deliver(work: () -> Unit) {
+        main.launch { work() }
+    }
+
+    /** Connecting, or connected. */
+    private var connects = false
+
+    /** Reads the device key and connects to the paired devices. After a failure it can be called again. */
+    suspend fun connect(keys: DeviceKeyStore, peers: File, name: String, version: String) {
+        if (connects) return
+        connects = true
+        try {
+            core.connectDevices(keys, peers.path, name, version)
+        } catch (error: Exception) {
+            devicesProblem = error.words()
+            connects = false
+            return
+        }
+        devicesProblem = null
+        subscriptions += core.subscribeGroup(object : GroupListener {
+            override fun onPatches(patches: List<GroupPatch>) = deliver {
+                val before = group.waiting
+                for (patch in patches) if (patch is GroupPatch.Reset) group = patch.group
+                // Answered, here or on another device.
+                for (device in before) if (group.waiting.none { it.id == device.id }) notifier.withdrawWaiting(device.id)
+                if (!group.pairingOpen) pairingOffer = null
+            }
+        })
+        subscriptions += core.subscribeDevices(object : DevicesListener {
+            override fun onPatches(patches: List<DevicesPatch>) = deliver {
+                for (patch in patches) if (patch is DevicesPatch.Reset) show(patch.devices)
+            }
+        })
+    }
+
+    private fun show(rows: List<DeviceRow>) {
+        val known = devices.associateBy { it.row.id }
+        val gone = known.keys - rows.map { it.id }.toSet()
+        devices = rows.mapNotNull { row ->
+            known[row.id]?.also { it.row = row }
+                ?: runCatching { PairedDevice(core.device(row.id), row, main, ::tell) }
+                    .onFailure { lastError = (it as? Exception)?.words() }
+                    .getOrNull()
+        }
+        devicesLoaded = true
+        openWanted()
+        if (chat?.device?.row?.id in gone) closeChat()
+        followChat()
+        for (id in gone) main.launch { known.getValue(id).close() }
+    }
+
+    /** The user chose these for a chat of [project]: its next new chat starts with them. */
+    suspend fun remember(project: String, agent: ChatAgent? = null, model: String? = null, effort: String? = null, mode: ChatMode? = null) {
+        for ((setting, value) in Choices.values(agent, model, effort, mode)) core.rememberChatChoice(project, setting, value)
+    }
+
+    /** Runs an action and says so when it fails. A [quiet] one is nothing the user asked for, so nobody waits for an answer. */
+    fun act(quiet: Boolean = false, work: suspend () -> Unit) {
+        main.launch {
+            try {
+                work()
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (!quiet) lastError = error.words()
+            }
+        }
+    }
+
+    suspend fun close() {
+        chat?.close()
+        memories.close()
+        activitySubscription?.end()
+        for (device in devices) device.close()
+        for (subscription in subscriptions) subscription.end()
+        core.shutdown()
+    }
+
+    companion object {
+        private const val AWAY_MS = 4_000L
+
+        /** The text of the message the card is about. */
+        fun waitingText(live: TranscriptLive): String? =
+            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id }?.text }?.takeIf { it.isNotEmpty() }
+
+        /** What was typed since stays, below. */
+        fun putBack(text: String, draft: String) = if (draft.isEmpty()) text else "$text\n$draft"
+
+        /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
+        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, main: CoroutineScope): Session {
+            val core = withContext(Dispatchers.IO) {
+                database.parentFile?.mkdirs()
+                files.clear()
+                // No agents on the phone until the Android spike (#110).
+                AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifier)
+            }
+            return Session(core, notifier, files, main)
+        }
+    }
+}
+
+/** What a restart by Android must not lose. */
+data class SavedPlace(val device: String?, val chat: String?, val draft: String, val newDraft: String)
+
+/** An approval card and the device it waits on. */
+data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)
+
+/** A chat about to move from one device to another. */
+class MoveRequest(val chat: ChatSummary, val from: PairedDevice, val to: PairedDevice)
+
+/** A paired device and the screens it serves over the mesh. */
+class PairedDevice(
+    val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope, private val tell: (PairedDevice, ChatNews) -> Unit,
+) {
+    var row by mutableStateOf(row)
+    val id get() = row.id
+    val chats = KeyedList<ChatSummary>()
+    val approvals = KeyedList<ApprovalCardView>()
+    val settings = KeyedList<SettingRow>()
+    val projects = KeyedList<ProjectRow>()
+    var details by mutableStateOf<DeviceDetails?>(null)
+        private set
+
+    fun chat(id: String): ChatSummary? = chats.rows.firstOrNull { it.id == id }
+
+    /** The project as that device has it, with its folder there. */
+    fun project(id: String): ProjectRow? = projects.rows.firstOrNull { it.id == id }
+
+    private var signIns: SignIns? = null
+    fun signIns(session: Session) = signIns ?: SignIns(session, this).also { signIns = it }
+
+    val isOnline get() = row.link == DeviceLink.ONLINE
+
+    /** It says that this phone may not use it (D35). Its page can say so a moment before its row does. */
+    val isBlocked get() = (row.mayUse ?: details?.mayUse) == false
+
+    /** This phone may run chats there now. */
+    val takesChats get() = isOnline && !isBlocked
+
+    private val subscriptions = listOf(
+        core.subscribeDevice(object : DeviceListener {
+            override fun onPatches(patches: List<DevicePatch>) {
+                main.launch { for (patch in patches) if (patch is DevicePatch.Reset) details = patch.details }
+            }
+        }),
+        core.subscribeSettings(object : SettingsListener {
+            override fun onPatches(patches: List<SettingsPatch>) {
+                main.launch { settings.apply(patches.map { it.edit() }) }
+            }
+        }),
+        core.subscribeChats(object : ChatsListener {
+            override fun onPatches(patches: List<ChatsPatch>) {
+                main.launch {
+                    val known = chats.hasLoaded
+                    val before = chats.rows
+                    chats.apply(patches.map { it.edit() })
+                    // The first list is where things stand, not news.
+                    if (known) tell(this@PairedDevice, ChatNews.between(before, chats.rows))
+                }
+            }
+        }),
+        core.subscribeProjects(object : ProjectsListener {
+            override fun onPatches(patches: List<ProjectsPatch>) {
+                main.launch { projects.apply(patches.map { it.edit() }) }
+            }
+        }),
+        core.subscribeApprovals(object : ApprovalsListener {
+            override fun onPatches(patches: List<ApprovalsPatch>) {
+                main.launch { approvals.apply(patches.map { it.edit() }) }
+            }
+        }),
+    )
+
+    suspend fun close() {
+        for (subscription in subscriptions) subscription.end()
+    }
+}
+
+/** The core's errors carry a sentence written for the user. */
+fun Exception.words(): String = when (this) {
+    is CoreException.NotFound -> text
+    is CoreException.AlreadyDecided -> text
+    is CoreException.Invalid -> text
+    is CoreException.Storage -> text
+    is CoreException.Unreachable -> text
+    is CoreException.NotAllowed -> text
+    is CoreException.GitStateChanged -> text
+    is OpenException.AlreadyRunning -> text
+    is OpenException.NewerData -> text
+    is OpenException.NoBackup -> text
+    is OpenException.UpdateFailed -> text
+    is OpenException.Failed -> text
+    is KeyStoreException.Unavailable -> text
+    else -> "That didn't work (${message ?: javaClass.simpleName})."
+}
