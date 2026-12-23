@@ -345,8 +345,6 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
         AgentKind::Codex => &[
             ("config.toml", Missing::File("")),
             ("hooks.json", Missing::File("{}")),
-            // Its hooks' scripts: trust covers only the command.
-            ("hooks", Missing::Folder),
             ("environments.toml", Missing::File("")),
             (".env", Missing::File("")),
             ("AGENTS.md", Missing::File("")),

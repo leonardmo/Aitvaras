@@ -685,8 +685,7 @@ command comes with something they can judge.
   included), commands, subagents,
   skills, memory file, rules, workflows, output styles, hook scripts and
   `loop.md` (Claude Code), and its config, `AGENTS.md`,
-  `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks
-  and their scripts,
+  `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
   `.env` and `environments.toml` (Codex; #363), in every account's home.
   The skills folders stay
   read-only as a whole (#184), although the CLIs write part of them by
