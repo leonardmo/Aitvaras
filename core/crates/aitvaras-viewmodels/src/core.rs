@@ -3658,10 +3658,7 @@ impl Core {
         let store = self.store.clone();
         let limit = limit.min(MAX_SEARCH_HITS);
         let hits = tokio::task::spawn_blocking(move || {
-            store.read(|conn| {
-                let snapshot = conn.unchecked_transaction()?;
-                activity::search(&snapshot, &query, limit)
-            })
+            store.read(|conn| activity::search(conn, &query, limit))
         })
         .await
         .map_err(|_| CoreError::Storage {

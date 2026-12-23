@@ -123,6 +123,22 @@ impl Drop for Mirrorer {
     }
 }
 
+/// The mirrors that `me` (mesh ID, hex) may no longer keep: chats it owns
+/// now, and those of projects whose setting doesn't include it.
+fn unwanted(conn: &rusqlite::Connection, me: &str) -> Result<Vec<ChatId>, StoreError> {
+    // The setting names the key a device uses now, and while this one
+    // changes its own the mesh still has the old one.
+    let me = devices::successor(conn, me)?;
+    let mut out = Vec::new();
+    for mirror in stored::list(conn)? {
+        let settings = ops::project_settings(conn, mirror.head.project)?;
+        if !settings.mirrors.keeps(&me) || stored::owns(conn, mirror.head.chat)? {
+            out.push(mirror.head.chat);
+        }
+    }
+    Ok(out)
+}
+
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::Invalid {
         message: message.into(),
@@ -308,28 +324,16 @@ impl Mirrorer {
     /// setting no longer includes it.
     async fn prune(&self) -> Result<(), CoreError> {
         let me = self.me();
-        let drop: Vec<ChatId> = self
-            .read(move |conn| {
-                // The setting names the key a device uses now, and while
-                // this one changes its own the mesh still has the old one.
-                let me = devices::successor(conn, &me)?;
-                let mut out = Vec::new();
-                for mirror in stored::list(conn)? {
-                    let keeps = ops::project_settings(conn, mirror.head.project)?
-                        .mirrors
-                        .keeps(&me);
-                    if !keeps || stored::owns(conn, mirror.head.chat)? {
-                        out.push(mirror.head.chat);
-                    }
-                }
-                Ok(out)
-            })
+        let check = me.clone();
+        let any = self
+            .read(move |conn| Ok(!unwanted(conn, &check)?.is_empty()))
             .await?;
-        if !drop.is_empty() {
+        if any {
             self.store
                 .write(move |ctx| {
-                    for chat in &drop {
-                        stored::drop_mirror(ctx, *chat)?;
+                    // Looked up again: the setting may have changed since.
+                    for chat in unwanted(ctx.conn(), &me)? {
+                        stored::drop_mirror(ctx, chat)?;
                     }
                     Ok(())
                 })

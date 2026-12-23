@@ -892,6 +892,21 @@ async fn copies_kept_by_name_survive_the_new_key() {
     assert!(mac.mirror(chat).is_some(), "removed once more");
 }
 
+/// A listener for a remote sign-in ends when this device gets a new key:
+/// it pairs anew, so nothing asked for with the old one goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_key_ends_the_listeners_for_sign_ins() {
+    let (server, mac, _phone, _net, _project) = three().await;
+    let free = || std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = free().local_addr().unwrap().port();
+    let remote = mac.core.on(&server.id()).unwrap();
+    remote.relay_login("one", port).await.unwrap();
+    let bindable = || std::net::TcpListener::bind(("127.0.0.1", port)).is_ok();
+    assert!(!bindable());
+    assert!(mac.core.prepare_pairing(true).await.unwrap());
+    eventually(async || bindable()).await;
+}
+
 /// Attack: a removed device reaches one that hasn't heard of the removal
 /// and plants records there to undo it: paired again, with an address, and
 /// a newer name on its own record that hides which key was removed. Once

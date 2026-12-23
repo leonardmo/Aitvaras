@@ -3436,3 +3436,49 @@ async fn a_glyph_set_from_the_mac_goes_through_the_servers_policy() {
     );
     assert_eq!(glyph(), "database", "an unpaired device changes nothing");
 }
+
+/// A project set to keep no copies and back to all of them, while the
+/// cleanup that saw the first setting waits for its write: the copies stay.
+/// Their owner is offline, so nothing would bring them back now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn copies_wanted_again_before_the_write_stay() {
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = mac.chat(&project, "Notes", vec![user("Hi")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let p: ProjectId = project.parse().unwrap();
+    let store = server.store().clone();
+    let (started, on_start) = std::sync::mpsc::channel::<()>();
+    let (go_a, wait_a) = std::sync::mpsc::channel::<()>();
+    let (go_b, wait_b) = std::sync::mpsc::channel::<()>();
+    let a = store
+        .write_queued(move |ctx| {
+            started.send(()).unwrap();
+            wait_a.recv().unwrap();
+            ctx.set_project_mirrors(p, &aitvaras_model::MirrorSetting::Off)
+        })
+        .unwrap();
+    on_start.recv().unwrap();
+    let b = store
+        .write_queued(move |ctx| {
+            wait_b.recv().unwrap();
+            ctx.set_project_mirrors(p, &aitvaras_model::MirrorSetting::AllDevices)
+        })
+        .unwrap();
+    go_a.send(()).unwrap();
+    a.await.unwrap();
+    let core = server.core.clone();
+    let pull = tokio::spawn(async move { core.pull_mirrors().await });
+    // Nothing tells when the cleanup has queued its write.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let off = store
+        .read(|c| aitvaras_store::ops::project_settings(c, p))
+        .unwrap()
+        .mirrors;
+    assert_eq!(off, aitvaras_model::MirrorSetting::Off);
+    go_b.send(()).unwrap();
+    b.await.unwrap();
+    pull.await.unwrap().unwrap();
+    assert!(server.mirror(chat).is_some(), "deleted on a stale list");
+}

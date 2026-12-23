@@ -274,8 +274,9 @@ impl Store {
         self.inner.changes.subscribe()
     }
 
-    /// Runs `f` on a read-only connection. Blocking: async callers wrap it
-    /// in `spawn_blocking`.
+    /// Runs `f` on a read-only connection, in one transaction: everything
+    /// it reads is from the same moment, whatever commits meanwhile.
+    /// Blocking: async callers wrap it in `spawn_blocking`.
     pub fn read<T>(
         &self,
         f: impl FnOnce(&Connection) -> Result<T, StoreError>,
@@ -284,7 +285,9 @@ impl Store {
             Some(conn) => conn,
             None => self.open_reader()?,
         };
-        let result = f(&conn);
+        let snapshot = conn.unchecked_transaction()?;
+        let result = f(&snapshot);
+        drop(snapshot);
         let mut readers = self.lock_readers()?;
         if readers.len() < self.inner.max_idle_readers {
             readers.push(conn);
