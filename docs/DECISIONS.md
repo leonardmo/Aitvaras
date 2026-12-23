@@ -474,8 +474,8 @@ format (UUIDv7) and ownership and version fields from the start.
   runs in its default permission mode (never `acceptEdits`) and Codex with
   `untrusted` (never `on-request`), so the mode lives only in Aitvaras
   (#251). Both CLIs approve some calls by themselves even then, so:
-  - Claude Code gets ask rules for `Bash`, `Edit`, `Write`,
-    `NotebookEdit` and `WebFetch` through `--settings`. They're checked
+  - Claude Code gets ask rules for `Bash`, `Monitor`, `Edit`, `Write`,
+    `NotebookEdit`, `WebFetch` and `WebSearch` through `--settings`. They're checked
     before the mode and any allow rule, and a hook's `allow` doesn't skip
     them, so the user's saved rules, a skill's `allowed-tools` and its built-in read-only
     commands can't skip Aitvaras. `useAutoModeDuringPlan` is off, so its

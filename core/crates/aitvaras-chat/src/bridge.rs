@@ -914,6 +914,30 @@ mod tests {
         );
     }
 
+    /// Past what the fixed rules read, a command says why it asks, as text
+    /// and as a list of arguments.
+    #[test]
+    fn a_command_too_long_to_judge_says_so() {
+        let note = |command: Value| {
+            AgentApproval::new(
+                AgentKind::Codex,
+                "shell",
+                &json!({ "command": command }),
+                Vec::new(),
+                aitvaras_testkit::FakeAgent::new(),
+                RequestId("r1".into()),
+                Arc::default(),
+            )
+            .unreviewed()
+        };
+        let long = "x".repeat(aitvaras_commands::MAX_COMMAND);
+        let expected = Some(aitvaras_model::TOO_LONG_TO_REVIEW.to_owned());
+        assert_eq!(note(json!(format!("echo {long}"))), expected);
+        assert_eq!(note(json!(["echo", long])), expected);
+        assert_eq!(note(json!(["echo", "x"])), None);
+        assert_eq!(note(json!(["echo", 3])), None);
+    }
+
     #[tokio::test]
     async fn a_stop_before_policy_registration_disarms_allow() {
         let agent = aitvaras_testkit::FakeAgent::new();
