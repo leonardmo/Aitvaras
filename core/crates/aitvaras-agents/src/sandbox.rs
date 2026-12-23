@@ -78,12 +78,32 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     (".claude/commands", Missing::Folder),
     (".claude/agents", Missing::Folder),
     (".claude/skills", Missing::Folder),
+    // Like their namesakes in the CLI's home (#401).
+    (".claude/workflows", Missing::Folder),
+    (".claude/output-styles", Missing::Folder),
+    (".claude/hooks", Missing::Folder),
+    (".claude/loop.md", Missing::File("")),
+    // Claude Code's saved schedules, which any launch in the project
+    // carries out by itself. A schedule for the session alone is never
+    // written, so it works in the sandbox. Claude Code reads `{}` as a
+    // broken file and then saves nothing there.
+    (
+        ".claude/scheduled_tasks.json",
+        Missing::File("{\"tasks\":[]}"),
+    ),
     // Codex's project skills (and other CLIs' that share the folder).
     (".agents/skills", Missing::Folder),
     (".codex/config.toml", Missing::File("")),
     // Codex's command rules: an allow rule there runs a command without
     // asking Aitvaras, even with `untrusted` (#251).
     (".codex/rules", Missing::Folder),
+    (".codex/agents", Missing::Folder),
+    // Codex still loads skills from here too.
+    (".codex/skills", Missing::Folder),
+    // The scripts of a project's hooks. Not `.codex/hooks.json`: Codex runs
+    // a hook only once the user has trusted that version of its command,
+    // but that doesn't cover what is in the script it names.
+    (".codex/hooks", Missing::Folder),
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
 ];
@@ -1343,6 +1363,22 @@ mod tests {
                 assert_eq!(other, usual, "home {home:?}, project {cwd:?}");
             }
         }
+    }
+
+    /// Claude Code reads a schedule file without a list as broken and then
+    /// saves nothing in the project, outside the sandbox either while the
+    /// placeholder stands there (Linux).
+    #[test]
+    fn the_schedule_placeholder_is_an_empty_list_of_tasks() {
+        let (_, missing) = PROTECTED
+            .iter()
+            .find(|(path, _)| *path == ".claude/scheduled_tasks.json")
+            .unwrap();
+        let Missing::File(contents) = missing else {
+            panic!("a file: {missing:?}");
+        };
+        let json: serde_json::Value = serde_json::from_str(contents).unwrap();
+        assert_eq!(json, serde_json::json!({ "tasks": [] }));
     }
 
     #[test]
