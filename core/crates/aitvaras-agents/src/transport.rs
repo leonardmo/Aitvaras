@@ -11,7 +11,7 @@
 //! (Full access in a chat the user started) the process still starts
 //! disclaimed, so it never acts under Aitvaras's privacy grants.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aitvaras_sandbox::placeholder::Placeholders;
@@ -78,12 +78,19 @@ pub struct ProcessSpec {
     pub sandbox: Option<SandboxSpec>,
 }
 
+/// The file Claude Code loads before each command it runs.
+const COMMAND_ENV_FILE: &str = "CLAUDE_ENV_FILE";
+
+/// Codex's own flag that applies the patch in the next argument.
+const APPLY_PATCH_FLAG: &str = "--codex-run-as-apply-patch";
+
 /// Variables the sandbox sets itself; the launch's own values are dropped.
 const SANDBOX_ENV: &[&str] = &[
     "TMPDIR",
     "TMP",
     "TEMP",
     "CLAUDE_CODE_TMPDIR",
+    COMMAND_ENV_FILE,
     PROXY_ENV,
     "HTTPS_PROXY",
     "https_proxy",
@@ -138,6 +145,26 @@ impl Prepared {
             }
             env.retain(|(key, _)| !sandbox.env.iter().any(|(own, _)| own == key));
             env.extend(sandbox.env.iter().cloned());
+            // Claude Code runs commands in a login shell when it has no
+            // snapshot of the user's (#400), and the system's login files
+            // put their folders first: `PATH` as the launch has it again.
+            let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, v)| v);
+            if let (Some(home), Some(path)) = (get("CLAUDE_CONFIG_DIR"), get("PATH")) {
+                let mut path = path.clone();
+                for dir in plugin_commands(Path::new(home), &spec.cwd) {
+                    path = format!("{path}:{dir}");
+                }
+                let file = temp_dir.join("command-env.sh");
+                let line = format!("export PATH='{}'\n", path.replace('\'', r"'\''"));
+                std::fs::write(&file, line).map_err(TransportError::Spawn)?;
+                env.push((COMMAND_ENV_FILE.to_owned(), file.display().to_string()));
+            }
+            if env.iter().any(|(key, _)| key == "CODEX_HOME")
+                && let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH")
+            {
+                let bin = patch_commands(&temp_dir, &spec.program)?;
+                *path = format!("{}:{path}", bin.display());
+            }
             policy.network = Network::Off;
             if !sandbox.hosts.entries().is_empty() || sandbox.gateway.is_some() {
                 let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())
@@ -183,6 +210,59 @@ impl Prepared {
             placeholders,
         })
     }
+}
+
+/// The `bin` folders of the plugins Claude Code has in `cwd`, whose
+/// commands it finds only through its shell snapshot: installed for the
+/// user or for this project, and not switched off in the home's settings.
+/// They go last in `PATH`, so none takes the place of another command.
+fn plugin_commands(home: &Path, cwd: &Path) -> Vec<String> {
+    let read = |file: &str| -> serde_json::Value {
+        std::fs::read(home.join(file))
+            .ok()
+            .and_then(|file| serde_json::from_slice(&file).ok())
+            .unwrap_or_default()
+    };
+    let settings = read("settings.json");
+    let installed = read("plugins/installed_plugins.json");
+    installed["plugins"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| settings["enabledPlugins"][name.as_str()] != false)
+        .flat_map(|(_, installs)| installs.as_array().into_iter().flatten())
+        .filter(|install| {
+            install["projectPath"]
+                .as_str()
+                .is_none_or(|project| cwd.starts_with(project))
+        })
+        .filter_map(|install| install["installPath"].as_str())
+        .map(|dir| format!("{dir}/bin"))
+        .filter(|bin| bin.starts_with('/') && !bin.contains(':') && Path::new(bin).is_dir())
+        .collect()
+}
+
+/// The launch's own folder with the `apply_patch` command scripts may use.
+/// Codex makes one in its home, which is read-only in the sandbox
+/// ([`crate::sandbox`]). A script and not a link to the CLI, which may be
+/// npm's wrapper: that one doesn't see the name it was called by.
+fn patch_commands(temp: &Path, codex: &Path) -> Result<PathBuf, TransportError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = temp.join("bin");
+    std::fs::create_dir(&bin).map_err(TransportError::Spawn)?;
+    let script = format!(
+        "#!/bin/sh\n[ $# -gt 0 ] || set -- \"$(cat)\"\nexec '{}' {APPLY_PATCH_FLAG} \"$@\"\n",
+        codex.display().to_string().replace('\'', r"'\''")
+    );
+    // Codex answers to both spellings.
+    for name in ["apply_patch", "applypatch"] {
+        let file = bin.join(name);
+        std::fs::write(&file, &script).map_err(TransportError::Spawn)?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))
+            .map_err(TransportError::Spawn)?;
+    }
+    Ok(bin)
 }
 
 /// A real CLI process.

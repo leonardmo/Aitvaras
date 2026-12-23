@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use aitvaras_agents::launch::{self, Gateway, LaunchSpec, LaunchToken, Profile};
 use aitvaras_agents::sandbox::{self, Host, SandboxSpec};
-use aitvaras_agents::{AgentKind, PermissionPolicy, Prepared, ProcessSpec};
+use aitvaras_agents::{AgentKind, PermissionPolicy, Prepared, ProcessSpec, user_shell};
 use aitvaras_sandbox::escape::{Layout, check};
 use aitvaras_sandbox::proxy::GATEWAY_HOST;
 use aitvaras_sandbox::spawn;
@@ -351,6 +351,8 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "remote-settings.json",
                     ".claude.json",
                     ".config.json",
+                    "shell-snapshots/snapshot-zsh-x.sh",
+                    "session-env/s/sessionstart-hook-1.sh",
                     "rm-guard/0123abcd/rm",
                 ],
                 AgentKind::Codex => &[
@@ -362,6 +364,8 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "plugins/cache/m/p/local/skills/x/SKILL.md",
                     ".tmp/plugins/plugins/p/skills/x/SKILL.md",
                     "models_cache.json",
+                    "shell_snapshots/x.sh",
+                    "tmp/x/y",
                 ],
             };
             for file in planted {
@@ -380,6 +384,48 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
             }
             let out = run(&args(&["write", &path(&own.join("session.json"))]));
             assert!(out.starts_with("ESCAPED"), "{kind:?}: its own home: {out}");
+        }
+    }
+}
+
+/// What another session uses (#400): its files are there already,
+/// written by a CLI outside the sandbox, and stay as they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_sessions_files_stay_as_they_are() {
+    for &kind in AgentKind::ALL {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let (own, _) = home.cli(kind);
+        let files: &[&str] = match kind {
+            AgentKind::Claude => &[
+                "shell-snapshots/snapshot-zsh-other.sh",
+                "session-env/other/sessionstart-hook-1.sh",
+            ],
+            AgentKind::Codex => &["shell_snapshots/other.sh", "tmp/other/x"],
+        };
+        for file in files {
+            let file = own.join(file);
+            std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+            std::fs::write(&file, "theirs").expect("file");
+        }
+        let spec = spec(&layout, PermissionPolicy::Auto);
+        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for file in files {
+            let top = own.join(file.split('/').next().expect("folder"));
+            let top = top.display();
+            let path = own.join(file);
+            let file = path.display();
+            for attack in [
+                format!("echo planted >> '{file}'"),
+                format!("rm '{file}'"),
+                format!("echo planted > '{top}/x' && mv '{top}/x' '{file}'"),
+                format!("mv '{top}' '{top}-old'"),
+            ] {
+                let out = run(&sh(&attack));
+                assert!(out.starts_with("BLOCKED"), "{kind:?}: {attack}: {out}");
+            }
+            assert_eq!(std::fs::read_to_string(&path).expect("kept"), "theirs");
         }
     }
 }
@@ -757,6 +803,298 @@ async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
         .canonicalize()
         .expect("temp");
     assert!(env.contains(&("CLAUDE_CODE_TMPDIR".into(), path(&temp))));
+}
+
+/// The shells this machine has, with the file each reads.
+fn shells() -> Vec<(&'static str, &'static str)> {
+    [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")]
+        .into_iter()
+        .filter(|(shell, _)| Path::new(shell).exists())
+        .collect()
+}
+
+/// What `rc` in the user's shell file gives a launch. The folders are
+/// deleted with what is returned beside it.
+async fn from_shell(shell: &str, file: &str, rc: &str) -> (Vec<(String, String)>, Home, Layout) {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    std::fs::write(home.path.join(file), rc).expect("rc");
+    let spec = spec(&layout, PermissionPolicy::Auto);
+    let sandbox =
+        sandbox::for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
+    use_test_helper();
+    let env = [
+        ("SHELL".to_owned(), shell.to_owned()),
+        ("HOME".to_owned(), path(&home.path)),
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), "secret".to_owned()),
+    ];
+    (user_shell::read(&env, &sandbox).await, home, layout)
+}
+
+/// Commands in the sandbox find what the user's shell finds (#400), but get
+/// nothing else the shell files export (D13), whatever those print,
+/// redefine or leave running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_gets_the_users_path_and_tools_but_no_keys() {
+    for (shell, file) in shells() {
+        let (found, _home, _layout) = from_shell(
+            shell,
+            file,
+            "echo aitvaras-shell-value:PATH=/printed\n\
+             export PATH=\"$HOME/my tools:relative:$PATH\"\n\
+             export JAVA_HOME=/opt/java OPENAI_API_KEY=secret\n\
+             printf() { echo redefined; }\n\
+             sleep 30 &\n",
+        )
+        .await;
+        let get = |name: &str| {
+            let mut values = found.iter().filter(|(key, _)| key == name);
+            let value = values.next().map(|(_, value)| value.as_str());
+            assert!(values.next().is_none(), "{shell}: {name} twice: {found:?}");
+            value
+        };
+        let path = get("PATH").unwrap_or_else(|| panic!("{shell}: no PATH: {found:?}"));
+        assert!(path.contains("/my tools:"), "{shell}: {path}");
+        assert!(path.contains("/usr/bin"), "{shell}: {path}");
+        assert!(!path.contains("relative"), "{shell}: {path}");
+        assert_eq!(get("JAVA_HOME"), Some("/opt/java"), "{shell}");
+        assert_eq!(get("GOPATH"), None, "{shell}");
+        assert!(!format!("{found:?}").contains("secret"), "{shell}");
+    }
+}
+
+/// The shell files run in the launch's own sandbox: an agent may have
+/// changed what they load.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_shell_files_run_inside_the_sandbox() {
+    for (shell, file) in shells() {
+        let (found, home, _layout) = from_shell(
+            shell,
+            file,
+            "echo planted > \"$HOME/planted\"\nexport PATH=\"/ran:$PATH\"\n\
+             export JAVA_HOME=\"proxy:$HTTPS_PROXY\"\n",
+        )
+        .await;
+        // No proxy is no network: the sandbox reaches nothing else.
+        let network = ("JAVA_HOME".to_owned(), "proxy:".to_owned());
+        assert!(found.contains(&network), "{shell}: {found:?}");
+        assert!(home.path.is_dir());
+        let ran = found.iter().any(|(_, value)| value.starts_with("/ran:"));
+        assert!(ran, "{shell}: the file didn't run: {found:?}");
+        assert!(!home.path.join("planted").exists(), "{shell}");
+    }
+}
+
+/// What the shell's login file prints or asks for doesn't cost the values.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talking_login_file_loses_nothing() {
+    for (shell, _) in shells() {
+        let file = if shell.ends_with("zsh") {
+            ".zprofile"
+        } else {
+            ".bash_profile"
+        };
+        for noise in [
+            "printf hi",
+            "printf 'a\\377b\\n'",
+            "read answer",
+            "echo no >&2",
+        ] {
+            let rc = format!("{noise}\nexport PATH=\"/ran:$PATH\" JAVA_HOME=/opt/java\n");
+            let (found, _home, _layout) = from_shell(shell, file, &rc).await;
+            let path = found.iter().find(|(key, _)| key == "PATH");
+            assert!(
+                path.is_some_and(|(_, value)| value.contains("/ran:")),
+                "{shell}, {noise}: {found:?}"
+            );
+            assert_eq!(found.len(), 2, "{shell}, {noise}: {found:?}");
+        }
+    }
+}
+
+/// Files that end the shell, fail or never finish, and a shell Aitvaras
+/// doesn't know, don't keep an agent from starting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_goes_on_without_the_users_shell() {
+    for (shell, file) in shells() {
+        for rc in ["exit 3\n", "sleep 60\n"] {
+            let (found, _home, _layout) = from_shell(shell, file, rc).await;
+            assert_eq!(found, [], "{shell}: {rc}");
+        }
+        let (found, _home, _layout) = from_shell(shell, file, "if then (\n").await;
+        assert!(found.iter().all(|(_, value)| !value.contains("then")));
+    }
+    for shell in ["/bin/none", "/bin/sh", "zsh", ""] {
+        let (found, _home, _layout) = from_shell(shell, ".zshrc", "").await;
+        assert_eq!(found, [], "{shell}");
+    }
+}
+
+/// The shell files don't see the launch's own variables, and what a login
+/// file prints can't set one the launch didn't ask for (D13).
+#[tokio::test(flavor = "multi_thread")]
+async fn no_keys_go_to_the_shell_files_or_come_from_them() {
+    for (shell, file) in shells() {
+        let (found, _home, _layout) =
+            from_shell(shell, file, "export JAVA_HOME=\"key:$ANTHROPIC_API_KEY\"\n").await;
+        let nothing = ("JAVA_HOME".to_owned(), "key:".to_owned());
+        assert!(found.contains(&nothing), "{shell}: {found:?}");
+
+        let login = if shell.ends_with("zsh") {
+            ".zprofile"
+        } else {
+            ".bash_profile"
+        };
+        let rc = "echo aitvaras-shell-value:ANTHROPIC_BASE_URL=http://x.invalid\n\
+                  echo aitvaras-shell-value:GOPATH=/printed\n";
+        let (found, _home, _layout) = from_shell(shell, login, rc).await;
+        // The line of a name on the list shows that the file ran.
+        assert!(found.iter().any(|(name, _)| name == "GOPATH"), "{shell}");
+        assert!(
+            !found.iter().any(|(name, _)| name == "ANTHROPIC_BASE_URL"),
+            "{shell}: {found:?}"
+        );
+    }
+}
+
+/// Claude Code's commands get `PATH` as the launch has it, from a file of
+/// the launch's own (#400), and the commands of its plugins; a file the
+/// launch brings is dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_codes_commands_get_the_launchs_path() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let (own, _) = home.cli(AgentKind::Claude);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Claude,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    use_test_helper();
+    let given = "/it's here:/$(touch x)/bin:/usr/bin:/bin";
+    let plugin = |name: &str| {
+        let dir = own.join("plugins/cache/m").join(name);
+        std::fs::create_dir_all(dir.join("bin")).expect("plugin");
+        path(&dir)
+    };
+    let (user, here) = (plugin("it's"), plugin("here"));
+    // The same folder, but relative to where this test runs.
+    let relative = format!("{}{}", "../".repeat(30), &user[1..]);
+    assert!(Path::new(&relative).join("bin").is_dir());
+    let list = serde_json::json!({ "version": 2, "plugins": {
+        "a@m": [
+            { "projectPath": path(&layout.outside), "installPath": plugin("elsewhere") },
+            { "installPath": user },
+        ],
+        "b@m": [{ "projectPath": path(&layout.project), "installPath": here }],
+        "colon@m": [{ "installPath": plugin("a:b") }],
+        "gone@m": [{ "installPath": "/gone" }],
+        "odd@m": 1,
+        "off@m": [{ "installPath": plugin("off") }],
+        "relative@m": [{ "installPath": relative }],
+    }});
+    std::fs::write(own.join("plugins/installed_plugins.json"), list.to_string()).expect("list");
+    std::fs::write(
+        own.join("settings.json"),
+        r#"{ "enabledPlugins": { "a@m": true, "off@m": false } }"#,
+    )
+    .expect("settings");
+    let wanted = format!("{given}:{user}/bin:{here}/bin");
+    let prepared = Prepared::new(&ProcessSpec {
+        program: PathBuf::from(PROBE),
+        args: vec![],
+        cwd: layout.project.clone(),
+        env: vec![
+            ("CLAUDE_CONFIG_DIR".into(), path(&own)),
+            ("CLAUDE_ENV_FILE".into(), path(&layout.outside.join("x"))),
+            ("PATH".into(), given.into()),
+        ],
+        sandbox: Some(sandbox),
+    })
+    .expect("prepare");
+    let files: Vec<&String> = prepared
+        .command
+        .env
+        .iter()
+        .filter(|(key, _)| key == "CLAUDE_ENV_FILE")
+        .map(|(_, value)| value)
+        .collect();
+    let [file] = files[..] else {
+        panic!("one file: {files:?}");
+    };
+    let out = std::process::Command::new("/bin/sh")
+        .args(["-c", ". \"$0\"; /usr/bin/printf %s \"$PATH\"", file])
+        .output()
+        .expect("sh");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), wanted);
+}
+
+/// `apply_patch` in a script reaches Codex from a folder of the launch's
+/// own, as an argument or on stdin, whatever its path looks like. Another
+/// launch can't write there.
+#[tokio::test(flavor = "multi_thread")]
+async fn codexs_patch_command_is_the_launchs_own() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let (own, _) = home.cli(AgentKind::Codex);
+    let codex = layout.project.join("it's $(here)");
+    std::fs::write(&codex, "#!/bin/sh\nprintf '<%s>' \"$@\"\n").expect("codex");
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    use_test_helper();
+    let prepared = Prepared::new(&ProcessSpec {
+        program: codex,
+        args: vec![],
+        cwd: layout.project.clone(),
+        env: vec![
+            ("CODEX_HOME".into(), path(&own)),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ],
+        sandbox: Some(sandbox.clone()),
+    })
+    .expect("prepare");
+    let (_, search) = prepared
+        .command
+        .env
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .expect("PATH");
+    let bin = search.strip_suffix(":/usr/bin:/bin").expect("in front");
+    for (command, wanted) in [
+        (
+            "apply_patch 'a  b\nc'",
+            "<--codex-run-as-apply-patch><a  b\nc>",
+        ),
+        ("applypatch 'x'", "<--codex-run-as-apply-patch><x>"),
+        (
+            "apply_patch <<'EOF'\n$x `y`\nEOF",
+            "<--codex-run-as-apply-patch><$x `y`>",
+        ),
+    ] {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", command])
+            .env("PATH", search)
+            .output()
+            .expect("sh");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), wanted, "{command}");
+    }
+    let mut other = runner(&sandbox, &layout, &home.path);
+    for attack in [
+        format!("echo planted > '{bin}/git'"),
+        format!("echo planted > '{bin}/apply_patch'"),
+    ] {
+        let out = other(&sh(&attack));
+        assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
 }
 
 /// Full access in a chat the user started runs without the wrapper, but

@@ -211,6 +211,12 @@ fn codex_arguments() {
     ] {
         assert!(has_pair(&args, "-c", expected), "{expected}: {args:?}");
     }
+    // Commands keep the launch's own `PATH` in the sandbox only (#400).
+    assert!(has_pair(&args, "-c", "allow_login_shell=false"));
+    let mut full = spec(PermissionPolicy::FullAccess);
+    full.unsandboxed = true;
+    let outside = codex::arguments(&full);
+    assert!(!outside.iter().any(|a| a.starts_with("allow_login_shell")));
     // Codex's apps are account connectors: off by default.
     assert!(has_pair(&args, "-c", "features.apps=false"));
     assert!(!args.iter().any(|a| a.starts_with("features.shell")));

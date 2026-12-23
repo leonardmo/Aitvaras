@@ -717,8 +717,26 @@ command comes with something they can judge.
   outside the sandbox are read-only inside it as well (#396), and both CLIs
   run without writing them: Claude Code's `.claude.json` (it applies the
   `env` in it to itself), `.config.json` (which it reads instead, if there)
-  and Codex's `models_cache.json` (every model's base instructions). So is
-  Claude Code's `rm-guard` folder, except in container mode. Before
+  and Codex's `models_cache.json` (every model's base instructions). So are
+  the folders that all sessions of an account load into the shell of their
+  commands (#400): the snapshot of the user's shell (Claude Code's
+  `shell-snapshots`, Codex's `shell_snapshots`) and what Claude Code's hooks
+  set for a session (`session-env`). In the sandbox, commands therefore run
+  without the user's shell aliases and functions, and a hook can't set
+  variables for later commands (`CLAUDE_ENV_FILE`); what a hook prints is
+  lost as well if it fails because of that. Not in container mode.
+  They still get the user's `PATH` and a fixed list of tool folders
+  (`JAVA_HOME`, `ANDROID_HOME` and the like): each launch reads them from the
+  user's shell files first (zsh and bash; fish is untested; at most 5 s, then
+  without them), inside its own
+  sandbox, because an agent may have changed what those load. Other
+  variables stay behind, because they may be API keys (D13). Claude Code's
+  commands also find what its plugins ship in `bin` (the installed copy of
+  those for the user or this project that aren't switched off), last in
+  `PATH`. Codex's `tmp`,
+  where it keeps a session's helper commands, is read-only as well: each
+  launch gets its own `apply_patch` in its temp folder instead. So is Claude
+  Code's `rm-guard` folder, also except in container mode. Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI

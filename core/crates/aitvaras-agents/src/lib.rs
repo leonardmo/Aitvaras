@@ -30,6 +30,7 @@ pub mod probe;
 pub mod sandbox;
 pub mod transcript;
 mod transport;
+pub mod user_shell;
 
 pub use agent::{Agent, AgentKind, Answer, PermissionPolicy, SessionStart};
 pub use aitvaras_model::attachment::{AttachmentRef, SentCopy};
