@@ -28,6 +28,16 @@ Notable changes per release. The format follows
   send them with a message to a chat here.
 - Linux: protected settings files stay protected when several chats run in one
   project, and an agent can't change the permissions of files it may not read.
+- An agent in the sandbox can't change the shell snapshots and hook variables
+  that other sessions of its account load, except in the Docker image. Two
+  things no longer work in sandboxed chats: your shell's aliases and functions,
+  and Claude Code hooks that set variables for later commands
+  (`CLAUDE_ENV_FILE`); a hook that fails because of that also loses what it
+  printed for the chat. Your `PATH` and tool folders such as `JAVA_HOME` still
+  apply, unless your shell files take longer than 5 seconds; other variables
+  from them don't.
+- One more folder in Codex's home is read-only for agents in the sandbox,
+  except in the Docker image.
 - Agents can no longer read passwords for package registries in pip's and
   Gradle's settings. If Aitvaras was started with a variable that moves the
   credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`

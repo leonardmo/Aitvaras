@@ -410,8 +410,19 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
 /// that isn't empty, and Codex's model list with every model's base
 /// instructions. Read-only in the sandbox, where both CLIs run without
 /// writing them. Container mode can't have them locked for good, because
-/// the CLIs there sign in as the same user; [`crate::cli_home`] cleans them
-/// before every start.
+/// the CLIs there sign in as the same user; [`crate::cli_home`] cleans the
+/// files before every start.
+///
+/// Also what both CLIs load into the shell of every command (#400): the
+/// snapshot each session takes of the user's shell, and what Claude Code's
+/// hooks set for a session, again when it resumes. All sessions of an
+/// account share these folders. Without them commands run as well, only
+/// without the user's shell aliases and functions, and a hook can't set
+/// variables for later commands. `PATH` and the tool folders come from
+/// [`crate::user_shell`].
+///
+/// Also the folder where Codex keeps each session's helper commands; a
+/// launch gets its own in its temp folder ([`crate::transport`]).
 ///
 /// Also Claude Code's `rm-guard` folder; Claude Code runs without writing it.
 fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
@@ -419,12 +430,18 @@ fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
         AgentKind::Claude => &[
             (".claude.json", Missing::File("{}")),
             (".config.json", Missing::File("")),
+            ("shell-snapshots", Missing::Folder),
+            ("session-env", Missing::Folder),
             ("rm-guard", Missing::Folder),
         ],
-        AgentKind::Codex => &[(
-            "models_cache.json",
-            Missing::File(crate::cli_home::NO_MODELS),
-        )],
+        AgentKind::Codex => &[
+            (
+                "models_cache.json",
+                Missing::File(crate::cli_home::NO_MODELS),
+            ),
+            ("shell_snapshots", Missing::Folder),
+            ("tmp", Missing::Folder),
+        ],
     }
 }
 
