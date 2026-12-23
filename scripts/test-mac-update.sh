@@ -200,6 +200,12 @@ tampered tampered-shorter 'b[:-1]'
 # The archive signed with the attacker's key inside a feed signed with the
 # good one (again only possible with the good key; checks the archive alone).
 evil_sig=$(printf '%s' "$evil_seed" | "$tools/sign_update" --ed-key-file - -p "$www/good.zip")
+# A whole signature of the good archive, only by the other key: Sparkle's
+# reason below is the same for one that is empty or cut off.
+printf '%s' "$evil_sig" | base64 -d > "$work/evil.sig"
+openssl pkey -in "$work/evil.pem" -pubout -out "$work/evil.pub"
+openssl pkeyutl -verify -rawin -pubin -inkey "$work/evil.pub" -in "$www/good.zip" -sigfile "$work/evil.sig" >/dev/null \
+    || fail "the other key's signature isn't one of the good archive"
 python3 - "$www/good.xml" "$www/evil-archive.xml" "$evil_sig" <<'EOF'
 import re, sys
 s = open(sys.argv[1]).read()
