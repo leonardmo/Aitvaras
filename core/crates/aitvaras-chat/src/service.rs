@@ -50,6 +50,8 @@ pub use worktrees::{BRANCH_PREFIX, Disagreement, RunningChat, WorktreeRemoval, s
 /// How a chat starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StartOptions {
+    /// The new chat's ID; `None` makes one.
+    pub id: Option<ChatId>,
     /// `None` takes the project's mode.
     pub mode: Option<Mode>,
     /// Work in a worktree of its own (git projects only).
@@ -765,7 +767,9 @@ impl ChatService {
         let backend = backend.into();
         let text = validate_message(text, !options.attachments.is_empty())?;
         self.check_runs_here(project).await?;
-        let id = ChatId::new(self.store.ids().as_ref());
+        let id = options
+            .id
+            .unwrap_or_else(|| ChatId::new(self.store.ids().as_ref()));
         // Before the chat exists: an attachment that can't go (discarded,
         // or an image that only now turns out unreadable) leaves no empty
         // chat or worktree behind.

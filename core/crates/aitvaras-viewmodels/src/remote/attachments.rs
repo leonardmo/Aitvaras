@@ -270,7 +270,7 @@ async fn peer_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
 
 /// Once the files are here: the user may have unpaired the device meanwhile
 /// or withdrawn that it may use this one (D35).
-async fn still_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
+pub(super) async fn still_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
     peer_allowed(store, peer).await?;
     if crate::access::may_use(store, peer).await {
         Ok(())
@@ -424,21 +424,8 @@ impl NewChat {
             worktree: self.worktree,
             transfer,
             attachments,
+            attempt: None,
         }
-    }
-
-    async fn start(self, core: &Core, attachments: &[String]) -> Result<String, CoreError> {
-        core.start_chat_with(
-            &self.project,
-            self.agent,
-            &self.text,
-            self.mode,
-            self.worktree,
-            attachments,
-            self.model,
-            self.effort,
-        )
-        .await
     }
 }
 
@@ -491,13 +478,13 @@ pub(super) async fn receive_start(
     core: &Arc<Core>,
     mesh: Arc<dyn Mesh>,
     from: DeviceId,
+    id: Option<ChatId>,
     chat: NewChat,
-    transfer: Uuid,
-    attachments: Vec<OfferedAttachment>,
+    (transfer, attachments): (Uuid, Vec<OfferedAttachment>),
 ) -> Result<String, CoreError> {
     validate_text(&chat.text)?;
     if attachments.is_empty() {
-        return chat.start(core, &[]).await;
+        return core.start_new_chat(id, chat, &[]).await;
     }
     validate_offer(&attachments)?;
     peer_allowed(core.store(), from).await?;
@@ -508,7 +495,7 @@ pub(super) async fn receive_start(
         let staged = fetch_offered(&receiver, mesh, from, transfer, attachments).await?;
         still_allowed(receiver.store(), from).await?;
         let ids: Vec<String> = staged.ids.iter().map(Uuid::to_string).collect();
-        chat.start(&receiver, &ids).await
+        receiver.start_new_chat(id, chat, &ids).await
     })
     .await
 }

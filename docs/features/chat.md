@@ -393,6 +393,10 @@ issues from that app that are still wanted.
     files stay with the message being written. A chat whose agent then can't
     start stays, like one started there.
     An owner on an older version refuses such a start.
+  - When the answer to such a start is lost, the message stays in the draft.
+    Sending the same one again within an hour opens the chat the other device
+    already started, instead of starting a second one, unless that chat was
+    deleted meanwhile. If it moved to another device, the message says so. This needs the app to stay open, and an owner on an older version starts another chat.
   - Mirrors keep references. Opening a file fetches the original directly
     from the owner while the project permits sharing. The signed row supplies
     the expected size. A verified copy can be reopened while the owner is

@@ -362,6 +362,7 @@ fn remote_messages_as_json() {
                 agent: ChatAgent::Codex,
                 text: "Hello".into(),
                 mode: ChatMode::Ask,
+                attempt: None,
             },
         },
         AppMessage::Action {
@@ -459,6 +460,7 @@ fn remote_messages_as_json() {
                 mode: None,
                 model: Some("big-1".into()),
                 effort: Some("high".into()),
+                attempt: Some(uuid::Uuid::from_u128(7)),
             },
         },
         AppMessage::Action {
@@ -480,6 +482,7 @@ fn remote_messages_as_json() {
                         sha256: "ab".into(),
                     },
                 }],
+                attempt: None,
             },
         },
         AppMessage::Action {
