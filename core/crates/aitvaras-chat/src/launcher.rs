@@ -645,10 +645,8 @@ impl CliLauncher {
         };
         // Outside the sandbox both CLIs read the shell files themselves.
         let shell = match sandbox::for_launch(kind, &spec, &host) {
-            Some(sandbox) if spec.policy != PermissionPolicy::Lockdown => {
-                user_shell::read(&self.parent_env, &sandbox).await
-            }
-            _ => Vec::new(),
+            Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
+            None => Vec::new(),
         };
         let agent = self.spawn(
             kind,

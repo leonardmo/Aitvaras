@@ -782,8 +782,9 @@ fn shells() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// What `rc` in the user's shell file gives a launch.
-async fn from_shell(shell: &str, file: &str, rc: &str) -> (Vec<(String, String)>, Home) {
+/// What `rc` in the user's shell file gives a launch. The folders are
+/// deleted with what is returned beside it.
+async fn from_shell(shell: &str, file: &str, rc: &str) -> (Vec<(String, String)>, Home, Layout) {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
     std::fs::write(home.path.join(file), rc).expect("rc");
@@ -796,7 +797,7 @@ async fn from_shell(shell: &str, file: &str, rc: &str) -> (Vec<(String, String)>
         ("HOME".to_owned(), path(&home.path)),
         ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
     ];
-    (user_shell::read(&env, &sandbox).await, home)
+    (user_shell::read(&env, &sandbox).await, home, layout)
 }
 
 /// Commands in the sandbox find what the user's shell finds (#400), but get
@@ -805,7 +806,7 @@ async fn from_shell(shell: &str, file: &str, rc: &str) -> (Vec<(String, String)>
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launch_gets_the_users_path_and_tools_but_no_keys() {
     for (shell, file) in shells() {
-        let (found, _home) = from_shell(
+        let (found, _home, _layout) = from_shell(
             shell,
             file,
             "echo aitvaras-shell-value:PATH=/printed\n\
@@ -836,15 +837,47 @@ async fn a_launch_gets_the_users_path_and_tools_but_no_keys() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_users_shell_files_run_inside_the_sandbox() {
     for (shell, file) in shells() {
-        let (found, home) = from_shell(
+        let (found, home, _layout) = from_shell(
             shell,
             file,
-            "echo planted > \"$HOME/planted\"\nexport PATH=\"/ran:$PATH\"\n",
+            "echo planted > \"$HOME/planted\"\nexport PATH=\"/ran:$PATH\"\n\
+             export JAVA_HOME=\"proxy:$HTTPS_PROXY\"\n",
         )
         .await;
+        // No proxy is no network: the sandbox reaches nothing else.
+        let network = ("JAVA_HOME".to_owned(), "proxy:".to_owned());
+        assert!(found.contains(&network), "{shell}: {found:?}");
+        assert!(home.path.is_dir());
         let ran = found.iter().any(|(_, value)| value.starts_with("/ran:"));
         assert!(ran, "{shell}: the file didn't run: {found:?}");
         assert!(!home.path.join("planted").exists(), "{shell}");
+    }
+}
+
+/// What the shell's login file prints or asks for doesn't cost the values.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talking_login_file_loses_nothing() {
+    for (shell, _) in shells() {
+        let file = if shell.ends_with("zsh") {
+            ".zprofile"
+        } else {
+            ".bash_profile"
+        };
+        for noise in [
+            "printf hi",
+            "printf 'a\\377b\\n'",
+            "read answer",
+            "echo no >&2",
+        ] {
+            let rc = format!("{noise}\nexport PATH=\"/ran:$PATH\" JAVA_HOME=/opt/java\n");
+            let (found, _home, _layout) = from_shell(shell, file, &rc).await;
+            let path = found.iter().find(|(key, _)| key == "PATH");
+            assert!(
+                path.is_some_and(|(_, value)| value.contains("/ran:")),
+                "{shell}, {noise}: {found:?}"
+            );
+            assert_eq!(found.len(), 2, "{shell}, {noise}: {found:?}");
+        }
     }
 }
 
@@ -854,14 +887,14 @@ async fn the_users_shell_files_run_inside_the_sandbox() {
 async fn a_launch_goes_on_without_the_users_shell() {
     for (shell, file) in shells() {
         for rc in ["exit 3\n", "sleep 60\n"] {
-            let (found, _home) = from_shell(shell, file, rc).await;
+            let (found, _home, _layout) = from_shell(shell, file, rc).await;
             assert_eq!(found, [], "{shell}: {rc}");
         }
-        let (found, _home) = from_shell(shell, file, "if then (\n").await;
+        let (found, _home, _layout) = from_shell(shell, file, "if then (\n").await;
         assert!(found.iter().all(|(_, value)| !value.contains("then")));
     }
     for shell in ["/bin/none", "/bin/sh", "zsh", ""] {
-        let (found, _home) = from_shell(shell, ".zshrc", "").await;
+        let (found, _home, _layout) = from_shell(shell, ".zshrc", "").await;
         assert_eq!(found, [], "{shell}");
     }
 }

@@ -13,8 +13,11 @@
 use std::path::Path;
 use std::time::Duration;
 
+use aitvaras_sandbox::spawn;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
 use crate::sandbox::SandboxSpec;
-use crate::transport::{ProcessSpec, ProcessTransport, Transport};
+use crate::transport::{Prepared, ProcessSpec};
 
 /// Read besides `PATH`: folders and programs builds look for.
 const TOOLS: &[&str] = &[
@@ -45,8 +48,8 @@ const MARK: &str = "aitvaras-shell-value:";
 
 const END: &str = "end=";
 
-/// More lines than this and the shell files are only talking.
-const MAX_LINES: usize = 10_000;
+/// Past this many bytes the shell files are only talking.
+const MAX_OUTPUT: u64 = 1024 * 1024;
 
 /// `PATH` (absolute folders only) and the [`TOOLS`] that are set, from the
 /// user's login shell in `env`. Empty for a shell this doesn't know, or
@@ -80,16 +83,17 @@ async fn run(env: &[(String, String)], sandbox: &SandboxSpec) -> Option<Vec<(Str
         .chain(TOOLS.iter().copied())
         .collect();
     // The program, because the shell files may redefine the builtin.
+    // Each on a line of its own, also after text without a line end.
     let mut print: String = names
         .iter()
-        .map(|name| format!("/usr/bin/printf '%s\\n' \"{MARK}{name}=${name}\"\n"))
+        .map(|name| format!("/usr/bin/printf '\\n%s\\n' \"{MARK}{name}=${name}\"\n"))
         .collect();
     // Something the shell files left running may keep the output open.
     print.push_str(&format!("/usr/bin/printf '%s\\n' '{MARK}{END}'\n"));
     let mut sandbox = sandbox.clone();
     sandbox.hosts = aitvaras_sandbox::proxy::HostList::default();
     sandbox.gateway = None;
-    let transport = ProcessTransport::spawn(&ProcessSpec {
+    let prepared = Prepared::new(&ProcessSpec {
         program: shell.to_path_buf(),
         args: vec!["-l".into(), "-c".into(), format!("{files}\n{print}")],
         cwd: get("HOME")?.into(),
@@ -106,11 +110,22 @@ async fn run(env: &[(String, String)], sandbox: &SandboxSpec) -> Option<Vec<(Str
         sandbox: Some(sandbox),
     })
     .ok()?;
+    let mut child = spawn::spawn(&prepared.command).ok()?;
+    // Nothing to read for a login file that asks.
+    drop(child.stdin.take());
+    let mut errors = child.stderr.take()?;
+    tokio::spawn(async move { tokio::io::copy(&mut errors, &mut tokio::io::sink()).await });
+    let mut out = BufReader::new(child.stdout.take()?.take(MAX_OUTPUT));
     let mut found = Vec::new();
-    for _ in 0..MAX_LINES {
-        let Ok(Some(line)) = transport.recv_line().await else {
-            break;
-        };
+    let mut bytes = Vec::new();
+    while out
+        .read_until(b'\n', &mut bytes)
+        .await
+        .is_ok_and(|read| read > 0)
+    {
+        // The files may print anything, in any encoding.
+        let line = String::from_utf8(std::mem::take(&mut bytes)).unwrap_or_default();
+        let line = line.trim_end_matches('\n');
         let Some(value) = line.strip_prefix(MARK) else {
             continue;
         };
@@ -129,7 +144,7 @@ async fn run(env: &[(String, String)], sandbox: &SandboxSpec) -> Option<Vec<(Str
             found.push((name.to_owned(), value));
         }
     }
-    transport.close().await;
+    let _ = child.kill().await;
     Some(found)
 }
 
