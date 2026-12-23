@@ -983,6 +983,14 @@ impl ChatService {
             .map(|_| ())
     }
 
+    /// Fails when the project was deleted: its chats take no messages.
+    async fn check_project(&self, project: ProjectId) -> Result<(), ChatError> {
+        let live = self
+            .read(move |store| store.read(|conn| ops::project_is_live(conn, project)))
+            .await?;
+        live.then_some(()).ok_or(ChatError::NotFound("project"))
+    }
+
     /// Starts a turn. `start` is stored in the same write as the turn's
     /// first row and running status, so both happen or neither does. With
     /// `queue_if_busy`, a message for a busy chat joins its queue instead.
@@ -1007,6 +1015,8 @@ impl ChatService {
         };
         let record = self.record(chat).await?;
         if record.archived {
+            // Unarchiving wouldn't help a chat whose project is gone.
+            self.check_project(record.project).await?;
             return Err(ChatError::Invalid(
                 "Unarchive this chat before sending.".into(),
             ));
@@ -1020,13 +1030,7 @@ impl ChatService {
             && start.delivery.is_none()
             && !start.attachments.is_some()
         {
-            let project = record.project;
-            if !self
-                .read(move |store| store.read(|conn| ops::project_is_live(conn, project)))
-                .await?
-            {
-                return Err(ChatError::NotFound("project"));
-            }
+            self.check_project(record.project).await?;
             let mut live = lock(&session.live);
             if !live.compacting && !live.compact_queued {
                 live.compact_queued = true;
