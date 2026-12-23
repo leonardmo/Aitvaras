@@ -34,7 +34,7 @@ struct ApprovalCardBox: View {
             content: CardContent(
                 request: RequestContent(
                     tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
-                    warnings: view.warnings).stopped(view.blocked),
+                    warnings: view.warnings).stopped(view.blocked, unreviewed: view.unreviewed),
                 place: [view.projectName, card.deviceName.map { "on \($0)" }]
                     .compactMap(\.self).joined(separator: " "),
                 buttons: buttons),

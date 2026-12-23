@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aitvaras_model::{ApprovalCard, CommandWarning, ProjectId, Provenance};
+use aitvaras_model::{ApprovalCard, CommandWarning, ProjectId, Provenance, TOO_LONG_TO_REVIEW};
 use aitvaras_store::{Change, Store, StoreError, approvals, ops};
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,11 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub blocked: Option<String>,
+    /// Why the Auto reviewer couldn't judge this call at all, such as one
+    /// too long for it. A calm note for the user, not a warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub unreviewed: Option<String>,
     pub created_ms: u64,
     /// The chat that has to show this card itself: one of its agent's calls
     /// to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -65,6 +70,16 @@ fn in_transcript(tool: &str, provenance: &Provenance) -> bool {
         .is_some_and(|rest| rest.starts_with('.'))
 }
 
+/// Why the reviewer stopped the card's call.
+pub(crate) fn blocked(card: &ApprovalCard) -> Option<String> {
+    card.blocked.clone().filter(|r| r != TOO_LONG_TO_REVIEW)
+}
+
+/// Why the reviewer didn't judge the card's call.
+pub(crate) fn unreviewed(card: &ApprovalCard) -> Option<String> {
+    card.blocked.clone().filter(|r| r == TOO_LONG_TO_REVIEW)
+}
+
 impl ApprovalCardView {
     fn new(card: &ApprovalCard, names: &HashMap<ProjectId, String>) -> Self {
         ApprovalCardView {
@@ -77,7 +92,8 @@ impl ApprovalCardView {
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),
             can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
-            blocked: card.blocked.clone(),
+            blocked: blocked(card),
+            unreviewed: unreviewed(card),
             created_ms: card.created_ms,
             chat: card
                 .provenance

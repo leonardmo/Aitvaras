@@ -47,6 +47,10 @@ pub const MAX_TOOL_OUTPUT: usize = aitvaras_store::find::MAX_TOOL_OUTPUT;
 /// Longest approval detail (the tool's input).
 const MAX_DETAIL: usize = 4 * 1024;
 
+/// The same while the card waits: the user decides about all of it, also
+/// about a call too long for the Auto reviewer (D33).
+const MAX_WAITING_DETAIL: usize = 256 * 1024;
+
 /// The Auto reviewer at work on an approval request (D33): the row says
 /// "Reviewing…" with the stage and the time since `started_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,6 +309,10 @@ pub enum TranscriptItem {
         /// Why the Auto reviewer stopped the call, on its card (D33).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         blocked: Option<String>,
+        /// Why it couldn't judge the call at all, such as one too long for
+        /// it: a calm note, not a warning.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unreviewed: Option<String>,
     },
     /// A plan to approve before the agent implements it.
     Plan {
@@ -857,7 +865,14 @@ impl Context<'_> {
                             card_id: card.as_ref().map(|card| card.id.to_string()),
                             tool: tool.clone(),
                             summary: one_line(tool, input),
-                            detail: head(&detail, MAX_DETAIL),
+                            detail: head(
+                                &detail,
+                                if waiting {
+                                    MAX_WAITING_DETAIL
+                                } else {
+                                    MAX_DETAIL
+                                },
+                            ),
                             warnings: labels(warnings),
                             // Not for a call the reviewer stopped (D33).
                             can_allow_for_project: card.as_ref().is_some_and(|card| {
@@ -870,7 +885,8 @@ impl Context<'_> {
                                 .filter(|_| !answered)
                                 .and_then(|open| open.reviewing.as_ref())
                                 .map(ReviewingView::from),
-                            blocked: card.as_ref().and_then(|card| card.blocked.clone()),
+                            blocked: card.as_ref().and_then(crate::approvals::blocked),
+                            unreviewed: card.as_ref().and_then(crate::approvals::unreviewed),
                         }
                     }
                     RequestKind::Plan { text } => TranscriptItem::Plan {

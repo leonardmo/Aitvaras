@@ -115,7 +115,7 @@ impl Scan<'_> {
                 {
                     self.path(arg);
                 }
-                if has(&["-delete"]) {
+                if deletes_found(args) {
                     self.warn(DeletesFiles);
                 }
                 let mut rest = args;
@@ -147,7 +147,7 @@ impl Scan<'_> {
             "dd" => {
                 for arg in args {
                     if let Some((key @ ("of" | "if"), file)) = arg.text.split_once('=') {
-                        if key == "of" && file.starts_with("/dev/") && file != "/dev/null" {
+                        if key == "of" && file.starts_with("/dev/") && !is_stream(file) {
                             self.warn(DeletesFiles);
                         }
                         self.path(&Word {
@@ -165,7 +165,7 @@ impl Scan<'_> {
                     self.warn(DeletesFiles);
                 }
             }
-            _ if name.starts_with("mkfs") => self.warn(DeletesFiles),
+            _ if name.starts_with("mkfs") && !only_help(args) => self.warn(DeletesFiles),
 
             // MARK: Admin rights
             "su" => {
@@ -250,11 +250,7 @@ impl Scan<'_> {
             "http" | "https" | "xh" | "xhs" => self.httpie(args),
             "scp" | "rsync" => {
                 let short = if name == "scp" { "cDFiJloPSX" } else { "efBMT" };
-                if name == "rsync"
-                    && args.iter().any(|arg| {
-                        arg.text.starts_with("--del") || arg.text == "--remove-source-files"
-                    })
-                {
+                if name == "rsync" && rsync_deletes(args) {
                     self.warn(DeletesFiles);
                 }
                 if operands(args, short, RSYNC_LONG)
@@ -417,7 +413,7 @@ impl Scan<'_> {
             "branch" if flag(args, 'D', "u") || flag(args, 'f', "u") || has(&["--force"]) => {
                 self.warn(RewritesGit);
             }
-            "rm" if !has(&["--cached"]) && !dry && !flag(args, 'n', "") => {
+            "rm" if !has(&["--cached"]) && !dry && !flag(args, 'n', "") && !only_help(args) => {
                 self.warn(DeletesFiles);
             }
             "clean"
@@ -425,7 +421,9 @@ impl Scan<'_> {
             {
                 self.warn(DeletesFiles);
             }
-            "worktree" if first == Some("remove") => self.warn(DeletesFiles),
+            "worktree" if first == Some("remove") && !only_help(&args[1..]) => {
+                self.warn(DeletesFiles);
+            }
             "config" if has(&["--global", "--system"]) && self.place.folder.is_some() => {
                 self.warn(OutsideProject);
             }
@@ -668,6 +666,79 @@ impl Scan<'_> {
             self.warn(CommandWarning::SendsData);
         }
     }
+}
+
+/// Whether all a program is asked for is its help.
+fn only_help(args: &[Word]) -> bool {
+    matches!(args, [arg] if matches!(arg.text.as_str(), "--help" | "-h"))
+}
+
+/// Whether `find` has its own `-delete`: not the word as a test's value
+/// (`-name -delete`) or as an argument of a command it runs.
+fn deletes_found(args: &[Word]) -> bool {
+    /// Tests whose value can be any text.
+    const TEXT: &[&str] = &[
+        "-name",
+        "-iname",
+        "-path",
+        "-ipath",
+        "-wholename",
+        "-iwholename",
+        "-regex",
+        "-iregex",
+        "-lname",
+        "-ilname",
+    ];
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        let text = arg.text.as_str();
+        if text == "-delete" {
+            return true;
+        }
+        if TEXT.contains(&text) {
+            at += 1;
+        } else if matches!(text, "-exec" | "-execdir" | "-ok" | "-okdir")
+            // Without its end, everything after it counts as find's own.
+            && let Some(end) = args[at..].iter().position(|arg| arg.text == ";")
+        {
+            at += end;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// Whether `rsync` removes files, here or at the other end: any `--del…`
+/// but `--delay-updates`, which only moves files into place late. A dry
+/// run changes nothing.
+fn rsync_deletes(args: &[Word]) -> bool {
+    let (mut deletes, mut dry, mut real) = (false, false, false);
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        let text = arg.text.as_str();
+        if text == "--" {
+            break;
+        }
+        deletes |= (text.starts_with("--del") && !text.starts_with("--dela"))
+            || text == "--remove-source-files";
+        dry |= text == "--dry-run" || flag(std::slice::from_ref(arg), 'n', "efBMT");
+        real |= matches!(text, "--no-dry-run" | "--no-n");
+        // An option's value is no option (`-f '- *.n'`).
+        let value =
+            RSYNC_LONG.contains(&text) || (!text.starts_with("--") && takes_next(text, "efBMT"));
+        at += 1 + usize::from(value);
+    }
+    deletes && (!dry || real)
+}
+
+/// The devices that are a program's own input and output, not a disk.
+fn is_stream(file: &str) -> bool {
+    matches!(
+        file,
+        "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty"
+    ) || file
+        .strip_prefix("/dev/fd/")
+        .is_some_and(|fd| !fd.is_empty() && fd.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn positional(args: &[Word]) -> impl Iterator<Item = &Word> {

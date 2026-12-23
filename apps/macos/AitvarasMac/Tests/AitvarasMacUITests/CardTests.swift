@@ -153,7 +153,7 @@ final class CardTests: XCTestCase {
             let layout = TranscriptLayouts.layout(
                 .approval(
                     request: "r", cardId: "c", tool: "Bash", summary: "make test", detail: "{}", warnings: [],
-                    canAllowForProject: true, answered: answered, actionable: false, reviewing: nil, blocked: nil),
+                    canAllowForProject: true, answered: answered, actionable: false, reviewing: nil, blocked: nil, unreviewed: nil),
                 actions: TranscriptActions())
             guard case .line(let line) = layout.parts.first else { return XCTFail("not a line") }
             XCTAssertEqual(line.text.string, words)
@@ -178,11 +178,11 @@ final class CardTests: XCTestCase {
     /// "Always allow".
     func testTheReviewerIsVisibleWhileItRunsAndOnItsCard() {
         let started = Date(timeIntervalSince1970: 1_000)
-        func item(reviewing: ReviewingView?, blocked: String?, actionable: Bool) -> TranscriptItem {
+        func item(reviewing: ReviewingView?, blocked: String?, unreviewed: String? = nil, actionable: Bool) -> TranscriptItem {
             .approval(
                 request: "r", cardId: actionable ? "c" : nil, tool: "Bash", summary: "make test", detail: "{}",
                 warnings: [], canAllowForProject: false, answered: false, actionable: actionable,
-                reviewing: reviewing, blocked: blocked)
+                reviewing: reviewing, blocked: blocked, unreviewed: unreviewed)
         }
         for (stage, words) in [(ReviewStage.quick, "quick check"), (.reasoned, "taking a closer look")] {
             let layout = TranscriptLayouts.layout(
@@ -205,6 +205,17 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(request.stopped, "You didn't ask to upload anything.")
         XCTAssertEqual(content.tone, .risk)
         XCTAssertEqual(content.buttons.map(\.title), ["Deny", "Allow once"])
+
+        // Too long for the reviewer: it stopped nothing, so no risk strip.
+        let long = TranscriptLayouts.layout(
+            item(reviewing: nil, blocked: nil, unreviewed: "Too long to check automatically.", actionable: true),
+            actions: TranscriptActions())
+        guard case .card(let note, _) = long.parts.first, case .request(let calm) = note.body else {
+            return XCTFail("not a card")
+        }
+        XCTAssertNil(calm.stopped)
+        XCTAssertEqual(calm.unreviewed, "Too long to check automatically.")
+        XCTAssertNotEqual(note.tone, .risk)
     }
 
     /// T3: every call is one line until it's opened; then its output shows.

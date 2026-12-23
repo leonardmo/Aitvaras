@@ -344,13 +344,13 @@ enum TranscriptLayouts {
             return RowLayout(style: .block(background: AitvarasTokens.Color.Surface.terminal), parts: parts)
         case .approval(
             _, let cardId, let tool, let summary, let detail, let warnings, let canAllowForProject, let answered,
-            let actionable, let reviewing, let blocked
+            let actionable, let reviewing, let blocked, let unreviewed
         ):
             if let reviewing, !answered, !actionable {
                 return self.reviewing(tool, summary, warnings, reviewing)
             }
             let request = RequestContent(tool: tool, summary: summary, detail: detail, warnings: warnings)
-                .stopped(blocked)
+                .stopped(blocked, unreviewed: unreviewed)
             guard actionable, let cardId else {
                 return resolved(answered, RequestContent.visible(summary.isEmpty ? tool : summary))
             }

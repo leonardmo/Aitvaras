@@ -22,7 +22,7 @@ class ApprovalsTest {
         1uL,
         TranscriptItem.Approval(
             request = "request", cardId = cardId, tool = "Write", summary = "", detail = "", warnings = emptyList(),
-            canAllowForProject = true, answered = false, actionable = actionable, reviewing = null, blocked = null,
+            canAllowForProject = true, answered = false, actionable = actionable, reviewing = null, blocked = null, unreviewed = null,
         ),
     )
 

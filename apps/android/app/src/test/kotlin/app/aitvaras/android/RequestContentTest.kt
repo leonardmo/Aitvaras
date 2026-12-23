@@ -110,4 +110,11 @@ class RequestContentTest {
         assertTrue(content.risky)
         assertEquals("It reads⟨U+200B⟩ keys", content.stopped)
     }
+
+    @Test
+    fun aCallTooLongForTheReviewerIsNoRisk() {
+        val content = request("Bash", """{"command":"ls"}""").copy(unreviewed = "Too long to check automatically.")
+        assertTrue(!content.risky)
+        assertNull(content.stopped)
+    }
 }

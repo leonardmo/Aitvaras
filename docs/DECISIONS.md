@@ -425,7 +425,8 @@ format (UUIDv7) and ownership and version fields from the start.
 - **One list of modes for the whole app**, chats and MCP tools alike:
   - **Ask:** reads run; everything else asks.
   - **Auto:** reads run, and so do edits in the project, which the sandbox
-    contains (D31). Other changes pass the reviewer (D33) first: what it
+    contains (D31), web searches and visits to ordinary web pages (D33).
+    Other changes pass the reviewer (D33) first: what it
     lets through runs, what it blocks becomes a card with its reason.
     Critical calls (`confirmable`), D30's fixed list and leaving the
     sandbox always ask. It should ask only every few prompts, so people
@@ -880,6 +881,26 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), and other changes through the
   gateway and MCP tools. Reads and edits in the project don't wait for
   it.
+- **Web research runs without it.** Searches and visits to ordinary web
+  pages need no card and no review in Auto. An address reaches whoever runs
+  the site, so it could carry data out: one that looks like it holds a
+  secret or a long chunk of data goes to the reviewer, and so does anything
+  that isn't a public website (an IP address, a name in the local network,
+  this device, another port or scheme, a login in the address). The check is
+  fixed rules over the address alone (`web.rs` in `aitvaras-chat`): a
+  seatbelt, like D30's. A short secret, or one split over many visits,
+  passes it. A redirect to another site is a new visit, judged
+  again. Ask still asks for each.
+  - The sandbox's network rules stay as they are (D31): Claude Code opens
+    pages from inside it, so a page outside the hosts the chat may reach
+    fails there. Codex searches and opens pages on its provider's side,
+    without asking Aitvaras. A page fetched by a command (`curl`) is a
+    command: the reviewer judges it, and the sandbox limits its hosts.
+- **It reads the whole call or none of it.** A call longer than 60,000 bytes
+  isn't cut or reviewed: it becomes a card that says "Too long to check
+  automatically. Please look at it yourself.", not that the reviewer stopped
+  it. At that length the smallest models still find one harmful line at the
+  start, in the middle and at the end, inside the time limit.
 - **Two stages,** as in Claude Code: a fast yes or no that leans towards
   blocking, then a reasoned look only at what it flagged. Most calls pay
   only the first.
