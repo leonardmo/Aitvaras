@@ -345,6 +345,8 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
         AgentKind::Codex => &[
             ("config.toml", Missing::File("")),
             ("hooks.json", Missing::File("{}")),
+            // Its hooks' scripts: trust covers only the command.
+            ("hooks", Missing::Folder),
             ("environments.toml", Missing::File("")),
             (".env", Missing::File("")),
             ("AGENTS.md", Missing::File("")),
@@ -1363,6 +1365,22 @@ mod tests {
                 assert_eq!(other, usual, "home {home:?}, project {cwd:?}");
             }
         }
+    }
+
+    /// Claude Code reads a schedule file without a list as broken and then
+    /// saves nothing in the project, outside the sandbox either while the
+    /// placeholder stands there (Linux).
+    #[test]
+    fn the_schedule_placeholder_is_an_empty_list_of_tasks() {
+        let (_, missing) = PROTECTED
+            .iter()
+            .find(|(path, _)| *path == ".claude/scheduled_tasks.json")
+            .unwrap();
+        let Missing::File(contents) = missing else {
+            panic!("a file: {missing:?}");
+        };
+        let json: serde_json::Value = serde_json::from_str(contents).unwrap();
+        assert_eq!(json, serde_json::json!({ "tasks": [] }));
     }
 
     #[test]

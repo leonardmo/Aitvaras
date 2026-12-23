@@ -355,6 +355,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                 AgentKind::Codex => &[
                     "AGENTS.override.md",
                     "hooks.json",
+                    "hooks/x.sh",
                     "environments.toml",
                     ".env",
                     "agents/x.toml",
