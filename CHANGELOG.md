@@ -39,6 +39,8 @@ Notable changes per release. The format follows
   card and its message behind; deleting the waiting message in the wrong
   moment switched the agent with nothing sent; and on the Mac a double
   click on a button sent two answers.
+- When two devices connected to each other at the same moment, the first request
+  could fail if it took longer than two seconds.
 - Quick Look on the Mac opens files whose names hold `#`, `?` or `%`, files
   with long paths or double spaces from a tool's row, and a file Codex
   renamed under its new name. In copies of chats from other devices and in
