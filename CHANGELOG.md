@@ -39,6 +39,11 @@ Notable changes per release. The format follows
   card and its message behind; deleting the waiting message in the wrong
   moment switched the agent with nothing sent; and on the Mac a double
   click on a button sent two answers.
+- Quick Look on the Mac opens files whose names hold `#`, `?` or `%`, files
+  with long paths or double spaces from a tool's row, and a file Codex
+  renamed under its new name. In copies of chats from other devices and in
+  chats that run elsewhere, files no longer look clickable in tool rows
+  and in the turn panel.
 - Chats of a device that took back "May use this device" kept looking live on
   the other device: a running chat seemed to run and its approvals stayed
   listed. They are now greyed out like an offline device's, and the approvals

@@ -147,6 +147,9 @@ struct Call {
     detail: String,
     /// The files a Read or an edit names.
     files: Vec<String>,
+    /// The files an edit counts as changed, each with the name it was
+    /// renamed to, if it was.
+    counted: Vec<(String, Option<String>)>,
     /// Stays a row of its own: a warning (D30) or a memory operation.
     visible: bool,
 }
@@ -186,6 +189,9 @@ pub(crate) struct Now<'a> {
     pub(crate) streaming: &'a str,
     pub(crate) thinking: &'a str,
     pub(crate) total: u64,
+    /// The chat's files are on this device: a copy of another device's
+    /// chat and a screen served to another device name no file there.
+    pub(crate) files_here: bool,
 }
 
 /// The digested rows around a window, kept between updates so that each one
@@ -330,9 +336,15 @@ impl Turns {
                 continue;
             }
             let running = now.active && index + 1 == count && *high == now.total;
-            let Some((activity, grouped)) = turn.activity(running.then_some(now)) else {
+            let Some((mut activity, grouped)) = turn.activity(running.then_some(now)) else {
                 continue;
             };
+            if !now.files_here {
+                // No file to preview here: the entries keep their text.
+                for entry in &mut activity.entries {
+                    entry.files.clear();
+                }
+            }
             for seq in grouped.iter().filter(|seq| (first..=last).contains(seq)) {
                 placed.entry(*seq).or_default().grouped = true;
             }
@@ -429,6 +441,7 @@ impl Turn<'_> {
         let mut grouped = BTreeSet::new();
         let mut entries = Vec::new();
         let mut files = BTreeSet::new();
+        let mut renamed: BTreeMap<&str, &str> = BTreeMap::new();
         let mut narration = None;
         let mut waited = 0;
         let mut waiting_since = None;
@@ -463,7 +476,15 @@ impl Turn<'_> {
                         grouped.insert(*seq);
                     }
                     if call.kind == ActivityKind::Edit && call.state == ToolRowState::Succeeded {
-                        files.extend(call.files.iter().map(String::as_str));
+                        // A renamed file stays the one file it was, whether
+                        // it was edited before the rename or after it.
+                        for (path, moved) in &call.counted {
+                            let first = *renamed.get(path.as_str()).unwrap_or(&path.as_str());
+                            files.insert(first);
+                            if let Some(moved) = moved {
+                                renamed.insert(moved.as_str(), first);
+                            }
+                        }
                     }
                     entries.push(ActivityEntry {
                         seq: *seq,
@@ -620,21 +641,28 @@ fn brief(row: Row) -> Brief {
                     lines(all[all.len().saturating_sub(MAX_LINES)..].iter().copied())
                 }
             };
-            let text = one_line(&name, &input);
-            let paths = changed_paths(&input);
-            let (text, files) = match kind {
-                ActivityKind::Edit if !paths.is_empty() => (paths.join(", "), paths),
-                ActivityKind::Edit | ActivityKind::Read => {
-                    // The path as the call has it: the line's spaces are
-                    // collapsed. A call that names none has no file.
-                    (text, named_path(&input).into_iter().collect())
-                }
-                _ => (text, Vec::new()),
+            let files = call_files(&name, &input, state == ToolRowState::Succeeded);
+            let changed = changed_paths(&input, false);
+            let (text, counted) = if kind == ActivityKind::Edit && !changed.is_empty() {
+                let moved = files.iter().map(|to| Some(to.clone()));
+                let counted = changed
+                    .into_iter()
+                    .zip(moved)
+                    .map(|(path, to)| {
+                        let to = to.filter(|to| *to != path);
+                        (path, to)
+                    })
+                    .collect();
+                (files.join(", "), counted)
+            } else {
+                let counted = files.iter().map(|path| (path.clone(), None)).collect();
+                (one_line(&name, &input), counted)
             };
             Brief::Call(Call {
                 kind,
                 text,
                 files,
+                counted,
                 state,
                 detail,
                 visible: !warnings.is_empty() || flagged.is_some() || is_memory_call(&name, &input),
@@ -669,13 +697,46 @@ fn named_path(input: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The files in a Codex edit.
-fn changed_paths(input: &Value) -> Vec<String> {
+/// The files a Read or an edit names, as the call has them: the row's
+/// line collapses spaces and is cut. A call that names none has no file.
+/// `done`: the call succeeded, so a file it renamed has its new name.
+pub(crate) fn call_files(tool: &str, input: &Value, done: bool) -> Vec<String> {
+    match kind(tool) {
+        ActivityKind::Edit => {
+            let paths = changed_paths(input, done);
+            if paths.is_empty() {
+                named_path(input).into_iter().collect()
+            } else {
+                paths
+            }
+        }
+        ActivityKind::Read => named_path(input).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The files in a Codex edit. With `renamed`, a file the edit renames is
+/// where it is afterwards: under its new name (`move_path`, in either
+/// spelling and place). A rename that didn't happen leaves the old name.
+fn changed_paths(input: &Value, renamed: bool) -> Vec<String> {
     input["changes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|change| change["path"].as_str().map(str::to_owned))
+        .filter_map(|change| {
+            let moved = [
+                &change["move_path"],
+                &change["movePath"],
+                &change["kind"]["move_path"],
+                &change["kind"]["movePath"],
+            ];
+            moved
+                .into_iter()
+                .filter(|_| renamed)
+                .chain([&change["path"]])
+                .find_map(|path| path.as_str().filter(|path| !path.is_empty()))
+                .map(str::to_owned)
+        })
         .collect()
 }
 
@@ -770,6 +831,7 @@ mod tests {
             streaming: "",
             thinking: "",
             total,
+            files_here: true,
         }
     }
 
@@ -886,6 +948,101 @@ mod tests {
         assert_eq!(panel.files, 2);
         assert_eq!(panel.entries[0].text, "a.rs, b.rs");
         assert_eq!(panel.entries[0].files, ["a.rs", "b.rs"]);
+    }
+
+    /// #402: a file Codex renames is under its new name afterwards, however
+    /// the edit spells the rename; that name is the one to preview.
+    #[test]
+    fn a_renamed_file_is_named_by_its_new_name() {
+        let edit = |change: Value| {
+            json!({"row": "tool", "call": "c", "name": "edit", "input": {"changes": [change]},
+                "state": "succeeded", "output": ""})
+        };
+        let rows = [
+            user(),
+            edit(json!({"path": "old.rs", "kind": {"type": "update", "move_path": "new.rs"}})),
+            edit(json!({"path": "old.rs", "kind": {"type": "update", "movePath": "new.rs"}})),
+            edit(json!({"path": "old.rs", "move_path": "new.rs"})),
+            edit(json!({"path": "old.rs", "movePath": "new.rs"})),
+            edit(json!({"path": "kept.rs", "kind": {"type": "update", "move_path": null}})),
+            edit(json!({"path": "kept.rs", "kind": {"type": "update", "move_path": ""}})),
+        ];
+        let panel = place(&rows, false)[&1].activity.clone().unwrap();
+        let files: Vec<&[String]> = panel.entries.iter().map(|e| e.files.as_slice()).collect();
+        for renamed in &files[..4] {
+            assert_eq!(*renamed, ["new.rs"]);
+        }
+        assert_eq!(panel.entries[0].text, "new.rs");
+        assert_eq!(files[4], ["kept.rs"]);
+        assert_eq!(files[5], ["kept.rs"]);
+        assert_eq!(panel.files, 2, "old.rs and kept.rs: a rename adds no file");
+
+        // One file, whether it is edited before its rename or after it.
+        let renames = edit(json!({"path": "old.rs", "kind": {"move_path": "new.rs"}}));
+        let edits = |path: &str| edit(json!({"path": path, "diff": "+x"}));
+        for rows in [
+            [user(), edits("old.rs"), renames.clone(), edits("new.rs")],
+            [user(), renames.clone(), edits("new.rs"), edits("new.rs")],
+        ] {
+            let panel = place(&rows, false)[&1].activity.clone().unwrap();
+            assert_eq!(panel.files, 1);
+        }
+
+        // A rename that was denied or failed didn't happen: the old name.
+        let rename = json!({"changes": [{"path": "old.rs", "kind": {"move_path": "new.rs"}}]});
+        for state in [
+            json!({"denied": {"reason": "no"}}),
+            json!("failed"),
+            json!("running"),
+        ] {
+            let rows = [
+                user(),
+                tool("Bash", "succeeded", "ls"),
+                tool("Bash", "succeeded", "pwd"),
+                json!({"row": "tool", "call": "c", "name": "edit", "input": rename,
+                    "state": state, "output": ""}),
+            ];
+            let panel = place(&rows, state == "running")[&1]
+                .activity
+                .clone()
+                .unwrap();
+            let entry = panel.entries.last().unwrap();
+            assert_eq!(entry.name, "edit");
+            assert_eq!(entry.files, ["old.rs"], "{state}");
+            assert_eq!(entry.text, "old.rs", "{state}");
+        }
+
+        // Another tool whose input happens to have `changes` keeps its line.
+        let other = json!({"row": "tool", "call": "m", "name": "mcp__x__apply", "state": "succeeded",
+            "output": "", "input": {"changes": [{"path": "a.md"}]}});
+        let panel = place(&[user(), other, tool("Bash", "succeeded", "ls")], false)[&1]
+            .activity
+            .clone()
+            .unwrap();
+        assert!(panel.entries[0].files.is_empty());
+        assert!(!panel.entries[0].text.is_empty(), "its line stays");
+    }
+
+    /// #403: where the chat's files aren't, the entries keep their text
+    /// and name no file.
+    #[test]
+    fn entries_name_no_file_where_the_files_arent() {
+        let rows = stored(&[
+            user(),
+            json!({"row": "tool", "call": "c", "name": "Read", "input": {"file_path": "a.rs"},
+                "state": "succeeded", "output": ""}),
+            tool("Bash", "succeeded", "ls"),
+        ]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 3), 1);
+        let mut elsewhere = now(false, 3);
+        elsewhere.files_here = false;
+        let panel = turns.place(Some((1, 3)), &elsewhere)[&1]
+            .activity
+            .clone()
+            .unwrap();
+        assert!(panel.entries[0].files.is_empty());
+        assert_eq!(panel.entries[0].text, "a.rs");
     }
 
     /// A name with ", " in it stays one file (#354), whoever edits it.
