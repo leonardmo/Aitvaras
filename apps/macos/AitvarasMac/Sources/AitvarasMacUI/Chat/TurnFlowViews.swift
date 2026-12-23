@@ -94,7 +94,7 @@ struct QueueStrip: View {
                     .onSubmit { save(message) }
                 Button("Save") { save(message) }
                     .disabled(edit.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Cancel") { act(.releaseQueued(id: message.id)) { edit.finish() } }
+                Button("Cancel") { act(.releaseQueued(id: message.id)) { edit.finish(message.id) } }
             } else {
                 Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
                     .lineLimit(1)
@@ -148,8 +148,8 @@ struct QueueStrip: View {
         busy = true
         Task {
             if await session.turn(.saveQueued(id: message.id, text: edit.draft)) {
-                edit.finish()
-            } else if let typed = edit.saveFailed() {
+                edit.finish(message.id)
+            } else if let typed = edit.saveFailed(message.id) {
                 // The message left the queue meanwhile: what was typed stays.
                 session.draft = session.draft.isEmpty ? typed : typed + "\n" + session.draft
             }
@@ -212,13 +212,16 @@ final class QueueEdit {
 
     /// The Save didn't arrive or was refused: the editor stays open. Returns
     /// what was typed if the message left the queue meanwhile.
-    func saveFailed() -> String? {
+    func saveFailed(_ message: String) -> String? {
+        guard id == message else { return nil }
         saving = false
         return shown.flatMap { changed(chat: $0.chat, queue: $0.queue) }
     }
 
-    /// Save or Cancel went through.
-    func finish() {
+    /// Save or Cancel of `message` went through. An answer that comes
+    /// after another edit began doesn't end that one.
+    func finish(_ message: String) {
+        guard id == message else { return }
         id = nil
         saving = false
     }

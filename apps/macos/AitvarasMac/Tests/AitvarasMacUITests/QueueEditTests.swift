@@ -56,7 +56,7 @@ final class QueueEditTests: XCTestCase {
         edit.saveSent()
         XCTAssertNil(edit.changed(chat: "chat", queue: []))
         XCTAssertEqual(edit.id, "a", "open until the Save answers")
-        edit.finish()
+        edit.finish("a")
         XCTAssertNil(edit.id)
         XCTAssertNil(edit.changed(chat: "chat", queue: []))
     }
@@ -67,7 +67,7 @@ final class QueueEditTests: XCTestCase {
         let edit = editing()
         edit.draft = "Rewritten"
         edit.saveSent()
-        XCTAssertNil(edit.saveFailed(), "still queued: the editor stays open")
+        XCTAssertNil(edit.saveFailed("a"), "still queued: the editor stays open")
         XCTAssertEqual(edit.id, "a")
         edit.draft = "Rewritten again"
         XCTAssertEqual(edit.changed(chat: "chat", queue: []), "Rewritten again")
@@ -80,8 +80,18 @@ final class QueueEditTests: XCTestCase {
         XCTAssertNil(edit.changed(chat: "chat", queue: ["a"]))
         edit.saveSent()
         XCTAssertNil(edit.changed(chat: "chat", queue: []), "the Save may have sent it")
-        XCTAssertEqual(edit.saveFailed(), "Rewritten")
+        XCTAssertEqual(edit.saveFailed("a"), "Rewritten")
         XCTAssertNil(edit.id)
+    }
+
+    /// A slow Save's answer arrives after the next edit began.
+    func testALateAnswerDoesntEndAnotherEdit() {
+        let edit = editing()
+        edit.draft = "Rewritten"
+        edit.finish("earlier")
+        XCTAssertNil(edit.saveFailed("earlier"))
+        XCTAssertEqual(edit.id, "a")
+        XCTAssertEqual(edit.draft, "Rewritten")
     }
 
     func testAnotherChatGivesTheMessageBackAndKeepsNothing() async throws {
@@ -106,7 +116,7 @@ final class QueueEditTests: XCTestCase {
         let edit = editing()
         await edit.renew()
         XCTAssertEqual(sent, [.holdQueued(id: "a")])
-        edit.finish()
+        edit.finish("a")
         await edit.renew()
         XCTAssertEqual(sent.count, 1, "nothing after Save or Cancel")
     }
