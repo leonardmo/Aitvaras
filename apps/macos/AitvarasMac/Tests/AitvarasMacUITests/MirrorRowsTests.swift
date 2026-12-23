@@ -22,6 +22,63 @@ final class MirrorRowsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.selection), [.chat("a", on: .device("laptop"))])
     }
 
+    // MARK: A device that took its permission back (#464)
+
+    private func card(_ id: String) -> ApprovalCardView {
+        ApprovalCardView(
+            id: id, title: "Run a command", summary: "make test", detail: "", warnings: [], projectName: nil,
+            canAllowForProject: false, conversation: false, blocked: nil, createdMs: 1, chat: "a")
+    }
+
+    /// The laptop is online and runs a chat with a card waiting. Then it
+    /// takes back "May use this device": it ends this Mac's screens, so
+    /// the last rows it sent stay here and never change again.
+    func testADeviceThatTookItsPermissionBackCountsAsAway() {
+        XCTAssertEqual(DeviceReach(link: .online, mayUse: true), .current)
+        XCTAssertEqual(DeviceReach(link: .online, mayUse: nil), .current, "an older device says nothing")
+        XCTAssertEqual(DeviceReach(link: .online, mayUse: false), .notAllowed)
+        XCTAssertEqual(DeviceReach(link: .offline, mayUse: false), .offline)
+        XCTAssertEqual(DeviceReach(link: .updateNeeded, mayUse: true), .offline)
+
+        // Its running chat's row gives way to the copy, or stays as the
+        // last-known row: the same as for an offline device.
+        var running = chat("a")
+        running.state = .running
+        let live = [PlacedChat(place: .device("laptop"), chat: running)]
+        let online: Set<String> = DeviceReach(link: .online, mayUse: false) == .current ? ["laptop"] : []
+        let rows = AppSession.merge(live: live, mirrors: [mirror("a", of: "laptop")], online: online)
+        XCTAssertEqual(rows.map(\.selection), [.mirror("a")])
+        XCTAssertEqual(
+            AppSession.merge(live: live, mirrors: [], online: online).map(\.selection),
+            [.chat("a", on: .device("laptop"))])
+
+        // The row is marked, and says why.
+        let marks = RowMarks(device: "Laptop", reach: .notAllowed)
+        XCTAssertTrue(marks.away)
+        XCTAssertEqual(marks.help(title: "a"), "On Laptop, which doesn't allow this Mac")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", copy: true, reach: .notAllowed).help(title: "a"),
+            "Copy from Laptop, which doesn't allow this Mac")
+        XCTAssertEqual(RowMarks(device: "Laptop", reach: .offline).help(title: "a"), "On Laptop, offline")
+        XCTAssertFalse(RowMarks(device: "Laptop", reach: .current).away)
+        XCTAssertEqual(RowMarks().help(title: "a"), "a")
+
+        // Its waiting cards are gone, and back with the permission.
+        XCTAssertEqual(DeviceReach.notAllowed.waiting([card("1")]).map(\.id), [])
+        XCTAssertEqual(DeviceReach.current.waiting([card("1")]).map(\.id), ["1"])
+        XCTAssertEqual(DeviceReach.offline.waiting([card("1")]).map(\.id), ["1"], "unchanged for an offline device")
+    }
+
+    /// The open chat goes to its copy, as when its device goes offline.
+    func testAnOpenChatTurnsIntoItsCopyWhenItsDeviceTakesItsPermissionBack() {
+        let online: Set<String> = DeviceReach(link: .online, mayUse: false) == .current ? ["laptop"] : []
+        XCTAssertEqual(
+            follow(.chat("a", on: .device("laptop")), copy: mirror("a", of: "laptop"), online: online), .go(.mirror("a")))
+        XCTAssertEqual(
+            follow(.mirror("a"), copy: mirror("a", of: "laptop"), online: online, live: ["laptop"]), .stay,
+            "the stale row doesn't pull the copy back")
+    }
+
     func testTheCopyStandsInForAnOfflineDevicesRow() {
         let live = [PlacedChat(place: .device("laptop"), chat: chat("a"))]
         let rows = AppSession.merge(live: live, mirrors: [mirror("a", of: "laptop")], online: [])

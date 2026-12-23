@@ -32,6 +32,10 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- Chats of a device that took back "May use this device" kept looking live on
+  the other device: a running chat seemed to run and its approvals stayed
+  listed. They are now greyed out like an offline device's, and the approvals
+  are gone until the permission is back.
 - "The reviewer would have stopped this" was hidden inside the activity panel
   when the call had no other warning; the call now stays in the chat.
 - An account whose folder can't be made isn't added any more, and the error

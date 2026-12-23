@@ -10,6 +10,7 @@ import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.DeviceChats
+import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.mergedChats
 import app.aitvaras.android.ui.group
@@ -180,7 +181,7 @@ class Session(
 
     /** Every chat this phone can show, newest first. */
     val allChats: List<ChatOnDevice>
-        get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.isOnline) }, copies.rows)
+        get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.reach) }, copies.rows)
 
     /** The search over all chats, while it is open. It stays under a chat opened from it. */
     var search by mutableStateOf<ChatFinder?>(null)
@@ -201,12 +202,13 @@ class Session(
      */
     private fun followChat() {
         val open = chat ?: return
-        val live = devices.firstOrNull { it.isOnline && it.chat(open.id) != null }
+        // A device that took its permission back counts as one that is away (#464).
+        val live = devices.firstOrNull { it.isCurrent && it.chat(open.id) != null }
         if (open.device == null) {
             if (live != null) reopen(live)
-        } else if (!open.device.isOnline) main.launch {
+        } else if (!open.device.isCurrent) main.launch {
             delay(AWAY_MS)
-            if (chat === open && !open.device.isOnline && copy(open.id) != null) reopen(null)
+            if (chat === open && !open.device.isCurrent && copy(open.id) != null) reopen(null)
         }
     }
 
@@ -253,7 +255,7 @@ class Session(
     val activity = ActivityLog { activitySubscription?.setWindow(it) }
 
     /** What waits for the user on any device, with the device that asks. */
-    val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.approvals.rows.map { WaitingCard(device, it) } }
+    val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.waitingCards.map { WaitingCard(device, it) } }
 
     /** The link this phone shows to add a device. A one-time secret, so only in memory. */
     var pairingOffer by mutableStateOf<PairingOffer?>(null)
@@ -489,6 +491,14 @@ class PairedDevice(
 
     /** This phone may run chats there now. */
     val takesChats get() = isOnline && !isBlocked
+
+    val reach get() = Reach.of(row.link, row.mayUse ?: details?.mayUse)
+
+    /** Its chats and cards here are what it shows now, not what it sent last. */
+    val isCurrent get() = reach == Reach.CURRENT
+
+    /** Its waiting cards, as far as this phone may see them. */
+    val waitingCards: List<ApprovalCardView> get() = reach.waiting(approvals.rows)
 
     private val subscriptions = listOf(
         core.subscribeDevice(object : DeviceListener {

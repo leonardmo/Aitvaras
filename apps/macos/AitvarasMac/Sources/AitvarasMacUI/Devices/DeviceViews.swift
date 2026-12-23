@@ -38,7 +38,7 @@ struct DeviceSection: View {
                 UpdateLine(update: details.update)
             }
             // Other waiting cards from this device (a folder or a tool).
-            let cards = device.approvals.rows.filter { card in
+            let cards = device.waitingCards.filter { card in
                 !device.loginCards.values.contains(card.id)
             }
             ForEach(cards, id: \.id) { card in

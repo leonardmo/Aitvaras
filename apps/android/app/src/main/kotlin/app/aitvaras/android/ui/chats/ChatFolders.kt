@@ -1,11 +1,35 @@
 package app.aitvaras.android.ui.chats
 
+import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.ProjectRow
 
-data class DeviceChats(val id: String, val name: String, val chats: List<ChatSummary>, val online: Boolean = true)
+/**
+ * How much of a paired device this phone sees now. One that says this phone may not use it (D35) ended this phone's
+ * screens when it said so, so its rows here are the last ones it sent, as an offline device's (#464).
+ */
+enum class Reach {
+    CURRENT, NOT_ALLOWED, OFFLINE;
+
+    /** The waiting cards to show of the ones it sent last. None it doesn't let this phone answer. */
+    fun waiting(cards: List<ApprovalCardView>): List<ApprovalCardView> = if (this == NOT_ALLOWED) emptyList() else cards
+
+    companion object {
+        fun of(link: DeviceLink, mayUse: Boolean?) = when {
+            link != DeviceLink.ONLINE -> OFFLINE
+            mayUse == false -> NOT_ALLOWED
+            else -> CURRENT
+        }
+    }
+}
+
+data class DeviceChats(val id: String, val name: String, val chats: List<ChatSummary>, val reach: Reach = Reach.CURRENT) {
+    /** Its rows are what it shows now. */
+    val online get() = reach == Reach.CURRENT
+}
 
 /** A chat in the list. A [copy] is read from this phone, because its device can't show it now. */
 data class ChatOnDevice(val device: String, val deviceName: String, val chat: ChatSummary, val copy: Boolean = false, val online: Boolean = true)

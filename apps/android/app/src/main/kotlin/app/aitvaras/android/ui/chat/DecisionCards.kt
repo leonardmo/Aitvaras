@@ -90,7 +90,7 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     val overBudget = live?.handover?.takeIf { it.card != null }
     // Another chat's worker is decided there.
     val worker = live?.worker?.takeIf { it.creator == chat }
-    val waiting = Approvals.outsideTranscript(device.approvals.rows, chat, transcript.rows)
+    val waiting = Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows)
     val proposals = live?.proposals.orEmpty()
     if (worker == null && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
     Column(

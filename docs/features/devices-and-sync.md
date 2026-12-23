@@ -166,6 +166,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
   **Allow…**, which opens the switch. When only another device can say yes,
   the switch says so. On a server, `aitvarasd allow <device id>` does the
   same; it is the way in when the only other device with a screen is gone.
+  A device that takes the permission back while it is online ends the other
+  device's screens. Its chats there are then shown as an offline device's:
+  greyed out, with the last state it sent, or from the copy kept there, and
+  an open chat goes to its copy. Its waiting approvals are no longer listed.
+  Both come back with the permission.
   A worker the user started on a device still reports back to its chat here,
   also when that device may not use this one. That holds on the device the
   worker was started from: if the chat moves to another one, that one has to
