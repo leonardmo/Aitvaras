@@ -64,6 +64,20 @@ issues from that app that are still wanted.
       sent alone (`/compact`, not a message that starts with a path) never
       raises it: it runs on the agent the chat still runs on, and the
       switch waits for the next message.
+    - Going back to the agent the chat still runs on (in the Model chip, or
+      with "Continue with" on a stopped chat) takes the switch back, so the
+      card goes too and the waiting message is sent as it is: at once, after
+      the continued turn, or after a turn this agent has open at the card
+      (one of its own, or the summary), never into it. Going back is the
+      user's word that this message goes, so a Stop or a paused queue ends
+      for it; a card whose message was deleted lifts neither. The card's answers and picking an agent
+      go one after the other: once an answer is switching the chat, the
+      message goes to the new agent, and picking the old one then is a
+      switch back from the next message.
+    - A waiting message that is deleted while its switch is under way
+      takes its card along and leaves the switch waiting: the chat doesn't
+      go to the new agent with nothing sent, and the next message gets its
+      own card.
     - The old agent can still start a turn of its own while the card is
       open (a wake-up, a finished background task). Until that turn has
       ended the card can't be answered ("The agent is still working"):

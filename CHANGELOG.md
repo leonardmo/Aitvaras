@@ -33,6 +33,12 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- At the card that asks how to hand a long chat to another agent: picking
+  the old agent again while it was working sent the waiting message into
+  its open turn; "Continue with" the old agent on a stopped chat left the
+  card and its message behind; deleting the waiting message in the wrong
+  moment switched the agent with nothing sent; and on the Mac a double
+  click on a button sent two answers.
 - Chats of a device that took back "May use this device" kept looking live on
   the other device: a running chat seemed to run and its approvals stayed
   listed. They are now greyed out like an offline device's, and the approvals
