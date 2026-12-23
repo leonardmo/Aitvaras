@@ -644,12 +644,17 @@ pub fn import_moved_with_attachments(
 
 /// Removes everything of the chat's turn flow: it moved away.
 pub(crate) fn forget(ctx: &mut WriteCtx<'_>, chat: &[u8]) -> Result<(), StoreError> {
-    for table in [
-        "chat_queue",
-        "chat_triggers",
-        "chat_attempts",
-        "chat_deliveries",
-    ] {
+    discard(ctx, chat)?;
+    ctx.conn()
+        .execute("DELETE FROM chat_deliveries WHERE chat = ?1", [chat])?;
+    Ok(())
+}
+
+/// Removes what a deleted chat still had to do. Its deliveries stay, which
+/// are only IDs: another device that didn't hear that its message arrived
+/// sends it again, and would keep it forever if this one didn't know it.
+pub(crate) fn discard(ctx: &mut WriteCtx<'_>, chat: &[u8]) -> Result<(), StoreError> {
+    for table in ["chat_queue", "chat_triggers", "chat_attempts"] {
         ctx.conn()
             .execute(&format!("DELETE FROM {table} WHERE chat = ?1"), [chat])?;
     }

@@ -671,6 +671,7 @@ pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError
         .execute("DELETE FROM transcript WHERE chat = ?1", [&key])?;
     ctx.conn()
         .execute("DELETE FROM chats WHERE id = ?1", [&key])?;
+    crate::turns::discard(ctx, &key)?;
     ctx.conn().execute(
         "INSERT OR IGNORE INTO chat_tombstones (id, owner, hops, deleted_ms, handovers) \
          VALUES (?1, '', ?2, ?3, ?4)",

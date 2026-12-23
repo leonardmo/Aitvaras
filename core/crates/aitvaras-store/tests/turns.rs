@@ -128,3 +128,103 @@ fn a_second_attempt_for_a_row_is_refused() {
         1
     );
 }
+
+/// How many rows each table of the turn flow has for `chat`: queue,
+/// wake-ups, attempts, deliveries.
+fn left(conn: &rusqlite::Connection, chat: &[u8]) -> [i64; 4] {
+    [
+        "chat_queue",
+        "chat_triggers",
+        "chat_attempts",
+        "chat_deliveries",
+    ]
+    .map(|table| {
+        let sql = format!("SELECT count(*) FROM {table} WHERE chat = ?1");
+        conn.query_row(&sql, [chat], |row| row.get(0)).unwrap()
+    })
+}
+
+/// #473: what a deleted chat still had to do goes with it, and nothing of
+/// another chat. A message that already arrived is still known, so a
+/// device that sends it again hears so and stops.
+#[test]
+fn deleting_a_chat_takes_its_queue_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let (gone, kept) = (new_chat(&peer), new_chat(&peer));
+    let delivered = [gone, kept].map(|chat| {
+        write(&peer, move |ctx| {
+            turns::enqueue(ctx, chat, "secret plan")?;
+            let wakeup = TriggerKind::Wakeup {
+                prompt: "look again".into(),
+            };
+            turns::add_trigger(ctx, chat, &wakeup, Some(1))?;
+            turns::journal(ctx, chat, 1, AttemptKind::Retry)?;
+            let id = ctx.ids().new_uuid();
+            turns::mark_delivered(ctx, chat, id)?;
+            Ok(id)
+        })
+        .unwrap()
+    });
+    write(&peer, move |ctx| {
+        aitvaras_store::mirrors::delete_own(ctx, gone)
+    })
+    .unwrap();
+    let rows = |chat: ChatId| {
+        let count = peer.store.read(|conn| Ok(left(conn, chat.as_bytes())));
+        count.unwrap()
+    };
+    assert_eq!(rows(gone), [0, 0, 0, 1]);
+    assert_eq!(rows(kept), [1, 1, 1, 1]);
+    for id in delivered {
+        assert!(peer.store.read(|c| turns::was_delivered(c, id)).unwrap());
+    }
+}
+
+/// The update clears what chats deleted before it left behind. Everything
+/// that belongs to a chat stays, and so does what no deletion explains.
+#[test]
+fn the_update_clears_only_what_deleted_chats_left() {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    aitvaras_store::migrate_to(&mut conn, 31).unwrap();
+    let id = |n: u8| [n; 16];
+    let [open, arriving, deleted, back, theirs, unexplained] = [1, 2, 3, 4, 5, 6].map(id);
+    for (chat, arrives) in [(open, None), (arriving, Some(id(9))), (back, None)] {
+        conn.execute(
+            "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, arriving) \
+             VALUES (?1, ?1, 'claude', 'Trip', 'idle', 1, 1, ?2)",
+            rusqlite::params![chat, arrives],
+        )
+        .unwrap();
+    }
+    // `back` was deleted here, and came back with a Move since. `theirs`
+    // was deleted by the device that owned it.
+    for (chat, owner) in [(deleted, ""), (back, ""), (theirs, "aa")] {
+        conn.execute(
+            "INSERT INTO chat_tombstones (id, owner, hops, deleted_ms) VALUES (?1, ?2, 0, 1)",
+            rusqlite::params![chat, owner],
+        )
+        .unwrap();
+    }
+    let all = [open, arriving, deleted, back, theirs, unexplained];
+    for chat in all {
+        for sql in [
+            "INSERT INTO chat_queue (id, chat, pos, text, created_ms) VALUES (?1, ?1, 1, 'hi', 1)",
+            "INSERT INTO chat_triggers (id, chat, kind, prompt, created_ms) \
+             VALUES (?1, ?1, 'wakeup', 'look', 1)",
+            "INSERT INTO chat_attempts (chat, after_seq, kind, created_ms) VALUES (?1, 1, 'retry', 1)",
+            "INSERT INTO chat_deliveries (id, chat, created_ms) VALUES (?1, ?1, 1)",
+        ] {
+            conn.execute(sql, [chat]).unwrap();
+        }
+    }
+    aitvaras_store::migrate_to(&mut conn, 32).unwrap();
+    for chat in all {
+        let expected = if chat == deleted {
+            [0, 0, 0, 1]
+        } else {
+            [1; 4]
+        };
+        assert_eq!(left(&conn, &chat), expected, "chat {}", chat[0]);
+    }
+}
