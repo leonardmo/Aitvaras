@@ -15,7 +15,7 @@ use std::time::Duration;
 use aitvaras_mesh::{DeviceId, Mesh};
 use aitvaras_model::ChatId;
 use aitvaras_peer::{PeerClient, PeerHost};
-use aitvaras_store::{Change, Store, approvals, chats, turns};
+use aitvaras_store::{Change, Store, StoreError, approvals, chats, mirrors, moves, turns};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
@@ -184,6 +184,36 @@ async fn start(
         Some(files) => super::attachments::receive_start(core, mesh, from, id, chat, files).await,
         None => core.start_new_chat(id, chat, &[]).await,
     }
+}
+
+/// What became of the chat an attempt names.
+enum Repeated {
+    /// There was none yet.
+    No,
+    /// It has the message, here or on the device it moved to.
+    Started,
+    /// It was deleted, or its first message couldn't be sent and it stays
+    /// as it is. Its ID is never used for another chat.
+    Spent,
+}
+
+fn repeated(conn: &rusqlite::Connection, id: ChatId) -> Result<Repeated, StoreError> {
+    if let Some(chat) = chats::get(conn, id)? {
+        let sent = chat.rows > 0 || !turns::queue(conn, id)?.is_empty();
+        return Ok(if sent {
+            Repeated::Started
+        } else {
+            Repeated::Spent
+        });
+    }
+    Ok(if mirrors::is_deleted(conn, id)? {
+        Repeated::Spent
+    } else if mirrors::owns(conn, id)? || moves::moved_to(conn, id)?.is_some() {
+        // Moved away, or on its way back.
+        Repeated::Started
+    } else {
+        Repeated::No
+    })
 }
 
 /// The ID of the chat that `attempt` of `from` starts on `owner`. It holds
@@ -410,22 +440,14 @@ impl ScreenHost {
         tokio::spawn(async move {
             let _turn = turn;
             let store = core.store().clone();
-            let (exists, sent) = tokio::task::spawn_blocking(move || {
-                store.read(|conn| {
-                    let Some(chat) = chats::get(conn, id)? else {
-                        return Ok((false, false));
-                    };
-                    let sent = chat.rows > 0 || !turns::queue(conn, id)?.is_empty();
-                    Ok((true, sent))
-                })
-            })
-            .await
-            .map_err(|_| stopped())??;
-            if sent {
-                return Ok(Reply::Created { id: id.to_string() });
-            }
-            // One whose first message couldn't be sent stays as it is.
-            let id = (!exists).then_some(id);
+            let found = tokio::task::spawn_blocking(move || store.read(|c| repeated(c, id)))
+                .await
+                .map_err(|_| stopped())??;
+            let id = match found {
+                Repeated::No => Some(id),
+                Repeated::Started => return Ok(Reply::Created { id: id.to_string() }),
+                Repeated::Spent => None,
+            };
             let id = start(&core, mesh, from, id, chat, files).await?;
             Ok(Reply::Created { id })
         })

@@ -60,7 +60,7 @@ const SYNC_EVERY: Duration = Duration::from_secs(60);
 const ROUTE_QUEUE: usize = 64;
 /// How long an equal start counts as the same one after its answer stayed
 /// out. Later, the same words are more likely a new wish.
-const SAME_START: Duration = Duration::from_secs(60 * 60);
+const SAME_START_MS: u64 = 60 * 60 * 1000;
 
 /// The answer to a batch for a subscription this device doesn't hold.
 const NO_SUCH_SUBSCRIPTION: &str = "no such subscription";
@@ -89,8 +89,8 @@ pub struct RemoteClient {
     peers: Mutex<Peers>,
     routes: Mutex<HashMap<u64, Route>>,
     /// Starts of chats whose answer never came: a hash of what was sent,
-    /// with its attempt.
-    unanswered: Mutex<HashMap<[u8; 32], (uuid::Uuid, Instant)>>,
+    /// with its attempt and when (ms).
+    unanswered: Mutex<HashMap<[u8; 32], (uuid::Uuid, u64)>>,
     next_sub: AtomicU64,
     devices: watch::Sender<Vec<DeviceRow>>,
     /// What each device last said about itself: OS and agent CLIs found.
@@ -482,7 +482,7 @@ impl RemoteClient {
         let _ = super::host::send(&self.mesh, device, &AppMessage::OpsChanged).await;
     }
 
-    fn unanswered(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], (uuid::Uuid, Instant)>> {
+    fn unanswered(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], (uuid::Uuid, u64)>> {
         self.unanswered.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -503,7 +503,10 @@ impl RemoteClient {
         let key = serde_json::to_vec(&(device.to_hex(), &same)).ok()?;
         let key: [u8; 32] = Sha256::digest(key).into();
         let mut unanswered = self.unanswered();
-        unanswered.retain(|_, (_, since)| since.elapsed() < SAME_START);
+        // The wall clock: time asleep counts too.
+        let now = self.store.now_ms();
+        let within = |since: u64| now.checked_sub(since).is_some_and(|ms| ms < SAME_START_MS);
+        unanswered.retain(|_, (_, since)| within(*since));
         // Taken out, so an equal start sent meanwhile is a chat of its own.
         let attempt = unanswered
             .remove(&key)
@@ -521,7 +524,8 @@ impl RemoteClient {
         let start = self.name_attempt(device, &mut action);
         let answer = self.call(device, &AppMessage::Action { action }).await;
         if let (Some((key, attempt)), Err(_)) = (start, &answer) {
-            self.unanswered().insert(key, (attempt, Instant::now()));
+            let now = self.store.now_ms();
+            self.unanswered().insert(key, (attempt, now));
         }
         match answer? {
             Reply::Failed { error } => Err(error),

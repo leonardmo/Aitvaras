@@ -395,8 +395,8 @@ issues from that app that are still wanted.
     An owner on an older version refuses such a start.
   - When the answer to such a start is lost, the message stays in the draft.
     Sending the same one again within an hour opens the chat the other device
-    already started, instead of starting a second one. This needs the app to
-    stay open, and an owner on an older version starts another chat.
+    already started, instead of starting a second one, unless that chat was
+    deleted meanwhile. This needs the app to stay open, and an owner on an older version starts another chat.
   - Mirrors keep references. Opening a file fetches the original directly
     from the owner while the project permits sharing. The signed row supplies
     the expected size. A verified copy can be reopened while the owner is

@@ -353,6 +353,7 @@ async fn worker_local_draft_stays_local_when_the_mesh_attaches() {
         mesh,
         launcher,
         dir,
+        clock: ManualClock::new(),
     };
     let a = chat(&mac).await;
     models(&mac, "codex", "small").await;
