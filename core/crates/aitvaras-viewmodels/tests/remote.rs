@@ -993,7 +993,9 @@ async fn an_unanswered_sign_in_request_counts_as_work_only_for_its_window() {
         assert!(std::time::Instant::now() < deadline, "still not idle");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(started.elapsed() >= window, "idle before the window ended");
+    // The window ends on a whole millisecond, so up to one earlier.
+    let waited = started.elapsed() + Duration::from_millis(1);
+    assert!(waited >= window, "idle before the window ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

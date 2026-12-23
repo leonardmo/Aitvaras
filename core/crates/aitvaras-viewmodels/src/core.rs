@@ -568,10 +568,8 @@ impl Core {
                         }
                     } else {
                         // A launcher the app brings itself needs no setup.
-                        backends.extend([
-                            aitvaras_agents::AgentKind::Claude.into(),
-                            aitvaras_agents::AgentKind::Codex.into(),
-                        ]);
+                        let kinds = aitvaras_agents::AgentKind::ALL.iter();
+                        backends.extend(kinds.map(|&kind| aitvaras_chat::Backend::from(kind)));
                     }
                     #[cfg(test)]
                     if recording {
