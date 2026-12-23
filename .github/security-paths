@@ -14,6 +14,8 @@
 ^core/crates/aitvaras-chat/src/(gateway|launcher)\.rs$
 # Agent launch, child environment, tool lockdown, logins (D13)
 ^core/crates/aitvaras-agents/src/
+# The sandbox agents run in (D31)
+^core/crates/aitvaras-sandbox/
 # The headless peer that listens on the network
 (^|/)aitvarasd/
 ^deploy/

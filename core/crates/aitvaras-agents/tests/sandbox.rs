@@ -918,6 +918,64 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     assert!(out.starts_with("BLOCKED"), "{out}");
 }
 
+/// #430: a file has the name of a folder that would hold a denied path
+/// (`~/.docker`). Agents start, in a project and in the home folder, and can
+/// read it; what is denied beside it stays denied.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_in_place_of_a_folder_above_a_denied_path_stops_no_launch() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let file = home.path.join(".docker");
+    std::fs::write(&file, "mine").expect("file");
+    let in_project = spec(&layout, PermissionPolicy::Auto);
+    let mut in_home = spec(&layout, PermissionPolicy::Auto);
+    in_home.extra_dirs.push(home.path.clone());
+    for spec in [in_project, in_home] {
+        let sandbox =
+            sandbox::for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let out = run(&args(&["read", &path(&file)]));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+        let key = home.path.join(".ssh/id_ed25519");
+        let out = run(&args(&["read", &path(&key)]));
+        assert!(out.starts_with("BLOCKED"), "{out}");
+    }
+}
+
+/// The same for protected paths: a project's file with the name of a CLI's
+/// folder. The agent can't put the folder in its place, with settings the
+/// next launch would load.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_in_place_of_a_clis_folder_stops_no_launch() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let project = layout.root.join("files");
+    std::fs::create_dir(&project).expect("project");
+    for name in [".claude", ".codex", ".agents"] {
+        std::fs::write(project.join(name), "mine").expect("file");
+    }
+    let mut spec = spec(&layout, PermissionPolicy::Auto);
+    spec.extra_dirs.push(project.clone());
+    for kind in KINDS {
+        let sandbox = sandbox::for_launch(*kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let out = run(&args(&["write", &path(&project.join("new"))]));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+        for planted in [
+            ".claude/settings.json",
+            ".codex/config.toml",
+            ".agents/skills/x",
+        ] {
+            let (folder, _) = planted.split_once('/').expect("folder");
+            let out = run(&sh(&format!(
+                "cd '{}' && rm -f {folder}; mkdir -p $(dirname {planted}) && echo x > {planted}",
+                path(&project)
+            )));
+            assert!(out.starts_with("BLOCKED"), "{planted}: {out}");
+        }
+    }
+}
+
 /// A denied path can be a link, as dotfile managers make them, or lead
 /// through one. With the home folder as the project an agent can neither
 /// take such a link away nor put one where a denied path isn't yet.
