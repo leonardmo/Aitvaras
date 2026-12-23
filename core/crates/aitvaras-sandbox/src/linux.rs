@@ -35,9 +35,10 @@
 //!   every sibling along the way to a denied path. Listing a folder on that
 //!   way stays allowed (names only); reading or running anything inside a
 //!   denied path doesn't. A writable folder with a denied path inside gets
-//!   the same treatment: the folders on the way to it can be read but not
+//!   the same treatment: the folders on the way to it can be listed but not
 //!   written directly (a new file right in the home folder when the
-//!   project is the home folder), everything beside them can.
+//!   project is the home folder), everything beside them can. A file where
+//!   such a folder would be is like the files beside it.
 //! - **TCP:** Landlock allows connecting only to the proxy's port and
 //!   binding nothing. It filters by port, not address, so a server
 //!   elsewhere listening on that same port is reachable too (D31 notes the
@@ -556,11 +557,15 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     let mut created = ruleset.create().map_err(|e| fail(&e))?;
 
     // Every rule as (path, access). Rules only ever add access, and each
-    // covers everything below its path.
+    // covers everything below its path. A path with a denied one below it
+    // was a file when it got full rules: whatever it is by now, it gets
+    // only a file's.
+    let is_folder =
+        |path: &Path| path.is_dir() && !policy.deny_read.iter().any(|d| d.starts_with(path));
     let mut rules: Vec<(PathBuf, landlock::BitFlags<AccessFs>)> = Vec::new();
     let (readable, listable) = read_rules(Path::new("/"), &policy.deny_read);
     for path in readable {
-        let access = if path.is_dir() { read } else { read & file };
+        let access = if is_folder(&path) { read } else { read & file };
         rules.push((path, access));
     }
     for path in listable {
@@ -583,7 +588,7 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
             .collect();
         let (writable, listable) = read_rules(dir, &inside);
         for path in writable {
-            let access = if path.is_dir() { all } else { all & file };
+            let access = if is_folder(&path) { all } else { all & file };
             rules.push((path, access));
         }
         // Listed only: a rule covers everything below, the denied too.
@@ -601,7 +606,7 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
         rules.push((path, file));
     }
     for (path, access) in rules {
-        let Ok(fd) = open_in_place(&path) else {
+        let Some(fd) = open_in_place(&path, access.contains(AccessFs::ReadDir)) else {
             continue;
         };
         created = created
@@ -625,22 +630,28 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
 
 /// Opens `path` for a rule, but only if no link is on its way. The policy's
 /// paths were real when it was made, so one that goes through a link now was
-/// swapped since, and a rule on where it leads would open that. Without its
-/// rule the path stays closed.
-fn open_in_place(path: &Path) -> rustix::io::Result<std::os::fd::OwnedFd> {
-    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
-    openat2(
+/// swapped since, and a rule on where it leads would open that. The same
+/// goes for a folder that took a file's place, whose rule would open all
+/// that is in it, and for a file in a folder's. Without its rule the path
+/// stays closed.
+fn open_in_place(path: &Path, folder: bool) -> Option<std::os::fd::OwnedFd> {
+    use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
+    let fd = openat2(
         CWD,
         path,
         OFlags::PATH | OFlags::CLOEXEC,
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS,
     )
+    .ok()?;
+    let is_folder = FileType::from_raw_mode(fstat(&fd).ok()?.st_mode).is_dir();
+    (is_folder == folder).then_some(fd)
 }
 
 /// The read rules for "everything under `root` except `deny`": paths that
 /// get read access with everything below them, and the folders on the way
-/// to a denied path, which may only be listed.
+/// to a denied path, which may only be listed. A file where such a folder
+/// would be has nothing denied below it, so it is readable.
 pub fn read_rules(root: &Path, deny: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut readable = Vec::new();
     let mut listable = Vec::new();
@@ -652,7 +663,7 @@ fn split(dir: &Path, deny: &[PathBuf], readable: &mut Vec<PathBuf>, listable: &m
     if deny.iter().any(|d| dir.starts_with(d)) {
         return;
     }
-    if !deny.iter().any(|d| d.starts_with(dir)) {
+    if !deny.iter().any(|d| d.starts_with(dir)) || !dir.is_dir() {
         readable.push(dir.to_path_buf());
         return;
     }
@@ -846,8 +857,10 @@ mod tests {
             std::fs::create_dir_all(root.join(sub)).unwrap();
         }
         std::fs::write(root.join("home/notes.txt"), "x").unwrap();
+        std::fs::write(root.join("home/.docker"), "x").unwrap();
         std::os::unix::fs::symlink(root.join("home/.ssh"), root.join("home/link")).unwrap();
-        let deny = vec![root.join("home/.ssh"), root.join("home/.config/gcloud")];
+        let deny = [".ssh", ".config/gcloud", ".docker/config.json"]
+            .map(|path| root.join("home").join(path));
         let (mut readable, mut listable) = read_rules(&root, &deny);
         readable.sort();
         listable.sort();
@@ -856,6 +869,7 @@ mod tests {
             vec![
                 root.join("etc"),
                 root.join("home/.config/other"),
+                root.join("home/.docker"),
                 root.join("home/notes.txt"),
                 root.join("home/project"),
             ]
@@ -864,5 +878,23 @@ mod tests {
             listable,
             vec![root.clone(), root.join("home"), root.join("home/.config")]
         );
+    }
+
+    /// A rule was decided for a file or a folder: what took its place since
+    /// gets none.
+    #[test]
+    fn a_rule_isnt_applied_to_what_took_its_paths_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (folder, file, link) = (root.join("folder"), root.join("file"), root.join("link"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        assert!(open_in_place(&folder, true).is_some());
+        assert!(open_in_place(&file, false).is_some());
+        assert!(open_in_place(&folder, false).is_none());
+        assert!(open_in_place(&file, true).is_none());
+        assert!(open_in_place(&link, true).is_none());
+        assert!(open_in_place(&root.join("missing"), false).is_none());
     }
 }

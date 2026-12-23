@@ -23,6 +23,8 @@ Notable changes per release. The format follows
 
 - "The reviewer would have stopped this" was hidden inside the activity panel
   when the call had no other warning; the call now stays in the chat.
+- Linux: no agent started when a file had the name of a folder the sandbox
+  protects, such as `.docker` in the home folder or `.claude` in the project.
 
 ## [0.2.0] - 2026-12-22
 

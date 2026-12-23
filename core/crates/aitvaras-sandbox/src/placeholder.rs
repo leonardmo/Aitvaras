@@ -415,12 +415,24 @@ mod tests {
     #[test]
     fn a_placeholder_that_cant_be_made_refuses_the_launch() {
         let (_dir, root, mut policy) = project();
-        // `.git` turned into a file: `.git/commondir` can't be created.
-        std::fs::remove_dir(root.join(".git")).unwrap();
-        std::fs::write(root.join(".git"), "gitdir: elsewhere").unwrap();
+        let name = "x".repeat(300);
+        policy.protect(&root.join(&name), Missing::Folder);
         let error = Placeholders::create(&mut policy).unwrap_err();
-        assert!(error.to_string().contains("commondir"), "{error}");
+        assert!(error.to_string().contains(&name), "{error}");
         // What was made before the failure is removed again.
         assert!(!root.join(".mcp.json").exists());
+    }
+
+    /// `.git` turned into a file, a worktree's: that is protected itself, as
+    /// in a sandbox decided on now.
+    #[test]
+    fn a_file_in_a_folders_place_is_protected_itself() {
+        let (_dir, root, mut policy) = project();
+        std::fs::remove_dir(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git"), "gitdir: elsewhere").unwrap();
+        let made = Placeholders::create(&mut policy).unwrap();
+        assert!(policy.protect.contains(&root.join(".git")));
+        assert!(made.paths().all(|p| !p.starts_with(root.join(".git"))));
+        assert!(made.paths().any(|p| p == &root.join(".mcp.json")));
     }
 }
