@@ -11,8 +11,8 @@
 # a service, they propose it in Aitvaras and don't send the user to their own
 # CLI's setup; each run's answers stay in its log to read.
 #
-# Both use the recording profile (docs/TESTING.md, "Re-recording agent
-# fixtures").
+# Claude Code uses the recording profile (docs/TESTING.md, "Re-recording agent
+# fixtures"). Codex uses it too for setup, and its own login for tools.
 set -uo pipefail
 cd "$(dirname "$0")/../core" || exit 1
 which="${1:-all}" runs="${2:-1}" part="${3:-tools}"
@@ -46,27 +46,23 @@ for agent in $agents; do
 done
 
 cargo build -q --locked -p aitvaras-tools -p aitvarasd --bins || exit 1
-cargo test -q --locked -p aitvaras-viewmodels --test live_gateway --no-run || exit 1
-# Aitvaras gives Codex the folder `.aitvaras/codex` in the home folder and
-# keeps the rest closed to it, so the profile has to be there: a home folder
-# of its own, whose `.aitvaras` is the profile.
-mkdir "$tmp/home" && ln -s "${AITVARAS_RECORD_HOME:-$HOME/.aitvaras-record}" "$tmp/home/.aitvaras" || exit 1
-codex_env=("HOME=$tmp/home" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}")
+cargo test -q --locked -p aitvaras-viewmodels --lib --test live_gateway --no-run || exit 1
 bin="${CARGO_TARGET_DIR:-$PWD/target}/debug"
 export PATH="$tmp:$PATH" AITVARAS_LIVE_FAKE="$bin/aitvaras-mcp-fake"
 failed=0 blocked=0
 for agent in $agents; do
     test=a_codex_chat_$does
-    own=("${codex_env[@]}")
-    [[ $agent == claude ]] && test=a_claude_code_chat_$does own=()
+    [[ $agent == claude ]] && test=a_claude_code_chat_$does
+    target=(--test live_gateway)
+    [[ $part == setup ]] && target=(--lib) test="core::live_setup::$test"
     for ((i = 1; i <= runs; i++)); do
         # Both helpers: the Mac app's, then the server's.
         helper="$bin/aitvaras-mcp"
         ((i % 2)) || helper="$bin/aitvarasd mcp"
         log="$tmp/$agent-$i.log"
         # The count matters: a filter that matches nothing also succeeds.
-        if env ${own[@]+"${own[@]}"} AITVARAS_LIVE_HELPER="$helper" cargo test -q --locked -p aitvaras-viewmodels \
-            --test live_gateway -- --ignored --nocapture --exact "$test" > "$log" 2>&1 &&
+        if AITVARAS_LIVE_HELPER="$helper" cargo test -q --locked -p aitvaras-viewmodels \
+            "${target[@]}" -- --ignored --nocapture --exact "$test" > "$log" 2>&1 &&
             grep -q '^test result: ok\. 1 passed' "$log"; then
             echo "$agent $i/$runs: passed"
         elif why="$(grep -oE '\\"(usage_limit|signed_out)\\"' "$log" | head -1 | tr -d '\\"' || true)" &&

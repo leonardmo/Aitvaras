@@ -116,8 +116,9 @@ files), which never reaches an Aitvaras chat. A short note in the agent's
 instructions (`SETUP` in `aitvaras-chat`) and the proposal tool's description
 say so, and that the user is never sent to a terminal or a slash command for
 it. A chat that runs without Aitvaras's tools gets a version that names none.
-What the tool can do now is said only in its description, since a resumed
-Codex thread may keep the instructions it started with.
+A resumed Codex thread may keep the instructions it started
+with, so it hears the note again in its first turn. What the tool can do now
+is said only in its description.
 
 The gateway offers `aitvaras_read_settings` and
 `aitvaras_propose_configuration`. A proposal belongs to one turn on the

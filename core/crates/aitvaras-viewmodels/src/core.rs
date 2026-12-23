@@ -4,6 +4,8 @@ pub mod conversation;
 pub mod find;
 pub mod history;
 #[cfg(test)]
+mod live_setup;
+#[cfg(test)]
 mod live_workers;
 pub mod presence;
 pub mod workers;

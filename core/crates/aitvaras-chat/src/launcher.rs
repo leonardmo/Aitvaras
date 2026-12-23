@@ -639,14 +639,12 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
-        if chat.is_some()
-            && let Some(instructions) = &mut spec.instructions
-        {
-            instructions.push_str("\n\n");
-            instructions.push_str(match connection {
+        if chat.is_some() {
+            let setup = match connection {
                 Some(_) => SETUP,
                 None => SETUP_WITHOUT_TOOLS,
-            });
+            };
+            add_setup(&mut spec, setup, resumed_codex);
         }
         // Outside the sandbox both CLIs read the shell files themselves.
         let shell = match sandbox::for_launch(kind, &spec, &host) {
@@ -754,6 +752,27 @@ change only through Aitvaras, and its tools aren't available in this chat right 
 that instead of trying. Your CLI's own setup doesn't reach Aitvaras chats: slash commands such \
 as /mcp, /config and /permissions, `claude mcp add`, `codex mcp`, and the CLI's config files. \
 Never send the user to a terminal or a slash command for it, and don't edit those files for it.";
+
+/// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
+/// keep the instructions it started with, the other one of the two among
+/// them, so it hears it in its first turn too.
+fn add_setup(spec: &mut LaunchSpec, setup: &str, resumed_codex: bool) {
+    if let Some(instructions) = &mut spec.instructions {
+        instructions.push_str("\n\n");
+        instructions.push_str(setup);
+    }
+    if resumed_codex {
+        let earlier = spec
+            .first_turn_context
+            .take()
+            .map(|context| format!("{context}\n\n"))
+            .unwrap_or_default();
+        spec.first_turn_context = Some(format!(
+            "{earlier}About changing servers and settings, in place of anything said earlier: \
+             {setup}"
+        ));
+    }
+}
 
 /// The user's instructions for the project, for the agent (projects.md).
 fn project_note(instructions: &str) -> Option<String> {
@@ -1335,6 +1354,31 @@ mod mode_tests {
             .spec(cwd, LaunchMode::default(), Some(&chat("", "")), false)
             .await;
         assert_eq!(spec.model, None, "empty: the CLI's own default");
+    }
+
+    /// A resumed Codex thread hears which note counts now: it may have
+    /// started without Aitvaras's tools and have them today.
+    #[test]
+    fn a_resumed_codex_thread_hears_the_setup_note_again() {
+        let spec = || {
+            chat_spec(
+                Path::new("/home/user/project"),
+                LaunchMode::default(),
+                Profile::default_home("default"),
+            )
+        };
+        for note in [SETUP, SETUP_WITHOUT_TOOLS] {
+            let mut new = spec();
+            add_setup(&mut new, note, false);
+            assert!(new.instructions.unwrap().ends_with(note));
+            assert!(new.first_turn_context.is_none());
+
+            let mut resumed = spec();
+            resumed.first_turn_context = Some("The project's.".into());
+            add_setup(&mut resumed, note, true);
+            let context = resumed.first_turn_context.unwrap();
+            assert!(context.starts_with("The project's.\n\n") && context.ends_with(note));
+        }
     }
 
     /// Project instructions reach a new agent, and a resumed Codex thread
