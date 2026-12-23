@@ -21,6 +21,15 @@ struct SignInSpot: Hashable {
     }
 }
 
+/// What went wrong outside the CLI's own sign-in: the device didn't answer,
+/// a code was refused.
+struct SignInProblem: Equatable {
+    let text: String
+    /// The sign-in it is about; `nil` when none could start. It has nothing
+    /// to say once that one ended.
+    var login: String?
+}
+
 /// What an account's row shows about signing in: the sign-in in progress, or
 /// why the last one didn't work. How older ones went is nobody's business
 /// (devices-and-sign-in.md, "Signing in an agent").
@@ -33,16 +42,14 @@ struct AccountSignIn: Equatable {
         self.problem = problem
     }
 
-    /// `problem` is what went wrong here, before or outside the CLI's own
-    /// sign-in: the device didn't answer, a code was refused.
-    init(_ spot: SignInSpot, state: SignInState, logins: [LoginRow], problem: String?) {
+    init(_ spot: SignInSpot, state: SignInState, logins: [LoginRow], problem: SignInProblem?) {
         let own = logins.filter(spot.isSigned(by:))
         if let open = own.last(where: { !$0.stage.ended }) {
-            self.init(login: open, problem: problem)
+            self.init(login: open, problem: problem?.login == open.id ? problem?.text : nil)
         } else if state == .signedIn {
             self.init()
         } else {
-            self.init(problem: problem ?? own.last.flatMap(Self.failure))
+            self.init(problem: (problem?.login == nil ? problem?.text : nil) ?? own.last.flatMap(Self.failure))
         }
     }
 
@@ -195,9 +202,15 @@ struct SignInSteps<Approval: View>: View {
         }
     }
 
+    /// Where the button leads: the page for the code can be another site.
+    private var host: String? {
+        if usesCode, let page = login.fallbackLink { return URL(string: page)?.host() }
+        return login.link == nil ? nil : login.linkHost
+    }
+
     @ViewBuilder private var waiting: some View {
         if let problem = layout.problem { ProblemLine(text: problem) }
-        if let host = login.linkHost, login.link != nil {
+        if let host {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 Text(host)
                     .font(.system(size: AitvarasTokens.Text.title2, weight: .semibold))

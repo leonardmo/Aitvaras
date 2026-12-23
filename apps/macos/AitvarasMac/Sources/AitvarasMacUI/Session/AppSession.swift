@@ -37,7 +37,7 @@ public final class AppSession {
     private var lastChat: SidebarSelection = .newChat(project: nil)
     /// What went wrong with an account's sign-in on this side: its device
     /// didn't answer, or a code was refused.
-    private(set) var signInProblems: [SignInSpot: String] = [:]
+    private(set) var signInProblems: [SignInSpot: SignInProblem] = [:]
     /// Sign-ins asked for whose row hasn't come yet.
     private(set) var signInsStarting: Set<SignInSpot> = []
     /// The selected chat's transcript, while a chat is selected.
@@ -1312,7 +1312,7 @@ public final class AppSession {
                     _ = try await core.startLogin(cli: cli, account: account)
                 }
             } catch {
-                signInProblems[spot] = Self.describe(error)
+                signInProblems[spot] = SignInProblem(text: Self.describe(error))
             }
         }
     }
@@ -1357,7 +1357,7 @@ public final class AppSession {
                 try await core.pasteLoginCode(login: login.id, code: code)
             }
         } catch {
-            signInProblems[spot] = Self.describe(error)
+            signInProblems[spot] = SignInProblem(text: Self.describe(error), login: login.id)
         }
     }
 
@@ -1366,7 +1366,7 @@ public final class AppSession {
         signInProblems[spot] = nil
         Task {
             do { try await target.cancelLogin(login.id) } catch {
-                signInProblems[spot] = Self.describe(error)
+                signInProblems[spot] = SignInProblem(text: Self.describe(error), login: login.id)
             }
         }
     }
