@@ -440,9 +440,10 @@ impl Policy {
 
 /// Where the way to a path ends, with the folder before it resolved.
 enum End {
-    /// Everything on the way exists. Also a file behind a link that ends in
-    /// `/`, which the system itself doesn't open: a folder could take the
-    /// file's place.
+    /// Everything on the way exists. Also a file where the way needs a
+    /// folder, which the system itself doesn't open (behind a link that ends
+    /// in `/`, or with more of the way left): a folder could take the file's
+    /// place.
     There(PathBuf),
     /// The first part that is missing, and whether it is what the path
     /// itself leads to.
@@ -469,6 +470,12 @@ fn walk(path: &Path, made: &dyn Fn(&Path) -> bool) -> Option<End> {
         // The root replaces what came before it.
         let next = at.join(&part);
         let meta = std::fs::symlink_metadata(&next);
+        if meta
+            .as_ref()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotADirectory)
+        {
+            break;
+        }
         if meta.is_err() || made(&next) {
             let first = real_path(&at)?.join(part);
             return Some(End::Missing(first, rest.is_empty()));
