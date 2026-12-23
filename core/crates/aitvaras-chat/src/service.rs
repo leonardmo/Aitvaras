@@ -1369,11 +1369,13 @@ impl ChatService {
             }
             let stopped = session.cancel_turn();
             session.stop_tool_calls();
+            // Before any other write: an approval that lands after Stop
+            // doesn't count.
+            self.stop_approvals(&session, None).await;
             let _ = self
                 .store
                 .write(move |ctx| chats::revoke_title(ctx, chat))
                 .await;
-            self.stop_approvals(&session, None).await;
             stopped
         };
         // Let completion events proceed while the CLI acknowledges Stop.
@@ -2946,10 +2948,12 @@ impl ChatService {
                 }
             }
         };
-        let result = tokio::select! {
-            biased;
-            () = pending.gate.cancelled() => return,
-            result = invoke => result,
+        let Some(result) = pending
+            .gate
+            .run(&self.engine, pending.invocation, invoke)
+            .await
+        else {
+            return;
         };
         {
             let mut approvals = lock(&session.approvals);
@@ -3345,7 +3349,8 @@ impl ChatService {
     }
 
     /// Stops approvals still waiting on the policy: one request's, or all.
-    /// Their cards are cancelled; one already decided stays as it is.
+    /// Their cards are cancelled; one already decided stays as it is. None
+    /// of them can be approved from the first poll on.
     async fn stop_approvals(&self, session: &Session, request: Option<&RequestId>) {
         let invocations: Vec<InvocationId> = {
             let mut approvals = lock(&session.approvals);

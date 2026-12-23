@@ -14,9 +14,10 @@ use aitvaras_agents::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
 use aitvaras_agents::{Agent, AgentKind, Answer, RequestId};
 use aitvaras_commands::Place;
 use aitvaras_model::{
-    CommandWarning, Risk, Tool, ToolDefinition, ToolError, ToolOutput,
+    CommandWarning, InvocationId, Risk, Tool, ToolDefinition, ToolError, ToolOutput,
     is_configuration_proposal_call, is_memory_call,
 };
+use aitvaras_policy::Engine;
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -431,6 +432,32 @@ impl ApprovalGate {
 
     pub(crate) async fn cancelled(&self) {
         self.cancelled.notified().await;
+    }
+
+    /// Runs the policy's call for the request until the gate is cancelled:
+    /// then the call is dropped, and there is no result. An approval that
+    /// comes after the cancel doesn't count any more, also while the call
+    /// isn't dropped yet ([`Engine::watch_stop`]).
+    pub(crate) async fn run<T>(
+        self: &Arc<Self>,
+        engine: &Engine,
+        invocation: InvocationId,
+        invoke: impl Future<Output = T>,
+    ) -> Option<T> {
+        // Claimed by the call itself, its card is already decided.
+        let gate = Arc::clone(self);
+        let watch = engine.watch_stop(
+            invocation,
+            Arc::new(move || gate.claimed.load(Ordering::Acquire)),
+        );
+        let result = tokio::select! {
+            biased;
+            () = self.cancelled() => None,
+            result = invoke => Some(result),
+        };
+        // Only now: the call is dropped, and the engine knows it is gone.
+        drop(watch);
+        result
     }
 }
 
@@ -860,6 +887,86 @@ mod tests {
             _ = std::future::ready(()) => panic!("a prior stop must wake the approval task"),
         }
         assert!(tool.run(Value::Null).await.is_err());
+        assert!(agent.answers().is_empty());
+    }
+
+    /// #404: "Always allow" after Stop reached the call, before the task
+    /// that waits for the card noticed. The runtime has one thread, held
+    /// here, so that task can't.
+    #[tokio::test]
+    async fn an_approval_after_the_cancel_comes_too_late() {
+        use aitvaras_model::{ApprovalScope, CardState, Mode, ProjectId, Provenance};
+        use aitvaras_policy::{DecisionError, ToolCall, ToolRegistry};
+        use aitvaras_store::approvals;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ids = aitvaras_testkit::SequentialIds::new();
+        let store = aitvaras_store::Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: ids.clone(),
+            readers: 1,
+        })
+        .unwrap();
+        let engine = Engine::new(
+            store.clone(),
+            ToolRegistry::new(),
+            aitvaras_testkit::RecordingNotifier::new(),
+        );
+        let agent = aitvaras_testkit::FakeAgent::new();
+        let gate = Arc::new(ApprovalGate::default());
+        let tool = Arc::new(AgentApproval::new(
+            AgentKind::Claude,
+            "Bash",
+            &Value::Null,
+            Vec::new(),
+            agent.clone(),
+            RequestId("r".into()),
+            gate.clone(),
+        ));
+        let invocation = InvocationId::new(ids.as_ref());
+        let waiting = tokio::spawn({
+            let (engine, gate) = (engine.clone(), gate.clone());
+            let call = ToolCall {
+                tool: "claude.Bash".into(),
+                input: Value::Null,
+                project: Some(ProjectId::GENERAL),
+                provenance: Provenance::default(),
+                mode: Mode::Ask,
+            };
+            async move {
+                let invoke = engine.invoke_tool(invocation, tool, call);
+                gate.run(&engine, invocation, invoke).await.is_none()
+            }
+        });
+        let card = loop {
+            if let Some(card) = store.read(approvals::pending).unwrap().pop() {
+                break card;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        };
+
+        assert!(gate.cancel());
+        let answer = std::thread::spawn({
+            let engine = engine.clone();
+            move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(engine.approve(card.id, ApprovalScope::Project))
+            }
+        })
+        .join()
+        .unwrap();
+        assert!(!waiting.is_finished(), "the call isn't dropped yet");
+        assert!(
+            matches!(
+                answer,
+                Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+            ),
+            "{answer:?}"
+        );
+        assert!(waiting.await.unwrap(), "it ends without a result");
         assert!(agent.answers().is_empty());
     }
 }
