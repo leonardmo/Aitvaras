@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aitvaras_model::settings::{
-    CHAT_TEXT_SIZES, Page, PageGroup, REGISTRY, SearchHit, SettingClass, SettingKind, ValueType,
-    find, search,
+    CHAT_TEXT_SIZES, Page, PageGroup, REGISTRY, STAY_CONNECTED, SearchHit, SettingClass,
+    SettingKind, ValueType, find, id, search,
 };
 use serde_json::json;
 
@@ -193,4 +193,15 @@ fn user_only_settings_cant_be_proposed() {
     assert_eq!(clear.class, SettingClass::UserOnly);
     assert!(!clear.proposable());
     assert!(find("chats.mode").unwrap().proposable());
+}
+
+/// Only a phone's app needs keeping alive, so no other device shows it, and
+/// an agent can't switch it off to hide its approval cards.
+#[test]
+fn staying_connected_is_a_phones_own_setting() {
+    let here = find(id::STAY_CONNECTED).is_some();
+    assert_eq!(here, cfg!(target_os = "android"));
+    assert_eq!(STAY_CONNECTED.default_value(), Some(json!(true)));
+    assert!(STAY_CONNECTED.accepts(&json!(false)));
+    assert!(!STAY_CONNECTED.proposable());
 }

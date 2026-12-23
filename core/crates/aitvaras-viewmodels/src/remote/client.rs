@@ -56,6 +56,13 @@ const KEEP_EVERY: Duration = Duration::from_secs(15);
 const RETRY_MAX: Duration = Duration::from_secs(10);
 /// Sync and status at least this often while nothing else asks.
 const SYNC_EVERY: Duration = Duration::from_secs(60);
+/// The same while this device rests (its app isn't on screen). Its timers
+/// stand still while it sleeps, so these only save traffic in between.
+const KEEP_RESTING: Duration = Duration::from_secs(60);
+const RETRY_RESTING: Duration = Duration::from_secs(5 * 60);
+const SYNC_RESTING: Duration = Duration::from_secs(15 * 60);
+/// How long one look at every device may take ([`RemoteClient::look_now`]).
+const LOOK_WITHIN: Duration = Duration::from_secs(8);
 /// Batches waiting for the app before the subscription starts over.
 const ROUTE_QUEUE: usize = 64;
 /// How long an equal start counts as the same one after its answer stayed
@@ -119,6 +126,11 @@ pub struct RemoteClient {
     refused_by: Mutex<std::collections::BTreeSet<DeviceId>>,
     /// Wakes whoever asks them again.
     pub(crate) ask_again: Notify,
+    /// Whether this device rests: only what can turn into a notification
+    /// is watched then.
+    rests: watch::Sender<bool>,
+    /// Counts up when every subscription should ask its device now.
+    nudge: watch::Sender<u64>,
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -167,11 +179,47 @@ impl RemoteClient {
             kick: Notify::new(),
             refused_by: Mutex::default(),
             ask_again: Notify::new(),
+            rests: watch::channel(false).0,
+            nudge: watch::channel(0).0,
         })
     }
 
     fn routes(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Route>> {
         self.routes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn rests(&self) -> bool {
+        *self.rests.borrow()
+    }
+
+    /// This device rests, or is in use again ([`Mesh::set_resting`]).
+    /// False when nothing changed.
+    pub(crate) fn set_resting(&self, resting: bool) -> bool {
+        self.mesh.set_resting(resting);
+        self.rests
+            .send_if_modified(|now| std::mem::replace(now, resting) != resting)
+    }
+
+    /// Ends connections that died unnoticed and asks every device again,
+    /// for after a sleep or a change of network.
+    pub(crate) async fn wake_up(&self) {
+        self.mesh.check_connections().await;
+        self.nudge.send_modify(|n| *n = n.wrapping_add(1));
+        self.kick.notify_one();
+    }
+
+    /// Like [`RemoteClient::wake_up`], and waits until every device has
+    /// answered or had its chance: what the app does while the system lets
+    /// it run for a moment.
+    pub(crate) async fn look_now(self: &Arc<Self>) {
+        self.wake_up().await;
+        let mut looks = tokio::task::JoinSet::new();
+        for device in self.paired() {
+            let client = self.clone();
+            looks.spawn(async move { client.check(device).await });
+        }
+        let all = async { while looks.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(LOOK_WITHIN, all).await;
     }
 
     pub(crate) fn peers(&self) -> Peers {
@@ -637,7 +685,11 @@ impl RemoteClient {
                     self.deliver_kept(device).await;
                 }
             }
-            let tick = tokio::time::sleep(SYNC_EVERY);
+            let tick = tokio::time::sleep(if self.rests() {
+                SYNC_RESTING
+            } else {
+                SYNC_EVERY
+            });
             tokio::select! {
                 () = tick => {}
                 () = self.kick.notified() => {}
@@ -944,8 +996,18 @@ pub(crate) async fn run_subscription<P, F>(
     P: DeserializeOwned + Send + 'static,
     F: Fn(Vec<P>) + Send + Sync + 'static,
 {
-    let mut retry = Duration::from_millis(250);
+    const RETRY_FIRST: Duration = Duration::from_millis(250);
+    // Chats are what notifications come from. Everything else is only for
+    // the screen, and starts over with a fresh Reset when it's back.
+    let always = matches!(spec, ScreenSpec::Chats);
+    // Both senders live in `client`, which this task holds.
+    let mut rests = client.rests.subscribe();
+    let mut nudge = client.nudge.subscribe();
+    let mut retry = RETRY_FIRST;
     loop {
+        if !always && rests.wait_for(|rests| !rests).await.is_err() {
+            return;
+        }
         let sub = client.next_sub.fetch_add(1, Ordering::Relaxed);
         let (tx, mut rx) = mpsc::channel(ROUTE_QUEUE);
         client.routes().insert(sub, Route { device, tx });
@@ -960,13 +1022,14 @@ pub(crate) async fn run_subscription<P, F>(
         {
             *w = *current.borrow_and_update();
         }
+        nudge.borrow_and_update();
         let subscribed = client
             .call(device, &AppMessage::Subscribe { sub, screen })
             .await;
         if matches!(subscribed, Ok(Reply::Done)) {
-            retry = Duration::from_millis(250);
+            retry = RETRY_FIRST;
             let mut expected = 1u64;
-            let mut keep = tokio::time::interval_at(Instant::now() + KEEP_EVERY, KEEP_EVERY);
+            let mut keep_at = Instant::now() + KEEP_EVERY;
             loop {
                 tokio::select! {
                     event = rx.recv() => match event {
@@ -994,18 +1057,32 @@ pub(crate) async fn run_subscription<P, F>(
                             }
                         }
                     }
-                    _ = keep.tick() => {
+                    _ = rests.changed() => {
+                        if *rests.borrow_and_update() && !always {
+                            break;
+                        }
+                    }
+                    _ = nudge.changed() => keep_at = Instant::now(),
+                    () = tokio::time::sleep_until(keep_at) => {
                         match client.call(device, &AppMessage::Keep { subs: vec![sub] }).await {
                             Ok(Reply::Kept { unknown }) if unknown.is_empty() => {}
                             _ => break,
                         }
+                        keep_at = Instant::now() + if client.rests() { KEEP_RESTING } else { KEEP_EVERY };
                     }
                 }
             }
         }
         drop(guard);
-        tokio::time::sleep(retry).await;
-        retry = (retry * 2).min(RETRY_MAX);
+        let slowest = if client.rests() {
+            RETRY_RESTING
+        } else {
+            RETRY_MAX
+        };
+        tokio::select! {
+            () = tokio::time::sleep(retry) => retry = (retry * 2).min(slowest),
+            _ = nudge.changed() => retry = RETRY_FIRST,
+        }
     }
 }
 

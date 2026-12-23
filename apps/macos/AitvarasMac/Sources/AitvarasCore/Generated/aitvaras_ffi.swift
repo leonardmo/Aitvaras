@@ -1039,6 +1039,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func listedServers(chat: String) async throws  -> [String]
     
     /**
+     * Finds out now which devices are there and what changed on them: after
+     * a sleep or a change of network. Takes about 12 s at most.
+     */
+    func lookForDevices() async throws 
+    
+    /**
      * The user looked at the chat.
      */
     func markChatSeen(chatId: String) async throws 
@@ -1244,6 +1250,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setProjectStorage(projectId: String, storage: ProjectStorage) async throws 
     
     func setProjectWorktreeRoot(projectId: String, folder: String?) async throws 
+    
+    /**
+     * The app went off the screen for a while (`true`) or is back on it.
+     * While it's away, only what can become a notification reaches this
+     * device, with as few packets as possible.
+     */
+    func setResting(resting: Bool) 
     
     /**
      * Changes a setting, or with `value_json` `None` resets it. It passes
@@ -2291,6 +2304,26 @@ open func listedServers(chat: String)async throws  -> [String]  {
 }
     
     /**
+     * Finds out now which devices are there and what changed on them: after
+     * a sleep or a change of network. Takes about 12 s at most.
+     */
+open func lookForDevices()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_look_for_devices(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * The user looked at the chat.
      */
 open func markChatSeen(chatId: String)async throws   {
@@ -3177,6 +3210,20 @@ open func setProjectWorktreeRoot(projectId: String, folder: String?)async throws
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * The app went off the screen for a while (`true`) or is back on it.
+     * While it's away, only what can become a notification reaches this
+     * device, with as few packets as possible.
+     */
+open func setResting(resting: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_set_resting(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(resting),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -7212,6 +7259,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_listed_servers() != 52258) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_look_for_devices() != 19449) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen() != 64076) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7360,6 +7410,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_worktree_root() != 15659) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_resting() != 36660) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() != 34927) {
