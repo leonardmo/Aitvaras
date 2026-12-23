@@ -1540,6 +1540,17 @@ async fn a_block_shows_the_reviewers_reason_on_both_cards() {
 /// included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_too_long_to_review_is_a_note_and_shown_whole() {
+    too_long_to_review(62_000).await;
+}
+
+/// Above 64 KiB a command is on the fixed list too (D30), so no reviewer
+/// is even started. The note is the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_past_the_fixed_limit_has_the_note_too() {
+    too_long_to_review(70_000).await;
+}
+
+async fn too_long_to_review(length: usize) {
     use aitvaras_agents::{AgentEvent, RequestId, RequestKind};
     use common::ApprovalsMirror;
 
@@ -1562,7 +1573,7 @@ async fn a_call_too_long_to_review_is_a_note_and_shown_whole() {
         kind: RequestKind::Approval {
             tool: "Bash".into(),
             input: serde_json::json!({
-                "command": format!("echo {}; ./last-part.sh", "x".repeat(62_000)),
+                "command": format!("echo {}; ./last-part.sh", "x".repeat(length)),
             }),
         },
     });

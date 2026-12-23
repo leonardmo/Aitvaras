@@ -187,6 +187,7 @@ pub const ASK_TOOLS: &[&str] = &[
     "Write",
     "NotebookEdit",
     "WebFetch",
+    "WebSearch",
 ];
 
 fn permission_mode(policy: PermissionPolicy) -> &'static str {

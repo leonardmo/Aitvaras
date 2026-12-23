@@ -888,9 +888,11 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   that isn't a public website (an IP address, a name in the local network,
   this device, another port or scheme, a login in the address). The check is
   fixed rules over the address alone (`web.rs` in `aitvaras-chat`): a
-  seatbelt, like D30's. A short secret, or one split over many visits,
-  passes it. A redirect to another site is a new visit, judged
-  again. Ask still asks for each.
+  seatbelt, like D30's. It stays narrow, so ordinary pages open: a short
+  secret, one written like a page's ID or a commit's hash, or one split over
+  many visits passes it. A redirect to another site is a new visit, judged
+  again. Ask still asks for each. In Full access, where
+  the reviewer only warns, it looks at the same addresses as in Auto.
   - The sandbox's network rules stay as they are (D31): Claude Code opens
     pages from inside it, so a page outside the hosts the chat may reach
     fails there. Codex searches and opens pages on its provider's side,

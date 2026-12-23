@@ -480,6 +480,8 @@ pub(crate) struct AgentApproval {
     request: RequestId,
     summary: String,
     warnings: Vec<CommandWarning>,
+    /// A command too long to judge at all (D30), which always asks.
+    too_long: bool,
     gate: Arc<ApprovalGate>,
 }
 
@@ -500,6 +502,7 @@ impl AgentApproval {
             request,
             summary: summarize(tool, input),
             warnings,
+            too_long: is_command(kind, tool) && is_too_long(&input["command"]),
             gate,
         }
     }
@@ -531,6 +534,19 @@ impl AgentApproval {
     }
 }
 
+/// Whether a command is past what the fixed rules read.
+fn is_too_long(command: &Value) -> bool {
+    match command {
+        Value::String(command) => aitvaras_commands::is_too_long(command),
+        Value::Array(args) => args
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .is_some_and(|args| aitvaras_commands::is_too_long_args(&args)),
+        _ => false,
+    }
+}
+
 impl fmt::Debug for AgentApproval {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AgentApproval")
@@ -552,6 +568,11 @@ impl Tool for AgentApproval {
 
     fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
         self.warnings.clone()
+    }
+
+    fn unreviewed(&self) -> Option<String> {
+        self.too_long
+            .then(|| aitvaras_model::TOO_LONG_TO_REVIEW.to_owned())
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {

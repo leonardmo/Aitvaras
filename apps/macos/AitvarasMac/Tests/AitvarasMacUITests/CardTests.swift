@@ -148,6 +148,19 @@ final class CardTests: XCTestCase {
         }
     }
 
+    /// A whole call the reviewer couldn't read is drawn in full.
+    func testAVeryLongCardIsMeasuredInFull() {
+        for length in [4_000, 60_000, 250_000] {
+            let line = "echo one more line of a long script\\n"
+            let lines = length / line.count
+            let content = CardContent(
+                request: request("Bash", "{\"command\":\"\(String(repeating: line, count: lines))\"}"), place: "", buttons: [])
+            let layout = RowLayout(parts: [.card(content, CardInputs())])
+            let height = layout.height(of: layout.parts[0], width: 700)
+            XCTAssertGreaterThan(height, CGFloat(lines) * 10)
+        }
+    }
+
     func testACardThatCannotBeAnsweredCollapses() {
         for (answered, words) in [(true, "Answered: make test"), (false, "No longer waiting: make test")] {
             let layout = TranscriptLayouts.layout(

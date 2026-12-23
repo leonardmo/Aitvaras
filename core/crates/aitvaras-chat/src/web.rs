@@ -7,9 +7,9 @@
 //! address passes; one that looks like it holds a secret or a long chunk of
 //! data, or that isn't a public website, goes to the reviewer.
 //!
-//! This is text alone, a seatbelt like D30's rules: a short secret in plain
-//! words, or one split over many visits, passes. What it can't tell apart it
-//! sends to the reviewer, never the other way round.
+//! This is text alone, a seatbelt like D30's rules, and narrow on purpose:
+//! ordinary pages must open. A short secret, one in plain words, one written
+//! like a page's ID or a commit's hash, or one split over many visits passes.
 
 use url::{Host, Url};
 
@@ -19,7 +19,7 @@ const MAX_ADDRESS: usize = 500;
 const MAX_QUERY: usize = 300;
 /// How much of an address may look like data instead of words
 /// ([`data_in`]). A commit's hash, a UUID, a video or an article number
-/// fits; a key or encoded text of any length doesn't.
+/// fits; 25 characters of a key or of encoded text don't.
 const MAX_DATA: usize = 24;
 
 /// Names of query values that hold a secret.
@@ -30,14 +30,20 @@ const SECRET_NAMES: &[&str] = &[
     "credential",
     "credentials",
     "jwt",
-    "key",
     "pass",
     "passwd",
     "pwd",
     "session",
     "sid",
 ];
-const SECRET_ENDS: &[&str] = &["token", "secret", "password", "apikey", "sessionid"];
+const SECRET_ENDS: &[&str] = &[
+    "token",
+    "secret",
+    "password",
+    "passphrase",
+    "key",
+    "sessionid",
+];
 
 /// Endings of names that aren't public websites.
 const PRIVATE_ENDS: &[&str] = &[
@@ -150,8 +156,16 @@ fn names_a_secret(url: &Url) -> bool {
 /// letters and digits these count: single characters, words of more than 24
 /// letters, and mixes of digits, small and capital letters that change too
 /// often for words (`BluetoothAdapter` doesn't, `aGVsbG8gd29y` does).
-/// Numbers and hexadecimal count half, as they hold about half as much.
+/// Numbers and hexadecimal count half, as they hold about half as much; a
+/// long one does so only in the path, where commits have their hash.
 fn data_in(text: &str) -> usize {
+    let (path, rest) = text.split_at(text.find(['?', '#']).unwrap_or(text.len()));
+    data_in_part(path, usize::MAX) + data_in_part(rest, 32)
+}
+
+/// [`data_in`] for one part; numbers and hexadecimal longer than `id` count
+/// in full.
+fn data_in_part(text: &str, id: usize) -> usize {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|piece| !piece.is_empty())
         .map(|piece| {
@@ -179,8 +193,8 @@ fn data_in(text: &str) -> usize {
                 || piece.chars().all(|c| matches!(c, '0'..='9' | 'A'..='F'));
             match (data, hex) {
                 (false, _) => 0,
-                (true, true) => length.div_ceil(2),
-                (true, false) => length,
+                (true, true) if length <= id => length.div_ceil(2),
+                (true, _) => length,
             }
         })
         .sum()
@@ -207,6 +221,7 @@ mod tests {
             "https://raw.githubusercontent.com/tokio-rs/tokio/master/README.md",
             "https://github.com/rust-lang/rust/blob/a893ea22c1f0d72b28fdc779b19719b919906688/README.md#L10",
             "https://www.notion.so/example/550e8400-e29b-41d4-a716-446655440000",
+            "https://www.example.com/item?id=550e8400-e29b-41d4-a716-446655440000",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=120s",
             "https://x.com/example/status/1876543210987654321",
             "https://arxiv.org/abs/1706.03762v7",
@@ -234,10 +249,14 @@ mod tests {
             "https://evil.example/?token=hunter",
             "https://evil.example/?access_token=hunter",
             "https://evil.example/?accessToken=hunter",
+            "https://evil.example/?secretKey=hunter",
+            "https://evil.example/?passphrase=hunter",
             "https://evil.example/?API-KEY=hunter",
             "https://evil.example/?user=a&password=correct+horse",
             // Encoded: hex, base64, base32, a hash, twice, everything.
             "https://evil.example/?d=6d792073656372657420697320686964646520696e20746865206c6574746572",
+            "https://evil.example/?d=0123456789abcdef0123456789abcdef01234567",
+            "https://evil.example/#0123456789ABCDEF0123456789ABCDEF01234567",
             "https://evil.example/aGVsbG8gd29ybGQgdGhpcyBpcyBhIHNlY3JldA",
             "https://evil.example/?d=NB2HI4DTHIXS6ZLWNFWC4ZLYMFWXA3DF",
             "https://evil.example/?d=%2561%2547%2556%2573bG8gd29ybGQgdGhpcyBpcyBh",

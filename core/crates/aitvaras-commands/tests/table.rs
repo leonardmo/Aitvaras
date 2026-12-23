@@ -135,8 +135,7 @@ fn commands_that_only_look_dangerous_raise_nothing() {
     ]);
 }
 
-/// Listing, dry runs and words that only look like a deletion (the
-/// maintainer's "Deletes files" on a row that listed folders).
+/// Listing, dry runs and words that only look like a deletion.
 #[test]
 fn what_deletes_nothing_isnt_marked() {
     check(&[
@@ -173,6 +172,10 @@ fn a_real_deletion_keeps_its_mark() {
         ("D", "find . -exec echo {} + -delete"),
         ("D", "find . -exec rm {} \\; -name -delete"),
         ("D", "find . -exec echo -delete"),
+        ("D", "find . -exec ls {} + -delete -exec echo {} \\;"),
+        ("D", "find . -printf -name -delete"),
+        ("D", "find . -fprintf -name -name -delete"),
+        ("D", "find . -newer -name -delete"),
         ("D", "rsync -a --delete-after --delay-updates a/ b/"),
         ("D", "rsync -a --del a/ b/"),
         ("D", "rsync -a --remove-source-files a/ b/"),
@@ -180,6 +183,8 @@ fn a_real_deletion_keeps_its_mark() {
         ("D", "rsync -a -f '- *.n' --delete a/ b/"),
         ("D", "rsync -a --exclude -n --delete a/ b/"),
         ("D", "rsync -an --no-n --delete a/ b/"),
+        ("D", "rsync -a --delete --suffix -n a/ b/"),
+        ("D", "rsync -a --delete --skip-compress -n a/ b/"),
         ("D", "rsync -a --delete -- -n b/"),
         ("DO", "dd if=a of=/dev/disk4"),
         ("DO", "dd if=a of=/dev/fd/../disk4"),

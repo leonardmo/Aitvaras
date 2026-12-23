@@ -45,6 +45,42 @@ const RSYNC_LONG: &[&str] = &[
     "--temp-dir",
     "--timeout",
     "--password-file",
+    "--suffix",
+    "--skip-compress",
+    "--block-size",
+    "--max-delete",
+    "--modify-window",
+    "--compress-level",
+    "--compress-choice",
+    "--zc",
+    "--zl",
+    "--checksum-choice",
+    "--cc",
+    "--checksum-seed",
+    "--log-file-format",
+    "--contimeout",
+    "--address",
+    "--sockopts",
+    "--iconv",
+    "--remote-option",
+    "--outbuf",
+    "--early-input",
+    "--chown",
+    "--usermap",
+    "--groupmap",
+    "--info",
+    "--debug",
+    "--stderr",
+    "--protocol",
+    "--read-batch",
+    "--write-batch",
+    "--only-write-batch",
+    "--stop-after",
+    "--stop-at",
+    "--time-limit",
+    "--max-alloc",
+    "--copy-as",
+    "--config",
 ];
 const CLOUD_LONG: &[&str] = &[
     "--profile",
@@ -676,7 +712,7 @@ fn only_help(args: &[Word]) -> bool {
 /// Whether `find` has its own `-delete`: not the word as a test's value
 /// (`-name -delete`) or as an argument of a command it runs.
 fn deletes_found(args: &[Word]) -> bool {
-    /// Tests whose value can be any text.
+    /// Tests and actions whose value can be any text.
     const TEXT: &[&str] = &[
         "-name",
         "-iname",
@@ -688,6 +724,13 @@ fn deletes_found(args: &[Word]) -> bool {
         "-iregex",
         "-lname",
         "-ilname",
+        "-printf",
+        "-samefile",
+        "-anewer",
+        "-cnewer",
+        "-fprint",
+        "-fprint0",
+        "-fls",
     ];
     let mut at = 0;
     while let Some(arg) = args.get(at) {
@@ -695,13 +738,18 @@ fn deletes_found(args: &[Word]) -> bool {
         if text == "-delete" {
             return true;
         }
-        if TEXT.contains(&text) {
+        if text == "-fprintf" {
+            at += 2;
+        } else if TEXT.contains(&text) || text.starts_with("-newer") {
             at += 1;
         } else if matches!(text, "-exec" | "-execdir" | "-ok" | "-okdir")
-            // Without its end, everything after it counts as find's own.
-            && let Some(end) = args[at..].iter().position(|arg| arg.text == ";")
+            // Ends at the first `;` or `{} +`. Without its end, everything
+            // after it counts as find's own.
+            && let Some(end) = (at + 1..args.len()).find(|&end| {
+                args[end].text == ";" || (args[end].text == "+" && args[end - 1].text == "{}")
+            })
         {
-            at += end;
+            at = end;
         }
         at += 1;
     }
