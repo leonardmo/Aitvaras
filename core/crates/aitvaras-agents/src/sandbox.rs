@@ -412,11 +412,14 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
 /// writing them. Container mode can't have them locked for good, because
 /// the CLIs there sign in as the same user; [`crate::cli_home`] cleans them
 /// before every start.
+///
+/// Also Claude Code's `rm-guard` folder; Claude Code runs without writing it.
 fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
             (".claude.json", Missing::File("{}")),
             (".config.json", Missing::File("")),
+            ("rm-guard", Missing::Folder),
         ],
         AgentKind::Codex => &[(
             "models_cache.json",
