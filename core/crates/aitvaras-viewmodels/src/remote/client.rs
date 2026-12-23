@@ -455,6 +455,11 @@ impl RemoteClient {
             AppMessage::Action {
                 action: Action::LoginCallback { .. },
             } => CALLBACK_DEADLINE,
+            // It waits there for the CLI's own sign-out, and says when that
+            // failed.
+            AppMessage::Action {
+                action: Action::RemoveAgent { .. },
+            } => crate::logins::SIGN_OUT_WITHIN + CALL_DEADLINE,
             // A Move answers once it's done or gave up: its check, packing
             // and offer, then up to its own timeout for the transfer. The
             // margin covers the steps before the timeout starts, so a Move

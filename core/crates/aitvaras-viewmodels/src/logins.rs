@@ -33,6 +33,8 @@ use crate::error::CoreError;
 pub const LOGIN_TOOL: &str = "agent.login";
 /// How long a login may take from the request to the callback.
 pub const LOGIN_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// How long a CLI's own sign-out may take.
+pub(crate) const SIGN_OUT_WITHIN: Duration = Duration::from_secs(15);
 /// Ended logins stay on the screen this long.
 const KEEP_ENDED: Duration = Duration::from_secs(5 * 60);
 /// Logins in progress at once on one peer.
@@ -311,7 +313,7 @@ impl LoginRunner for InstalledLogins {
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)
             .status();
-        match tokio::time::timeout(Duration::from_secs(15), status).await {
+        match tokio::time::timeout(SIGN_OUT_WITHIN, status).await {
             Ok(Ok(status)) if status.success() => SignOut::Done,
             Ok(Ok(_)) => SignOut::Failed(format!("{}'s own sign-out failed", cli.title())),
             Ok(Err(error)) => SignOut::Failed(format!("{} didn't start: {error}", cli.title())),
@@ -1153,6 +1155,24 @@ mod tests {
         assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
     }
 
+    /// The account's folder is there but can't be used: its sign-in may be
+    /// too, so it is neither "signed out" nor gone.
+    #[tokio::test]
+    async fn a_home_that_cant_be_used_never_counts_as_signed_out() {
+        let (dir, logins) = fake_clis(&[("codex", "", 0)]);
+        let account = Some("a1");
+        let home = logins.account_home(LoginCli::Codex, "a1").unwrap();
+        std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir.path(), &home).unwrap();
+        let left = logins.sign_out(LoginCli::Codex, account).await;
+        assert!(
+            matches!(&left, SignOut::Failed(why) if why.contains("a link is in its place")),
+            "{left:?}"
+        );
+        let check = logins.check(LoginCli::Codex, account).await;
+        assert_eq!(check, SignInState::Unknown);
+    }
+
     /// An isolated profile must not sign the user's own CLI out.
     #[tokio::test]
     async fn a_profile_without_agents_leaves_the_machines_login_alone() {
@@ -1172,9 +1192,9 @@ mod tests {
         let logins = InstalledLogins::with_env(env, Some(dir.path().to_owned()));
         let isolated = logins.clone().keeping_first_accounts();
 
-        assert_ne!(
+        assert_eq!(
             isolated.sign_out(LoginCli::Codex, None).await,
-            SignOut::Done
+            SignOut::Kept
         );
         assert!(!calls.exists(), "the CLI wasn't even started");
         assert_eq!(

@@ -3519,6 +3519,7 @@ mod conversations {
 struct AccountRunner {
     signed_in: Mutex<Vec<Option<String>>>,
     signed_out: Mutex<Vec<Option<String>>>,
+    stuck: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -3531,6 +3532,9 @@ impl LoginRunner for AccountRunner {
             .lock()
             .unwrap()
             .push(account.map(str::to_owned));
+        if self.stuck.load(std::sync::atomic::Ordering::SeqCst) {
+            return SignOut::Failed("it hangs".to_owned());
+        }
         SignOut::Done
     }
     fn command(
@@ -3665,6 +3669,14 @@ async fn a_devices_agents_are_managed_from_another_one() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(server.launcher.launched(), launched);
+
+    // A sign-out that fails there is told here.
+    runner
+        .stuck
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let told = remote.remove_agent("claude").await.unwrap_err().to_string();
+    assert!(told.contains("couldn't be signed out: it hangs"), "{told}");
+    wait_on(&mut rx, || accounts().is_empty()).await;
 
     let log = server
         .core
