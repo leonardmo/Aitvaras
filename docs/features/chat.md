@@ -176,7 +176,8 @@ issues from that app that are still wanted.
   - The call needs no card; it changes only the chat's own label.
   - The tool is scoped to the chat and the first meaningful user message.
     A command or attachment alone leaves the title at "New chat" until
-    there is text to use. After a turn that failed, the next one asks again.
+    there is text to use. After a turn that failed, Aitvaras names the chat
+    at the end of the next one.
   - A title or glyph the user sets while the chat is being named stays.
   - No chat has the folder glyph, which would look like a project.
   - Once set, title and glyph don't change on their own. A rename by the user

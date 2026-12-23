@@ -2105,10 +2105,10 @@ async fn a_chat_its_agent_never_named_is_named_after_the_first_turn() {
     assert!(prompts[0].contains("Okay lets build"));
     assert!(prompts[0].contains(LAUNCHER_ANSWER));
     let entry = s
-        .entries()
-        .into_iter()
-        .find(|entry| entry.tool == "chat.name")
-        .expect("naming is in the activity log");
+        .wait_until("the activity log's entry", |s| {
+            s.all_entries().into_iter().find(|e| e.tool == "chat.name")
+        })
+        .await;
     assert_eq!(entry.provenance.chat, Some(chat));
     assert_eq!(entry.provenance.trigger, Trigger::Event);
 

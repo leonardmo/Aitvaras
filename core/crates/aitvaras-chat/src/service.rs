@@ -268,6 +268,10 @@ struct Session {
     flag_reviews: Arc<tokio::sync::Semaphore>,
     /// Held while the chat gets the name its agent didn't give it.
     naming: tokio::sync::Mutex<()>,
+    /// The agent was asked to name the chat. Asking again would start it
+    /// anew for the call's grant, so [`ChatService::name_if_pending`] does
+    /// the rest.
+    title_offered: std::sync::atomic::AtomicBool,
     /// The stored wake-ups the running CLI process set, which it fires
     /// itself. Cleared when another process starts: that one never fires
     /// them, so the core does.
@@ -1299,7 +1303,8 @@ impl ChatService {
         let mut turn_input = TurnInput::text(input, text);
         if opening == Opening::User
             && start.from_user
-            && (record.title_pending || turn_input.text.starts_with("/rename "))
+            && ((record.title_pending && !session.title_offered.load(Ordering::SeqCst))
+                || turn_input.text.starts_with("/rename "))
         {
             let rename = turn_input
                 .text
@@ -1325,6 +1330,7 @@ impl ChatService {
                     .await
                     .unwrap_or(false);
                 if offered {
+                    session.title_offered.store(true, Ordering::SeqCst);
                     if let Some(name) = rename {
                         turn_input.text = format!("Rename this chat: {name}");
                     }
@@ -1627,7 +1633,7 @@ impl ChatService {
     /// agent once, in a run without tools, and falls back to the words used
     /// most. It runs beside the chat, which stays usable; whoever names the
     /// chat first wins.
-    pub(crate) fn name_if_pending(self: &Arc<Self>, session: &Arc<Session>) {
+    fn name_if_pending(self: &Arc<Self>, session: &Arc<Session>) {
         let (service, session) = (Arc::clone(self), Arc::clone(session));
         self.runtime.spawn(async move {
             let Ok(_naming) = session.naming.try_lock() else {
@@ -1644,7 +1650,8 @@ impl ChatService {
                 let (mut user, mut answer) = (String::new(), String::new());
                 for row in state.transcript.rows() {
                     let (side, text) = match row {
-                        Row::User { text, .. } => (&mut user, text),
+                        // A command alone names nothing.
+                        Row::User { text, .. } if has_title_text(text) => (&mut user, text),
                         Row::Assistant {
                             text,
                             commentary: false,
@@ -3788,6 +3795,7 @@ impl ChatService {
             wakeup_calls: Mutex::new(HashMap::new()),
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
+            title_offered: std::sync::atomic::AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),
             caught_up: Mutex::new(None),
             catch_up_sent: Mutex::new(None),

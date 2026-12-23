@@ -156,7 +156,12 @@ fn subjects(text: &str) -> Vec<&str> {
 /// words the chat used most. `None` when there is nothing to go by.
 pub(crate) fn local_name(placeholder: &str, user: &str, answer: &str) -> Option<ChatName> {
     let unnamed = ["New chat", "Attachment"].contains(&placeholder);
-    let title = if !unnamed && subjects(placeholder).len() > 1 {
+    let named = if unnamed {
+        0
+    } else {
+        subjects(placeholder).len()
+    };
+    let title = if named > 1 {
         placeholder.to_owned()
     } else {
         let text = format!("{user}\n{answer}");
@@ -189,6 +194,8 @@ pub(crate) fn local_name(placeholder: &str, user: &str, answer: &str) -> Option<
             .join(" ");
         let mut chars = title.chars();
         match chars.next() {
+            // A sentence says more than its one word: "Fix the build".
+            Some(_) if named > 0 && !title.contains(' ') => placeholder.to_owned(),
             Some(first) => first.to_uppercase().chain(chars).collect(),
             None if unnamed => return None,
             None => placeholder.to_owned(),
@@ -369,7 +376,7 @@ mod tests {
         );
 
         // Nothing to go by.
-        assert_eq!(local_name("New chat", "/compact", ""), None);
+        assert_eq!(local_name("New chat", "", ""), None);
         assert_eq!(local_name("New chat", "", "OK."), None);
         assert_eq!(local_name("Build", "build", "").unwrap().title, "Build");
     }

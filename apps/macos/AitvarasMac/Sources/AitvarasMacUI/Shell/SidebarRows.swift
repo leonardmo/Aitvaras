@@ -2,6 +2,50 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
+/// How a project's box is laid out (shell-and-sidebar.md, "Projects as
+/// boxes").
+enum ProjectBox {
+    /// Between the box's edge and its rows.
+    static let inset = AitvarasTokens.Space.xs
+    /// Its corners follow those of the rows inside.
+    static let radius = AitvarasTokens.Radius.sm + inset
+    /// Where the project's name starts, and below it its chats' glyphs.
+    static let indent = AitvarasTokens.Space.sm + AitvarasTokens.Icon.frameMd + AitvarasTokens.Space.s
+}
+
+/// How many of a project's chats run or wait for the user, beside its name.
+struct ActiveCount: View {
+    let running: Int
+    let waiting: Int
+
+    var words: String {
+        [waiting > 0 ? "\(waiting) waiting" : nil, running > 0 ? "\(running) running" : nil]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        if waiting + running > 0 {
+            Text("\(waiting + running)")
+                .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
+                .monospacedDigit()
+                .foregroundStyle(waiting > 0 ? AitvarasTokens.Color.Text.onNeedsYou : AitvarasTokens.Color.Text.secondary)
+                .padding(.horizontal, AitvarasTokens.Space.xs)
+                .frame(minWidth: AitvarasTokens.Icon.frameSm, minHeight: AitvarasTokens.Icon.frameSm)
+                .background {
+                    if waiting > 0 {
+                        Capsule().fill(LinearGradient(
+                            gradient: AitvarasTokens.Gradient.needsYou, startPoint: .topLeading,
+                            endPoint: .bottomTrailing))
+                    } else {
+                        Capsule().fill(AitvarasTokens.Color.Fill.secondary)
+                    }
+                }
+                .help(words)
+                .accessibilityLabel(words)
+        }
+    }
+}
+
 /// The highlight of a sidebar row: selected, hovered or waiting.
 struct SidebarRowStyle: ButtonStyle {
     var selected = false

@@ -157,7 +157,15 @@ impl Setup {
             .unwrap()
     }
 
+    /// The activity log, without the names Aitvaras gave chats: that
+    /// happens beside the turn, in every test whose agent didn't.
     pub fn entries(&self) -> Vec<aitvaras_model::ActivityEntry> {
+        let mut entries = self.all_entries();
+        entries.retain(|entry| entry.tool != "chat.name");
+        entries
+    }
+
+    pub fn all_entries(&self) -> Vec<aitvaras_model::ActivityEntry> {
         self.store
             .read(|c| activity::range(c, 1, u64::MAX >> 2))
             .unwrap()

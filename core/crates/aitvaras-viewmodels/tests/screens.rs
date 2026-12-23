@@ -496,7 +496,7 @@ async fn a_project_has_an_icon_the_user_can_change() {
             .await
             .is_err()
     );
-    let nobody = uuid::Uuid::from_u128(7).to_string();
+    let nobody = uuid::Uuid::from_u128(7_000).to_string();
     assert!(
         h.core
             .set_project_glyph(&nobody, Some("star"))

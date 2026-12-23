@@ -16,8 +16,8 @@ struct SidebarView: View {
         let model = model
         VStack(spacing: 0) {
             SettingsSwap(settings: session.selection.isSettings) {
-                SidebarContent(model: model, actions: actions, appearance: appearance) { project in
-                    ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+                SidebarContent(model: model, actions: actions, appearance: appearance) { project, chooseIcon in
+                    ProjectMenu(project: project, session: session, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
                 }
             } pages: {
                 SettingsSidebar(session: session, appearance: appearance)
@@ -36,8 +36,8 @@ struct SidebarView: View {
     /// What the open floating bar shows beside its icons.
     var list: some View {
         SettingsSwap(settings: session.selection.isSettings) {
-            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true) { project in
-                ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true) { project, chooseIcon in
+                ProjectMenu(project: project, session: session, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
             }
         } pages: {
             SettingsSidebar(session: session, appearance: appearance, listOnly: true)
@@ -76,6 +76,7 @@ struct SidebarView: View {
             archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
             delete: { chat in Task { await session.delete(chat) } },
             setGlyph: { session.setGlyph($1.rawValue, for: $0.chat.id, on: $0.place) },
+            setIcon: { session.setIcon($1, for: $0.id) },
             moveTargets: { chat in
                 session.moveTargets(from: chat.place).map { ($0, session.name(of: $0)) }
             },
@@ -153,7 +154,13 @@ struct SidebarModel {
         let chats: [PlacedChat]
         var id: String { row.id }
 
-        /// The state a collapsed folder shows: the loudest one inside.
+        private func count(_ state: ChatState) -> Int {
+            chats.count { !$0.chat.archived && $0.chat.state == state }
+        }
+        var running: Int { count(.running) }
+        var waiting: Int { count(.needsYou) }
+
+        /// The state a folded box shows: the loudest one inside.
         var loudest: DotState {
             let states = chats.filter { !$0.chat.archived }.map { DotState($0.chat.state) }
             return [DotState.needsYou, .failed, .running, .finished].first(where: states.contains) ?? .seen
@@ -249,6 +256,8 @@ struct SidebarActions {
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
     var delete: (PlacedChat) -> Void = { _ in }
     var setGlyph: (PlacedChat, AitvarasGlyph) -> Void = { _, _ in }
+    /// `nil` lets Aitvaras pick the project's icon.
+    var setIcon: (ProjectRow, AitvarasGlyph?) -> Void = { _, _ in }
     /// Where a chat could move, and moving it there.
     var moveTargets: (PlacedChat) -> [(place: Place, name: String)] = { _ in [] }
     var move: (PlacedChat, Place) -> Void = { _, _ in }
@@ -264,7 +273,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     /// Only the projects and chats, for the open floating bar, whose icons
     /// stand in for the rest.
     var listOnly = false
-    @ViewBuilder let projectMenu: (ProjectRow) -> ProjectMenuItems
+    @ViewBuilder let projectMenu: (ProjectRow, _ chooseIcon: @escaping () -> Void) -> ProjectMenuItems
 
     @State var collapsed: Set<String> = []
     /// Projects showing all their chats.
@@ -274,6 +283,8 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     @State private var renaming: String?
     /// The chat whose glyph picker is open.
     @State private var choosingGlyph: String?
+    /// The project whose icon picker is open.
+    @State private var choosingIcon: String?
     @State private var hovered: String?
 
     var body: some View {
@@ -287,7 +298,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .padding(.horizontal, AitvarasTokens.Space.sm)
         .padding(.top, listOnly ? AitvarasTokens.Space.sm : 0)
         .padding(.bottom, listOnly ? AitvarasTokens.Space.sm : 0)
-        .onChange(of: renaming != nil || choosingGlyph != nil) { _, busy in
+        .onChange(of: renaming != nil || choosingGlyph != nil || choosingIcon != nil) { _, busy in
             if listOnly { appearance.holdFloating(busy) }
         }
         .font(.system(size: AitvarasTokens.Text.body))
@@ -323,15 +334,19 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
     private var projectList: some View {
         ScrollView {
-            LazyVStack(spacing: AitvarasTokens.Space.xxs) {
-                ForEach(model.projects, content: folder)
+            LazyVStack(spacing: AitvarasTokens.Space.sm) {
+                ForEach(model.projects) { project in box { folder(project) } }
                 if !model.unfiledChats.isEmpty {
-                    Text("Without a project")
-                        .font(.aitvaras(.footnote))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 22)
-                    ForEach(model.unfiledChats, content: chatRow)
+                    box {
+                        Text("Without a project")
+                            .fontWeight(AitvarasTokens.FontWeight.semibold)
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .frame(
+                                maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
+                            .padding(.leading, ProjectBox.indent)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(model.unfiledChats, content: chatRow)
+                    }
                 }
                 if listOnly { quietRow("New project", action: actions.newProject) }
             }
@@ -339,7 +354,15 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .scrollIndicators(.never)
     }
 
-    // MARK: Folders
+    // MARK: Projects
+
+    private func box(@ViewBuilder _ rows: () -> some View) -> some View {
+        VStack(spacing: AitvarasTokens.Space.xxs) { rows() }
+            .padding(ProjectBox.inset)
+            .background(
+                AitvarasTokens.Color.Surface.sidebarBox, in: .rect(cornerRadius: ProjectBox.radius, style: .continuous))
+            .environment(\.nestedRadius, AitvarasTokens.Radius.sm)
+    }
 
     @ViewBuilder
     private func folder(_ project: SidebarModel.Project) -> some View {
@@ -369,20 +392,21 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         let hovering = hovered == project.id
         return Button { toggle(project.id, in: &collapsed) } label: {
             HStack(spacing: AitvarasTokens.Space.s) {
+                GlyphIcon(row.icon)
+                Text(row.name).fontWeight(AitvarasTokens.FontWeight.semibold)
+                ActiveCount(running: project.running, waiting: project.waiting)
+                Spacer(minLength: 0)
+                // The count says it for the others.
+                if !open, !hovering, [.failed, .finished].contains(project.loudest) {
+                    StateDot(state: project.loudest)
+                        .frame(width: AitvarasTokens.Icon.frameSm)
+                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: AitvarasTokens.FontWeight.semibold))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                     .rotationEffect(.degrees(open ? 90 : 0))
                     .frame(width: 14)
-                Image(systemName: "folder")
-                    .font(.system(size: AitvarasTokens.Icon.glyph))
-                    .frame(width: AitvarasTokens.Icon.frameSm)
-                Text(row.name).fontWeight(AitvarasTokens.FontWeight.semibold)
-                Spacer(minLength: 0)
-                if !open && !hovering {
-                    StateDot(state: project.loudest)
-                        .frame(width: AitvarasTokens.Icon.frameSm)
-                }
+                    .opacity(hovering ? 0 : 1)
             }
         }
         .buttonStyle(SidebarRowStyle(
@@ -391,7 +415,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .overlay(alignment: .trailing) {
             // Always there for the keyboard and VoiceOver, seen on hover.
             HStack(spacing: 0) {
-                Menu { projectMenu(row) } label: { Image(systemName: "ellipsis") }
+                Menu { projectMenu(row) { choosingIcon = project.id } } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
                     .help("Project options")
@@ -407,8 +431,17 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .onHover { inside in
             if inside { hovered = project.id } else if hovered == project.id { hovered = nil }
         }
-        .contextMenu { projectMenu(row) }
+        .contextMenu { projectMenu(row) { choosingIcon = project.id } }
+        .popover(isPresented: Binding(
+            get: { choosingIcon == project.id }, set: { if !$0 { choosingIcon = nil } }
+        ), arrowEdge: .trailing) {
+            ProjectIconPicker(project: row) { icon in
+                actions.setIcon(row, icon)
+                choosingIcon = nil
+            }
+        }
         .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func quietRow(_ title: String, open: Bool? = nil, action: @escaping () -> Void) -> some View {
@@ -424,7 +457,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             .font(.system(size: AitvarasTokens.Text.footnote))
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }
-        .buttonStyle(SidebarRowStyle(leading: 22))
+        .buttonStyle(SidebarRowStyle(leading: ProjectBox.indent))
         .accessibilityValue(open.map { $0 ? "Expanded" : "Collapsed" } ?? "")
     }
 
@@ -443,7 +476,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             } cancel: {
                 renaming = nil
             }
-            .padding(.leading, 22)
+            .padding(.leading, ProjectBox.indent)
         } else {
             let selected = placed.selection == model.selection
             let marks = model.marks(placed)
@@ -451,7 +484,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 ChatRowLabel(placed: placed, marks: marks, now: model.now)
             }
             .buttonStyle(SidebarRowStyle(
-                selected: selected, needsYou: placed.chat.state == .needsYou, leading: 22))
+                selected: selected, needsYou: placed.chat.state == .needsYou, leading: ProjectBox.indent))
             .help(help(placed, marks))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { chatMenu(placed) }
@@ -583,11 +616,13 @@ private struct NoticeLine: View {
 private struct ProjectMenu: View {
     let project: ProjectRow
     let session: AppSession
+    let chooseIcon: () -> Void
     let delete: () -> Void
 
     var body: some View {
         Group {
             Button("New Chat", systemImage: "square.and.pencil") { session.select(.newChat(project: project.id)) }
+            Button("Choose Icon…", systemImage: project.icon.sfSymbol, action: chooseIcon)
             Button("Project Settings…", systemImage: "slider.horizontal.3") { session.select(.project(project.id)) }
             if let folder = project.folder {
                 Button("Show in Finder", systemImage: "magnifyingglass") {

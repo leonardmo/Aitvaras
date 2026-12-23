@@ -172,7 +172,7 @@
       "name": "release",
       "category": "git",
       "use": "Releases, tags, versions",
-      "words": "version changelog deploy deployment launch veröffentlichung",
+      "words": "version changelog deploy deployment veröffentlichung",
       "sf": "tag",
       "material": "sell",
       "web": "tag"
