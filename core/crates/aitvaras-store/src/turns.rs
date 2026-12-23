@@ -152,6 +152,32 @@ pub fn set_held(
     Ok(())
 }
 
+/// Ends every edit at once: no editor outlives the core that held the
+/// message for it. The queues they held wait for the user. Returns their
+/// chats.
+pub fn release_all_held(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError> {
+    let chats = {
+        let mut statement = ctx
+            .conn()
+            .prepare("SELECT DISTINCT chat FROM chat_queue WHERE held != 0")?;
+        statement
+            .query_map([], |row| row.get::<_, Vec<u8>>(0))?
+            .map(|id| {
+                let id = id?;
+                chat_id(&id)
+            })
+            .collect::<Result<Vec<_>, StoreError>>()?
+    };
+    for chat in &chats {
+        ctx.conn().execute(
+            "UPDATE chat_queue SET held = 0 WHERE chat = ?1",
+            [chat.as_bytes().as_slice()],
+        )?;
+        set_queue_paused(ctx, *chat, true)?;
+    }
+    Ok(chats)
+}
+
 /// Saves an edited message and lets it go.
 pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Result<(), StoreError> {
     let changed = ctx.conn().execute(

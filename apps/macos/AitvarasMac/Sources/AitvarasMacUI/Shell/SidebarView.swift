@@ -470,8 +470,11 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     private func chatMenu(_ placed: PlacedChat) -> some View {
         let chat = placed.chat
         if let mirror = placed.mirror {
+            // Its device refuses that while it is online, also when it
+            // doesn't allow this Mac: the copy's bar leads to Allow… then.
             Button("Continue Here", systemImage: "arrow.turn.down.right") { actions.continueHere(mirror) }
-                .disabled(!model.projects.contains { $0.id == placed.chat.projectId })
+                .disabled(
+                    !model.projects.contains { $0.id == placed.chat.projectId } || model.marks(placed).notAllowed)
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
             Button("Rename", systemImage: "pencil") { renaming = placed.id }

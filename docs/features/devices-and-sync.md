@@ -377,7 +377,8 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   - A mirror opens read-only, with the same transcript as a local chat, and
     names its owner. In place of the composer it says whose copy it is and
     whether that device is online, with Continue Here while it isn't (Open
-    on it while it is). The project's "Copies of Chats" menu sets the
+    on it while it is, or Allow… while it is but doesn't allow this device,
+    which opens that device's switch). The project's "Copies of Chats" menu sets the
     setting; under "Only on" it suggests naming a device that's always on,
     such as the server.
   - **Delete** is for the owner, on an idle chat, after an approval card

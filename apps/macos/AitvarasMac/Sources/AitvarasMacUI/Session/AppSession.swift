@@ -855,6 +855,13 @@ public final class AppSession {
         run(chat.target) { try await $0.stop(chat: id) }
     }
 
+    /// Puts text typed elsewhere (an edit of a queued message that ended
+    /// under its editor, #463) in front of the draft, so it isn't lost.
+    func keepTyped(_ text: String?) {
+        guard let text else { return }
+        draft = draft.isEmpty ? text : text + "\n" + draft
+    }
+
     /// One action on the open chat's queue or stopped row. False when it
     /// was refused (the reason is in `lastError`).
     @discardableResult
