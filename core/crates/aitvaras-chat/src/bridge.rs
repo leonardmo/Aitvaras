@@ -68,9 +68,9 @@ impl Backend {
     /// `None` for a name this version doesn't know.
     pub fn parse(name: &str) -> Option<Self> {
         let (kind, account) = aitvaras_store::accounts::split(name)?;
-        let kind = [AgentKind::Claude, AgentKind::Codex]
-            .into_iter()
-            .find(|known| agent_name(*known) == kind)?;
+        let kind = *AgentKind::ALL
+            .iter()
+            .find(|known| agent_name(**known) == kind)?;
         Some(Backend {
             kind,
             account: account.map(str::to_owned),

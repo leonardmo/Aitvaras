@@ -111,17 +111,14 @@ impl Missed {
                 Row::Tool {
                     name, input, state, ..
                 } => {
-                    let paths: Vec<&str> = [AgentKind::Claude, AgentKind::Codex]
+                    let paths: Vec<&str> = AgentKind::ALL
                         .iter()
                         .flat_map(|kind| edited_paths(*kind, name, input))
                         .collect();
                     let line = if !paths.is_empty() {
                         missed.files.extend(paths.iter().map(|p| (*p).to_owned()));
                         format!("Edited {}", paths.join(", "))
-                    } else if [AgentKind::Claude, AgentKind::Codex]
-                        .iter()
-                        .any(|kind| is_command(*kind, name))
-                    {
+                    } else if AgentKind::ALL.iter().any(|kind| is_command(*kind, name)) {
                         format!("Ran {}", one_line(name, input))
                     } else {
                         format!("Used {}", summarize(name, input))

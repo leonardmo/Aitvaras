@@ -2032,7 +2032,7 @@ async fn the_helper_works_inside_the_agents_sandbox() {
     let s = setup().await;
     let sockets = tempfile::tempdir_in("/tmp").unwrap();
     let home = tempfile::tempdir().unwrap();
-    for kind in [AgentKind::Claude, AgentKind::Codex] {
+    for &kind in AgentKind::ALL {
         for policy in [PermissionPolicy::Ask, PermissionPolicy::Auto] {
             let (launch, _state) = s.open_launch(sockets.path(), None, Mode::FullAccess);
             let (other, _other_state) = s.open_launch(sockets.path(), None, Mode::FullAccess);

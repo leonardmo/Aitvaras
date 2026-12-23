@@ -429,9 +429,9 @@ fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
 /// container mode needs read-only before any launch (`aitvarasd probe`
 /// checks them there).
 pub fn locked_cli_settings(home: &Path) -> Vec<PathBuf> {
-    [AgentKind::Claude, AgentKind::Codex]
-        .into_iter()
-        .flat_map(|kind| {
+    AgentKind::ALL
+        .iter()
+        .flat_map(|&kind| {
             let dir = default_home(kind, home);
             protected_in_cli_home(kind)
                 .iter()
@@ -627,7 +627,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         }
         // Every other account's login and sessions, of either CLI. The
         // launch's own home is carved out of the accounts' folder.
-        for other in [AgentKind::Claude, AgentKind::Codex] {
+        for &other in AgentKind::ALL {
             let dir = default_home(other, home);
             if !is_cli_home(kind, spec, Some(home), &dir) {
                 policy.deny_read(&dir);
@@ -716,7 +716,7 @@ pub fn open_for_attaching(
         for path in DENIED.iter().chain(USER_CLI) {
             denied.deny_read(&home.join(path));
         }
-        for kind in [AgentKind::Claude, AgentKind::Codex] {
+        for &kind in AgentKind::ALL {
             denied.deny_read(&default_home(kind, home));
         }
         denied.deny_read(&home.join(crate::launch::ACCOUNTS_DIR));
@@ -974,7 +974,7 @@ mod tests {
         std::fs::write(&installed, "#!/bin/sh\n").unwrap();
         let elsewhere = f.home.join("code/claude");
         std::fs::write(&elsewhere, "#!/bin/sh\n").unwrap();
-        for kind in [AgentKind::Claude, AgentKind::Codex] {
+        for &kind in AgentKind::ALL {
             let sandbox = for_launch(kind, &spec(&f, PermissionPolicy::Auto), &host(&f)).unwrap();
             for private in [
                 ".claude/.credentials.json",
