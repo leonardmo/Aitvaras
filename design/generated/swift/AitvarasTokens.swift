@@ -192,6 +192,8 @@ public enum AitvarasTokens {
         public static let heightSm: CGFloat = 22
         public static let heightMd: CGFloat = 28
         public static let heightLg: CGFloat = 36
+        /// Smallest touch target on phones, also around a smaller visible shape.
+        public static let touch: CGFloat = 48
         public static let paddingSm: CGFloat = 8
         public static let paddingMd: CGFloat = 12
         public static let paddingLg: CGFloat = 16
@@ -201,6 +203,8 @@ public enum AitvarasTokens {
         public static let sidebarWidthMin: CGFloat = 220
         /// Sidebar chat row.
         public static let rowHeight: CGFloat = 30
+        /// Chat row on phones.
+        public static let rowHeightTouch: CGFloat = 56
         /// Every page still makes sense at this width, with the sidebar folded.
         public static let windowMinWidth: CGFloat = 720
         public static let windowMinHeight: CGFloat = 520
@@ -252,9 +256,20 @@ public enum AitvarasTokens {
         public static let title2: CGFloat = 17
         public static let title1: CGFloat = 22
     }
+    public enum TextTouch {
+        public static let caption: CGFloat = 12
+        public static let footnote: CGFloat = 13
+        public static let body: CGFloat = 15
+        public static let headline: CGFloat = 15
+        public static let title3: CGFloat = 17
+        public static let title2: CGFloat = 20
+        public static let title1: CGFloat = 26
+    }
     public enum Chat {
         /// Default chat text size (Actual Size, Cmd 0).
         public static let size: CGFloat = 13
+        /// Default chat text size on phones, in sp.
+        public static let sizeTouch: CGFloat = 16
         public static let sizeMin: CGFloat = 11
         public static let sizeMax: CGFloat = 22
         public static let sizeStep: CGFloat = 1

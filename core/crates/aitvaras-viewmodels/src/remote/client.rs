@@ -449,39 +449,13 @@ impl RemoteClient {
         device: DeviceId,
         message: &AppMessage,
     ) -> Result<Reply, CoreError> {
-        // A relayed sign-in waits for the CLI's answer (up to 20 s there),
-        // and can't be retried once used: never give up before the peer.
-        let deadline = match message {
-            AppMessage::Action {
-                action: Action::LoginCallback { .. },
-            } => CALLBACK_DEADLINE,
-            // A Move answers once it's done or gave up: its check, packing
-            // and offer, then up to its own timeout for the transfer. The
-            // margin covers the steps before the timeout starts, so a Move
-            // still under way there isn't reported as failed here.
-            AppMessage::Action {
-                action: Action::MoveChat { .. },
-            } => crate::core::MOVE_TIMEOUT + MOVE_MARGIN,
-            // The check is a round trip to the target, which fingerprints
-            // its folder.
-            AppMessage::Action {
-                action: Action::PreviewMove { .. },
-            } => MOVE_MARGIN,
-            AppMessage::Action {
-                action: Action::SendMessageWithAttachments { .. },
-            } => super::attachments::TRANSFER_TIMEOUT + CALL_DEADLINE,
-            AppMessage::Action {
-                action: Action::ReviewProposalServer { .. },
-            } => Duration::from_secs(75),
-            _ => CALL_DEADLINE,
-        };
         if !self.paired().contains(&device) {
             return Err(CoreError::not_found("device"));
         }
         let body = serde_json::to_value(message).map_err(|e| CoreError::Invalid {
             message: e.to_string(),
         })?;
-        let reply = PeerClient::new(self.mesh.clone(), device, deadline)
+        let reply = PeerClient::new(self.mesh.clone(), device, deadline(message))
             .app(body)
             .await
             .map_err(|e| self.unreachable(&device, &e))?;
@@ -677,7 +651,7 @@ impl RemoteClient {
     ) -> Result<(), CoreError> {
         let busy = || CoreError::Invalid {
             message: format!(
-                "Port {port} is taken on this Mac, so the browser can't hand the sign-in back \
+                "Port {port} is taken on this device, so the browser can't hand the sign-in back \
                  here. Use the code below instead."
             ),
         };
@@ -896,9 +870,56 @@ pub(crate) async fn run_subscription<P, F>(
     }
 }
 
+/// How long this device waits for the answer to `message`.
+fn deadline(message: &AppMessage) -> Duration {
+    match message {
+        // A relayed sign-in waits for the CLI's answer (up to 20 s there),
+        // and can't be retried once used: never give up before the peer.
+        AppMessage::Action {
+            action: Action::LoginCallback { .. },
+        } => CALLBACK_DEADLINE,
+        // It waits there for the CLI's own sign-out, and says when that
+        // failed.
+        AppMessage::Action {
+            action: Action::RemoveAgent { .. },
+        } => crate::logins::SIGN_OUT_WITHIN + CALL_DEADLINE,
+        // A Move answers once it's done or gave up: its check, packing
+        // and offer, then up to its own timeout for the transfer. The
+        // margin covers the steps before the timeout starts, so a Move
+        // still under way there isn't reported as failed here.
+        AppMessage::Action {
+            action: Action::MoveChat { .. },
+        } => crate::core::MOVE_TIMEOUT + MOVE_MARGIN,
+        // The check is a round trip to the target, which fingerprints
+        // its folder.
+        AppMessage::Action {
+            action: Action::PreviewMove { .. },
+        } => MOVE_MARGIN,
+        AppMessage::Action {
+            action: Action::SendMessageWithAttachments { .. } | Action::StartChatWithOptions { .. },
+        } => super::attachments::TRANSFER_TIMEOUT + CALL_DEADLINE,
+        AppMessage::Action {
+            action: Action::ReviewProposalServer { .. },
+        } => Duration::from_secs(75),
+        _ => CALL_DEADLINE,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The CLI's sign-out there may use all its time, and its failure still
+    /// has to arrive.
+    #[test]
+    fn removing_an_agent_outwaits_its_sign_out() {
+        let remove = AppMessage::Action {
+            action: Action::RemoveAgent {
+                account: "claude".into(),
+            },
+        };
+        assert!(deadline(&remove) > crate::logins::SIGN_OUT_WITHIN + Duration::from_secs(5));
+    }
 
     #[test]
     fn only_a_get_with_a_state_is_relayed() {

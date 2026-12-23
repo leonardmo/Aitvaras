@@ -27,7 +27,7 @@ use aitvaras_chat::{
 use aitvaras_model::NoNotifier;
 use aitvaras_store::{accounts, agent_models};
 use aitvaras_testkit::record::{CLAUDE_MODEL, CODEX_MODEL};
-use aitvaras_viewmodels::logins::{InstalledLogins, LoginRunner};
+use aitvaras_viewmodels::logins::{InstalledLogins, LoginRunner, SignOut};
 use aitvaras_viewmodels::{
     AgentPick, AgentSource, AgentsListener, AgentsView, ChatAgent, ChatMode, Core, CoreConfig,
     LoginStage, SignInCli, SignInState,
@@ -56,10 +56,11 @@ impl LoginRunner for OwnOnly {
         cli: LoginCli,
         account: Option<&str>,
         scratch: PathBuf,
-    ) -> Option<LoginCommand> {
-        ours(account)
-            .then(|| self.0.command(cli, account, scratch))
-            .flatten()
+    ) -> Result<LoginCommand, String> {
+        if !ours(account) {
+            return Err("only the test's accounts".to_owned());
+        }
+        self.0.command(cli, account, scratch)
     }
     async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState {
         if ours(account) {
@@ -68,8 +69,11 @@ impl LoginRunner for OwnOnly {
             SignInState::Unknown
         }
     }
-    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> bool {
-        ours(account) && self.0.sign_out(cli, account).await
+    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> SignOut {
+        if !ours(account) {
+            return SignOut::Kept;
+        }
+        self.0.sign_out(cli, account).await
     }
 }
 

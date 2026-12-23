@@ -364,16 +364,56 @@ fn new_chats_start_with_the_projects_choices() {
     assert_eq!(defaults().agent, "codex");
 
     // Remembering checks what it remembers.
-    let refused = peer
-        .store
-        .write_blocking(move |ctx| ctx.remember_choice(project, id::CHATS_MODE, "ask"))
-        .unwrap_err();
-    assert!(matches!(refused, StoreError::Invalid(_)));
+    for (setting, value) in [
+        (id::CHATS_MODE, "everything"),
+        (id::CHATS_FULL_ACCESS_MINUTES, "60"),
+    ] {
+        let refused = peer
+            .store
+            .write_blocking(move |ctx| ctx.remember_choice(project, setting, value))
+            .unwrap_err();
+        assert!(matches!(refused, StoreError::Invalid(_)), "{setting}");
+    }
     let refused = peer
         .store
         .write_blocking(move |ctx| ctx.remember_choice(project, id::CHATS_AGENT, "gpt"))
         .unwrap_err();
     assert!(matches!(refused, StoreError::Invalid(_)));
+}
+
+/// A phone starts chats on other devices only: no chat here says what was
+/// chosen, so it is remembered by itself.
+#[test]
+fn choices_for_a_chat_on_another_device_are_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let project = ProjectId::GENERAL;
+    for (agent, model, effort, mode) in [
+        ("codex", "gpt-example", "high", "ask"),
+        ("claude", "", "", "fullAccess"),
+    ] {
+        peer.store
+            .write_blocking(move |ctx| {
+                ctx.remember_choice(project, id::CHATS_AGENT, agent)?;
+                ctx.remember_choice(project, id::CHATS_MODEL, model)?;
+                ctx.remember_choice(project, id::CHATS_EFFORT, effort)?;
+                ctx.remember_choice(project, id::CHATS_MODE, mode)
+            })
+            .unwrap();
+        let next = peer
+            .store
+            .read(|conn| new_chat_defaults(conn, project))
+            .unwrap();
+        assert_eq!(
+            (
+                next.agent.as_str(),
+                next.model.as_str(),
+                next.effort.as_str(),
+                next.mode.as_str()
+            ),
+            (agent, model, effort, mode)
+        );
+    }
 }
 
 /// A deleted project's fixed defaults no longer apply.

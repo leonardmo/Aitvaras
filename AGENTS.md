@@ -50,9 +50,12 @@ Use `make` targets so every agent runs the same thing:
 | `make bindings-check` | Fails if the checked-in Swift bindings differ from the core. |
 | `make test-mac` | The new Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
 | `make app-mac` | Builds the new Mac app ("Aitvaras") into `apps/macos/.build-xcode`. |
+| `make bindings-android` | Builds the core for Android (needs the NDK) and regenerates its Kotlin bindings (commit them). |
+| `make test-android` | The Android app's unit and layout tests (`apps/android`), on the JVM. |
+| `make app-android` | Builds the Android app (debug). |
 | `make check` | privacy + rules + core + bindings-check + test. Run it before every commit. |
 | `make disk` / `make disk-clean` | Build size and state of every worktree / remove merged worktrees and idle builds (see "Clean up" below). |
-| `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or `core/`. |
+| `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or `core/`, `make test-android app-android` for `apps/android/` or `core/`. |
 
 Run a single suite with `swift test --filter <Suite>`. The app needs full
 Xcode 27 (Xcode 26.6's compiler crashes on the app target); the package

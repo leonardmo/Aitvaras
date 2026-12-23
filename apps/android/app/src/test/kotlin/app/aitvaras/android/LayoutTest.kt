@@ -1,0 +1,235 @@
+package app.aitvaras.android
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.GlassButton
+import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.LineButton
+import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Next
+import app.aitvaras.android.ui.Option
+import app.aitvaras.android.ui.Segments
+import app.aitvaras.android.ui.SwitchRow
+import app.aitvaras.android.ui.TextDialog
+import app.aitvaras.android.ui.chat.AskCard
+import app.aitvaras.android.ui.chat.AttachBody
+import app.aitvaras.android.ui.chat.CardButton
+import app.aitvaras.android.ui.chat.CardTone
+import app.aitvaras.android.ui.chat.FileChip
+import app.aitvaras.android.ui.chat.ModeChip
+import app.aitvaras.android.ui.chat.ModelChip
+import app.aitvaras.android.ui.chat.QuestionBody
+import app.aitvaras.android.ui.chat.RequestCard
+import app.aitvaras.android.ui.chat.RequestContent
+import app.aitvaras.android.ui.chat.RunSettings
+import app.aitvaras.android.ui.chat.SettingsBody
+import app.aitvaras.android.ui.chat.ToolRow
+import app.aitvaras.android.ui.chat.UnsandboxedChip
+import app.aitvaras.android.ui.chat.UsagePill
+import app.aitvaras.android.ui.rememberField
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ContextGauge
+import uniffi.aitvaras_viewmodels.QuestionOptionView
+import uniffi.aitvaras_viewmodels.QuestionView
+import uniffi.aitvaras_viewmodels.ToolRowState
+import uniffi.aitvaras_viewmodels.TranscriptItem
+
+/** android.md: buttons are at least 48 dp high, and nothing is cut off at 200% text, on a small phone. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w360dp-h740dp-xhdpi")
+class LayoutTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun show(scale: Float, content: @Composable () -> Unit) = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+            AitvarasTheme(dark = false) { Column(Modifier.verticalScroll(rememberScrollState())) { content() } }
+        }
+    }
+
+    private fun all(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::all)
+
+    /** Every text that takes more room than it gets, unless its end is shortened on purpose. */
+    private fun cutOff(allowed: Set<String> = emptySet()): List<String> = all(compose.onRoot(useUnmergedTree = true).fetchSemanticsNode()).mapNotNull { node ->
+        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") ?: return@mapNotNull null
+        val results = mutableListOf<TextLayoutResult>()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+        results.firstOrNull { it.isCut }?.takeIf { text !in allowed }?.let { "$text ${it.size} of ${it.multiParagraph.width}x${it.multiParagraph.height}" }
+    }
+
+    /**
+     * A line that ends past its box, a last line below it, or a shortened one.
+     * `hasVisualOverflow` also counts the width the text was offered.
+     */
+    private val TextLayoutResult.isCut
+        get() = didOverflowHeight || (0 until lineCount).any { isLineEllipsized(it) || getLineRight(it) - getLineLeft(it) > size.width + 1 }
+
+    private fun assertTargets() {
+        val density = compose.density.density
+        val nodes = all(compose.onRoot().fetchSemanticsNode()).filter { hasClickAction().matches(it) }
+        assertTrue("nothing to press was found", nodes.isNotEmpty())
+        val small = nodes.filter { it.size.height / density < 47.5f }.map { it.config.toString().take(120) + " ${it.size.height / density}" }
+        assertEquals(emptyList<String>(), small)
+    }
+
+    private val request = RequestContent(
+        R.drawable.sym_terminal, "Run a command", "Checks whether the tests still pass", command = "cargo nextest run --workspace --locked --no-fail-fast",
+        warnings = listOf("Writes outside the project"),
+    )
+
+    @Composable
+    private fun Everything() {
+        RequestCard(request, "Notes on Server", true, CardInputs(), deny = {}, approve = {})
+        QuestionBody(
+            QuestionView("q", "Which color should the button have?", listOf(QuestionOptionView("Blue", "Like the other ones"), QuestionOptionView("Red", "")), false, true),
+            true, CardInputs(),
+        )
+        FileChip("a-long-name-of-a-file.pdf", "Too large: at most 100 MB", R.drawable.sym_error, refused = true, remove = {})
+        SwitchRow("Update on its own", "Installs verified updates: a Mac when you quit the app, a server when no chat is working.", true) {}
+        ListRow("Copies of chats", "Read-only, for when the device that runs them is offline.", onClick = {}) { LineButton("Remove") {} }
+        val settings = RunSettings(
+            null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {}, fullAccessEndsMs = System.currentTimeMillis() + 3_590_000,
+        )
+        ModelChip(settings) {}
+        ModeChip(settings) {}
+        SettingsBody(settings)
+        AttachBody({}, {}, {})
+        Segments(listOf(Option(1, "Claude Code"), Option(2, "Codex")), 1) {}
+        Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
+        GlassButton("Unpair…") {}
+        UnsandboxedChip()
+        UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false))
+    }
+
+    @Test
+    fun buttonsAreLargeEnoughAtTheUsualTextSize() {
+        show(1f) { Everything() }
+        assertTargets()
+    }
+
+    @Test
+    fun nothingIsCutOffAtTwiceTheTextSize() {
+        show(2f) { Everything() }
+        assertTargets()
+        // A file's name is shortened in the middle on purpose.
+        assertEquals(emptyList<String>(), cutOff(setOf("a-long-name-of-a-file.pdf")))
+    }
+
+    @Test
+    fun theCheckFindsTextThatIsCutOff() {
+        show(2f) {
+            Text("Too high", Modifier.height(10.dp))
+            Text("Shortened at the end of the line", Modifier.width(40.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Fits")
+        }
+        assertEquals(listOf("Too high", "Shortened"), cutOff().map { if (it.startsWith("Too high")) "Too high" else it.substringBefore(" ") })
+    }
+
+    @Test
+    fun aNameIsTypedAtItsEnd() {
+        var saved = ""
+        show(1f) { TextDialog("Rename", "Garden", 10, needsText = true, close = {}) { saved = it } }
+        compose.onNode(hasSetTextAction()).performTextInput(" plans and more")
+        compose.onNodeWithText("Save").performClick()
+        assertEquals("cut at the limit", "Garden pla", saved)
+    }
+
+    @Test
+    fun aDraftGoesOnAtItsEnd() {
+        val draft = androidx.compose.runtime.mutableStateOf("Water")
+        show(1f) {
+            val field = rememberField(draft.value)
+            androidx.compose.foundation.text.BasicTextField(field.value, { field.value = it; draft.value = it.text })
+        }
+        compose.onNode(hasSetTextAction()).performTextInput(" the")
+        assertEquals("Water the", draft.value)
+        // Put back from elsewhere, such as a cancelled message.
+        compose.runOnIdle { draft.value = "Plant" }
+        compose.onNode(hasSetTextAction()).performTextInput(" it")
+        assertEquals("Plant it", draft.value)
+    }
+
+    @Test
+    fun theReviewersNoteShowsWithoutOpeningTheRow() {
+        show(1f) {
+            ToolRow(TranscriptItem.Tool("Bash", "rm notes.txt", ToolRowState.SUCCEEDED, null, "the output", false, emptyList(), flagged = "Deletes a file"))
+        }
+        compose.onNodeWithText("The reviewer would have stopped this: Deletes a file", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Show").assertExists()
+        compose.onNodeWithText("the output", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun fullAccessSaysHowLongItLasts() {
+        val ends = System.currentTimeMillis() + 3_590_000
+        show(1f) {
+            for (mode in listOf(ChatMode.FULL_ACCESS, ChatMode.AUTO)) {
+                ModeChip(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", mode, {}, {}, {}, {}, {}, fullAccessEndsMs = ends)) {}
+            }
+        }
+        // Only the one that has it.
+        compose.onNodeWithText("60m", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun anUnfinishedCardCanBeRefused() {
+        var refused = 0
+        show(1f) {
+            AskCard(
+                R.drawable.sym_tune, "Review configuration changes", null, CardTone.NeedsYou,
+                listOf(CardButton("Reject", ButtonKind.Secondary, needsReady = false) { refused++ }, CardButton("Approve", ButtonKind.Primary) { refused = 99 }),
+                androidx.compose.runtime.remember { CardInputs() }, ready = false,
+            )
+        }
+        compose.onNodeWithText("Approve").assertIsNotEnabled()
+        compose.onNodeWithText("Reject").performClick()
+        assertEquals(1, refused)
+    }
+
+    @Test
+    fun aSecondTapDoesNotAnswerTwice() {
+        var answers = 0
+        show(1f) { RequestCard(request, null, false, androidx.compose.runtime.remember { CardInputs() }, deny = { answers++ }, approve = { answers++ }) }
+        compose.onNodeWithText("Allow once").performClick()
+        compose.onNodeWithText("Allow once").performClick()
+        compose.onNodeWithText("Deny").performClick()
+        assertEquals(1, answers)
+    }
+}

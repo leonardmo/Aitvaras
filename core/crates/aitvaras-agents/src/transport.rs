@@ -164,10 +164,11 @@ impl Prepared {
                 }
                 proxy = Some(started);
             }
-            (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &spec.args)?;
             if cfg!(target_os = "linux") {
-                placeholders = Some(Placeholders::create(&policy).map_err(TransportError::Spawn)?);
+                placeholders =
+                    Some(Placeholders::create(&mut policy).map_err(TransportError::Spawn)?);
             }
+            (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &spec.args)?;
             temp = Some(dir);
         }
         Ok(Self {

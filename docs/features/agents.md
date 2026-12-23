@@ -43,7 +43,11 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
     old installer) is refused with a reason. A chat started earlier keeps
     its session: resuming or forking it copies that one session over
     (for Codex, that thread's rollout file).
-  - Removing a profile keeps its chats readable.
+  - Removing a profile keeps its chats readable. When its CLI can't sign it
+    out, whoever removed it reads that at once, and the log keeps it.
+  - A profile whose folder can't be made isn't added; the error names the
+    folder and the reason (in the server's container image, every one after
+    an agent's first, #452).
   - Switching between two profiles of the same agent is a handover like any
     other switch.
 - **Setup help.**

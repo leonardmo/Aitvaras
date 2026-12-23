@@ -30,6 +30,8 @@ pub struct FakeAgent {
     pub refuses_interrupt: AtomicBool,
     /// `shutdown` was called (the process would have ended).
     pub shut_down: AtomicBool,
+    /// How long `shutdown` takes (ms), for what must not happen meanwhile.
+    pub shutdown_ms: std::sync::atomic::AtomicU64,
     /// The provider never acknowledges a message (#282: a catch-up then
     /// counts as not delivered).
     pub no_ack: AtomicBool,
@@ -53,6 +55,7 @@ impl FakeAgent {
             interrupted: AtomicBool::new(false),
             refuses_interrupt: AtomicBool::new(false),
             shut_down: AtomicBool::new(false),
+            shutdown_ms: std::sync::atomic::AtomicU64::new(0),
             no_ack: AtomicBool::new(false),
             late_interrupt: AtomicBool::new(false),
         })
@@ -202,5 +205,9 @@ impl Agent for FakeAgent {
     async fn shutdown(&self) {
         self.shut_down
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        let ms = self.shutdown_ms.load(std::sync::atomic::Ordering::SeqCst);
+        if ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
     }
 }

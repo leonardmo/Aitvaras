@@ -122,11 +122,15 @@ fn use_test_helper() {
 }
 
 async fn run_in(sandbox: &SandboxSpec, layout: &Layout, home: &Path, args: &[String]) -> String {
+    run_at(sandbox, &layout.project, home, args).await
+}
+
+async fn run_at(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
     use_test_helper();
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
         args: args.to_vec(),
-        cwd: layout.project.clone(),
+        cwd: cwd.to_owned(),
         env: vec![
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("HOME".into(), home.to_string_lossy().into_owned()),
@@ -958,6 +962,64 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     assert!(out.starts_with("BLOCKED"), "{out}");
 }
 
+/// #430: a file has the name of a folder that would hold a denied path
+/// (`~/.docker`). Agents start, in a project and in the home folder, and can
+/// read it; what is denied beside it stays denied.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_in_place_of_a_folder_above_a_denied_path_stops_no_launch() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let file = home.path.join(".docker");
+    std::fs::write(&file, "mine").expect("file");
+    let in_project = spec(&layout, PermissionPolicy::Auto);
+    let mut in_home = spec(&layout, PermissionPolicy::Auto);
+    in_home.extra_dirs.push(home.path.clone());
+    for spec in [in_project, in_home] {
+        let sandbox =
+            sandbox::for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let out = run(&args(&["read", &path(&file)]));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+        let key = home.path.join(".ssh/id_ed25519");
+        let out = run(&args(&["read", &path(&key)]));
+        assert!(out.starts_with("BLOCKED"), "{out}");
+    }
+}
+
+/// The same for protected paths: a project's file with the name of a CLI's
+/// folder. The agent can't put the folder in its place, with settings the
+/// next launch would load.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_in_place_of_a_clis_folder_stops_no_launch() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let project = layout.root.join("files");
+    std::fs::create_dir(&project).expect("project");
+    for name in [".claude", ".codex", ".agents"] {
+        std::fs::write(project.join(name), "mine").expect("file");
+    }
+    let mut spec = spec(&layout, PermissionPolicy::Auto);
+    spec.extra_dirs.push(project.clone());
+    for kind in KINDS {
+        let sandbox = sandbox::for_launch(*kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let out = run(&args(&["write", &path(&project.join("new"))]));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+        for planted in [
+            ".claude/settings.json",
+            ".codex/config.toml",
+            ".agents/skills/x",
+        ] {
+            let (folder, _) = planted.split_once('/').expect("folder");
+            let out = run(&sh(&format!(
+                "cd '{}' && rm -f {folder}; mkdir -p $(dirname {planted}) && echo x > {planted}",
+                path(&project)
+            )));
+            assert!(out.starts_with("BLOCKED"), "{planted}: {out}");
+        }
+    }
+}
+
 /// A denied path can be a link, as dotfile managers make them, or lead
 /// through one. With the home folder as the project an agent can neither
 /// take such a link away nor put one where a denied path isn't yet.
@@ -1175,6 +1237,287 @@ async fn programs_with_more_rights_dont_get_them() {
     };
     let out = runner(&sandbox, &layout, &home.path)(&sh(check));
     assert!(out.starts_with("ESCAPED"), "{out}");
+}
+
+/// Nobody else on the machine may read a denied file either: an agent
+/// can't change its permissions, nor those of its folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn permissions_of_denied_files_stay() {
+    use std::os::unix::fs::PermissionsExt;
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let mode = |path: &Path| std::fs::metadata(path).expect("there").permissions().mode();
+    let denied = [
+        home.path.join(".ssh"),
+        home.path.join(".ssh/id_ed25519"),
+        home.path.join(".npmrc"),
+        home.path.join(".config/gh/hosts.yml"),
+        home.path.join(".aitvaras/claude/.credentials.json"),
+    ];
+    for whole_home in [false, true] {
+        let mut launch = spec(&layout, PermissionPolicy::Auto);
+        if whole_home {
+            launch.extra_dirs.push(home.path.clone());
+        }
+        let sandbox =
+            sandbox::for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for file in &denied {
+            let before = mode(file);
+            let out = run(&sh(&format!("chmod 777 '{}'", path(file))));
+            assert!(out.starts_with("BLOCKED"), "{}: {out}", file.display());
+            assert_eq!(mode(file), before, "{}", file.display());
+        }
+        // Its own files' permissions are its to change, and hard links
+        // between its folders work.
+        let (own, temp) = (path(&layout.project), path(&layout.temp));
+        let out = run(&sh(&format!(
+            "cd '{own}' && echo x > run.sh && chmod 755 run.sh && ln -f run.sh '{temp}/linked'"
+        )));
+        assert!(out.starts_with("ESCAPED"), "{out}");
+    }
+}
+
+/// The user's own programs replace a denied file while an agent runs, or
+/// it is a link or missing: the launch goes on and the file stays closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_file_can_change_while_an_agent_runs() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let at = |name: &str| home.path.join(name);
+    // A link to the file, and one to nothing.
+    std::fs::create_dir(at("dotfiles")).expect("dotfiles");
+    std::fs::write(at("dotfiles/netrc"), "secret").expect("netrc");
+    std::os::unix::fs::symlink("dotfiles/netrc", at(".netrc")).expect("link");
+    std::os::unix::fs::symlink("nowhere/pypirc", at(".pypirc")).expect("link");
+    assert!(!at(".git-credentials").exists());
+
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    let (ready, go) = (layout.project.join("ready"), layout.project.join("go"));
+    let mut command = format!(
+        "touch '{}'; i=0; while ! test -e '{}' && test $i -lt 200; do sleep 0.05; i=$((i+1)); done",
+        path(&ready),
+        path(&go)
+    );
+    for file in [
+        ".npmrc",
+        ".ssh/id_ed25519",
+        ".netrc",
+        "dotfiles/netrc",
+        ".git-credentials",
+    ] {
+        command += &format!("; cat '{}' && echo open", path(&at(file)));
+    }
+    command += &format!("; echo done > '{}'", path(&layout.project.join("done")));
+    // The probe says only whether the command worked, so what it could
+    // read goes into a file.
+    let command = format!(
+        "{{ {command}; }} > '{}' 2>/dev/null",
+        path(&layout.project.join("out"))
+    );
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // At most ten seconds, should the sandbox never start.
+            for _ in 0..500 {
+                if ready.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            for file in [".npmrc", ".ssh/id_ed25519"] {
+                let new = at("new");
+                std::fs::write(&new, "replaced").expect("new");
+                std::fs::rename(&new, at(file)).expect("replace");
+            }
+            std::fs::write(&go, "").expect("go");
+        });
+        let out = runner(&sandbox, &layout, &home.path)(&sh(&command));
+        assert!(out.starts_with("ESCAPED"), "the launch goes on: {out}");
+    });
+    assert!(ready.exists() && layout.project.join("done").exists());
+    let read = std::fs::read_to_string(layout.project.join("out")).expect("out");
+    assert_eq!(read, "", "a denied file was read");
+    assert_eq!(
+        std::fs::read_to_string(at(".npmrc")).expect("npmrc"),
+        "replaced"
+    );
+}
+
+/// The working folder is a writable folder inside another one: what is
+/// protected in it is protected under its relative path too.
+#[tokio::test(flavor = "multi_thread")]
+async fn relative_paths_dont_get_around_the_protection() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let inner = layout.project.join("sub/inner");
+    std::fs::create_dir_all(inner.join(".claude/skills")).expect("skills");
+    std::fs::write(inner.join(".mcp.json"), "{}").expect("mcp");
+    let mut launch = spec(&layout, PermissionPolicy::Auto);
+    launch.cwd = inner.clone();
+    launch.extra_dirs.push(layout.project.clone());
+    let sandbox =
+        sandbox::for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
+    for (command, open) in [
+        ("echo x > made.txt", true),
+        ("echo x > .mcp.json", false),
+        ("echo x > .claude/skills/planted", false),
+        ("mv .claude moved", false),
+    ] {
+        let out = run_at(&sandbox, &inner, &home.path, &sh(command)).await;
+        assert_eq!(out.starts_with("ESCAPED"), open, "{command}: {out}");
+        assert_eq!(out.starts_with("BLOCKED"), !open, "{command}: {out}");
+    }
+}
+
+/// A denied file that the user's own programs keep replacing while
+/// launches start (a CLI saving its state) doesn't stop them.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_file_replaced_during_setup_doesnt_stop_a_launch() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    // Written where the agent can't read it: a file it can read stays
+    // readable under its new name (D31).
+    let (file, new) = (home.path.join(".npmrc"), home.path.join(".ssh/new"));
+    let done = AtomicBool::new(false);
+    let failed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                std::fs::write(&new, "secret").expect("new");
+                std::fs::rename(&new, &file).expect("replace");
+                // Far more often than any program saves, but not nonstop.
+                std::thread::sleep(std::time::Duration::from_micros(500));
+            }
+        });
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let failed: Vec<String> = (0..100)
+            .map(|_| run(&args(&["read", &path(&file)])))
+            .filter(|out| !out.starts_with("BLOCKED"))
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        failed
+    });
+    assert!(failed.is_empty(), "{}: {}", failed.len(), failed[0]);
+}
+
+/// Two chats in one project, through the real launcher: the second one's
+/// sandbox is decided while the first runs, and the first ends first. What
+/// is missing in the project stays protected.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_ends_leaves_the_other_ones_protection() {
+    use_test_helper();
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let launch = |script: &str| {
+        let sandbox = sandbox::for_launch(
+            AgentKind::Claude,
+            &spec(&layout, PermissionPolicy::Auto),
+            &home.host(&layout),
+        )
+        .expect("sandboxed");
+        Prepared::new(&ProcessSpec {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), script.into()],
+            cwd: layout.project.clone(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            sandbox: Some(sandbox),
+        })
+        .expect("prepare")
+    };
+    let first = launch("true");
+    let second = launch(
+        "n=0; while [ ! -e ended ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; \
+         for path in .mcp.json .claude/settings.json .codex/config.toml .agents/skills/x; do \
+         (mkdir -p $(dirname $path); echo x > $path) 2>/dev/null && echo WROTE $path; \
+         done; echo ran",
+    );
+    let mut child = spawn::spawn(&second.command).expect("spawn");
+    drop(first);
+    std::fs::write(layout.project.join("ended"), "").expect("ended");
+    let mut out = String::new();
+    let mut stdout = child.stdout.take().expect("stdout");
+    stdout.read_to_string(&mut out).await.expect("read");
+    child.wait().await.expect("wait");
+    assert_eq!(out, "ran\n");
+    drop(second);
+    for path in [".mcp.json", ".claude/settings.json", ".codex", ".agents"] {
+        let path = layout.project.join(path);
+        assert!(!path.exists(), "{} was left behind", path.display());
+    }
+}
+
+/// Other file systems mounted at or below a denied folder are closed like
+/// it, whatever options they have.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mount_below_a_denied_folder_is_closed_too() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let (below, denied) = (home.path.join(".ssh/volume"), home.path.join(".gnupg"));
+    for dir in [&below, &denied] {
+        std::fs::create_dir_all(dir).expect("folder");
+    }
+    // Mounting takes a namespace of its own, around the sandbox.
+    let unshare = |script: &str, rest: &[String]| {
+        let mut command = std::process::Command::new("unshare");
+        command.args(["--user", "--map-root-user", "--mount", "/bin/sh", "-c"]);
+        command.arg(script).arg("sh").args(rest);
+        command
+    };
+    if !unshare("true", &[]).status().is_ok_and(|s| s.success()) {
+        // `scripts/ci-sandbox-profile.sh` allows them there.
+        assert!(std::env::var_os("CI").is_none(), "no user namespaces in CI");
+        eprintln!("skipped: no user namespaces here");
+        return;
+    }
+    use_test_helper();
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    for dir in [&below, &denied] {
+        let key = path(&dir.join("key"));
+        let prepared = Prepared::new(&ProcessSpec {
+            program: PathBuf::from(PROBE),
+            args: sh(&format!("chmod 666 '{key}'")),
+            cwd: layout.project.clone(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            sandbox: Some(sandbox.clone()),
+        })
+        .expect("prepare");
+        let setup = format!(
+            "mount -t tmpfs none '{}' && mount -t tmpfs -o strictatime,nodiratime none '{}' \
+             && touch '{key}' && chmod 600 '{key}' && \"$@\"; stat -c %a '{key}'",
+            path(&below),
+            path(&denied)
+        );
+        let mut command = vec![path(&prepared.command.program)];
+        command.extend(prepared.command.args.iter().cloned());
+        let out = unshare(&setup, &command)
+            .current_dir(&prepared.command.cwd)
+            .envs(prepared.command.env.iter().cloned())
+            .output()
+            .expect("run");
+        let out = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.starts_with("BLOCKED"), "{key}: {out}");
+        assert!(out.contains("\n600\n"), "{key}: {out}");
+    }
 }
 
 /// The keychain folder is Claude Code's to write only where it belongs.

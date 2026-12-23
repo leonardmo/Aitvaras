@@ -906,6 +906,20 @@ async fn shut_down(agent: &FakeAgent) -> bool {
     false
 }
 
+/// Sweeps until it ended the agent. The sweep skips a chat whose send is
+/// still returning, and the card shows just before that, so the first one
+/// may come too early. The app sweeps again too.
+async fn swept(s: &Setup, agent: &FakeAgent) -> bool {
+    for _ in 0..500 {
+        s.service.end_full_access_sweep().await;
+        if agent.shut_down.load(Ordering::SeqCst) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
 /// Whether the agent ends within a moment: for a turn that must go on.
 async fn shut_down_soon(agent: &FakeAgent) -> bool {
     for _ in 0..30 {
@@ -1111,8 +1125,10 @@ async fn the_sweep_ends_full_access_at_the_card() {
     assert!(!outside.shut_down.load(Ordering::SeqCst));
 
     s.clock.advance_ms(61 * 60_000);
-    s.service.end_full_access_sweep().await;
-    assert!(shut_down(&outside).await, "the agent outside ends");
+    assert!(
+        swept(&s, &outside).await,
+        "the sweep ends the agent outside"
+    );
     let record = s.chat(chat);
     assert!(record.sandboxed());
     assert_eq!(record.full_access_until_ms, None);
@@ -1125,4 +1141,167 @@ async fn the_sweep_ends_full_access_at_the_card() {
     let codex = next_agent(&s, &fake, 3).await;
     assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
     assert!(s.chat(chat).sandboxed());
+}
+
+/// A sandboxed chat whose old agent is still alive while a message waits
+/// for the handover card.
+async fn card_with_the_old_agent_alive(s: &Setup, fake: &FakeLauncher) -> (ChatId, Arc<FakeAgent>) {
+    let chat = long_chat(s, fake).await;
+    let claude = fake.latest();
+    s.service.send(chat, "before").await.unwrap();
+    wait_sent(&claude, 8).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    claude.end_turn();
+    idle(s, chat, ChatStatus::NeedsYou).await;
+    assert!(!claude.shut_down.load(Ordering::SeqCst), "still alive");
+    (chat, claude)
+}
+
+/// #425: a turn the old agent starts itself at the card isn't part of the
+/// user's last turn. When it fails, there is nothing to retry: the
+/// message before the card was answered long ago and isn't sent again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_own_turn_at_the_card_doesnt_offer_the_previous_message() {
+    use aitvaras_agents::{FailureKind, TurnOrigin, WakeReason};
+    use aitvaras_store::turns;
+    let (s, fake) = with_models().await;
+    let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+    let last = |s: &Setup| s.store.read(|c| turns::last_input(c, chat)).unwrap();
+    assert_eq!(last(&s).as_deref(), Some("before"));
+
+    claude.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    idle(&s, chat, ChatStatus::Running).await;
+    assert_eq!(last(&s), None, "its own turn has no message");
+    claude.emit(turn_ended(TurnOutcome::Failed(FailureKind::Crashed)));
+    idle(&s, chat, ChatStatus::Failed).await;
+
+    assert_eq!(last(&s), None, "nothing to retry");
+    let queue: Vec<String> = s.queue(chat).into_iter().map(|q| q.text).collect();
+    assert_eq!(queue, ["go on"], "the held message waits, once");
+    assert_eq!(wait_sent(&claude, 8).await.len(), 8, "nothing was resent");
+}
+
+/// #425: while a turn the old agent started itself is open at the card,
+/// the card's answer would end that agent mid-turn. It is refused with the
+/// reason, in every form; the turn and its request go on, the message
+/// stays held, and the card is answered once the turn has ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_card_isnt_answered_while_an_own_turn_is_open() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    let (s, fake) = with_models().await;
+    let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+    claude.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    let request = asks(&s, chat, &claude).await;
+
+    for answer in [
+        HandoverAnswer::Send(Choice::Shorten),
+        HandoverAnswer::Send(Choice::Summarize),
+        HandoverAnswer::Cancel,
+    ] {
+        let refused = s.service.answer_handover(chat, answer).await;
+        let Err(ChatError::Invalid(reason)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(reason.contains("still working"), "{reason}");
+    }
+    assert!(!shut_down_soon(&claude).await, "its turn goes on");
+    assert_eq!(s.queue(chat).len(), 1, "the message stays held");
+    assert_eq!(fake.launched(), 1, "nothing started");
+    s.service
+        .answer_plan(chat, &request, true, None)
+        .await
+        .unwrap();
+
+    idle(&s, chat, ChatStatus::Running).await;
+
+    // The turn ends, the card is back, and its answer sends the message.
+    claude.end_turn();
+    idle(&s, chat, ChatStatus::NeedsYou).await;
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    assert!(s.queue(chat).is_empty());
+}
+
+/// Review of #425: a second answer to the card (a double click, another
+/// device) that arrives while the first one's switch is under way waits
+/// for it and then sees what it did. It is never applied over the new
+/// agent's turn: nothing is sent into that turn, the chat stays Running,
+/// and the card doesn't come back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_answer_during_the_switch_changes_nothing() {
+    let (s, fake) = with_models().await;
+    let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+    s.service.send(chat, "second").await.unwrap();
+    // Ending the old agent takes a while: the switch holds the chat then.
+    claude.shutdown_ms.store(300, Ordering::SeqCst);
+
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    for _ in 0..500 {
+        if claude.shut_down.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    assert!(claude.shut_down.load(Ordering::SeqCst), "the switch began");
+    for answer in [
+        HandoverAnswer::Send(Choice::Shorten),
+        HandoverAnswer::Send(Choice::Summarize),
+        HandoverAnswer::Cancel,
+    ] {
+        let late = s.service.answer_handover(chat, answer).await;
+        assert!(late.is_err(), "{late:?}");
+    }
+
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(codex.sent(), ["go on"], "nothing went into its turn");
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    let card = s.store.read(|conn| backends::wait(conn, chat)).unwrap();
+    assert_eq!(card, None, "the card is gone");
+    let queue: Vec<String> = s.queue(chat).into_iter().map(|q| q.text).collect();
+    assert_eq!(queue, ["second"], "the next message waits its turn");
+}
+
+/// Review of #425: Send and Cancel answered at the same moment (two
+/// devices). Whichever wins, no card is left for a message that is gone:
+/// either the message went to the new agent, or it came back for the
+/// editor and nothing waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_and_cancel_at_once_leave_no_card_without_a_message() {
+    for _ in 0..6 {
+        let (s, fake) = with_models().await;
+        let (chat, _claude) = card_with_the_old_agent_alive(&s, &fake).await;
+        let (sent, cancelled) = tokio::join!(
+            s.service
+                .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten)),
+            s.service.answer_handover(chat, HandoverAnswer::Cancel),
+        );
+        let returned = matches!(cancelled, Ok(Some(_)));
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let card = s.store.read(|conn| backends::wait(conn, chat)).unwrap();
+        let queue = s.queue(chat);
+        if returned {
+            assert!(queue.is_empty(), "given back, not queued too");
+            assert_eq!(card, None, "{sent:?} {cancelled:?}");
+            assert_eq!(fake.launched(), 1, "and not sent");
+            assert_ne!(s.chat(chat).status, ChatStatus::NeedsYou);
+        } else {
+            let codex = next_agent(&s, &fake, 2).await;
+            assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+            assert!(queue.is_empty());
+        }
+    }
 }

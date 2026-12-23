@@ -100,7 +100,14 @@ final class AgentsAndProjectsTests: XCTestCase {
         // first account leaves the machine's own login alone.
         try await session.core.removeAgent(account: ChatAgent.claudeCode.backend)
         XCTAssertFalse(clis.log.contains("logout"), clis.log)
-        try await session.core.removeAgent(account: work.id)
+        do {
+            try await session.core.removeAgent(account: work.id)
+            XCTFail("the stand-in's sign-out fails, and the user has to know")
+        } catch {
+            let message = AppSession.describe(error)
+            XCTAssertTrue(message.contains("is removed, but couldn't be signed out"), message)
+        }
+        try await until("its removal all the same") { session.accounts(on: .mac)?.isEmpty == true }
         XCTAssertTrue(clis.log.contains("claude auth logout"), "its own accounts do sign out")
     }
 

@@ -157,6 +157,25 @@ pub fn ensure_account_home(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Why [`ensure_account_home`] failed for `dir`, in words for the user.
+pub fn account_home_error(dir: &Path, error: &std::io::Error) -> String {
+    account_home_error_in(dir, error, aitvaras_sandbox::container_mode())
+}
+
+fn account_home_error_in(dir: &Path, error: &std::io::Error, container: bool) -> String {
+    let why = format!(
+        "the account's folder {} can't be used: {error}",
+        dir.display()
+    );
+    // The image prepares the default homes only (D31), and the folder
+    // around them belongs to root.
+    if container && error.kind() == std::io::ErrorKind::PermissionDenied {
+        format!("{why}. In the container image only each agent's first account works for now")
+    } else {
+        why
+    }
+}
+
 /// [`CODEX_HOME_DIR`] below `home`.
 pub fn codex_home(home: &Path) -> PathBuf {
     home.join(CODEX_HOME_DIR)
@@ -715,4 +734,27 @@ pub fn locate(
     candidates
         .into_iter()
         .find(|candidate| is_executable(candidate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a folder the image keeps from the service is the image's doing.
+    #[test]
+    fn the_container_image_is_named_as_the_reason_only_there() {
+        let dir = Path::new("/home/user/.aitvaras/accounts/codex-a1");
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let hint = "container image only each agent's first account";
+        for (error, container, hinted) in [
+            (&denied, true, true),
+            (&denied, false, false),
+            (&full, true, false),
+        ] {
+            let text = account_home_error_in(dir, error, container);
+            assert!(text.contains("accounts/codex-a1 can't be used: "), "{text}");
+            assert_eq!(text.contains(hint), hinted, "{text}");
+        }
+    }
 }

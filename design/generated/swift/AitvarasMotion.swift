@@ -50,6 +50,11 @@ public enum AitvarasMotion {
         Aitvaras.Open.all,
         Aitvaras.QueuedDelivered.all,
         Aitvaras.Popover.all,
+        Phone.OpenChat.all,
+        Phone.Search.all,
+        Phone.ChangePlace.all,
+        Phone.Sheet.all,
+        Phone.Start.all,
     ]
 
     public enum Activity {
@@ -190,6 +195,54 @@ public enum AitvarasMotion {
             public static let popoverOpacity = Track(target: "popover", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
             public static let popoverOffsetY = Track(target: "popover", property: .offsetY, from: .number(-4), to: .number(0), delay: 0, animation: AitvarasTokens.Spring.snappy)
             public static let all = Choreography(name: "aitvaras.popover", motionClass: .interface, tracks: [popoverOpacity, popoverOffsetY])
+        }
+    }
+
+    public enum Phone {
+        /// A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture drives it with the finger.
+        public enum OpenChat {
+            public static let chatOffsetX = Track(target: "chat", property: .offsetX, from: .named("100%"), to: .number(0), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            public static let listOffsetX = Track(target: "list", property: .offsetX, from: .number(0), to: .number(-84), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            /// the outline itself widens; its corners stay
+            public static let dockGlassFrame = Track(target: "dock.glass", property: .frame, from: nil, to: .named("composer"), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            /// the circle shrinks and moves into the glass, never scaled
+            public static let dockAitvarasFrame = Track(target: "dock.aitvaras", property: .frame, from: nil, to: .named("composer.send"), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            public static let dockPlacesOpacity = Track(target: "dock.places", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
+            public static let dockComposerOpacity = Track(target: "dock.composer", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
+            public static let all = Choreography(name: "phone.openChat", motionClass: .interface, tracks: [chatOffsetX, listOffsetX, dockGlassFrame, dockAitvarasFrame, dockPlacesOpacity, dockComposerOpacity])
+        }
+        /// The floating bar becomes the search field and rides up on the keyboard.
+        public enum Search {
+            /// as in phone.openChat
+            public static let dockGlassFrame = Track(target: "dock.glass", property: .frame, from: nil, to: .named("search"), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            public static let dockAitvarasOpacity = Track(target: "dock.aitvaras", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard))
+            public static let dockPlacesOpacity = Track(target: "dock.places", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
+            public static let dockSearchOpacity = Track(target: "dock.search", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
+            public static let all = Choreography(name: "phone.search", motionClass: .interface, tracks: [dockGlassFrame, dockAitvarasOpacity, dockPlacesOpacity, dockSearchOpacity])
+        }
+        /// The selection slides to the pressed place; the places cross-fade.
+        public enum ChangePlace {
+            public static let dockSelectionOffsetX = Track(target: "dock.selection", property: .offsetX, from: nil, to: .named("place"), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            public static let placeOldOpacity = Track(target: "place.old", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard))
+            public static let placeNewOpacity = Track(target: "place.new", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard))
+            public static let all = Choreography(name: "phone.changePlace", motionClass: .interface, tracks: [dockSelectionOffsetX, placeOldOpacity, placeNewOpacity])
+        }
+        /// A sheet rises from the bottom edge and follows the finger down again.
+        public enum Sheet {
+            public static let sheetOffsetY = Track(target: "sheet", property: .offsetY, from: .named("100%"), to: .number(0), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            public static let scrimOpacity = Track(target: "scrim", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard))
+            public static let all = Choreography(name: "phone.sheet", motionClass: .interface, tracks: [sheetOffsetY, scrimOpacity])
+        }
+        /// The Aitvaras button opens the start page: the list steps back, the page fades in and rises, and the dock becomes its composer as in phone.openChat. The dragon in the button fades into the Send arrow.
+        public enum Start {
+            public static let placeOldOpacity = Track(target: "place.old", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
+            public static let startOpacity = Track(target: "start", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard))
+            public static let startOffsetY = Track(target: "start", property: .offsetY, from: .number(8), to: .number(0), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            /// as in phone.openChat
+            public static let dockGlassFrame = Track(target: "dock.glass", property: .frame, from: nil, to: .named("composer"), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            /// as in phone.openChat
+            public static let dockAitvarasFrame = Track(target: "dock.aitvaras", property: .frame, from: nil, to: .named("composer.send"), delay: 0, animation: AitvarasTokens.Spring.snappy)
+            public static let all = Choreography(name: "phone.start", motionClass: .interface, tracks: [placeOldOpacity, startOpacity, startOffsetY, dockGlassFrame, dockAitvarasFrame])
         }
     }
 }

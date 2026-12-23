@@ -28,8 +28,9 @@ The core groups a turn's work (`aitvaras-viewmodels`, `turn_activity.rs`):
 - Claude doesn't mark its narration: a sentence that a later call follows is
   narration. While the turn runs, the newest sentence waits in the panel; if
   the turn ends with it, it is the answer and moves to the chat.
-- In the chat as before: cards, calls with a warning (D30), calls that use
-  the memory, longer messages between calls, and the answer.
+- In the chat as before: cards, calls with a warning (D30), calls the reviewer
+  would have stopped (D33), calls that use the memory, longer messages between
+  calls, and the answer.
 - A turn with a plan, at least two calls, or one call and two sentences of
   narration has a panel. With one call, or none yet, it has only the pill. A finished turn without calls has neither.
 

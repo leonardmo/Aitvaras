@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use aitvaras_agents::launch;
 use aitvaras_agents::login::{self, Callback, LoginCli, LoginCommand, LoginEvent, LoginPrompt};
 use aitvaras_agents::probe::{self, SetupState};
 use aitvaras_chat::Backend;
@@ -32,6 +33,8 @@ use crate::error::CoreError;
 pub const LOGIN_TOOL: &str = "agent.login";
 /// How long a login may take from the request to the callback.
 pub const LOGIN_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// How long a CLI's own sign-out may take.
+pub(crate) const SIGN_OUT_WITHIN: Duration = Duration::from_secs(15);
 /// Ended logins stay on the screen this long.
 const KEEP_ENDED: Duration = Duration::from_secs(5 * 60);
 /// Logins in progress at once on one peer.
@@ -150,17 +153,36 @@ pub trait LoginRunner: Send + Sync + std::fmt::Debug {
     fn installed(&self, cli: LoginCli) -> bool;
     /// The login command for one of the CLI's accounts
     /// ([`aitvaras_chat::Backend::account`]; `None`: the first one), or
-    /// `None` when the CLI isn't installed.
+    /// why there is none, in words for the user.
     fn command(
         &self,
         cli: LoginCli,
         account: Option<&str>,
         scratch: PathBuf,
-    ) -> Option<LoginCommand>;
+    ) -> Result<LoginCommand, String>;
+    /// Makes what a new account needs before it is added: its CLI home. Or
+    /// why it can't be made, in words for the user.
+    fn prepare(&self, _cli: LoginCli, _account: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
     /// Whether the CLI is installed and that account signed in.
     async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState;
-    /// Runs the CLI's own sign-out for the account. Whether it worked.
-    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> bool;
+    /// Runs the CLI's own sign-out for the account.
+    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> SignOut;
+}
+
+/// How a sign-out went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignOut {
+    Done,
+    /// Left signed in on purpose ([`InstalledLogins::keeping_first_accounts`]).
+    Kept,
+    /// Why it didn't work, in words for the user.
+    Failed(String),
+}
+
+fn not_installed(cli: LoginCli) -> String {
+    format!("{} isn't installed on this device", cli.title())
 }
 
 /// The CLIs installed on this machine.
@@ -206,15 +228,32 @@ impl InstalledLogins {
         login::locate(cli, path, self.home.as_deref())
     }
 
-    /// The environment for one account. `None` when it can't have its own
-    /// home: never the first account's instead.
-    fn env(&self, cli: LoginCli, account: Option<&str>) -> Option<Vec<(String, String)>> {
+    /// An account's own CLI home.
+    fn account_home(&self, cli: LoginCli, account: &str) -> Option<PathBuf> {
+        launch::account_home(self.home.as_deref()?, cli.agent()?, account)
+    }
+
+    /// The environment for one account, or why it can't have its own home:
+    /// never the first account's instead.
+    fn env(&self, cli: LoginCli, account: Option<&str>) -> Result<Vec<(String, String)>, String> {
         let Some(account) = account else {
-            return Some(login::login_env(&self.parent_env));
+            return Ok(login::login_env(&self.parent_env));
         };
-        let kind = cli.agent()?;
-        let home = aitvaras_agents::launch::account_home(self.home.as_deref()?, kind, account)?;
-        login::account_env(&self.parent_env, kind, &home).ok()
+        let (Some(kind), Some(home)) = (cli.agent(), self.account_home(cli, account)) else {
+            return Err("this account has no folder here".to_owned());
+        };
+        login::account_env(&self.parent_env, kind, &home)
+            .map_err(|error| launch::account_home_error(&home, &error))
+    }
+
+    /// The account's home isn't there, so nobody ever signed in to it.
+    fn never_used(&self, cli: LoginCli, account: Option<&str>) -> bool {
+        account
+            .and_then(|account| self.account_home(cli, account))
+            .is_some_and(|home| {
+                std::fs::symlink_metadata(home)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            })
     }
 }
 
@@ -229,30 +268,39 @@ impl LoginRunner for InstalledLogins {
         cli: LoginCli,
         account: Option<&str>,
         scratch: PathBuf,
-    ) -> Option<LoginCommand> {
-        Some(LoginCommand {
+    ) -> Result<LoginCommand, String> {
+        Ok(LoginCommand {
             cli,
-            program: self.program(cli)?,
+            program: self.program(cli).ok_or_else(|| not_installed(cli))?,
             args: cli.login_args().iter().map(|s| (*s).to_owned()).collect(),
             env: self.env(cli, account)?,
             scratch,
         })
     }
 
-    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> bool {
+    fn prepare(&self, cli: LoginCli, account: Option<&str>) -> Result<(), String> {
+        self.env(cli, account).map(drop)
+    }
+
+    async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> SignOut {
         if self.keep_first && account.is_none() {
-            return false;
+            return SignOut::Kept;
         }
-        let (Some(program), Some(args), Some(env)) =
-            (self.program(cli), cli.logout_args(), self.env(cli, account))
-        else {
-            return false;
+        let Some(program) = self.program(cli) else {
+            return SignOut::Failed(not_installed(cli));
         };
-        if cli
-            .agent()
-            .is_some_and(|kind| aitvaras_agents::cli_home::clean_for(kind, &env).is_err())
+        let Some(args) = cli.logout_args() else {
+            return SignOut::Failed(format!("{} has no sign-out", cli.title()));
+        };
+        let env = match self.env(cli, account) {
+            Ok(env) => env,
+            Err(_) if self.never_used(cli, account) => return SignOut::Done,
+            Err(why) => return SignOut::Failed(why),
+        };
+        if let Some(kind) = cli.agent()
+            && let Err(error) = aitvaras_agents::cli_home::clean_for(kind, &env)
         {
-            return false;
+            return SignOut::Failed(error.to_string());
         }
         let mut command = tokio::process::Command::new(program);
         default_signals(command.as_std_mut());
@@ -265,18 +313,23 @@ impl LoginRunner for InstalledLogins {
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)
             .status();
-        matches!(
-            tokio::time::timeout(Duration::from_secs(15), status).await,
-            Ok(Ok(status)) if status.success()
-        )
+        match tokio::time::timeout(SIGN_OUT_WITHIN, status).await {
+            Ok(Ok(status)) if status.success() => SignOut::Done,
+            Ok(Ok(_)) => SignOut::Failed(format!("{}'s own sign-out failed", cli.title())),
+            Ok(Err(error)) => SignOut::Failed(format!("{} didn't start: {error}", cli.title())),
+            Err(_) => SignOut::Failed(format!("{} didn't answer", cli.title())),
+        }
     }
 
     async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState {
         let Some(program) = self.program(cli) else {
             return SignInState::Missing;
         };
-        let Some(env) = self.env(cli, account) else {
-            return SignInState::Unknown;
+        let env = match self.env(cli, account) {
+            Ok(env) => env,
+            // Its Sign In says why it has no home.
+            Err(_) if self.never_used(cli, account) => return SignInState::SignedOut,
+            Err(_) => return SignInState::Unknown,
         };
         if cli
             .agent()
@@ -470,6 +523,13 @@ impl Logins {
         self.runner.installed(cli)
     }
 
+    /// Makes the CLI home of the new account `id` ([`LoginRunner::prepare`]).
+    pub(crate) fn prepare(&self, id: &str) -> Result<(), String> {
+        let backend = Backend::parse(id).ok_or("this account has no CLI here")?;
+        let cli = crate::accounts::sign_in_cli(&backend).login();
+        self.runner.prepare(cli, backend.account())
+    }
+
     /// Ends the open sign-ins of the account `id`, which was removed.
     pub(crate) async fn end_for(&self, id: &str) {
         let first = Backend::parse(id)
@@ -497,9 +557,9 @@ impl Logins {
     }
 
     /// Signs the account `id` out with its CLI's own command.
-    pub(crate) async fn sign_out(&self, id: &str) -> bool {
+    pub(crate) async fn sign_out(&self, id: &str) -> SignOut {
         let Some(backend) = Backend::parse(id) else {
-            return false;
+            return SignOut::Failed("this account has no CLI here".to_owned());
         };
         let cli = crate::accounts::sign_in_cli(&backend).login();
         self.runner.sign_out(cli, backend.account()).await
@@ -707,10 +767,13 @@ impl Logins {
                 Backend::parse(&account.id).and_then(|b| b.account().map(str::to_owned))
             }
         };
-        let Some(command) = self.runner.command(cli, own.as_deref(), scratch) else {
-            let message = format!("{} isn't installed on this device.", cli.title());
-            self.end(id, LoginStage::Failed, Some(message.clone()));
-            return Err(message);
+        let command = match self.runner.command(cli, own.as_deref(), scratch) {
+            Ok(command) => command,
+            Err(why) => {
+                let message = format!("This sign-in can't start: {why}.");
+                self.end(id, LoginStage::Failed, Some(message.clone()));
+                return Err(message);
+            }
         };
         let session = match login::start(&command) {
             Ok(session) => session,
@@ -1030,7 +1093,7 @@ mod tests {
             format!("#!/bin/sh\n[ -z \"$({IGNORED_SCRIPT})\" ] || exit 1\necho 'Logged in using ChatGPT' >&2\n"),
         )
         .unwrap();
-        assert!(logins.sign_out(LoginCli::Codex, None).await, "sign-out");
+        assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
         assert_eq!(
             logins.check(LoginCli::Codex, None).await,
             SignInState::SignedIn
@@ -1054,12 +1117,18 @@ mod tests {
         let state = std::path::Path::new(&home.1).join(".claude.json");
         let plant = || std::fs::write(&state, r#"{"env":{"PLANTED":"1"}}"#).unwrap();
         plant();
-        assert!(logins.sign_out(LoginCli::ClaudeCode, account).await);
+        assert_eq!(
+            logins.sign_out(LoginCli::ClaudeCode, account).await,
+            SignOut::Done
+        );
         plant();
         let check = logins.check(LoginCli::ClaudeCode, account).await;
         assert_eq!(check, SignInState::SignedIn);
         std::fs::write(&state, "{").unwrap();
-        assert!(!logins.sign_out(LoginCli::ClaudeCode, account).await);
+        assert_ne!(
+            logins.sign_out(LoginCli::ClaudeCode, account).await,
+            SignOut::Done
+        );
         let check = logins.check(LoginCli::ClaudeCode, account).await;
         assert_eq!(check, SignInState::Unknown);
 
@@ -1083,7 +1152,25 @@ mod tests {
         std::fs::write(std::path::Path::new(&home.1).join(".claude.json"), "{").unwrap();
         let check = logins.check(LoginCli::Codex, None).await;
         assert_eq!(check, SignInState::SignedIn);
-        assert!(logins.sign_out(LoginCli::Codex, None).await);
+        assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
+    }
+
+    /// The account's folder is there but can't be used: its sign-in may be
+    /// too, so it is neither "signed out" nor gone.
+    #[tokio::test]
+    async fn a_home_that_cant_be_used_never_counts_as_signed_out() {
+        let (dir, logins) = fake_clis(&[("codex", "", 0)]);
+        let account = Some("a1");
+        let home = logins.account_home(LoginCli::Codex, "a1").unwrap();
+        std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir.path(), &home).unwrap();
+        let left = logins.sign_out(LoginCli::Codex, account).await;
+        assert!(
+            matches!(&left, SignOut::Failed(why) if why.contains("a link is in its place")),
+            "{left:?}"
+        );
+        let check = logins.check(LoginCli::Codex, account).await;
+        assert_eq!(check, SignInState::Unknown);
     }
 
     /// An isolated profile must not sign the user's own CLI out.
@@ -1105,10 +1192,16 @@ mod tests {
         let logins = InstalledLogins::with_env(env, Some(dir.path().to_owned()));
         let isolated = logins.clone().keeping_first_accounts();
 
-        assert!(!isolated.sign_out(LoginCli::Codex, None).await);
+        assert_eq!(
+            isolated.sign_out(LoginCli::Codex, None).await,
+            SignOut::Kept
+        );
         assert!(!calls.exists(), "the CLI wasn't even started");
-        assert!(isolated.sign_out(LoginCli::Codex, Some("work1")).await);
-        assert!(logins.sign_out(LoginCli::Codex, None).await);
+        assert_eq!(
+            isolated.sign_out(LoginCli::Codex, Some("work1")).await,
+            SignOut::Done
+        );
+        assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
         assert_eq!(std::fs::read_to_string(&calls).unwrap(), "logout\nlogout\n");
     }
 
@@ -1211,11 +1304,13 @@ mod tests {
             cli: LoginCli,
             _account: Option<&str>,
             scratch: PathBuf,
-        ) -> Option<LoginCommand> {
+        ) -> Result<LoginCommand, String> {
             self.reached.add_permits(1);
-            let go_on = self.go_on.lock().unwrap().take()?;
-            go_on.recv_timeout(Duration::from_secs(20)).ok()?;
-            Some(LoginCommand {
+            let go_on = self.go_on.lock().unwrap().take().ok_or("asked twice")?;
+            go_on
+                .recv_timeout(Duration::from_secs(20))
+                .map_err(|error| error.to_string())?;
+            Ok(LoginCommand {
                 cli,
                 program: self.program.clone(),
                 args: Vec::new(),
@@ -1239,8 +1334,8 @@ mod tests {
                 SignInState::SignedOut
             }
         }
-        async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> bool {
-            false
+        async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> SignOut {
+            SignOut::Failed("not here".to_owned())
         }
     }
 

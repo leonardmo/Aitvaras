@@ -556,6 +556,15 @@ impl ChatService {
                     return Ok(id);
                 }
                 let id = match dequeue {
+                    // Given back meanwhile (Cancel right after another
+                    // answer): there is nothing to hold a card for.
+                    Some(id)
+                        if !turns::queue(ctx.conn(), chat)?
+                            .iter()
+                            .any(|item| item.id == id) =>
+                    {
+                        return Err(StoreError::Refused("the message left the queue"));
+                    }
                     Some(id) => id,
                     None => {
                         if let Some(delivery) = delivery
@@ -663,6 +672,20 @@ impl ChatService {
         chat: ChatId,
         answer: HandoverAnswer,
     ) -> Result<Option<Returned>, ChatError> {
+        // Serialized with turn starts and with other answers. A switch can
+        // replace the session while this waits (an earlier answer's): then
+        // again, on the one that replaced it.
+        let (session, sending) = loop {
+            let record = self.record(chat).await?;
+            let session = self.session(&record, parse_agent(record.running_agent())?);
+            let sending = Arc::clone(&session.sending).lock_owned().await;
+            if self.is_current(&session) {
+                break (session, sending);
+            }
+        };
+        // Read under the lock: what an earlier answer did is seen, so a
+        // second one (a double click, another device) never works from
+        // the card as it was.
         let record = self.record(chat).await?;
         let wait = self
             .read(move |store| store.read(|conn| Wait::read(conn, chat)))
@@ -670,6 +693,14 @@ impl ChatService {
             .ok_or(ChatError::NotFound("message waiting for a handover choice"))?;
         if wait.summarizing(record.status) {
             return Err(ChatError::Busy);
+        }
+        // A turn is open: one the old agent started itself at the card
+        // (#425), or the held message's own after an earlier answer. The
+        // answer would end the agent mid-turn, with what it asked and did.
+        if session.state.lock().await.edit_turn.is_some() {
+            return Err(ChatError::Invalid(
+                "The agent is still working. Answer the card when its turn has ended.".into(),
+            ));
         }
         match answer {
             HandoverAnswer::Cancel => {
@@ -690,6 +721,7 @@ impl ChatService {
                         Ok(item)
                     })
                     .await?;
+                drop(sending);
                 self.kick_queue(chat);
                 let Some(item) = taken else {
                     return Ok(None);
@@ -733,6 +765,7 @@ impl ChatService {
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
                     .await?;
+                drop(sending);
                 if let Err(error) = self
                     .send_note(chat, &summary_prompt(&titles.from, &titles.to))
                     .await
@@ -773,6 +806,7 @@ impl ChatService {
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
                     .await?;
+                drop(sending);
                 self.kick_queue(chat);
                 Ok(None)
             }

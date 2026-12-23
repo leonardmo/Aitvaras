@@ -71,7 +71,12 @@ Jobs run in parallel and each is required:
      pixel-exact in an offscreen window, the session against the real core
      with 100,000 entries), the gallery against its
      screenshots, app build (`make app-mac`).
-   - Android (Linux runner): build + unit tests (JVM) + screenshot tests.
+   - Android (Linux runner), on changes to `apps/android`, any of `core/`,
+     the generated Kotlin tokens or `scripts/core-android.sh`: the core built
+     for arm64, binding drift, unit and layout tests on the JVM (Robolectric:
+     the app's logic, touch targets and nothing cut off at 200% text), app
+     build. Screens against a real server are checked by hand on the emulator
+     until the weekly UI drive.
 5. **Only what changed is tested.** On PRs, the Core job's tests cover the
    crates whose files changed plus every workspace crate that depends on
    them, directly or through others, by any dependency kind
@@ -156,7 +161,8 @@ and compares it with the pictures in
 |---|---|---|
 | `make core` | Rust: fmt, clippy, tests (nextest when installed), cargo-deny when installed | ✅ |
 | `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
-| `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
+| `make app-mac` | the Mac app's build | ✅ |
+| `make bindings-android` / `make test-android` / `make app-android` | the core for Android with its Kotlin bindings / the Android app's unit and layout tests / its debug build | ✅ |
 | `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move per storage mode in `move_chats`; mirrors, Delete and Continue through the server, and removed devices coming back, in `mirror_chats`) |
 | `make e2e-mac-server` | the Mac app's session paired with a real `aitvarasd` (skipped in `make test-mac` without `AITVARASD_BIN`) | ✅ (pair by link, device page, project sync, server folder picker and default folder, reconnect, unpair) |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
@@ -289,7 +295,8 @@ cargo-deny`) to run exactly what CI runs.
   reads is tested with a stub (`KeychainKeyStoreTests`,
   `DeviceKeyAccessTests`). It checks that a good update keeps the
   designated requirement and the user's keychain search list, and
-  that each attack installs nothing: a tampered archive, an archive or
+  that each attack installs nothing: an archive changed by one bit, made
+  longer or cut short (each checked to differ from the good one), an archive or
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same
   version replayed, a feed that offers another version than the one
@@ -343,7 +350,8 @@ cargo-deny`) to run exactly what CI runs.
 - **Publishing a release** (`scripts/test-publish-release.sh`, in CI): with a
   stand-in for `gh`, a release stays a draft until both platforms' files are
   there, an older version doesn't become latest, a leftover draft or a moved
-  tag is refused, and no manual run can publish. Only a real tag shows that
+  tag is refused, a tag without its heading in `CHANGELOG.md`, or with entries
+  still under Unreleased, stops before the build, and no manual run can publish. Only a real tag shows that
   GitHub behaves like the stand-in.
 - **Update signatures** (`scripts/test-update-signature.sh`, in CI): with
   throwaway keys, the release workflows write neither the server's manifest

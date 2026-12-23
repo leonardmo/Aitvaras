@@ -20,6 +20,8 @@
 //!   `deploy/apparmor/aitvaras-sandbox`) the launch is refused. Landlock
 //!   and seccomp then forbid any further mount, so nothing below can undo
 //!   it.
+//! - **Denied paths** are mounted read-only the same way, because Landlock
+//!   doesn't cover changes to a file's permissions.
 //! - **Container mode** (`Policy::container`, the server image): the
 //!   namespaces are skipped, because Docker's default confinement refuses
 //!   them; everything else below applies unchanged.
@@ -33,9 +35,10 @@
 //!   every sibling along the way to a denied path. Listing a folder on that
 //!   way stays allowed (names only); reading or running anything inside a
 //!   denied path doesn't. A writable folder with a denied path inside gets
-//!   the same treatment: the folders on the way to it can be read but not
+//!   the same treatment: the folders on the way to it can be listed but not
 //!   written directly (a new file right in the home folder when the
-//!   project is the home folder), everything beside them can.
+//!   project is the home folder), everything beside them can. A file where
+//!   such a folder would be is like the files beside it.
 //! - **TCP:** Landlock allows connecting only to the proxy's port and
 //!   binding nothing. It filters by port, not address, so a server
 //!   elsewhere listening on that same port is reachable too (D31 notes the
@@ -248,9 +251,6 @@ pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
 /// entered the namespaces.
 #[allow(unsafe_code)]
 fn protect(policy: &Policy) -> Result<bool, SandboxError> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
     // Landlock keeps a writable folder in place unless the one around it is
     // writable too.
     let mut pins: Vec<PathBuf> = policy
@@ -282,7 +282,8 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             leaves.push(path.clone());
         }
     }
-    if pins.is_empty() && leaves.is_empty() && links.is_empty() {
+    let closed = closed_parts(policy);
+    if pins.is_empty() && leaves.is_empty() && links.is_empty() && closed.is_empty() {
         return Ok(false);
     }
     let restricted = |what: &str, error: std::io::Error| {
@@ -323,98 +324,176 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
                 std::io::Error::last_os_error(),
             ));
         }
-        let c_path = |path: &Path| {
-            CString::new(path.as_os_str().as_bytes())
-                .map_err(|_| SandboxError::Policy(format!("{} has a NUL byte", path.display())))
-        };
-        let bind = |path: &Path| -> Result<(), SandboxError> {
-            let c = c_path(path)?;
-            if libc::mount(
-                c.as_ptr(),
-                c.as_ptr(),
-                std::ptr::null(),
-                libc::MS_BIND | libc::MS_REC,
-                std::ptr::null(),
-            ) != 0
-            {
-                return Err(restricted("bind mount", std::io::Error::last_os_error()));
-            }
-            Ok(())
-        };
         // Outer folders first, so a later mount below one isn't hidden.
         pins.sort_by_key(|dir| dir.components().count());
         for dir in &pins {
-            bind(dir)?;
+            mount_over_itself(dir, None).map_err(|error| restricted("folder mount", error))?;
         }
+        // A folder inside may have a mount of its own that stays writable.
         for path in &leaves {
-            bind(path)?;
-            let c = c_path(path)?;
-            // A remount must keep the flags the mount already has (nosuid,
-            // nodev, …); the kernel locks them in a user namespace.
-            let mut stat: libc::statvfs = std::mem::zeroed();
-            if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
-                return Err(restricted("statvfs", std::io::Error::last_os_error()));
-            }
-            let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
-            for (st, ms) in [
-                (libc::ST_NOSUID, libc::MS_NOSUID),
-                (libc::ST_NODEV, libc::MS_NODEV),
-                (libc::ST_NOEXEC, libc::MS_NOEXEC),
-                (libc::ST_NOATIME, libc::MS_NOATIME),
-                (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
-                (libc::ST_RELATIME, libc::MS_RELATIME),
-            ] {
-                if stat.f_flag & st != 0 {
-                    flags |= ms;
-                }
-            }
-            if libc::mount(
-                std::ptr::null(),
-                c.as_ptr(),
-                std::ptr::null(),
-                flags,
-                std::ptr::null(),
-            ) != 0
-            {
-                return Err(restricted(
-                    "read-only remount",
-                    std::io::Error::last_os_error(),
-                ));
-            }
+            mount_over_itself(path, Some(Below::AsItIs))
+                .map_err(|error| restricted("read-only mount", error))?;
         }
-        // A symlink can't be remounted read-only (it has nothing to write);
-        // mounted over itself it can no longer be removed or replaced.
-        // Only the newer mount calls can take a symlink itself.
+        // A symlink has nothing to write; mounted over itself it can no
+        // longer be removed or replaced.
         for link in &links {
-            let c = c_path(link)?;
-            let tree = libc::syscall(
-                libc::SYS_open_tree,
-                libc::AT_FDCWD,
-                c.as_ptr(),
-                libc::OPEN_TREE_CLONE | libc::AT_SYMLINK_NOFOLLOW as libc::c_uint,
-            );
-            let Ok(tree) = libc::c_int::try_from(tree) else {
-                return Err(restricted("open_tree", std::io::Error::last_os_error()));
-            };
-            if tree < 0 {
-                return Err(restricted("open_tree", std::io::Error::last_os_error()));
-            }
-            let moved = libc::syscall(
-                libc::SYS_move_mount,
-                tree,
-                c"".as_ptr(),
-                libc::AT_FDCWD,
-                c.as_ptr(),
-                libc::MOVE_MOUNT_F_EMPTY_PATH,
-            );
-            let error = std::io::Error::last_os_error();
-            libc::close(tree);
-            if moved != 0 {
-                return Err(restricted("symlink mount", error));
-            }
+            mount_over_itself(link, None).map_err(|error| restricted("symlink mount", error))?;
+        }
+        // Last, so each takes the mounts below it along.
+        for path in &closed {
+            close(path).map_err(|error| {
+                SandboxError::Unavailable(format!("can't close {}: {error}", path.display()))
+            })?;
+        }
+        // A working folder that now lies below a mount is still the one
+        // under it, and so would every relative path be.
+        if let Ok(cwd) = std::env::current_dir() {
+            std::env::set_current_dir(cwd)
+                .map_err(|error| restricted("the working folder", error))?;
         }
     }
     Ok(true)
+}
+
+/// What a read-only mount does to the mounts below it.
+#[derive(Clone, Copy, PartialEq)]
+enum Below {
+    ReadOnly,
+    AsItIs,
+}
+
+/// The kernel's `struct mount_attr`.
+#[repr(C)]
+struct MountAttr {
+    set: u64,
+    clear: u64,
+    propagation: u64,
+    userns_fd: u64,
+}
+
+/// Mounts `path` over itself, a symlink as itself: the copy gets its
+/// options before it is in place, so there is no moment without them, and
+/// whatever was swapped in at the path isn't followed.
+#[allow(unsafe_code)]
+fn mount_over_itself(path: &Path, read_only: Option<Below>) -> std::io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    const MOUNT_ATTR_RDONLY: u64 = 1;
+    let last = std::io::Error::last_os_error;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: plain syscalls; every pointer is a NUL-terminated string or
+    // a struct that outlives its call, and the descriptor is owned here.
+    unsafe {
+        let tree = libc::syscall(
+            libc::SYS_open_tree,
+            libc::AT_FDCWD,
+            c.as_ptr(),
+            libc::OPEN_TREE_CLONE
+                | libc::OPEN_TREE_CLOEXEC
+                | (libc::AT_SYMLINK_NOFOLLOW | libc::AT_RECURSIVE) as libc::c_uint,
+        );
+        let tree = match libc::c_int::try_from(tree) {
+            Ok(tree) if tree >= 0 => OwnedFd::from_raw_fd(tree),
+            _ => return Err(last()),
+        };
+        if let Some(below) = read_only {
+            let attr = MountAttr {
+                set: MOUNT_ATTR_RDONLY,
+                clear: 0,
+                propagation: 0,
+                userns_fd: 0,
+            };
+            let recursive = if below == Below::ReadOnly {
+                libc::AT_RECURSIVE
+            } else {
+                0
+            };
+            if libc::syscall(
+                libc::SYS_mount_setattr,
+                tree.as_raw_fd(),
+                c"".as_ptr(),
+                (libc::AT_EMPTY_PATH | recursive) as libc::c_uint,
+                &attr,
+                std::mem::size_of::<MountAttr>(),
+            ) != 0
+            {
+                return Err(last());
+            }
+        }
+        if libc::syscall(
+            libc::SYS_move_mount,
+            tree.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_FDCWD,
+            c.as_ptr(),
+            libc::MOVE_MOUNT_F_EMPTY_PATH,
+        ) != 0
+        {
+            return Err(last());
+        }
+    }
+    Ok(())
+}
+
+/// Mounts a denied path read-only with everything below it. The user's own
+/// programs may replace or delete it at that moment: then it's tried again,
+/// and one that is gone needs no mount.
+fn close(path: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        let error = match mount_over_itself(path, Some(Below::ReadOnly)) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        match std::fs::symlink_metadata(path) {
+            // Gone, or in a folder this user can't open: its permissions
+            // can't be changed from here either.
+            Err(_) => return Ok(()),
+            Ok(_) if tries == 20 => return Err(error),
+            // Longer each time, 21 ms at most in all.
+            Ok(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_micros(100) * tries);
+            }
+        }
+    }
+}
+
+/// The denied paths to mount read-only: Landlock has no rule for changing a
+/// file's permissions, which would open it to the machine's other users. A
+/// denied folder with writable ones inside is taken apart around them: with
+/// a mount of their own, nothing could be hard-linked between them and
+/// another folder (a package cache and the project).
+fn closed_parts(policy: &Policy) -> Vec<PathBuf> {
+    fn add(path: &Path, writable: &[&PathBuf], parts: &mut Vec<PathBuf>) {
+        if writable.iter().any(|own| own.as_path() == path) {
+            return;
+        }
+        if !writable.iter().any(|own| own.starts_with(path)) {
+            if !parts.iter().any(|part| part == path) {
+                parts.push(path.to_path_buf());
+            }
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            // A link's own permissions mean nothing.
+            if entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
+                add(&entry.path(), writable, parts);
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    for denied in &policy.deny_read {
+        if std::fs::symlink_metadata(denied).is_ok_and(|meta| !meta.is_symlink()) {
+            let writable: Vec<&PathBuf> = policy.carved_out(denied).collect();
+            add(denied, &writable, &mut parts);
+        }
+    }
+    parts
 }
 
 /// Whether `dir` lies inside a protected folder, with no writable one in
@@ -482,7 +561,7 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     let mut rules: Vec<(PathBuf, landlock::BitFlags<AccessFs>)> = Vec::new();
     let (readable, listable) = read_rules(Path::new("/"), &policy.deny_read);
     for path in readable {
-        let access = if path.is_dir() { read } else { read & file };
+        let access = full_access(&path, &policy.deny_read, read);
         rules.push((path, access));
     }
     for path in listable {
@@ -505,7 +584,7 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
             .collect();
         let (writable, listable) = read_rules(dir, &inside);
         for path in writable {
-            let access = if path.is_dir() { all } else { all & file };
+            let access = full_access(&path, &policy.deny_read, all);
             rules.push((path, access));
         }
         // Listed only: a rule covers everything below, the denied too.
@@ -523,7 +602,7 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
         rules.push((path, file));
     }
     for (path, access) in rules {
-        let Ok(fd) = open_in_place(&path) else {
+        let Some(fd) = open_in_place(&path, access.contains(AccessFs::ReadDir)) else {
             continue;
         };
         created = created
@@ -545,24 +624,45 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     Ok(())
 }
 
+/// What a path from [`read_rules`] that isn't only listed gets of `access`.
+/// One with a denied path below it was a file when that was decided:
+/// whatever it is by now, it gets only a file's part.
+fn full_access(
+    path: &Path,
+    deny: &[PathBuf],
+    access: landlock::BitFlags<AccessFs>,
+) -> landlock::BitFlags<AccessFs> {
+    if path.is_dir() && !deny.iter().any(|d| d.starts_with(path)) {
+        access
+    } else {
+        access & AccessFs::from_file(MIN_ABI)
+    }
+}
+
 /// Opens `path` for a rule, but only if no link is on its way. The policy's
 /// paths were real when it was made, so one that goes through a link now was
-/// swapped since, and a rule on where it leads would open that. Without its
-/// rule the path stays closed.
-fn open_in_place(path: &Path) -> rustix::io::Result<std::os::fd::OwnedFd> {
-    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
-    openat2(
+/// swapped since, and a rule on where it leads would open that. The same
+/// goes for a folder that took a file's place, whose rule would open all
+/// that is in it, and for a file in a folder's. Without its rule the path
+/// stays closed.
+fn open_in_place(path: &Path, folder: bool) -> Option<std::os::fd::OwnedFd> {
+    use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
+    let fd = openat2(
         CWD,
         path,
         OFlags::PATH | OFlags::CLOEXEC,
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS,
     )
+    .ok()?;
+    let is_folder = FileType::from_raw_mode(fstat(&fd).ok()?.st_mode).is_dir();
+    (is_folder == folder).then_some(fd)
 }
 
 /// The read rules for "everything under `root` except `deny`": paths that
 /// get read access with everything below them, and the folders on the way
-/// to a denied path, which may only be listed.
+/// to a denied path, which may only be listed. A file where such a folder
+/// would be has nothing denied below it, so it is readable.
 pub fn read_rules(root: &Path, deny: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut readable = Vec::new();
     let mut listable = Vec::new();
@@ -574,7 +674,7 @@ fn split(dir: &Path, deny: &[PathBuf], readable: &mut Vec<PathBuf>, listable: &m
     if deny.iter().any(|d| dir.starts_with(d)) {
         return;
     }
-    if !deny.iter().any(|d| d.starts_with(dir)) {
+    if !deny.iter().any(|d| d.starts_with(dir)) || !dir.is_dir() {
         readable.push(dir.to_path_buf());
         return;
     }
@@ -594,6 +694,10 @@ fn split(dir: &Path, deny: &[PathBuf], readable: &mut Vec<PathBuf>, listable: &m
         split(&entry.path(), deny, readable, listable);
     }
 }
+
+/// `open_tree_attr` (Linux 6.15), which `libc` doesn't name yet: the same
+/// number on every architecture.
+const SYS_OPEN_TREE_ATTR: libc::c_long = 467;
 
 fn seccomp() -> Result<(), SandboxError> {
     let fail =
@@ -663,6 +767,7 @@ fn seccomp() -> Result<(), SandboxError> {
         libc::SYS_fsmount,
         libc::SYS_fspick,
         libc::SYS_mount_setattr,
+        SYS_OPEN_TREE_ATTR,
     ] {
         rules.insert(always, Vec::new());
     }
@@ -683,6 +788,34 @@ fn seccomp() -> Result<(), SandboxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_denied_folder_is_closed_around_what_is_writable_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for sub in [
+            "state/caches/own",
+            "state/caches/other",
+            "state/chats",
+            "key",
+        ] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        std::fs::write(root.join("state/db"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("key"), root.join("state/link")).unwrap();
+        let mut policy = Policy::new();
+        policy
+            .write_dir(&root.join("state/caches/own"))
+            .deny_read(&root.join("state"))
+            .deny_read(&root.join("key"))
+            .deny_read(&root.join("missing"));
+        let mut parts = closed_parts(&policy);
+        parts.sort();
+        let mut wanted =
+            ["key", "state/caches/other", "state/chats", "state/db"].map(|part| root.join(part));
+        wanted.sort();
+        assert_eq!(parts, wanted);
+    }
 
     #[test]
     fn only_a_writable_folder_inside_a_protected_one_needs_its_mounts() {
@@ -735,8 +868,10 @@ mod tests {
             std::fs::create_dir_all(root.join(sub)).unwrap();
         }
         std::fs::write(root.join("home/notes.txt"), "x").unwrap();
+        std::fs::write(root.join("home/.docker"), "x").unwrap();
         std::os::unix::fs::symlink(root.join("home/.ssh"), root.join("home/link")).unwrap();
-        let deny = vec![root.join("home/.ssh"), root.join("home/.config/gcloud")];
+        let deny = [".ssh", ".config/gcloud", ".docker/config.json"]
+            .map(|path| root.join("home").join(path));
         let (mut readable, mut listable) = read_rules(&root, &deny);
         readable.sort();
         listable.sort();
@@ -745,6 +880,7 @@ mod tests {
             vec![
                 root.join("etc"),
                 root.join("home/.config/other"),
+                root.join("home/.docker"),
                 root.join("home/notes.txt"),
                 root.join("home/project"),
             ]
@@ -753,5 +889,46 @@ mod tests {
             listable,
             vec![root.clone(), root.join("home"), root.join("home/.config")]
         );
+    }
+
+    /// `.docker` was a file when the rules were split up, and is a folder
+    /// with something denied in it by now. Every other file gets a file's
+    /// too: with a folder's, its rule would be left out.
+    #[test]
+    fn only_a_folder_with_nothing_denied_gets_a_folders_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (docker, other) = (root.join(".docker"), root.join("other"));
+        std::fs::create_dir(&docker).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let file = root.join("file");
+        std::fs::write(&file, "x").unwrap();
+        let deny = [docker.join("config.json")];
+        for access in [AccessFs::from_read(MIN_ABI), AccessFs::from_all(MIN_ABI)] {
+            assert_eq!(full_access(&other, &deny, access), access);
+            for path in [&docker, &file] {
+                let given = full_access(path, &deny, access);
+                assert!(!given.contains(AccessFs::ReadDir), "{path:?}: {given:?}");
+                assert!(given.contains(AccessFs::ReadFile), "{path:?}: {given:?}");
+            }
+        }
+    }
+
+    /// A rule was decided for a file or a folder: what took its place since
+    /// gets none.
+    #[test]
+    fn a_rule_isnt_applied_to_what_took_its_paths_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (folder, file, link) = (root.join("folder"), root.join("file"), root.join("link"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        assert!(open_in_place(&folder, true).is_some());
+        assert!(open_in_place(&file, false).is_some());
+        assert!(open_in_place(&folder, false).is_none());
+        assert!(open_in_place(&file, true).is_none());
+        assert!(open_in_place(&link, true).is_none());
+        assert!(open_in_place(&root.join("missing"), false).is_none());
     }
 }

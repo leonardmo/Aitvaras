@@ -370,6 +370,36 @@ impl ScreenHost {
                     )
                     .await?,
             },
+            Action::StartChatWithOptions {
+                project,
+                agent,
+                text,
+                mode,
+                model,
+                effort,
+                account,
+                worktree,
+                transfer,
+                attachments,
+            } => Reply::Created {
+                id: super::attachments::receive_start(
+                    &core,
+                    self.mesh.clone(),
+                    from,
+                    super::attachments::NewChat {
+                        project,
+                        agent: AgentPick::new(agent, account),
+                        text,
+                        mode,
+                        model,
+                        effort,
+                        worktree,
+                    },
+                    transfer,
+                    attachments,
+                )
+                .await?,
+            },
             Action::SetChatModel {
                 chat,
                 model,

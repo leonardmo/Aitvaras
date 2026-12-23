@@ -23,7 +23,7 @@ use aitvaras_chat::{
 };
 use aitvaras_model::{
     ApprovalScope, CardId, ChatId, IdSource, InvocationId, Mode, Notifier, ProjectId, Provenance,
-    RandomIds, Trigger,
+    RandomIds, ToolOutput, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
 use aitvaras_store::accepted::{self, DeviceRole};
@@ -2010,7 +2010,7 @@ impl Core {
             agent,
             name: name.to_owned(),
         };
-        self.change_accounts(change, requested_by).await
+        self.change_accounts(change, requested_by).await.map(drop)
     }
 
     pub async fn rename_agent(
@@ -2024,11 +2024,12 @@ impl Core {
             account: account.to_owned(),
             name: name.to_owned(),
         };
-        self.change_accounts(change, requested_by).await
+        self.change_accounts(change, requested_by).await.map(drop)
     }
 
     /// Takes an account out of use and signs it out. Its chats stay
-    /// readable. Refused while a turn runs on it.
+    /// readable. Refused while a turn runs on it. An error too when it was
+    /// removed but its sign-in is still there: the user has to know.
     pub async fn remove_agent(
         &self,
         account: &str,
@@ -2038,7 +2039,10 @@ impl Core {
             title: self.account_title(account).await?,
             account: account.to_owned(),
         };
-        self.change_accounts(change, requested_by).await
+        match self.change_accounts(change, requested_by).await?.detail {
+            Some(message) => Err(CoreError::Invalid { message }),
+            None => Ok(()),
+        }
     }
 
     async fn account_title(&self, account: &str) -> Result<String, CoreError> {
@@ -2058,11 +2062,12 @@ impl Core {
         &self,
         change: crate::accounts::Change,
         requested_by: Option<&DeviceId>,
-    ) -> Result<(), CoreError> {
+    ) -> Result<ToolOutput, CoreError> {
         let input = serde_json::to_value(change).map_err(|error| CoreError::Invalid {
             message: error.to_string(),
         })?;
-        self.user_call(crate::accounts::ACCOUNTS_TOOL, input, None, requested_by)
+        let tool = crate::accounts::ACCOUNTS_TOOL;
+        self.user_call_output(tool, input, None, requested_by, None)
             .await
     }
 
@@ -2088,6 +2093,19 @@ impl Core {
         requested_by: Option<&DeviceId>,
         message: Option<(ChatId, uuid::Uuid)>,
     ) -> Result<(), CoreError> {
+        self.user_call_output(tool, input, project, requested_by, message)
+            .await
+            .map(drop)
+    }
+
+    async fn user_call_output(
+        &self,
+        tool: &str,
+        input: serde_json::Value,
+        project: Option<aitvaras_model::ProjectId>,
+        requested_by: Option<&DeviceId>,
+        message: Option<(ChatId, uuid::Uuid)>,
+    ) -> Result<ToolOutput, CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
         let mut reference = requested_by.map(|device| {
             format!(
@@ -2114,7 +2132,7 @@ impl Core {
             mode: Mode::Auto,
         };
         match self.engine.invoke(id, call).await {
-            Ok(aitvaras_policy::CallResult::Succeeded(_)) => Ok(()),
+            Ok(aitvaras_policy::CallResult::Succeeded(output)) => Ok(output),
             Ok(other) => Err(CoreError::Invalid {
                 message: other.message_for_agent(),
             }),
@@ -2694,8 +2712,8 @@ impl Core {
         })
     }
 
-    /// The user chose `value` for a new chat in the project (agent, model
-    /// or effort); new chats there start with it.
+    /// The user chose `value` for a chat in the project (agent, model, effort
+    /// or mode) that runs on another device; new chats here start with it.
     pub async fn remember_chat_choice(
         &self,
         project: &str,
@@ -3752,7 +3770,7 @@ impl From<ChatError> for CoreError {
     }
 }
 
-fn project_id(id: &str) -> Result<ProjectId, CoreError> {
+pub(crate) fn project_id(id: &str) -> Result<ProjectId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("project"))
 }
 
@@ -4145,17 +4163,44 @@ impl RemoteDevice {
 
     /// Starts a chat there with a model and effort from its list
     /// ([`Self::agent_models`]); `None` takes that device's own choice
-    /// (#282). The device checks them against its own list.
+    /// (#282). The device checks them against its own list. `worktree` and
+    /// the files staged here (`attachments`) as in [`Core::start_chat_with`].
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_chat_with(
         &self,
         project: &str,
         agent: impl Into<AgentPick>,
         text: &str,
         mode: Option<ChatMode>,
+        worktree: bool,
+        attachments: &[String],
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<String, CoreError> {
         let AgentPick { agent, account } = agent.into();
+        if worktree || !attachments.is_empty() {
+            let ids = attachment_ids(attachments)?;
+            let core = self
+                .core
+                .upgrade()
+                .ok_or_else(|| CoreError::not_found("device"))?;
+            let client = self.client.clone();
+            let device = self.device;
+            let chat = crate::remote::attachments::NewChat {
+                project: project.to_owned(),
+                agent: AgentPick::new(agent, account),
+                text: text.to_owned(),
+                mode,
+                model,
+                effort,
+                worktree,
+            };
+            return self
+                .runtime
+                .spawn(async move { client.start_with_options(&core, device, chat, ids).await })
+                .await
+                .map_err(|_| unexpected())?;
+        }
         let action = if model.is_none() && effort.is_none() && account.is_none() {
             // What an older device understands.
             match mode {

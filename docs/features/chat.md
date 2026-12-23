@@ -64,6 +64,13 @@ issues from that app that are still wanted.
       sent alone (`/compact`, not a message that starts with a path) never
       raises it: it runs on the agent the chat still runs on, and the
       switch waits for the next message.
+    - The old agent can still start a turn of its own while the card is
+      open (a wake-up, a finished background task). Until that turn has
+      ended the card can't be answered ("The agent is still working"):
+      the answer would end the agent in the middle of it. That turn is
+      the agent's own: if it fails, Retry never resends the user's
+      message from before the card (a wake-up's prompt can be retried, as
+      everywhere), and the held message keeps waiting for its card.
     - The "Caught up" line is stored with the turn's start and sits above
       its message; Show expands the exact text sent and links the file. It
       says "Shortened" or "Summarized by ‹agent›" when so. A Send the
@@ -379,6 +386,13 @@ issues from that app that are still wanted.
     applies its own attachment rules. While the owner is offline, the files
     wait with the message in the sender's outbox. A remote message can carry
     up to 32 attachments totaling 400 MiB.
+  - A new chat on another device can start with attachments and in its own
+    worktree (the phone does; the Mac app not yet). The owner fetches the
+    files first, checks again that the other device may use it, and then makes
+    the chat. A start it refuses leaves neither a chat nor a worktree, and the
+    files stay with the message being written. A chat whose agent then can't
+    start stays, like one started there.
+    An owner on an older version refuses such a start.
   - Mirrors keep references. Opening a file fetches the original directly
     from the owner while the project permits sharing. The signed row supplies
     the expected size. A verified copy can be reopened while the owner is
