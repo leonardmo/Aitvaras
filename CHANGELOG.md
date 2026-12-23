@@ -18,6 +18,9 @@ Notable changes per release. The format follows
   send them with a message to a chat here.
 - Linux: protected settings files stay protected when several chats run in one
   project, and an agent can't change the permissions of files it may not read.
+- Agents can no longer read passwords for package registries in pip's and
+  Gradle's settings, or in npm's, pip's, cargo's and Gradle's files that were
+  moved elsewhere with a variable.
 
 ### Fixed
 

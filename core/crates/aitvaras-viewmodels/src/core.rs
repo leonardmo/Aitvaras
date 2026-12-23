@@ -520,9 +520,14 @@ impl Core {
         };
         // Agents of General's projects read their folders inside the
         // state folder, so files from there may be attached.
+        let env: Vec<(String, String)> = std::env::vars().collect();
         let guard = aitvaras_agents::sandbox::Host {
             home: Some(home.clone()),
-            deny: state_dir.iter().cloned().collect(),
+            deny: state_dir
+                .iter()
+                .cloned()
+                .chain(aitvaras_agents::sandbox::moved_credentials(&env))
+                .collect(),
             read: vec![workspace.clone()],
             ..Default::default()
         };

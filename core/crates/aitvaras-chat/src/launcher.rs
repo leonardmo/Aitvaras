@@ -233,6 +233,15 @@ impl CliLauncher {
         self
     }
 
+    /// Paths no agent may read on this device, on top of the sandbox's own
+    /// list: those it was given, and registry credentials that Aitvaras's
+    /// own environment moves elsewhere.
+    fn denied(&self) -> Vec<PathBuf> {
+        let mut denied = self.denied.clone();
+        denied.extend(sandbox::moved_credentials(&self.parent_env));
+        denied
+    }
+
     fn path_var(&self) -> Option<&str> {
         self.parent_env
             .iter()
@@ -477,7 +486,7 @@ impl CliLauncher {
         let spec = self.review_spec()?;
         let host = Host {
             home: self.home.clone(),
-            deny: self.denied.clone(),
+            deny: self.denied(),
             ..Host::default()
         };
         self.spawn(kind, program, &spec, &SessionStart::New, &host, None)
@@ -604,7 +613,7 @@ impl CliLauncher {
         };
         let host = Host {
             home: self.home.clone(),
-            deny: self.denied.clone(),
+            deny: self.denied(),
             read,
             caches,
         };
@@ -788,6 +797,22 @@ mod tests {
         assert_eq!(
             path,
             "/usr/bin:/bin:/opt/tools/bin:/home/user/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+        );
+    }
+
+    #[test]
+    fn credentials_moved_by_the_environment_are_denied() {
+        let mut launcher = CliLauncher::from_environment();
+        launcher.parent_env = vec![("CARGO_HOME".into(), "/opt/cargo".into())];
+        let launcher = launcher.with_denied(vec![PathBuf::from("/state")]);
+        assert_eq!(
+            launcher.denied(),
+            [
+                "/state",
+                "/opt/cargo/credentials.toml",
+                "/opt/cargo/credentials"
+            ]
+            .map(PathBuf::from)
         );
     }
 }

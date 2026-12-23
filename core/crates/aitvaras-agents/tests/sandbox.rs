@@ -729,6 +729,39 @@ async fn full_access_in_a_users_chat_runs_unwrapped_but_disclaimed() {
     }
 }
 
+/// pip goes on without the config it may not read, which can hold a
+/// registry's password (#261), and doesn't show what is in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn pip_works_without_its_denied_config() {
+    let has_pip = std::process::Command::new("/bin/sh")
+        .args(["-c", "python3 -m pip --version"])
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !has_pip {
+        eprintln!("skipped: this system's python3 has no pip");
+        return;
+    }
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Claude,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    for folder in [".config/pip", ".pip", "Library/Application Support/pip"] {
+        let folder = home.path.join(folder);
+        std::fs::create_dir_all(&folder).expect("folder");
+        let conf = "[global]\nindex-url = https://u:secret@pkg.invalid/simple\n";
+        std::fs::write(folder.join("pip.conf"), conf).expect("conf");
+    }
+    let out = run(&sh("python3 -m pip config list 2>&1 && echo done"));
+    assert!(out.starts_with("ESCAPED"), "{out}");
+    assert!(!out.contains("secret"), "{out}");
+}
+
 /// Real installs through the launch's own proxy, policy and caches (D31).
 /// Downloads small packages, so it only runs when asked for:
 /// `cargo nextest run -p aitvaras-agents --run-ignored only live_installs`.

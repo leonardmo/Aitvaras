@@ -40,13 +40,19 @@ pub const DENIED: &[&str] = &[
     ".config/git/credentials",
     // gh's token when there is no keyring; GitHub is reachable (D31).
     ".config/gh/hosts.yml",
-    // Package registries' tokens (D31). npm and cargo treat one they
-    // can't read as missing; publishing goes outside the sandbox.
+    // Package registries' tokens (D31), of the tools whose builds go on
+    // without the file: npm, cargo and pip treat one they can't read as
+    // missing, and Gradle's home is the project's own here ([`CACHE_ENV`]).
+    // Publishing goes outside the sandbox. Moved ones: [`MOVED`].
     ".npmrc",
     ".pypirc",
+    ".config/pip/pip.conf",
+    ".pip/pip.conf",
+    "Library/Application Support/pip/pip.conf",
     ".cargo/credentials.toml",
     ".cargo/credentials",
     ".gem/credentials",
+    ".gradle/gradle.properties",
     ".password-store",
     ".local/share/keyrings",
     ".mozilla",
@@ -63,6 +69,38 @@ pub const DENIED: &[&str] = &[
     "Library/Application Support/Microsoft Edge",
     "Library/Application Support/Arc",
 ];
+
+/// The variables that move a registry credentials file of [`DENIED`]
+/// elsewhere, each with the files in the folder it names, or none when it
+/// names the file itself.
+const MOVED: &[(&str, &[&str])] = &[
+    ("NPM_CONFIG_USERCONFIG", &[]),
+    ("npm_config_userconfig", &[]),
+    ("PIP_CONFIG_FILE", &[]),
+    ("CARGO_HOME", &["credentials.toml", "credentials"]),
+    ("GRADLE_USER_HOME", &["gradle.properties"]),
+];
+
+/// Where `env` moves registry credentials to: no agent may read them there
+/// either. Only absolute paths, and nothing that exists and isn't a file:
+/// `/dev/null` stands for "no config" and must stay usable.
+pub fn moved_credentials(env: &[(String, String)]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for (key, value) in env {
+        let Some((_, files)) = MOVED.iter().find(|(name, _)| name == key) else {
+            continue;
+        };
+        let at = PathBuf::from(value);
+        let paths = match files {
+            [] => vec![at],
+            files => files.iter().map(|file| at.join(file)).collect(),
+        };
+        found.extend(paths.into_iter().filter(|path| {
+            path.is_absolute() && std::fs::metadata(path).map_or(true, |meta| meta.is_file())
+        }));
+    }
+    found
+}
 
 /// Paths in a writable project folder that stay read-only (D31): what
 /// runs later outside the sandbox, the way Claude Code's own sandbox
@@ -572,6 +610,9 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
     }
     for path in &host.deny {
         policy.deny_read(path);
+    }
+    for path in moved_credentials(&spec.profile.env) {
+        policy.deny_read(&path);
     }
     for path in &host.read {
         policy.read_dir(path);
@@ -1167,7 +1208,11 @@ mod tests {
         for token in [
             ".npmrc",
             ".pypirc",
+            ".config/pip/pip.conf",
+            ".pip/pip.conf",
+            "Library/Application Support/pip/pip.conf",
             ".cargo/credentials.toml",
+            ".gradle/gradle.properties",
             ".config/gh/hosts.yml",
             ".config/git/credentials",
         ] {
@@ -1182,6 +1227,41 @@ mod tests {
                 .policy
                 .is_read_denied(&f.home.join(".cargo/registry/index"))
         );
+    }
+
+    #[test]
+    fn moved_registry_credentials_are_denied_too() {
+        let f = fixture();
+        let at = |path: &str| f.home.join(path).to_string_lossy().into_owned();
+        std::fs::write(f.home.join("npmrc"), "").unwrap();
+        let mut spec = spec(&f, PermissionPolicy::Auto);
+        spec.profile.env = [
+            ("NPM_CONFIG_USERCONFIG", at("npmrc")),
+            ("npm_config_userconfig", "relative/npmrc".into()),
+            ("PIP_CONFIG_FILE", "/dev/null".into()),
+            ("CARGO_HOME", at("tools/cargo")),
+            ("GRADLE_USER_HOME", at("tools/gradle")),
+            ("EDITOR", at("editor")),
+        ]
+        .map(|(key, value)| (key.to_owned(), value))
+        .to_vec();
+        // Also those that don't exist yet.
+        let moved = [
+            "npmrc",
+            "tools/cargo/credentials.toml",
+            "tools/cargo/credentials",
+            "tools/gradle/gradle.properties",
+        ]
+        .map(|path| f.home.join(path));
+        assert_eq!(moved_credentials(&spec.profile.env), moved);
+        let policy = for_launch(AgentKind::Claude, &spec, &host(&f))
+            .unwrap()
+            .policy;
+        for path in moved {
+            assert!(policy.is_read_denied(&path), "{}", path.display());
+        }
+        assert!(!policy.is_read_denied(Path::new("/dev/null")));
+        assert!(!policy.is_read_denied(&f.home.join("tools/cargo/registry")));
     }
 
     #[test]
