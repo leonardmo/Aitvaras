@@ -101,9 +101,12 @@ extension GallerySample {
             _ name: String, _ target: String, _ state: ToolRowState, reason: String? = nil, output: String = "",
             warnings: [String] = [], flagged: String? = nil
         ) -> TranscriptItem {
-            .tool(
+            // As the core names them where the files are: a Read's or an
+            // edit's target is its file.
+            let files = ["Read", "Edit", "Write"].contains(name) ? [target] : []
+            return .tool(
                 name: name, summary: target, state: state, reason: reason, output: output, outputCut: false,
-                warnings: warnings, flagged: flagged)
+                warnings: warnings, flagged: flagged, files: files)
         }
         func memory(
             _ kind: MemoryLineKind, _ titles: [String], undo: Bool = false, undone: Bool = false
