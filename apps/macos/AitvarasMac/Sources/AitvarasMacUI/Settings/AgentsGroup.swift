@@ -4,8 +4,8 @@ import AppKit
 import SwiftUI
 
 /// The Agents group of a device's page (#344; agents.md, "Account
-/// profiles"): each account with its version and sign-in, Add Agent…, then
-/// the sign-ins in progress. The same for this Mac and every other device.
+/// profiles"): each account with its version and its sign-in, all in its
+/// own row, then Add Agent…. The same for this Mac and every other device.
 struct AgentsGroup: View {
     let session: AppSession
     let place: Place
@@ -18,13 +18,10 @@ struct AgentsGroup: View {
     private var gitHub: CliRow? { session.clis(on: place).first { $0.cli == .gitHub } }
 
     var body: some View {
-        SettingsGroup(title: "Agents") {
-            ForEach(accounts, id: \.id) { account in
-                SettingsRow(label: account.title, hint: hint(account)) {
-                    HStack(spacing: AitvarasTokens.Space.sm) {
-                        SignInStatus(state: account.state, busy: busy(account.agent.signIn, account.id)) {
-                            session.signIn(account.agent.signIn, account: account.id, on: place)
-                        }
+        Group {
+            SettingsGroup(title: "Agents") {
+                ForEach(accounts, id: \.id) { account in
+                    row(account.title, hint(account), account.agent.signIn, account.id, account.state) {
                         Menu {
                             Button("Rename…") { renaming = account }
                             Button("Remove…", role: .destructive) { removing = account }
@@ -37,24 +34,19 @@ struct AgentsGroup: View {
                         .accessibilityLabel("Options for \(account.title)")
                     }
                 }
-            }
-            SettingsRow(
-                label: accounts.isEmpty ? "No agents yet" : "Another agent or account",
-                hint: accounts.isEmpty ? "Chats on \(session.name(of: place)) need one." : ""
-            ) {
-                Button("Add Agent…") { session.addingAgent = AddAgentRequest(place: place) }
-                    .buttonStyle(.aitvaras(accounts.isEmpty ? .primary : .secondary, size: .sm))
-            }
-        }
-        if let gitHub, gitHub.state != .missing {
-            SettingsGroup(title: "GitHub") {
-                SettingsRow(label: gitHub.title, hint: "For pull requests and private repositories.") {
-                    SignInStatus(state: gitHub.state, busy: busy(.gitHub, nil)) { session.signIn(.gitHub, on: place) }
+                SettingsRow(
+                    label: accounts.isEmpty ? "No agents yet" : "Another agent or account",
+                    hint: accounts.isEmpty ? "Chats on \(session.name(of: place)) need one." : ""
+                ) {
+                    Button("Add Agent…") { session.addingAgent = AddAgentRequest(place: place) }
+                        .buttonStyle(.aitvaras(accounts.isEmpty ? .primary : .secondary, size: .sm))
                 }
             }
-        }
-        ForEach(logins, id: \.id) { login in
-            LoginCard(session: session, place: place, login: login)
+            if let gitHub, gitHub.state != .missing {
+                SettingsGroup(title: "GitHub") {
+                    row(gitHub.title, "For pull requests and private repositories.", .gitHub, nil, gitHub.state) {}
+                }
+            }
         }
         .sheet(item: $renaming) { account in
             NameSheet(title: "Rename \(account.title)", placeholder: "Name, such as Work", text: account.name) {
@@ -77,43 +69,37 @@ struct AgentsGroup: View {
             : account.version.map { "Version \($0)" } ?? ""
     }
 
-    private func busy(_ cli: SignInCli, _ account: String?) -> Bool {
-        logins.contains { login in
-            login.cli == cli && !login.stage.ended
-                && (login.account ?? cli.agent?.backend) == (account ?? cli.agent?.backend)
+    private func row(
+        _ title: String, _ hint: String, _ cli: SignInCli, _ account: String?, _ state: SignInState,
+        @ViewBuilder options: () -> some View
+    ) -> some View {
+        let spot = SignInSpot(place: place, cli: cli, account: account)
+        let signIn = AccountSignIn(spot, state: state, logins: logins, problem: session.signInProblems[spot])
+        let card = signIn.login.flatMap { device?.card(forLogin: $0.id) }
+        return AccountRow(
+            title: title, hint: hint, state: state, signIn: signIn, starting: session.signInsStarting.contains(spot),
+            device: session.name(of: place), relayProblem: signIn.login.flatMap { device?.relays.problems[$0.id] },
+            actions: SignInActions(
+                start: { session.signIn(cli, account: account, on: place) },
+                cancel: { session.cancelSignIn($0, at: spot) },
+                openBrowser: { login in Task { await session.openSignIn(login, on: place) } },
+                openCodePage: { session.openCodePage($0) },
+                paste: { await session.pasteCode($1, for: $0, at: spot) }),
+            approvable: card != nil
+        ) {
+            options()
+        } approval: {
+            if let device, let card {
+                ApprovalCardBox(card: PlacedCard(place: place, card: card, deviceName: device.name), session: session)
+            } else {
+                Text("Waiting for approval on \(session.name(of: place)).")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
         }
     }
 }
 
 extension AgentAccount: Identifiable {}
-
-/// Whether a CLI is signed in, and its Sign In button.
-struct SignInStatus: View {
-    let state: SignInState
-    /// A sign-in is already in progress.
-    let busy: Bool
-    let signIn: () -> Void
-
-    var body: some View {
-        switch state {
-        case .signedIn:
-            Label("Signed in", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(AitvarasTokens.Color.State.finished)
-        case .missing:
-            Text("Not installed")
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-        case .unknown:
-            // Not checked yet, or the check didn't answer: never shown as
-            // signed out (P3), the next check settles it.
-            Text("Checking…")
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-        case .apiKey, .signedOut:
-            Button("Sign In…", action: signIn)
-                .buttonStyle(.aitvaras(.secondary, size: .sm))
-                .disabled(busy)
-        }
-    }
-}
 
 /// Where Add Agent… adds one.
 struct AddAgentRequest: Identifiable {

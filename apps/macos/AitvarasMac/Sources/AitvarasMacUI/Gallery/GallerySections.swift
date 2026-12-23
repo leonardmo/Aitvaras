@@ -6,7 +6,7 @@ import SwiftUI
 /// data. The catalog (`make catalog`) has the same sections; the snapshot
 /// tests render each one in light and dark. Sample content is fictional.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case sidebar, composer, attachments, changes, cards, devices, activity, rows, buttons, controls, states, glyphs, colors, text, radii
+    case sidebar, composer, attachments, changes, cards, devices, signIn, activity, rows, buttons, controls, states, glyphs, colors, text, radii
 
     var id: Self { self }
 
@@ -18,6 +18,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .changes: "arrow.triangle.branch"
         case .cards: "rectangle.on.rectangle"
         case .devices: "laptopcomputer.and.iphone"
+        case .signIn: "key"
         case .activity: "waveform.path.ecg"
         case .rows: "text.alignleft"
         case .buttons: "button.horizontal"
@@ -38,6 +39,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .changes: "Changes"
         case .cards: "Cards"
         case .devices: "Adding a device"
+        case .signIn: "Signing in an agent"
         case .activity: "Activity panel"
         case .rows: "Quiet rows"
         case .colors: "Colors and gradients"
@@ -58,6 +60,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .changes: ChangesSection()
         case .cards: CardsSection()
         case .devices: DevicesSection()
+        case .signIn: SignInSection()
         case .activity: ActivityPanelSection()
         case .rows: RowsSection()
         case .colors: ColorsSection()
@@ -110,9 +113,13 @@ private struct SidebarSection: View {
     private func column(_ width: CGFloat, _ name: String) -> some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
             Caption(name)
-            SidebarContent(
-                model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
-                projectMenu: { _ in EmptyView() }, collapsed: ["recipes", "travel"])
+            VStack(spacing: 0) {
+                SidebarContent(
+                    model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
+                    projectMenu: { _ in EmptyView() }, collapsed: ["recipes", "travel"])
+                SidebarBottomRow(
+                    model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance)
+            }
                 .frame(width: width, height: 540)
                 .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }
                 .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))

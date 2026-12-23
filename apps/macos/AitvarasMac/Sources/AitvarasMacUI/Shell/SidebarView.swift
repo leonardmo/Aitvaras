@@ -13,12 +13,19 @@ struct SidebarView: View {
     static let recentChats = 5
 
     var body: some View {
-        SettingsSwap(settings: session.selection.isSettings) {
-            SidebarContent(model: model, actions: actions, appearance: appearance) { project in
-                ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+        let model = model
+        VStack(spacing: 0) {
+            SettingsSwap(settings: session.selection.isSettings) {
+                SidebarContent(model: model, actions: actions, appearance: appearance) { project in
+                    ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
+                }
+            } pages: {
+                SettingsSidebar(session: session, appearance: appearance)
             }
-        } pages: {
-            SettingsSidebar(session: session, appearance: appearance)
+            .frame(maxHeight: .infinity, alignment: .top)
+            // Outside the swap: the way to the other pages, and back, never
+            // goes away.
+            SidebarBottomRow(model: model, actions: actions, appearance: appearance)
         }
         // For the projects' Worktrees menus.
         .task(id: session.projects.rows.filter { $0.storage == .git }.map(\.id)) {
@@ -268,21 +275,18 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     /// The chat whose glyph picker is open.
     @State private var choosingGlyph: String?
     @State private var hovered: String?
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
             if !listOnly { header }
             projectList
-            if listOnly {
-                if let notice = model.notice { noticeLine(notice) }
-            } else {
-                bottomRow
+            if listOnly, let notice = model.notice {
+                NoticeLine(notice: notice) { actions.openNotice(notice) }
             }
         }
         .padding(.horizontal, AitvarasTokens.Space.sm)
         .padding(.top, listOnly ? AitvarasTokens.Space.sm : 0)
-        .padding(.bottom, AitvarasTokens.Space.sm)
+        .padding(.bottom, listOnly ? AitvarasTokens.Space.sm : 0)
         .onChange(of: renaming != nil || choosingGlyph != nil) { _, busy in
             if listOnly { appearance.holdFloating(busy) }
         }
@@ -503,12 +507,21 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 .disabled(busy)
         }
     }
+}
 
-    // MARK: Bottom row
+/// The sidebar's last line: the other pages, on every page. The open one,
+/// pressed again, leads back to the chats.
+struct SidebarBottomRow: View {
+    let model: SidebarModel
+    let actions: SidebarActions
+    let appearance: Appearance
+    @Environment(\.colorScheme) private var scheme
 
-    private var bottomRow: some View {
+    var body: some View {
         VStack(spacing: AitvarasTokens.Space.s) {
-            if let notice = model.notice { noticeLine(notice) }
+            if let notice = model.notice {
+                NoticeLine(notice: notice) { actions.openNotice(notice) }
+            }
             AitvarasTokens.Color.Line.separator.frame(height: 1)
             HStack(spacing: AitvarasTokens.Space.xxs) {
                 icon("book", "Memory", on: model.selection == .memory) { actions.select(.memory) }
@@ -519,26 +532,13 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     appearance.switchMode(from: scheme == .dark)
                 }
                 icon("folder.badge.plus", "New project", on: model.selection == .newProject, action: actions.newProject)
-                icon("slider.horizontal.3", "Settings (⌘,)", on: model.selection == .settings) {
+                icon("slider.horizontal.3", "Settings (⌘,)", on: model.selection.isSettings) {
                     actions.select(.settings)
                 }
             }
         }
         .padding(.top, AitvarasTokens.Space.xs)
-    }
-
-    private func noticeLine(_ notice: SidebarNotice) -> some View {
-        HStack(spacing: AitvarasTokens.Space.sm) {
-            Text(notice.text)
-                .font(.aitvaras(.footnote))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-            Button(notice.button) { actions.openNotice(notice) }
-                .buttonStyle(.aitvaras(.secondary, size: .sm))
-        }
-        .padding(.leading, AitvarasTokens.Space.sm)
-        .transition(.opacity)
+        .padding([.horizontal, .bottom], AitvarasTokens.Space.sm)
     }
 
     private func icon(
@@ -557,6 +557,25 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         }
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+private struct NoticeLine: View {
+    let notice: SidebarNotice
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Text(notice.text)
+                .font(.aitvaras(.footnote))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            Button(notice.button, action: open)
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+        }
+        .padding(.leading, AitvarasTokens.Space.sm)
+        .transition(.opacity)
     }
 }
 

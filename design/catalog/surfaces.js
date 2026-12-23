@@ -236,7 +236,7 @@ const inventory = [
     ['Settings: chats, permissions, appearance, search', N, 'settings', '#232'],
     ['Devices: this Mac, a server, an offline phone, pairing, unpair', N, 'settings', 'in the app, moves here'],
     ['MCP servers: list, one server, add', N, 'settings', 'core only'],
-    ['Signing in an agent on another device', N, 'signin', 'in the app'],
+    ['Signing in an agent', N, 'signin', 'in the app'],
   ]],
 ];
 const choices = [
@@ -379,12 +379,12 @@ export function addSurfaces(helpers) {
 
   const login = (body, foot) => `<div class="group s-login"><div class="setting">${tile('cloud')}<div class="text">Codex<div class="hint">On Home server</div></div></div><div class="s-login-body">${body}</div><div class="ask-foot">${foot}</div></div>`;
   const big = (label, kind = 'plain', disabled = false) => btn(label, kind, { size: '', disabled });
-  section('signin', 'Signing in on another device', 'Opens in the row of that agent on the device’s page. The site you’ll visit is named before the browser opens.', () => two(() => h`<div class="stack">
+  section('signin', 'Signing in an agent', 'Opens in the row of that agent on the device’s page, on this Mac without step 1. The site you’ll visit is named before the browser opens.', () => two(() => h`<div class="stack">
     ${lbl('1. Allow it')}${card('shield', 'Sign in Codex', '', allow(false), { sub: 'On Home server, with your account' })}
     ${lbl('2. Open the site')}${login('<div><div class="s-host">auth.example.com</div><p>Sign in there, then come back. This expires in 9 minutes.</p></div>', big('Use a Code Instead', 'plain lead') + big('Cancel', 'secondary') + big('Open in Browser', 'primary'))}
     ${lbl('With a code to type there')}${login(`<div><div class="s-host">auth.example.com</div><p>Enter this code there:</p></div><div class="s-code-well"><span class="s-devcode">WDJB-MJHT</span>${btn('Copy')}</div>`, big('Cancel', 'secondary') + big('Open in Browser', 'primary'))}
     ${lbl('With a code to paste back')}${login(`<label class="ask-option own">${ic('lock', 16)}<input placeholder="Code from the website" aria-label="Code from the website"></label>`, big('Cancel', 'secondary') + big('Continue', 'primary', true))}
-    ${lbl('How it ends')}${bar('check', 'Codex is signed in on Home server.')}${bar('exclamation', 'The sign-in expired.', btn('Try Again'), 'bad')}${bar('exclamation', 'The browser couldn’t reach this Mac.', btn('Use a Code Instead'), 'bad')}
+    ${lbl('When it fails: a line in the row')}${bar('exclamation', 'The sign-in expired.', btn('Try Again'), 'bad')}${bar('exclamation', 'The browser couldn’t reach this Mac.', btn('Use a Code Instead'), 'bad')}
   </div>`));
 }
 

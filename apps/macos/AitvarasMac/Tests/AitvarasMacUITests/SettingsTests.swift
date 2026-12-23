@@ -213,6 +213,38 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(session.selection, .newChat(project: nil))
     }
 
+    /// The buttons to the other pages stay where they are when Settings
+    /// takes the chats' place, and Settings' own leads back from there.
+    func testTheBottomButtonsStayInSettings() throws {
+        let appearance = Appearance(defaults: UserDefaults(suiteName: "bottom-row") ?? .standard) { _ in }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 260, height: 600), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: SidebarView(session: session, appearance: appearance))
+        window.contentView = host
+        /// The last line of the sidebar, as drawn.
+        func bottom() throws -> Data {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            let line = NSRect(x: 0, y: host.isFlipped ? 600 - 44 : 0, width: 170, height: 40)
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: line))
+            host.cacheDisplay(in: line, to: bitmap)
+            return try XCTUnwrap(bitmap.tiffRepresentation)
+        }
+        session.select(.newChat(project: nil))
+        let chats = try bottom()
+        session.toggle(.settings)
+        XCTAssertEqual(try bottom(), chats)
+        // They differ where a button is on, so the picture isn't empty.
+        session.toggle(.memory)
+        XCTAssertNotEqual(try bottom(), chats)
+        session.toggle(.settings)
+        session.toggle(.settings)
+        XCTAssertEqual(session.selection, .newChat(project: nil))
+        XCTAssertEqual(try bottom(), chats)
+    }
+
     func testEveryPageRenders() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
