@@ -1263,10 +1263,12 @@ async fn resume_keeps_the_usage_limit_after_a_move_notice() {
     assert_eq!(agent.sent(), ["work", CONTINUE_TEXT]);
 }
 
-/// #404: Stop reaches every waiting call before it writes anything else.
-/// "Always allow" on their cards then comes too late: each card and its
-/// entry are cancelled, no grant is stored and the agent gets no Allow.
-#[tokio::test(flavor = "multi_thread")]
+/// #404: "Always allow" on two waiting cards as soon as Stop has done
+/// anything that can be seen, before the calls that wait notice. It comes
+/// too late: each card and its entry are cancelled, no grant is stored and
+/// the agent gets no Allow. The runtime has one thread, held while the
+/// approvals run.
+#[tokio::test]
 async fn an_approval_right_after_stop_doesnt_count() {
     use aitvaras_agents::{Answer, RequestId, RequestKind};
     use aitvaras_model::{ApprovalScope, CardState, Grant, Mode, Outcome};
@@ -1303,35 +1305,30 @@ async fn an_approval_right_after_stop_doesnt_count() {
         .await;
     assert!(cards.iter().all(|card| card.blocked.is_none()));
 
-    let stop = tokio::spawn({
-        let service = s.service.clone();
-        async move { service.stop(chat).await }
-    });
-    // Stop's first write, before it reaches the calls.
-    while !s.chat(chat).automation_paused {
+    let mut stop = Box::pin(s.service.stop(chat));
+    loop {
+        let step = std::future::poll_fn(|cx| std::task::Poll::Ready(stop.as_mut().poll(cx))).await;
+        assert!(step.is_pending(), "Stop ended before it paused the chat");
+        // Its first write, without giving the other tasks a turn.
+        let seen = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            s.chat(chat).automation_paused
+        });
+        if seen {
+            break;
+        }
         tokio::task::yield_now().await;
     }
-    // From here on nothing Stop writes gets through.
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    s.store
-        .write_detached(move |_| {
-            let _ = held.recv();
-            Ok(())
-        })
-        .unwrap();
-    common::poll("the calls to end", || {
-        cards.iter().all(|c| !s.engine.is_stoppable(c.invocation))
-    })
-    .await;
-    let approvals = cards.iter().map(|card| {
+    for card in &cards {
         let (engine, id) = (s.engine.clone(), card.id);
-        tokio::spawn(async move { engine.approve(id, ApprovalScope::Project).await })
-    });
-    let approvals: Vec<_> = approvals.collect();
-    release.send(()).unwrap();
-
-    for approval in approvals {
-        let answer = approval.await.unwrap();
+        let answer = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(engine.approve(id, ApprovalScope::Project))
+        })
+        .join()
+        .unwrap();
         assert!(
             matches!(
                 answer,
@@ -1340,7 +1337,8 @@ async fn an_approval_right_after_stop_doesnt_count() {
             "{answer:?}"
         );
     }
-    stop.await.unwrap().unwrap();
+
+    stop.await.unwrap();
     for card in &cards {
         let id = card.id;
         let stored = s.store.read(move |c| approvals::get(c, id)).unwrap();
@@ -1363,4 +1361,64 @@ async fn an_approval_right_after_stop_doesnt_count() {
     assert_eq!(outcomes, [Outcome::Cancelled, Outcome::Cancelled]);
     let allowed = |(_, answer): &(String, Answer)| matches!(answer, Answer::Allow { .. });
     assert!(!agent.answers().iter().any(allowed));
+}
+
+/// Stop while the store is busy: an "Always allow" given while Stop still
+/// waits for its first write is refused too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_while_stop_waits_for_the_store_doesnt_count() {
+    use aitvaras_agents::{RequestId, RequestKind};
+    use aitvaras_model::{ApprovalScope, CardState, Mode};
+    use aitvaras_policy::DecisionError;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "go", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    agent.emit(AgentEvent::Request {
+        id: RequestId("r".into()),
+        call: None,
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: serde_json::json!({"command": "make"}),
+        },
+    });
+    let card = s.pending_card().await;
+
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    s.store
+        .write_detached(move |_| {
+            let _ = held.recv();
+            Ok(())
+        })
+        .unwrap();
+    let stop = tokio::spawn({
+        let service = s.service.clone();
+        async move { service.stop(chat).await }
+    });
+    common::poll("Stop to reach the call", || {
+        !s.engine.is_stoppable(card.invocation)
+    })
+    .await;
+    let approval = tokio::spawn({
+        let engine = s.engine.clone();
+        async move { engine.approve(card.id, ApprovalScope::Project).await }
+    });
+    release.send(()).unwrap();
+    let answer = approval.await.unwrap();
+    assert!(
+        matches!(
+            answer,
+            Err(DecisionError::AlreadyDecided(CardState::Cancelled))
+        ),
+        "{answer:?}"
+    );
+    stop.await.unwrap().unwrap();
 }
