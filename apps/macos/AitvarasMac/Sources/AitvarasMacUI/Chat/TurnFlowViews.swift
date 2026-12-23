@@ -277,6 +277,23 @@ final class QueueEdit {
     }
 }
 
+/// One action at a time: while one is under way, `busy` is true and
+/// another is dropped (a double click on a card's button, #441).
+@MainActor
+@Observable
+final class OneAtATime {
+    private(set) var busy = false
+
+    func run(_ work: @escaping @MainActor () async -> Void) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            await work()
+            busy = false
+        }
+    }
+}
+
 /// What the last stopped turn offers (chat.md, "Stopped turns", "Usage
 /// limits"). Each click is one journaled attempt in the core, so a second
 /// click never sends twice.
@@ -450,8 +467,8 @@ struct CatchUpLine: View {
 struct HandoverCard: View {
     let handover: HandoverView
     let card: HandoverCardView
-    let answer: (HandoverChoice) -> Void
-    @State private var busy = false
+    let answer: (HandoverChoice) async -> Void
+    @State private var answering = OneAtATime()
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
@@ -489,7 +506,7 @@ struct HandoverCard: View {
                     .disabled(card.summarizeBlocked != nil)
                     .help(card.summarizeBlocked ?? "\(handover.from.title) writes a handover first")
             }
-            .disabled(busy || card.summarizing)
+            .disabled(answering.busy || card.summarizing)
         }
         .font(.system(size: AitvarasTokens.Text.footnote))
         .padding(.vertical, AitvarasTokens.Space.s)
@@ -508,8 +525,6 @@ struct HandoverCard: View {
     }
 
     private func act(_ choice: HandoverChoice) {
-        busy = true
-        answer(choice)
-        busy = false
+        answering.run { await answer(choice) }
     }
 }

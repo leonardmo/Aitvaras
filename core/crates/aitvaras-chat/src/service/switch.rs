@@ -347,32 +347,73 @@ impl ChatService {
         let models = self.agent_models(backend.clone()).await?;
         let (model, effort) = super::pin_choice(backend.kind, &models, model, effort)?;
         let name = backend.name();
+        // Serialized with the card's answers and with turn starts: an
+        // answer stored after the release would leave a card with no
+        // switch pending (#441).
+        let (session, sending) = self.card_lock(chat).await?;
+        let turn_open = session.state.lock().await.edit_turn.is_some();
         let cancelled = self
             .store
             .write(move |ctx| {
                 backends::pick(ctx, chat, &name, &model, &effort)?;
                 // Back to the agent it runs on: no switch, so no card. A
                 // message held for one goes as it is.
-                let pending = chats::get(ctx.conn(), chat)?.is_some_and(|r| r.switch_pending());
-                if pending || backends::release(ctx, chat)?.is_none() {
+                let before = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                if before.switch_pending() {
+                    return Ok(false);
+                }
+                let Some(wait) = backends::release(ctx, chat)? else {
+                    return Ok(false);
+                };
+                if turn_open {
+                    // That agent's turn is open at the card (one it started
+                    // itself, or the summary): the status is the turn's own
+                    // (its question may wait for the user), and the message
+                    // goes when it has ended, never into it.
+                    if before.status == ChatStatus::NeedsYou {
+                        chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)?;
+                    }
+                    let wait: Wait = serde_json::from_str(&wait).unwrap_or_default();
+                    if wait.summarizing(before.status) {
+                        // The queue was held for the summary only.
+                        turns::set_queue_paused(ctx, chat, false)?;
+                    }
                     return Ok(false);
                 }
                 // The held message is the user's: it goes now, also after
                 // a summary that ended with Stop or a failure.
                 turns::pause_automation(ctx, chat, false)?;
-                let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
-                if matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed) {
+                if matches!(before.status, ChatStatus::Stopped | ChatStatus::Failed) {
                     chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
                 }
                 Ok(true)
             })
             .await?;
+        drop(sending);
         if cancelled {
             self.kick_queue(chat);
         } else if !record.status.is_active() {
             self.park_idle(chat).await;
         }
         Ok(())
+    }
+
+    /// The chat's session with its `sending` lock held: what changes the
+    /// handover card runs under it, one at a time and never beside a turn
+    /// start. A switch can replace the session while this waits (an
+    /// earlier answer's): then again, on the one that replaced it.
+    async fn card_lock(
+        &self,
+        chat: ChatId,
+    ) -> Result<(Arc<Session>, tokio::sync::OwnedMutexGuard<()>), ChatError> {
+        loop {
+            let record = self.record(chat).await?;
+            let session = self.session(&record, parse_agent(record.running_agent())?);
+            let sending = Arc::clone(&session.sending).lock_owned().await;
+            if self.is_current(&session) {
+                return Ok((session, sending));
+            }
+        }
     }
 
     /// Ends the old agent's process of an idle chat whose switch waits.
@@ -475,9 +516,20 @@ impl ChatService {
         lock(&self.sessions).insert(chat, Arc::clone(&session));
         let seen = prepared.seen;
         let catch_up = made.as_ref().map(|(text, _)| text.clone());
+        let dequeue = start.dequeue;
         let applied = self
             .store
             .write(move |ctx| {
+                // The message left the queue while the old agent ended (it
+                // was deleted): without it nothing starts, so the switch
+                // waits for the next message (#441).
+                if let Some(id) = dequeue
+                    && !turns::queue(ctx.conn(), chat)?
+                        .iter()
+                        .any(|item| item.id == id)
+                {
+                    return Err(StoreError::Refused("the message left the queue"));
+                }
                 let applied = backends::apply(ctx, chat, seen, catch_up.as_deref())?.is_some();
                 if applied {
                     backends::discard_wait(ctx, chat)?;
@@ -672,17 +724,8 @@ impl ChatService {
         chat: ChatId,
         answer: HandoverAnswer,
     ) -> Result<Option<Returned>, ChatError> {
-        // Serialized with turn starts and with other answers. A switch can
-        // replace the session while this waits (an earlier answer's): then
-        // again, on the one that replaced it.
-        let (session, sending) = loop {
-            let record = self.record(chat).await?;
-            let session = self.session(&record, parse_agent(record.running_agent())?);
-            let sending = Arc::clone(&session.sending).lock_owned().await;
-            if self.is_current(&session) {
-                break (session, sending);
-            }
-        };
+        // Serialized with turn starts and with other answers.
+        let (session, sending) = self.card_lock(chat).await?;
         // Read under the lock: what an earlier answer did is seen, so a
         // second one (a double click, another device) never works from
         // the card as it was.
@@ -911,12 +954,21 @@ impl ChatService {
             .new_chat_model(record.project, &backend, &StartOptions::default())
             .await?;
         let name = backend.name();
+        let (_session, sending) = self.card_lock(chat).await?;
         self.store
             .write(move |ctx| {
                 backends::pick(ctx, chat, &name, &model, &effort)?;
+                // Back to the agent the chat runs on: no switch, so no
+                // card, as when that agent is picked (#443). The message
+                // it held goes after the continued turn, as it is.
+                let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                if !record.switch_pending() {
+                    backends::release(ctx, chat)?;
+                }
                 turns::cancel_auto_continue(ctx, chat).map(|_| ())
             })
             .await?;
+        drop(sending);
         self.park_idle(chat).await;
         Ok(())
     }
