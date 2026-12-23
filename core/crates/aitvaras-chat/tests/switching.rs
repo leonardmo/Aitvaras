@@ -1598,3 +1598,28 @@ async fn a_card_without_its_message_doesnt_lift_a_stop() {
         );
     }
 }
+
+/// Review of #441: the held message is deleted while its summary is
+/// written, and the old agent is picked again. The queue was paused for
+/// the summary, not by the user, so a message behind the deleted one goes
+/// when the summary's turn has ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_behind_a_deleted_one_goes_after_the_summary() {
+    let (s, fake) = with_models().await;
+    let (chat, claude) = card_with_the_old_agent_alive(&s, &fake).await;
+    let sent = claude.sent().len();
+    let held = s.queue(chat)[0].id;
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    wait_sent(&claude, sent + 1).await;
+    s.service.send(chat, "second").await.unwrap();
+    s.service.delete_queued(chat, held).await.unwrap();
+
+    s.service.set_agent(chat, CLAUDE, "", "").await.unwrap();
+    answer(&claude, "sum", "The summary.");
+    claude.end_turn();
+    assert_eq!(wait_sent(&claude, sent + 2).await[sent + 1], "second");
+    assert!(s.queue(chat).is_empty());
+}

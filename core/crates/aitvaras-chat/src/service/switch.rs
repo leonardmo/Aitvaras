@@ -332,6 +332,12 @@ fn resume_for_held(
     };
     if waits {
         turns::pause_automation(ctx, chat, false)?;
+    } else if wait.choice == Some(Choice::Summarize)
+        && !chats::get(ctx.conn(), chat)?.is_some_and(|r| r.automation_paused)
+    {
+        // The queue was paused for the summary, not by the user: what
+        // waits behind the deleted message goes on.
+        turns::set_queue_paused(ctx, chat, false)?;
     }
     Ok(())
 }
