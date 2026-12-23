@@ -598,3 +598,32 @@ fn a_card_keeps_the_reviewers_reason() {
     assert!(pending.contains(&blocked));
     assert!(pending.contains(&plain));
 }
+
+/// #459: a change committed between two queries of one read made them
+/// disagree, and a device deleted copies it was told to keep.
+#[test]
+fn a_read_sees_one_moment() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let write = |name: &'static str| {
+        let created = peer.store.write_blocking(|ctx| ctx.create_project(name));
+        created.unwrap();
+    };
+    write("First");
+    let (before, after) = peer
+        .store
+        .read(|conn| {
+            let before = list_projects(conn)?.len();
+            write("Second");
+            Ok((before, list_projects(conn)?.len()))
+        })
+        .unwrap();
+    assert_eq!(before, after, "one read saw two states");
+    // The connection is used again, and sees what's new.
+    let now = peer.store.read(list_projects).unwrap().len();
+    assert_eq!(now, before + 1);
+    let failed: Result<(), _> = peer.store.read(|_| Err(StoreError::Closed));
+    assert!(failed.is_err());
+    write("Third");
+    assert_eq!(peer.store.read(list_projects).unwrap().len(), before + 2);
+}

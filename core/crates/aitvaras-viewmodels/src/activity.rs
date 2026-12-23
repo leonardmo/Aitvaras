@@ -301,8 +301,6 @@ impl Screen for ActivityScreen {
     ) -> Result<(WindowState, Vec<ActivityPatch>), StoreError> {
         let request = *request;
         store.read(|conn| {
-            let snapshot = conn.unchecked_transaction()?;
-            let conn = &snapshot;
             let total = activity::count(conn)?;
             let generation = activity::generation(conn)?;
             let positioned = match request {

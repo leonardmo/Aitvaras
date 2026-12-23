@@ -245,13 +245,12 @@ impl Core {
         let here = link.map(|l| l.network.local_id().to_hex());
         let peers = link.map(|l| l.network.pinned()).unwrap_or_default();
         self.read_blocking(move |conn| {
-            let tx = conn.unchecked_transaction()?;
-            let storage = ops::presence_storage(&tx, project)?
+            let storage = ops::presence_storage(conn, project)?
                 .ok_or(StoreError::Refused("History unavailable"))?;
             let single = matches!(storage, StorageMode::OneDevice { .. });
             if let Some(peer) = from {
                 if single || !peers.contains(&peer)
-                    || devices::standing(&tx, &peer.to_hex())? != devices::Standing::Paired
+                    || devices::standing(conn, &peer.to_hex())? != devices::Standing::Paired
                 {
                     return Err(StoreError::Refused("Peer unavailable"));
                 }
@@ -259,7 +258,7 @@ impl Core {
                 if matches!(storage, StorageMode::OneDevice {ref device} if here.as_ref()!=Some(device)) {
                     return Err(StoreError::Refused("Not the owner"));
                 }
-                let active = chats::get(&tx, caller)?.is_some_and(|c| {
+                let active = chats::get(conn, caller)?.is_some_and(|c| {
                     c.project == project && !c.archived && c.status.is_active()
                 });
                 if !active {
@@ -267,11 +266,11 @@ impl Core {
                 }
             }
             let mirrors = from.is_none() && !single
-                && ops::known_mirror_setting(&tx,project)?
+                && ops::known_mirror_setting(conn,project)?
                     .is_some_and(|setting|here.is_some_and(|id|setting.keeps(&id)));
-            let answer = request.local(&tx,project,mirrors,caller)?;
+            let answer = request.local(conn,project,mirrors,caller)?;
             let known: Vec<String> = peers.iter().map(|id| id.to_hex()).collect();
-            let removed = devices::removed_with(&tx, &known)?;
+            let removed = devices::removed_with(conn, &known)?;
             let peers = peers.into_iter()
                 .filter(|id|from.is_none() && !single && !removed.contains(&id.to_hex()))
                 .collect();

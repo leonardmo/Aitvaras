@@ -33,17 +33,11 @@ const TAIL: WindowRequest = WindowRequest::Tail { rows: 50 };
 
 /// A real key, so pairing can sign: the same one for the same number.
 fn key(n: u8) -> aitvaras_mesh::DeviceIdentity {
-    static KEYS: std::sync::OnceLock<
-        Mutex<std::collections::HashMap<u8, Arc<aitvaras_mesh::MemorySecretStore>>>,
-    > = std::sync::OnceLock::new();
-    let store = KEYS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap()
-        .entry(n)
-        .or_default()
-        .clone();
-    aitvaras_mesh::DeviceIdentity::load_or_create(store.as_ref()).unwrap()
+    static KEYS: Mutex<std::collections::BTreeMap<u8, aitvaras_mesh::MemorySecretStore>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    // Made under the lock: tests in one process share the keys.
+    let mut keys = KEYS.lock().unwrap();
+    aitvaras_mesh::DeviceIdentity::load_or_create(keys.entry(n).or_default()).unwrap()
 }
 
 fn device(n: u8) -> DeviceId {

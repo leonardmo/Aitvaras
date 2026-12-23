@@ -625,11 +625,7 @@ impl Core {
             }
             let check = m.clone();
             let Ok(Some(valid)) = self
-                .read_blocking(move |c| {
-                    // Grant membership and its clock must describe one snapshot.
-                    let tx = c.unchecked_transaction()?;
-                    mail::delivery_allowed(&tx, &check)
-                })
+                .read_blocking(move |c| mail::delivery_allowed(c, &check))
                 .await
             else {
                 continue;

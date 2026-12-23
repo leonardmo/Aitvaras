@@ -57,6 +57,8 @@ Notable changes per release. The format follows
   lost opened a second chat there. It now opens the one that already started.
 - After a sign-in on another device was cancelled or finished with a code, the
   next one within ten minutes could say that its port was taken.
+- A device that got a new key could lose copies of other devices' chats that it
+  was set to keep. Nothing brought back those of a device that was gone.
 
 ## [0.2.0] - 2026-12-22
 
