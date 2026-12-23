@@ -380,6 +380,15 @@ cargo-deny`) to run exactly what CI runs.
 - **The rule script** checks the Rust workspace for mail-sending crates too.
 - **The Swift app's macOS jobs no longer run** for core-only changes.
 
+## Trying an MCP sign-in by hand
+
+`cargo run -p aitvaras-testkit --bin aitvaras-fake-tracker` (in `core/`) is an
+MCP server with a browser sign-in on this device. It prints its address and
+ends by itself after an hour; `… aitvaras-fake-tracker key` takes the key
+`example-key` instead. The attack tests in `aitvaras-tools/tests/oauth.rs` use
+the same fake (`aitvaras_testkit::tracker`). Never sign in to a real service in
+a test.
+
 ## Re-recording agent fixtures
 
 The fixtures are real CLI sessions, recorded by `aitvaras-record`, which drives

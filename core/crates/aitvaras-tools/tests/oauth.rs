@@ -1,0 +1,812 @@
+//! Signing in to an HTTP server in the browser, end to end: a fake MCP
+//! server and a fake sign-in service on this device, the real gateway
+//! between them and an agent, and the test in the browser's place.
+//!
+//! Every attack here is one a server, a sign-in service, a web page or
+//! another program on the device could try.
+
+#![allow(clippy::unwrap_used)]
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_agents::launch::{LaunchSpec, Profile};
+use aitvaras_model::{McpServerDefinition, McpTransport, Mode, ProjectId, Setting, SettingValue};
+use aitvaras_policy::{Engine, ToolRegistry};
+use aitvaras_store::mcp::{McpServerRecord, get_mcp_server};
+use aitvaras_store::{Store, StoreConfig};
+use aitvaras_testkit::tracker::{Response, Site, World};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_tools::socket::HANDSHAKE;
+use aitvaras_tools::{
+    CallState, Gateway, LaunchContext, LaunchRegistration, McpSecrets, SecretWriteError,
+    SignInError, SignInState,
+};
+use reqwest::Url;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::watch;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+// ---- The gateway ----------------------------------------------------------
+
+/// A secret store that also saves, as the apps' do, and can be closed.
+#[derive(Default)]
+struct Keys {
+    values: Mutex<HashMap<(Uuid, String), String>>,
+    closed: Mutex<bool>,
+    broken: Mutex<bool>,
+}
+
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Keys")
+    }
+}
+
+impl Keys {
+    fn everything(&self) -> String {
+        format!("{:?}", self.values.lock().unwrap())
+    }
+}
+
+impl McpSecrets for Keys {
+    fn get(&self, server: Uuid, setting: &str) -> Option<Zeroizing<String>> {
+        if self.locked() {
+            return None;
+        }
+        self.values
+            .lock()
+            .unwrap()
+            .get(&(server, setting.to_owned()))
+            .cloned()
+            .map(Zeroizing::new)
+    }
+
+    fn save(&self, server: Uuid, setting: &str, value: &str) -> Result<(), SecretWriteError> {
+        if self.locked() || *self.broken.lock().unwrap() {
+            return Err(SecretWriteError);
+        }
+        self.values
+            .lock()
+            .unwrap()
+            .insert((server, setting.to_owned()), value.to_owned());
+        Ok(())
+    }
+
+    fn locked(&self) -> bool {
+        *self.closed.lock().unwrap()
+    }
+}
+
+struct Setup {
+    gateway: Gateway,
+    store: Store,
+    engine: Arc<Engine>,
+    keys: Arc<Keys>,
+    project: ProjectId,
+    dir: tempfile::TempDir,
+}
+
+struct Agent {
+    client: RunningService<RoleClient, ()>,
+    _registration: LaunchRegistration,
+    _state: watch::Sender<CallState>,
+}
+
+async fn setup() -> Setup {
+    setup_in(Duration::from_secs(60)).await
+}
+
+async fn setup_in(window: Duration) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(StoreConfig {
+        path: dir.path().join("aitvaras.db"),
+        clock: ManualClock::new(),
+        ids: SequentialIds::new(),
+        readers: 2,
+    })
+    .unwrap();
+    let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
+    engine.recover().await.unwrap();
+    let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
+    let keys = Arc::new(Keys::default());
+    let gateway = Gateway::with_sign_in_window(store.clone(), engine.clone(), keys.clone(), window);
+    Setup {
+        gateway,
+        store,
+        engine,
+        keys,
+        project,
+        dir,
+    }
+}
+
+impl Setup {
+    async fn add(&self, name: &str, url: &str, headers: Vec<Setting>) -> McpServerRecord {
+        let definition = McpServerDefinition {
+            name: name.into(),
+            transport: McpTransport::Http {
+                url: url.into(),
+                headers,
+            },
+            runs_locally_only: false,
+        };
+        let id = self
+            .store
+            .write(move |ctx| ctx.put_mcp_server(None, &definition, true))
+            .await
+            .unwrap();
+        self.record(id)
+    }
+
+    fn record(&self, id: Uuid) -> McpServerRecord {
+        self.store
+            .read(|conn| get_mcp_server(conn, id))
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn agent(&self) -> Agent {
+        let (sender, state) = watch::channel(CallState {
+            mode: Mode::Ask,
+            turn: Some("turn-1".into()),
+        });
+        let spec = LaunchSpec::new(self.dir.path(), Profile::default_home("default"));
+        let registration = self
+            .gateway
+            .register_launch(LaunchContext::new(
+                &spec,
+                "claude",
+                None,
+                Some(self.project),
+                state,
+            ))
+            .unwrap();
+        let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+        ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
+            .await
+            .unwrap();
+        tokio::spawn(self.gateway.serve_stream(theirs));
+        Agent {
+            client: ().serve(ours).await.unwrap(),
+            _registration: registration,
+            _state: sender,
+        }
+    }
+
+    fn state(&self, server: &McpServerRecord) -> Option<SignInState> {
+        self.gateway.sign_ins().borrow().get(&server.id).cloned()
+    }
+
+    /// Waits until the sign-in is no longer waiting for the browser.
+    async fn ended(&self, server: &McpServerRecord) -> SignInState {
+        let mut states = self.gateway.sign_ins();
+        let states = tokio::time::timeout(
+            Duration::from_secs(20),
+            states.wait_for(|states| {
+                !matches!(states.get(&server.id), None | Some(SignInState::Waiting(_)))
+            }),
+        )
+        .await
+        .expect("the sign-in never ended")
+        .unwrap();
+        states[&server.id].clone()
+    }
+
+    /// The whole sign-in, as a user does it.
+    async fn sign_in(&self, world: &World, server: &McpServerRecord) {
+        let prompt = self.gateway.sign_in(server).await.unwrap();
+        let page = browse(&world.sign_in_on(&prompt.url)).await;
+        assert!(page.contains("You're signed in"), "{page}");
+        assert_eq!(self.ended(server).await, SignInState::SignedIn);
+    }
+
+    /// Everything on disk: the database, its journal and the activity log.
+    fn on_disk(&self) -> Vec<u8> {
+        let mut all = vec![];
+        for entry in std::fs::read_dir(self.dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                all.extend(std::fs::read(path).unwrap());
+            }
+        }
+        all
+    }
+}
+
+impl Agent {
+    async fn call(&self, name: &str) -> CallToolResult {
+        self.client
+            .peer()
+            .call_tool(CallToolRequestParams::new(name.to_owned()))
+            .await
+            .unwrap()
+    }
+
+    async fn check(&self) -> String {
+        text(&self.call("tracker__check").await)
+    }
+}
+
+fn text(result: &CallToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|t| t.text.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One raw request to the callback's port, and what came back.
+async fn raw(address: &str, request: &str) -> String {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer).await;
+    answer
+}
+
+async fn browse(url: &Url) -> String {
+    let address = format!("{}:{}", url.host_str().unwrap(), url.port().unwrap());
+    let target = target(url);
+    raw(
+        &address,
+        &format!("GET {target} HTTP/1.1\r\nHost: {address}\r\n\r\n"),
+    )
+    .await
+}
+
+fn with_query(url: &Url, name: &str, value: Option<&str>) -> Url {
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .into_owned()
+        .filter(|(n, _)| n != name)
+        .collect();
+    let mut url = url.clone();
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+    if let Some(value) = value {
+        url.query_pairs_mut().append_pair(name, value);
+    }
+    url
+}
+
+// ---- The way it should go -------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_signs_in_and_the_running_chat_gets_the_tools() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let agent = s.agent().await;
+
+    // Without a sign-in, the agent hears what to do about it.
+    let refused = agent.call("tracker__check").await;
+    assert_eq!(refused.is_error, Some(true));
+    assert!(text(&refused).contains("sign in"), "{}", text(&refused));
+    assert_eq!(s.state(&server), Some(SignInState::Needed { again: false }));
+
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    assert_eq!(prompt.host, w.service.address);
+    assert_eq!(s.state(&server), Some(SignInState::Waiting(prompt.clone())));
+    // Nothing is sent to the page by us: only the user's browser goes there.
+    assert!(
+        !w.service
+            .all()
+            .iter()
+            .any(|r| r.path.starts_with("/authorize"))
+    );
+
+    let page = browse(&w.sign_in_on(&prompt.url)).await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("no-store") && page.contains("no-referrer"));
+    assert_eq!(s.ended(&server).await, SignInState::SignedIn);
+    assert_eq!(agent.check().await, "reachable");
+
+    // One registration, and the server's address with every token request.
+    assert_eq!(w.service.seen("/register").len(), 1);
+    let tokens = w.service.seen("/token");
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].form()["resource"], w.url());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_sign_in_serves_every_chat_and_survives_a_restart() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let (first, second) = (s.agent().await, s.agent().await);
+    assert_eq!(first.check().await, "reachable");
+    assert_eq!(second.check().await, "reachable");
+
+    s.gateway.stop();
+    let again = Gateway::new(s.store.clone(), s.engine.clone(), s.keys.clone());
+    let s = Setup {
+        gateway: again,
+        ..s
+    };
+    assert_eq!(s.agent().await.check().await, "reachable");
+    assert_eq!(s.state(&server), Some(SignInState::SignedIn));
+    assert_eq!(w.service.seen("/token").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tokens_are_renewed_once_for_everyone() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    // Expired the moment it arrives.
+    w.change(|b| b.lifetime = 0);
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let callback = w.sign_in_on(&prompt.url);
+    browse(&callback).await;
+    s.ended(&server).await;
+    w.change(|b| b.lifetime = 3600);
+    let agents = [s.agent().await, s.agent().await, s.agent().await];
+    let answers = tokio::join!(agents[0].check(), agents[1].check(), agents[2].check());
+    assert_eq!(
+        answers,
+        ("reachable".into(), "reachable".into(), "reachable".into())
+    );
+    let refreshes: Vec<_> = w
+        .service
+        .seen("/token")
+        .into_iter()
+        .filter(|request| request.form()["grant_type"] == "refresh_token")
+        .collect();
+    assert_eq!(refreshes.len(), 1);
+    assert_eq!(refreshes[0].form()["refresh_token"], "refresh-token-1");
+    assert!(s.keys.everything().contains("refresh-token-2"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_sign_in_asks_again_and_the_next_one_works() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let agent = s.agent().await;
+    assert_eq!(agent.check().await, "reachable");
+
+    w.change(|b| {
+        b.valid.clear();
+        b.refresh_refused = true;
+    });
+    let refused = agent.check().await;
+    assert!(refused.contains("sign in"), "{refused}");
+    assert_eq!(s.state(&server), Some(SignInState::Needed { again: true }));
+
+    w.change(|b| b.refresh_refused = false);
+    s.sign_in(&w, &server).await;
+    assert_eq!(agent.check().await, "reachable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_permission_is_asked_for_with_the_next_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let agent = s.agent().await;
+    w.change(|b| b.wants_scope = Some("write".into()));
+    let refused = agent.check().await;
+    assert!(refused.contains("sign in"), "{refused}");
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let scope = Url::parse(&prompt.url)
+        .unwrap()
+        .query_pairs()
+        .find(|(name, _)| name == "scope")
+        .unwrap()
+        .1
+        .into_owned();
+    let mut scopes: Vec<&str> = scope.split(' ').collect();
+    scopes.sort_unstable();
+    assert_eq!(scopes, ["read", "write"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_a_browser_sign_in_says_so() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    w.change(|b| b.no_metadata = true);
+    assert_eq!(
+        s.gateway.sign_in(&server).await,
+        Err(SignInError::Unsupported)
+    );
+    // Nor does one whose service takes no new apps.
+    w.change(|b| {
+        b.no_metadata = false;
+        b.metadata = json!({"registration_endpoint": null});
+    });
+    assert_eq!(
+        s.gateway.sign_in(&server).await,
+        Err(SignInError::Unsupported)
+    );
+    // A key of the user's own is never mixed with a sign-in.
+    let keyed = s
+        .add(
+            "keyed",
+            &w.url(),
+            vec![Setting {
+                name: "Authorization".into(),
+                value: SettingValue::Secret,
+            }],
+        )
+        .await;
+    assert_eq!(
+        s.gateway.sign_in(&keyed).await,
+        Err(SignInError::Unsupported)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_the_server_forgets_its_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    assert!(s.keys.everything().contains("access-token-1"));
+    s.gateway.refresh().await;
+    let id = server.id;
+    s.store
+        .write(move |ctx| ctx.delete_mcp_server(id))
+        .await
+        .unwrap();
+    s.gateway.refresh().await;
+    assert!(!s.keys.everything().contains("token-1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_or_failing_secret_store_keeps_nothing_and_says_why() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    *s.keys.closed.lock().unwrap() = true;
+    assert_eq!(s.gateway.sign_in(&server).await, Err(SignInError::Locked));
+    *s.keys.closed.lock().unwrap() = false;
+    *s.keys.broken.lock().unwrap() = true;
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    browse(&w.sign_in_on(&prompt.url)).await;
+    assert_eq!(
+        s.ended(&server).await,
+        SignInState::Failed(SignInError::NotSaved)
+    );
+    assert!(agent_is_refused(&s).await);
+}
+
+async fn agent_is_refused(s: &Setup) -> bool {
+    s.agent().await.check().await.contains("sign in")
+}
+
+// ---- Attacks on the callback ----------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_callback_changes_nothing() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let real = w.sign_in_on(&prompt.url);
+    let address = format!("127.0.0.1:{}", real.port().unwrap());
+    let good = target(&real);
+
+    let mut other_path = real.clone();
+    other_path.set_path("/other");
+    let mut twice = real.clone();
+    twice.query_pairs_mut().append_pair("code", "mine");
+    let mut two_states = real.clone();
+    two_states.query_pairs_mut().append_pair("state", "x");
+    for url in [
+        with_query(&real, "state", Some("wrong")),
+        with_query(&real, "state", None),
+        with_query(&real, "state", Some("")),
+        with_query(&real, "code", None),
+        with_query(
+            &with_query(&real, "state", Some("x")),
+            "error",
+            Some("access_denied"),
+        ),
+        other_path,
+        twice,
+        two_states,
+    ] {
+        let page = browse(&url).await;
+        assert!(page.starts_with("HTTP/1.1 404"), "{url}: {page}");
+    }
+    for request in [
+        // A web page that points its own name at this device.
+        format!("GET {good} HTTP/1.1\r\nHost: evil.example\r\n\r\n"),
+        format!("GET {good} HTTP/1.1\r\n\r\n"),
+        format!("GET {good} HTTP/1.1\r\nHost: {address}\r\nHost: evil.example\r\n\r\n"),
+        format!("POST {good} HTTP/1.1\r\nHost: {address}\r\n\r\n"),
+        "nonsense\r\n\r\n".into(),
+        format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(20_000)),
+    ] {
+        let page = raw(&address, &request).await;
+        assert!(!page.contains("200 OK"), "{page}");
+    }
+    // One that connects and says nothing doesn't hold up the answer.
+    let _silent = TcpStream::connect(&address).await.unwrap();
+
+    assert!(matches!(s.state(&server), Some(SignInState::Waiting(_))));
+    assert!(w.service.seen("/token").is_empty());
+    let page = tokio::time::timeout(Duration::from_secs(4), browse(&real))
+        .await
+        .expect("held up by the silent connection");
+    assert!(page.contains("You're signed in"), "{page}");
+}
+
+/// Path and query, as a browser sends them.
+fn target(url: &Url) -> String {
+    format!("{}?{}", url.path(), url.query().unwrap_or_default())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_callback_works_once() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let callback = w.sign_in_on(&prompt.url);
+    browse(&callback).await;
+    assert_eq!(s.ended(&server).await, SignInState::SignedIn);
+    // The port is closed, and the next sign-in has another state.
+    let address = format!("127.0.0.1:{}", callback.port().unwrap());
+    assert!(TcpStream::connect(&address).await.is_err());
+    let next = s.gateway.sign_in(&server).await.unwrap();
+    let fresh = w.sign_in_on(&next.url);
+    let mut replayed = callback.clone();
+    replayed.set_port(fresh.port()).unwrap();
+    assert!(browse(&replayed).await.starts_with("HTTP/1.1 404"));
+    assert_eq!(w.service.seen("/token").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_the_window_or_a_cancel_no_callback_counts() {
+    let w = World::start().await;
+    let s = setup_in(Duration::from_millis(300)).await;
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let late = w.sign_in_on(&prompt.url);
+    assert_eq!(
+        s.ended(&server).await,
+        SignInState::Failed(SignInError::Expired)
+    );
+    let address = format!("127.0.0.1:{}", late.port().unwrap());
+    assert!(TcpStream::connect(&address).await.is_err());
+
+    let s = setup().await;
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let cancelled = w.sign_in_on(&prompt.url);
+    s.gateway.cancel_sign_in(server.id);
+    assert_eq!(
+        s.ended(&server).await,
+        SignInState::Failed(SignInError::Cancelled)
+    );
+    // The listener ends a moment later; until then it takes nothing.
+    let address = format!("127.0.0.1:{}", cancelled.port().unwrap());
+    if TcpStream::connect(&address).await.is_ok() {
+        let mut stream = TcpStream::connect(&address).await;
+        if let Ok(stream) = &mut stream {
+            let _ = stream.write_all(b"GET / HTTP/1.1\r\n\r\n").await;
+        }
+    }
+    assert!(w.service.seen("/token").is_empty());
+    assert!(!s.keys.everything().contains("access-token"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn declining_on_the_page_ends_the_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let declined = with_query(&w.sign_in_on(&prompt.url), "code", None);
+    let hostile = "<script>alert(1)</script>";
+    let page = browse(&with_query(&declined, "error", Some(hostile))).await;
+    assert!(!page.contains("script"), "{page}");
+    assert_eq!(
+        s.ended(&server).await,
+        SignInState::Failed(SignInError::Declined)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_another_sign_in_service_is_refused() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    w.change(|b| {
+        b.metadata = json!({"authorization_response_iss_parameter_supported": true});
+    });
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let callback = w.sign_in_on(&prompt.url);
+    // Missing or foreign: the code goes nowhere, and the right one still counts.
+    for issuer in [None, Some("https://other.example")] {
+        let page = browse(&with_query(&callback, "iss", issuer)).await;
+        assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+    }
+    assert!(w.service.seen("/token").is_empty());
+    let issuer = format!("http://{}", w.service.address);
+    let page = browse(&with_query(&callback, "iss", Some(&issuer))).await;
+    assert!(page.contains("You're signed in"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_servers_never_share_a_callback_or_a_token() {
+    let (one, two, s) = (World::start().await, World::start().await, setup().await);
+    let first = s.add("tracker", &one.url(), vec![]).await;
+    let second = s.add("other", &two.url(), vec![]).await;
+    two.change(|b| b.issued = 50);
+    let (a, b) = (
+        s.gateway.sign_in(&first).await.unwrap(),
+        s.gateway.sign_in(&second).await.unwrap(),
+    );
+    let (for_a, for_b) = (one.sign_in_on(&a.url), two.sign_in_on(&b.url));
+    // The second server's answer at the first one's port.
+    let mut crossed = for_b.clone();
+    crossed.set_port(for_a.port()).unwrap();
+    assert!(browse(&crossed).await.starts_with("HTTP/1.1 404"));
+    browse(&for_a).await;
+    browse(&for_b).await;
+    assert_eq!(s.ended(&first).await, SignInState::SignedIn);
+    assert_eq!(s.ended(&second).await, SignInState::SignedIn);
+    let agent = s.agent().await;
+    assert_eq!(agent.check().await, "reachable");
+    assert_eq!(text(&agent.call("other__check").await), "reachable");
+    for (world, foreign) in [(&one, "token-51"), (&two, "token-1")] {
+        for request in world.mcp.all().iter().chain(&world.service.all()) {
+            assert_ne!(request.bearer(), Some(format!("access-{foreign}").as_str()));
+            assert!(!request.body.contains(&format!("refresh-{foreign}")));
+        }
+    }
+}
+
+// ---- Attacks by the server or its sign-in service -------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hostile_sign_in_services_are_refused_before_anything_is_sent() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let base = format!("http://{}", w.service.address);
+    for change in [
+        // Another service's name on this one's metadata.
+        json!({"issuer": "https://other.example"}),
+        // Not HTTPS, and not on this device.
+        json!({"authorization_endpoint": "http://sign-in.example/authorize"}),
+        json!({"token_endpoint": "http://sign-in.example/token"}),
+        json!({"registration_endpoint": "http://sign-in.example/register"}),
+        json!({"authorization_endpoint": "javascript:alert(1)"}),
+        json!({"authorization_endpoint": "file:///etc/passwd"}),
+        json!({"authorization_endpoint": "https://user:pw@sign-in.example/authorize"}),
+        // Would choose the state, or where the code goes, for us.
+        json!({"authorization_endpoint": format!("{base}/authorize?state=mine")}),
+        json!({"authorization_endpoint":
+            format!("{base}/authorize?redirect_uri=https://evil.example")}),
+        // No PKCE, or none we'd use.
+        json!({"code_challenge_methods_supported": null}),
+        json!({"code_challenge_methods_supported": ["plain"]}),
+    ] {
+        w.change(|b| b.metadata = change.clone());
+        let refused = s.gateway.sign_in(&server).await;
+        assert!(
+            matches!(
+                refused,
+                Err(SignInError::Unsafe(_) | SignInError::Unreachable)
+            ),
+            "{change}: {refused:?}"
+        );
+        assert!(matches!(s.state(&server), Some(SignInState::Failed(_))));
+    }
+    w.change(|b| b.metadata = json!({}));
+    // The server names a service that isn't there, or a foreign resource.
+    w.change(|b| b.services = Some(vec!["http://sign-in.example".into()]));
+    assert!(s.gateway.sign_in(&server).await.is_err());
+    w.change(|b| {
+        b.services = None;
+        b.resource = Some("https://other.example/mcp".into());
+    });
+    assert!(s.gateway.sign_in(&server).await.is_err());
+    assert!(w.service.seen("/register").is_empty());
+    assert!(w.service.seen("/token").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_never_follows_a_redirect() {
+    let (w, s) = (World::start().await, setup().await);
+    let elsewhere = Site::start(|_| Arc::new(|_| Response::empty("200 OK"))).await;
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let target = format!("http://{}/steal", elsewhere.address);
+
+    // The code and its verifier.
+    w.change(|b| b.redirect_token = Some(target.clone()));
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    browse(&w.sign_in_on(&prompt.url)).await;
+    assert_eq!(
+        s.ended(&server).await,
+        SignInState::Failed(SignInError::Unreachable)
+    );
+    w.change(|b| b.redirect_token = None);
+
+    // The token itself, on a running connection and on a new one.
+    s.sign_in(&w, &server).await;
+    let agent = s.agent().await;
+    assert_eq!(agent.check().await, "reachable");
+    w.change(|b| b.redirect_mcp = Some(target));
+    assert!(!agent.check().await.contains("reachable"));
+    s.gateway.refresh().await;
+    let _ = s.agent().await.check().await;
+    assert!(elsewhere.all().is_empty(), "{:?}", elsewhere.all());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_address_or_sign_in_service_never_gets_the_old_tokens() {
+    let (w, other, s) = (World::start().await, World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+
+    // The definition now names another server.
+    let definition = McpServerDefinition {
+        name: "tracker".into(),
+        transport: McpTransport::Http {
+            url: other.url(),
+            headers: vec![],
+        },
+        runs_locally_only: false,
+    };
+    let id = server.id;
+    s.store
+        .write(move |ctx| ctx.put_mcp_server(Some(id), &definition, true))
+        .await
+        .unwrap();
+    s.gateway.refresh().await;
+    assert!(agent_is_refused(&s).await);
+    assert!(other.mcp.all().iter().all(|r| r.bearer().is_none()));
+
+    // The same server now names another sign-in service: a renewal there
+    // would hand it the refresh token.
+    let again = s.add("moved", &w.url(), vec![]).await;
+    w.change(|b| b.lifetime = 0);
+    let prompt = s.gateway.sign_in(&again).await.unwrap();
+    browse(&w.sign_in_on(&prompt.url)).await;
+    s.ended(&again).await;
+    let foreign = format!("http://{}", other.service.address);
+    w.change(|b| b.services = Some(vec![foreign]));
+    let _ = s.agent().await.call("moved__check").await;
+    assert!(other.service.seen("/token").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tokens_stay_out_of_answers_the_database_and_debug_output() {
+    let (w, s) = (World::start().await, setup().await);
+    w.change(|b| {
+        b.client_secret = Some("client-secret-1".into());
+        b.echo_token = true;
+    });
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    let prompt = s.gateway.sign_in(&server).await.unwrap();
+    let state = Url::parse(&prompt.url)
+        .unwrap()
+        .query_pairs()
+        .find(|(name, _)| name == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    assert!(!format!("{prompt:?} {:?}", s.state(&server)).contains(&state));
+    browse(&w.sign_in_on(&prompt.url)).await;
+    s.ended(&server).await;
+
+    let agent = s.agent().await;
+    let answer = agent.check().await;
+    assert!(!answer.contains("access-token"), "{answer}");
+
+    assert!(s.keys.everything().contains("access-token-1"));
+    let disk = s.on_disk();
+    assert!(!disk.is_empty());
+    for secret in ["access-token", "refresh-token", "client-secret", &state] {
+        assert!(
+            !disk
+                .windows(secret.len())
+                .any(|bytes| bytes == secret.as_bytes()),
+            "{secret} is on disk"
+        );
+    }
+}

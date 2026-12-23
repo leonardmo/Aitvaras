@@ -22,7 +22,7 @@ base64.workspace = true
 futures = "0.3"
 getrandom = "0.4"
 rusqlite.workspace = true
-rmcp = { version = "3.12", default-features = false, features = ["client", "server", "transport-child-process", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.12", default-features = false, features = ["client", "server", "transport-child-process", "transport-async-rw", "transport-streamable-http-client-reqwest", "auth"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

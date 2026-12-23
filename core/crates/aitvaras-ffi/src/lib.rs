@@ -21,9 +21,9 @@ use aitvaras_viewmodels::{
     ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core, CoreConfig,
     CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener,
     FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput,
-    McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
-    MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
-    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer,
+    McpServersListener, McpSignInsListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
+    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
+    MoveStarted, NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer,
     ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
     RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
     UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
@@ -1024,6 +1024,33 @@ impl AitvarasCore {
     pub async fn add_mcp_server(&self, input: McpServerInput) -> Result<String, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.add_mcp_server(input).await })
+            .await
+    }
+
+    /// The browser sign-ins to MCP servers on this device.
+    pub fn subscribe_mcp_sign_ins(
+        &self,
+        listener: Arc<dyn McpSignInsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.core.subscribe_mcp_sign_ins(listener), &self.runtime)
+    }
+
+    /// Starts a browser sign-in for the user's tap. The page's host and
+    /// address arrive through `subscribe_mcp_sign_ins`; open it only on
+    /// another tap.
+    pub async fn sign_in_to_mcp_server(&self, server_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.sign_in_to_mcp_server(&server_id).await })
+            .await
+    }
+
+    pub fn cancel_mcp_sign_in(&self, server_id: String) -> Result<(), CoreError> {
+        self.core.cancel_mcp_sign_in(&server_id)
+    }
+
+    pub async fn sign_out_of_mcp_server(&self, server_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.sign_out_of_mcp_server(&server_id).await })
             .await
     }
 

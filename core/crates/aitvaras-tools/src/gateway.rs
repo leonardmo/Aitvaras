@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::launch::{self, Launch, LaunchContext, LaunchRegistration, Launches};
+use crate::oauth::{self, Prompt, SignInError, SignInState, SignIns};
 use crate::own::AitvarasTool;
 use crate::secrets::McpSecrets;
 use crate::session::Session;
@@ -56,6 +57,9 @@ pub(crate) struct Inner {
     secrets: Arc<dyn McpSecrets>,
     launches: Arc<Launches>,
     upstreams: Upstreams,
+    sign_ins: Arc<SignIns>,
+    /// The servers at the last look, to notice a removed one.
+    known: Mutex<HashSet<Uuid>>,
     changes: upstream::ChangeSender,
     sessions: Mutex<HashMap<u64, Peer<RoleServer>>>,
     next_session: AtomicU64,
@@ -86,13 +90,37 @@ impl Gateway {
         secrets: Arc<dyn McpSecrets>,
         timeouts: Timeouts,
     ) -> Self {
+        Self::build(store, engine, secrets, timeouts, oauth::WINDOW)
+    }
+
+    /// [`Gateway::new`] with another window for sign-ins, for tests.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn with_sign_in_window(
+        store: Store,
+        engine: Arc<Engine>,
+        secrets: Arc<dyn McpSecrets>,
+        window: std::time::Duration,
+    ) -> Self {
+        Self::build(store, engine, secrets, Timeouts::default(), window)
+    }
+
+    fn build(
+        store: Store,
+        engine: Arc<Engine>,
+        secrets: Arc<dyn McpSecrets>,
+        timeouts: Timeouts,
+        window: std::time::Duration,
+    ) -> Self {
+        let sign_ins = SignIns::new(secrets.clone(), window);
         let (changes, upstream_changes) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             store: store.clone(),
             engine,
             secrets,
             launches: Arc::new(Launches::default()),
-            upstreams: Upstreams::new(timeouts),
+            upstreams: Upstreams::new(timeouts, sign_ins.clone()),
+            sign_ins,
+            known: Mutex::default(),
             changes,
             sessions: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(0),
@@ -101,6 +129,7 @@ impl Gateway {
             own: Mutex::new(Vec::new()),
         });
         tokio::spawn(watch_upstreams(Arc::downgrade(&inner), upstream_changes));
+        tokio::spawn(watch_sign_ins(Arc::downgrade(&inner)));
         tokio::spawn(watch_settings(Arc::downgrade(&inner), store.subscribe()));
         Self { inner }
     }
@@ -171,9 +200,32 @@ impl Gateway {
             .collect())
     }
 
+    /// Starts a browser sign-in to one of the user's servers and waits for
+    /// its answer in the background. The caller must have the user's OK, and
+    /// opens the prompt's page only when the user taps.
+    pub async fn sign_in(&self, record: &McpServerRecord) -> Result<Prompt, SignInError> {
+        self.inner.sign_ins.begin(record).await
+    }
+
+    /// Ends a sign-in the user no longer waits for.
+    pub fn cancel_sign_in(&self, server: Uuid) {
+        self.inner.sign_ins.cancel(server);
+    }
+
+    /// Forgets a server's sign-in on this device.
+    pub async fn sign_out(&self, server: Uuid) -> Result<(), SignInError> {
+        self.inner.sign_ins.forget(server).await
+    }
+
+    /// Each server's sign-in, as far as this run knows.
+    pub fn sign_ins(&self) -> tokio::sync::watch::Receiver<HashMap<Uuid, SignInState>> {
+        self.inner.sign_ins.watch()
+    }
+
     /// Stops the user's servers and every session. Nothing runs after it.
     pub fn stop(&self) {
         self.inner.shutdown.cancel();
+        self.inner.sign_ins.stop();
         self.inner.upstreams.retain(&[]);
     }
 
@@ -229,6 +281,7 @@ impl Gateway {
 impl Drop for Gateway {
     fn drop(&mut self) {
         self.inner.shutdown.cancel();
+        self.inner.sign_ins.stop();
     }
 }
 
@@ -767,12 +820,31 @@ impl Inner {
     }
 
     async fn refresh(&self) {
-        let live = self
-            .read(|s| s.read(mcp::list_mcp_servers))
-            .await
-            .unwrap_or_default();
-        self.upstreams.retain(&live);
+        let read = self.read(|s| s.read(mcp::list_mcp_servers)).await;
+        // Only a list that was read says a server is gone.
+        if let Ok(live) = &read {
+            self.forget_removed(live).await;
+        }
+        self.upstreams.retain(&read.unwrap_or_default());
         self.notify_all().await;
+    }
+
+    /// A removed server's tokens go with it, however it was removed: here,
+    /// by a proposal, or on another device.
+    async fn forget_removed(&self, live: &[McpServerRecord]) {
+        let live: HashSet<Uuid> = live.iter().map(|record| record.id).collect();
+        let gone: Vec<Uuid> = {
+            let mut known = self
+                .known
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let gone = known.difference(&live).copied().collect();
+            *known = live;
+            gone
+        };
+        for server in gone {
+            let _ = self.sign_ins.forget(server).await;
+        }
     }
 
     async fn notify_all(&self) {
@@ -797,6 +869,38 @@ async fn watch_upstreams(inner: Weak<Inner>, mut changes: mpsc::UnboundedReceive
     }
 }
 
+/// The user signed in to a server: its tools reach the running sessions.
+async fn watch_sign_ins(inner: Weak<Inner>) {
+    let (mut states, shutdown) = match inner.upgrade() {
+        Some(inner) => (inner.sign_ins.watch(), inner.shutdown.clone()),
+        None => return,
+    };
+    let mut before = HashSet::new();
+    loop {
+        let changed = tokio::select! {
+            changed = states.changed() => changed,
+            () = shutdown.cancelled() => return,
+        };
+        if changed.is_err() {
+            return;
+        }
+        let now: HashSet<Uuid> = states
+            .borrow_and_update()
+            .iter()
+            .filter(|(_, state)| **state == SignInState::SignedIn)
+            .map(|(server, _)| *server)
+            .collect();
+        let new = !now.is_subset(&before);
+        before = now;
+        if new {
+            let Some(inner) = inner.upgrade() else {
+                return;
+            };
+            inner.notify_all().await;
+        }
+    }
+}
+
 /// Servers, switches, marks or projects changed: stop what's gone and tell
 /// the sessions.
 async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Change>) {
@@ -804,6 +908,11 @@ async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Cha
         Some(inner) => inner.shutdown.clone(),
         None => return,
     };
+    if let Some(inner) = inner.upgrade()
+        && let Ok(live) = inner.read(|s| s.read(mcp::list_mcp_servers)).await
+    {
+        inner.forget_removed(&live).await;
+    }
     loop {
         let change = tokio::select! {
             change = changes.recv() => change,
