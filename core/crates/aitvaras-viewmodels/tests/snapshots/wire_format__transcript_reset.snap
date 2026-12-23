@@ -179,7 +179,10 @@ expression: fresh.patches()
           "state": "succeeded",
           "reason": null,
           "output": "error: missing semicolon",
-          "outputCut": false
+          "outputCut": false,
+          "files": [
+            "/tmp/project/build.log"
+          ]
         },
         "grouped": true
       },

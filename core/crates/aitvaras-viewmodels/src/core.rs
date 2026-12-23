@@ -568,10 +568,8 @@ impl Core {
                         }
                     } else {
                         // A launcher the app brings itself needs no setup.
-                        backends.extend([
-                            aitvaras_agents::AgentKind::Claude.into(),
-                            aitvaras_agents::AgentKind::Codex.into(),
-                        ]);
+                        let kinds = aitvaras_agents::AgentKind::ALL.iter();
+                        backends.extend(kinds.map(|&kind| aitvaras_chat::Backend::from(kind)));
                     }
                     #[cfg(test)]
                     if recording {
@@ -2971,18 +2969,38 @@ impl Core {
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<String, CoreError> {
+        let chat = crate::remote::attachments::NewChat {
+            project: project.to_owned(),
+            agent: agent.into(),
+            text: text.to_owned(),
+            mode,
+            model,
+            effort,
+            worktree,
+        };
+        self.start_new_chat(None, chat, attachments).await
+    }
+
+    /// [`Self::start_chat_with`], under `id` when it's given.
+    pub(crate) async fn start_new_chat(
+        &self,
+        id: Option<ChatId>,
+        chat: crate::remote::attachments::NewChat,
+        attachments: &[String],
+    ) -> Result<String, CoreError> {
         Ok(self
             .chats
             .start_chat_with(
-                project_id(project)?,
-                agent.into().backend()?,
-                text,
+                project_id(&chat.project)?,
+                chat.agent.backend()?,
+                &chat.text,
                 aitvaras_chat::StartOptions {
-                    mode: mode.map(Into::into),
-                    worktree,
+                    id,
+                    mode: chat.mode.map(Into::into),
+                    worktree: chat.worktree,
                     attachments: attachment_ids(attachments)?,
-                    model,
-                    effort,
+                    model: chat.model,
+                    effort: chat.effort,
                 },
             )
             .await?
@@ -3638,10 +3656,7 @@ impl Core {
         let store = self.store.clone();
         let limit = limit.min(MAX_SEARCH_HITS);
         let hits = tokio::task::spawn_blocking(move || {
-            store.read(|conn| {
-                let snapshot = conn.unchecked_transaction()?;
-                activity::search(&snapshot, &query, limit)
-            })
+            store.read(|conn| activity::search(conn, &query, limit))
         })
         .await
         .map_err(|_| CoreError::Storage {
@@ -4067,7 +4082,23 @@ impl RemoteDevice {
 
     /// The device's own page: status, agent CLIs, sign-ins.
     pub fn subscribe_device(&self, listener: Arc<dyn DeviceListener>) -> Subscription {
-        self.plain::<DevicePatch, _>(ScreenSpec::Device, listener, |l, p| l.on_patches(p))
+        let _guard = self.runtime.enter();
+        let (client, device) = (Arc::downgrade(&self.client), self.device);
+        self.client.subscribe(
+            self.device,
+            ScreenSpec::Device,
+            None,
+            move |patches: Vec<DevicePatch>| {
+                // Before the app sees them: it may start the next sign-in on
+                // the same port at once.
+                if let (Some(client), Some(DevicePatch::Reset { details })) =
+                    (client.upgrade(), patches.last())
+                {
+                    client.stop_ended_relays(device, &details.logins);
+                }
+                listener.on_patches(patches);
+            },
+        )
     }
 
     pub fn subscribe_transcript(
@@ -4146,6 +4177,7 @@ impl RemoteDevice {
                 project: project.to_owned(),
                 agent,
                 text: text.to_owned(),
+                attempt: None,
             })
             .await?
         {
@@ -4167,6 +4199,7 @@ impl RemoteDevice {
                 agent,
                 text: text.to_owned(),
                 mode,
+                attempt: None,
             })
             .await?
         {
@@ -4223,11 +4256,13 @@ impl RemoteDevice {
                     agent,
                     text: text.to_owned(),
                     mode,
+                    attempt: None,
                 },
                 None => Action::StartChat {
                     project: project.to_owned(),
                     agent,
                     text: text.to_owned(),
+                    attempt: None,
                 },
             }
         } else {
@@ -4239,6 +4274,7 @@ impl RemoteDevice {
                 model,
                 effort,
                 account,
+                attempt: None,
             }
         };
         match self.act(action).await? {
@@ -4677,7 +4713,10 @@ impl RemoteDevice {
         self.done(Action::CancelLogin {
             login: login.to_owned(),
         })
-        .await
+        .await?;
+        // Not before: a cancel that didn't get there leaves the sign-in open.
+        self.client.stop_relay(self.device, login).await;
+        Ok(())
     }
 }
 

@@ -278,7 +278,9 @@ cargo-deny`) to run exactly what CI runs.
   makes throwaway update keys and certificates in a keychain file of its
   own (never on the search list), builds a small test app, and updates it
   with the app's real updater (`AitvarasUpdates`, through the
-  `aitvaras-update-harness` product) from a loopback feed. It never touches
+  `aitvaras-update-harness` product) from a loopback feed. Every case names
+  the state it must end in, so an attack refused for the wrong reason fails.
+  It never touches
   the login keychain or brings up a macOS prompt. `make rules` refuses a
   `security` call in a test script that doesn't name the script's own
   keychain, and the usual Keychain APIs (`security` item commands,
@@ -300,7 +302,8 @@ cargo-deny`) to run exactly what CI runs.
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same
   version replayed, a feed that offers another version than the one
-  approved, and a build without a key. A local build (1.0.0.7, as
+  approved, and a build without a key. Bad feeds are tried again after
+  earlier failed checks, with a good one right after them. A local build (1.0.0.7, as
   `scripts/mac-version.sh` numbers them) refuses the release it builds on
   and an older one, and takes the next. Update pressed while a scheduled
   check runs still installs. A valid update signed with

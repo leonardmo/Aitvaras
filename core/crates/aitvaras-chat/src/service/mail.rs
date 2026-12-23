@@ -42,16 +42,15 @@ impl ChatService {
         let here = self.context.get().and_then(|c| c.device());
         let project = session.project;
         let messages=self.read(move |store|store.read(|conn|{
-            let tx=conn.unchecked_transaction()?;
-            if ops::presence_storage(&tx,project)?.is_none_or(|mode|matches!(mode,aitvaras_model::StorageMode::OneDevice{device} if Some(&device)!=here.as_ref())){
+            if ops::presence_storage(conn,project)?.is_none_or(|mode|matches!(mode,aitvaras_model::StorageMode::OneDevice{device} if Some(&device)!=here.as_ref())){
                 return Ok(Vec::new());
             }
             let mut messages=Vec::new();
-            let mut pending = conversation::pending(&tx,Some(chat))?;
+            let mut pending = conversation::pending(conn,Some(chat))?;
             pending.sort_by_key(|(_,m)| !conversation::wakes(chat,m));
             for (_,m) in pending {
                 if m.reported || m.project!=project {continue}
-                if m.source==chat || (m.draft.chat==chat && m.status==Status::Delivered && conversation::allowed(&tx,&m)?) {
+                if m.source==chat || (m.draft.chat==chat && m.status==Status::Delivered && conversation::allowed(conn,&m)?) {
                     messages.push(m);
                     if messages.len()==8 {break}
                 }

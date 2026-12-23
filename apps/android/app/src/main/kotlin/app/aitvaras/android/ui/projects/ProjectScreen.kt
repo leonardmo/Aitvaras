@@ -85,7 +85,7 @@ fun ProjectScreen(session: Session, id: String) {
 }
 
 /** Why nothing can be done there now. */
-private val PairedDevice.reach get() = if (isOnline && isBlocked) "Not allowed" else row.status
+private val PairedDevice.reachText get() = if (isOnline && isBlocked) "Not allowed" else row.status
 
 private fun LazyListScope.groups(session: Session, project: ProjectRow, own: ProjectSettings) {
     val core = session.core
@@ -135,7 +135,7 @@ private fun Folders(session: Session, project: ProjectRow) {
         for (device in session.devices) {
             val folder = device.project(project.id)?.folder
             ListRow(
-                device.row.name, if (device.takesChats) folder ?: if (project.isGeneral) "Aitvaras's own" else "No folder yet" else device.reach, symbol = device.row.symbol,
+                device.row.name, if (device.takesChats) folder ?: if (project.isGeneral) "Aitvaras's own" else "No folder yet" else device.reachText, symbol = device.row.symbol,
                 online = device.isOnline, onClick = if (device.takesChats) ({ picking = device }) else null,
             ) {
                 when {

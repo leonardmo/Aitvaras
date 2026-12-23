@@ -50,6 +50,25 @@ struct RowMarks: Equatable {
     var copy = false
     /// That device can't be reached.
     var offline = false
+    /// That device is online but doesn't let this Mac in (D35).
+    var notAllowed = false
+
+    init(device: String? = nil, copy: Bool = false, reach: DeviceReach = .current) {
+        self.device = device
+        self.copy = copy
+        offline = reach == .offline
+        notAllowed = reach == .notAllowed
+    }
+
+    /// The row isn't what its device shows now.
+    var away: Bool { offline || notAllowed }
+
+    /// The row's tooltip: where the chat is.
+    func help(title: String) -> String {
+        guard let device else { return title }
+        let place = copy ? "Copy from \(device)" : "On \(device)"
+        return offline ? place + ", offline" : notAllowed ? place + ", which doesn't allow this Mac" : place
+    }
 }
 
 struct ChatRowLabel: View {
@@ -89,7 +108,7 @@ struct ChatRowLabel: View {
             }
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }
-        .opacity(marks.offline ? 0.5 : 1)
+        .opacity(marks.away ? 0.5 : 1)
     }
 
     private func mark(_ symbol: String, _ help: String) -> some View {

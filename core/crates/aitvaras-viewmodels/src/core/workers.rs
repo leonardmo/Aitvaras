@@ -642,6 +642,7 @@ impl Tool for Run {
         }
         core.chats.folder(a.project).await.map_err(failure)?;
         let options = StartOptions {
+            id: None,
             model: Some(a.target.model.clone()),
             effort: Some(a.target.effort.clone()),
             mode: Some(a.mode.into()),

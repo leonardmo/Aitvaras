@@ -35,6 +35,7 @@ cleanup() {
     [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
     [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
     sparkle_reset
+    forget_checks
     if [ -n "${KEEP:-}" ]; then echo "kept: $work"; return; fi
     security delete-keychain "$keychain" 2>/dev/null || true
     rm -rf "$work"
@@ -45,6 +46,11 @@ trap cleanup EXIT
 # of downloading again, so a case could pass on another case's archive.
 # Every case starts without one.
 sparkle_reset() { [ -n "${bundle_id:-}" ] && rm -rf "$HOME/Library/Caches/$bundle_id" || true; }
+
+# What Sparkle remembers about earlier feed checks of the test app. It is in
+# the harness's own defaults, never in an app's.
+remembered=SUInitialFailedFeedSigningValidationDate_app.aitvaras.updatetest
+forget_checks() { defaults delete aitvaras-update-harness "$remembered" 2>/dev/null || true; }
 
 # `timeout` isn't on every Mac.
 run_for() { perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -129,6 +135,7 @@ make_app() {
 <key>SUFeedURL</key><string>https://updates.invalid/appcast.xml</string>
 <key>SUPublicEDKey</key><string>$key</string>
 <key>SURequireSignedFeed</key><true/>
+<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
 <key>SURequireFeedBundleIdentifier</key><true/>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
@@ -168,6 +175,8 @@ feed old 0.9.0 old.zip "$good_seed"
 feed same 1.0.0 same.zip "$good_seed"
 feed evil 1.1.0 good.zip "$evil_seed"
 feed otherapp 1.1.0 good.zip "$good_seed" app.example.other
+feed evil-otherapp 1.1.0 good.zip "$evil_seed" app.example.other
+feed evil-old 0.9.0 old.zip "$evil_seed"
 feed othercert 1.1.0 othercert.zip "$good_seed"
 # tampered <name> <change>: the good archive changed after signing, in a feed
 # of its own. The change is a Python expression over the archive's bytes `b`;
@@ -200,6 +209,12 @@ tampered tampered-shorter 'b[:-1]'
 # The archive signed with the attacker's key inside a feed signed with the
 # good one (again only possible with the good key; checks the archive alone).
 evil_sig=$(printf '%s' "$evil_seed" | "$tools/sign_update" --ed-key-file - -p "$www/good.zip")
+# A whole signature of the good archive, only by the other key: Sparkle's
+# reason below is the same for one that is empty or cut off.
+printf '%s' "$evil_sig" | base64 -d > "$work/evil.sig"
+openssl pkey -in "$work/evil.pem" -pubout -out "$work/evil.pub"
+openssl pkeyutl -verify -rawin -pubin -inkey "$work/evil.pub" -in "$www/good.zip" -sigfile "$work/evil.sig" >/dev/null \
+    || fail "the other key's signature isn't one of the good archive"
 python3 - "$www/good.xml" "$www/evil-archive.xml" "$evil_sig" <<'EOF'
 import re, sys
 s = open(sys.argv[1]).read()
@@ -224,13 +239,25 @@ server_pid=$!
 for _ in $(seq 50); do curl -fs "$base/good.xml" >/dev/null && break; sleep 0.1; done
 
 installed_version() { cat "$1/Contents/Resources/version.txt"; }
-# run_case <name> <feed> <expected exit> <expected version after> [harness mode...]
+# How a case may end: a part of the last state the harness prints. Every
+# error is exit 2, so without this an attack refused for another reason (a
+# feed that isn't there) would pass. These are Sparkle's own details, more
+# exact than the message before them; a Sparkle update may change them.
+archive_signature='(Ed)DSA signature validation before unarchiving failed'
+feed_signature='EdDSA signature does not match. Data of the appcast'
+feed_unsigned='there is no EdDSA signature in the appcast'
+feed_other_app='SURequireFeedBundleIdentifier is enabled and no sparkle:bundleIdentifier element in the feed matches'
+up_to_date='state: upToDate'
+offered='state: available("1.1.0")'
+installing='state: installing("1.1.0")'
+ready='state: ready("1.1.0")'
+# run_case <name> <feed> <expected exit> <expected version after> <expected end> [harness mode...]
 # BASE=<dir> starts from another app than 1.0.0 (its version.txt: "local").
 # RUNNING=1 keeps the app open during the case; nothing may replace it
 # before it quits.
 run_case() {
-    local name=$1 feed=$2 want_exit=$3 want_version=$4
-    shift 4
+    local name=$1 feed=$2 want_exit=$3 want_version=$4 want_end=$5
+    shift 5
     local mode=("$@")
     [ "${#mode[@]}" -gt 0 ] || mode=(install)
     local dir="$work/case-$name" app
@@ -265,9 +292,13 @@ run_case() {
         cat "$dir/log" >&2
         fail "$name: exit $status (wanted $want_exit), version $got (wanted $want_version)"
     fi
-    local why
-    why=$(grep -m1 -E '^(error|state): (failed|upToDate)' "$dir/log" | cut -c1-160 || true)
-    echo "ok: $name (exit $status, version $got) ${why:+— $why}"
+    local end
+    end=$(grep '^state: ' "$dir/log" | tail -n 1 || true)
+    if [[ "$end" != *"$want_end"* ]]; then
+        cat "$dir/log" >&2
+        fail "$name: ended with '$end' (wanted '$want_end')"
+    fi
+    echo "ok: $name (exit $status, version $got) — $want_end"
 }
 
 say "The update installs and meets the old designated requirement"
@@ -287,39 +318,55 @@ echo "ok: installed 1.1.0, same designated requirement"
 
 say "Attacks: nothing installs"
 for change in archive first-byte last-byte longer shorter; do
-    run_case "tampered-$change" "tampered-$change" 2 1.0.0
+    run_case "tampered-$change" "tampered-$change" 2 1.0.0 "$archive_signature"
 done
-run_case archive-signed-by-another-key evil-archive 2 1.0.0
-run_case feed-signed-by-another-key evil 2 1.0.0
-run_case feed-edited-after-signing edited 2 1.0.0
-run_case unsigned-feed unsigned 2 1.0.0
-run_case plain-feed plain 2 1.0.0
-run_case garbage-feed garbage 2 1.0.0
-run_case feed-for-another-app otherapp 2 1.0.0
-run_case downgrade old 1 1.0.0
-run_case same-version-replayed same 1 1.0.0
+run_case archive-signed-by-another-key evil-archive 2 1.0.0 "$archive_signature"
+run_case feed-signed-by-another-key evil 2 1.0.0 "$feed_signature"
+run_case feed-edited-after-signing edited 2 1.0.0 "$feed_signature"
+run_case unsigned-feed unsigned 2 1.0.0 "$feed_unsigned"
+run_case plain-feed plain 2 1.0.0 "$feed_unsigned"
+run_case garbage-feed garbage 2 1.0.0 "$feed_unsigned"
+run_case feed-for-another-app otherapp 2 1.0.0 "$feed_other_app"
+run_case downgrade old 1 1.0.0 "$up_to_date"
+run_case same-version-replayed same 1 1.0.0 "$up_to_date"
 # The card showed one version, the feed offers another by the time it
 # installs: only the approved version may install.
-run_case approved-another-version good 1 1.0.0 install 1.0.5
+run_case approved-another-version good 1 1.0.0 "$offered" install 1.0.5
 # After the approval the newer offer is shown again, for its own OK.
 sed -n '/^state: installing/,$p' "$work/case-approved-another-version/log" \
     | grep -q 'state: available("1.1.0")' \
     || fail "approved-another-version: the newer offer isn't shown"
 
+say "A valid feed signature is always required, whatever earlier checks found"
+remember() { defaults write aitvaras-update-harness "$remembered" -date "2020-01-01 00:00:00 +0000"; }
+for case in evil:"$feed_signature" edited:"$feed_signature" evil-otherapp:"$feed_signature" \
+    evil-old:"$feed_signature" unsigned:"$feed_unsigned" plain:"$feed_unsigned" garbage:"$feed_unsigned"; do
+    remember
+    run_case "later-${case%%:*}" "${case%%:*}" 2 1.0.0 "${case#*:}"
+done
+remember
+RUNNING=1 run_case later-unsigned-at-quit unsigned 2 1.0.0 "$feed_unsigned" quit
+# A good feed works right after them, and Sparkle forgets: were the name
+# above wrong, the cases before this one would test nothing.
+remember
+run_case later-good good 0 1.1.0 "$installing"
+! defaults read aitvaras-update-harness "$remembered" >/dev/null 2>&1 \
+    || fail "Sparkle doesn't use $remembered any more: the cases above test nothing"
+
 say "A local build (1.0.0.7) takes the next release, not the one it builds on"
-BASE="$work/local" run_case local-build-refuses-its-release same 1 local
-BASE="$work/local" run_case local-build-refuses-an-older-release old 1 local
-BASE="$work/local" run_case local-build-takes-the-next-release good 0 1.1.0
+BASE="$work/local" run_case local-build-refuses-its-release same 1 local "$up_to_date"
+BASE="$work/local" run_case local-build-refuses-an-older-release old 1 local "$up_to_date"
+BASE="$work/local" run_case local-build-takes-the-next-release good 0 1.1.0 "$installing"
 
 say "Update pressed while a scheduled check runs"
-run_case during-background-check good 0 1.1.0 background
+run_case during-background-check good 0 1.1.0 "$installing" background
 
 say "Update on its own: installs at quit, and not once it is turned off"
-RUNNING=1 run_case at-quit good 0 1.1.0 quit
-RUNNING=1 run_case at-quit-turned-off good 1 1.0.0 quit-off
-RUNNING=1 run_case at-quit-turned-off-while-downloading good 1 1.0.0 quit-off-early
-RUNNING=1 run_case at-quit-survives-a-check good 0 1.1.0 quit-check
-RUNNING=1 run_case at-quit-tampered tampered-archive 2 1.0.0 quit
+RUNNING=1 run_case at-quit good 0 1.1.0 "$ready" quit
+RUNNING=1 run_case at-quit-turned-off good 1 1.0.0 "$offered" quit-off
+RUNNING=1 run_case at-quit-turned-off-while-downloading good 1 1.0.0 "$offered" quit-off-early
+RUNNING=1 run_case at-quit-survives-a-check good 0 1.1.0 "$ready" quit-check
+RUNNING=1 run_case at-quit-tampered tampered-archive 2 1.0.0 "$archive_signature" quit
 
 say "A build with no update key refuses to update"
 make_app "$work/nokey/Update Test.app" 1.0.0 "$cert_a" ""
@@ -334,7 +381,7 @@ say "Known limit: another code-signing certificate with a valid update signature
 # with the one identity and checks every piece (mac-sign-check.sh).
 # Whether Sparkle refuses another team between Developer ID builds needs a
 # second team to test (#355). Recorded here so a change shows.
-run_case other-certificate othercert 0 1.1.0
+run_case other-certificate othercert 0 1.1.0 "$installing"
 
 echo
 echo "All Mac update tests passed."

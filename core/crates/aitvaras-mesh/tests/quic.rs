@@ -538,6 +538,35 @@ async fn switched_relay(target: SocketAddr, delay: Duration) -> (SocketAddr, Arc
     (addr, on)
 }
 
+/// A relay to `target` that passes on at most `rate` bytes per second of
+/// what the target sends, and drops what it can't hold.
+async fn slow_relay(target: SocketAddr, rate: u32) -> SocketAddr {
+    let sock = Arc::new(UdpSocket::bind(loopback()).await.expect("relay"));
+    let addr = sock.local_addr().expect("addr");
+    let (queue, mut queued) = mpsc::channel::<(Vec<u8>, SocketAddr)>(64);
+    let out = sock.clone();
+    tokio::spawn(async move {
+        while let Some((data, to)) = queued.recv().await {
+            let size = u32::try_from(data.len()).expect("a packet");
+            let _ = out.send_to(&data, to).await;
+            tokio::time::sleep(Duration::from_secs(1) * size / rate).await;
+        }
+    });
+    tokio::spawn(async move {
+        let mut client = None;
+        let mut buf = vec![0u8; 65_536];
+        while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+            if from != target {
+                client = Some(from);
+                let _ = sock.send_to(&buf[..n], target).await;
+            } else if let Some(to) = client {
+                let _ = queue.try_send((buf[..n].to_vec(), to));
+            }
+        }
+    });
+    addr
+}
+
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -866,6 +895,234 @@ async fn a_request_right_after_both_dialed_is_not_cut_off() {
     }
 }
 
+/// Both dialed at once, and the bigger id's dial got through first, so its
+/// first request is on the connection that loses. Returns both devices, the
+/// smaller id first, once both connections are up, and that request.
+async fn on_the_loser(
+    body: &'static [u8],
+) -> (
+    QuicMesh,
+    QuicMesh,
+    tokio::task::JoinHandle<Result<Vec<u8>, MeshError>>,
+) {
+    let (a, b) = (listener().await, listener().await);
+    let ((small, small_rx), (big, big_rx)) = if a.0.local_id() < b.0.local_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    say("small", small_rx);
+    say("big", big_rx);
+    let (to_big, on) = switched_relay(big.local_addr().expect("addr"), Duration::ZERO).await;
+    on.store(false, Ordering::SeqCst);
+    let to_small = small.local_addr().expect("addr");
+    for (one, other, at) in [(&small, &big, to_big), (&big, &small, to_small)] {
+        one.trust().pin(other.local_id());
+        one.set_peer_addrs(other.local_id(), vec![at]);
+    }
+    let dials = tokio::spawn({
+        let (small, to) = (small.clone(), big.local_id());
+        async move { ask(&small, to).await }
+    });
+    until("it dials", || small.stats().connect_attempts == 1).await;
+    let request = tokio::spawn({
+        let (big, to) = (big.clone(), small.local_id());
+        async move { big.request(to, body.to_vec(), 4 * DEADLINE).await }
+    });
+    until("the other is there", || small.stats().connections == 1).await;
+    on.store(true, Ordering::SeqCst);
+    dials.await.expect("join").expect("the smaller id's dial");
+    until("both are", || big.stats().connections == 2).await;
+    assert_eq!((small.open_connections(), big.open_connections()), (2, 2));
+    (small, big, request)
+}
+
+/// The losing connection stays until the request on it is answered (#431),
+/// and no longer.
+#[tokio::test]
+async fn a_slow_request_on_the_connection_that_loses_is_answered() {
+    let (small, big, request) = on_the_loser(b"slow").await;
+    assert_eq!(request.await.expect("join"), Ok(b"small".to_vec()));
+    until("one left", || {
+        small.open_connections() == 1 && big.open_connections() == 1
+    })
+    .await;
+    assert_eq!(ask(&big, small.local_id()).await, Ok(b"small".to_vec()));
+    assert_eq!(ask(&small, big.local_id()).await, Ok(b"big".to_vec()));
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// The older connection didn't answer for a moment, so a request went out on
+/// the new one. When the older one is used again, the new one stays for
+/// that request.
+#[tokio::test]
+async fn an_open_request_survives_going_back_to_the_older_connection() {
+    let d = doubt(0).await;
+    let open = tokio::spawn({
+        let (me, device) = (d.me.clone(), d.device);
+        async move { me.request(device, b"never".to_vec(), 12 * DEADLINE).await }
+    });
+    // It's on its way before the older one is heard again.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    d.heard.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while ask(&d.me, d.device).await != Ok(b"old".to_vec()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("back on the old one");
+    // Longer than a connection without a request gets.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!open.is_finished());
+    assert_eq!(d.me.open_connections(), 2);
+    open.abort();
+    until("one left", || d.me.open_connections() == 1).await;
+    d.close().await;
+}
+
+/// The bigger id gives up the connection it just dialed, since the smaller
+/// one's is there. That one went silent, so the smaller id sends its
+/// requests on the dialed one: they're answered there.
+#[tokio::test]
+async fn slow_requests_survive_on_a_dial_that_was_given_up() {
+    let (a, b) = (listener().await, listener().await);
+    let ((small, _rx), (big, big_rx)) = if a.0.local_id() < b.0.local_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    say("big", big_rx);
+    let relay = |mesh: &QuicMesh| switched_relay(mesh.local_addr().expect("addr"), Duration::ZERO);
+    let (to_big, big_on) = relay(&big).await;
+    let (to_small, small_on) = relay(&small).await;
+    small_on.store(false, Ordering::SeqCst);
+    for (one, other, at) in [(&small, &big, to_big), (&big, &small, to_small)] {
+        one.trust().pin(other.local_id());
+        one.set_peer_addrs(other.local_id(), vec![at]);
+    }
+    let dials = tokio::spawn({
+        let (big, to) = (big.clone(), small.local_id());
+        async move { big.send(to, Vec::new(), Duration::from_secs(2)).await }
+    });
+    until("it dials", || big.stats().connect_attempts == 1).await;
+    ask(&small, big.local_id()).await.expect("its own is there");
+    big_on.store(false, Ordering::SeqCst);
+    small_on.store(true, Ordering::SeqCst);
+    until("both are", || small.stats().connections == 2).await;
+    // The second one starts right after the first is answered.
+    for _ in 0..2 {
+        let reply = small
+            .request(big.local_id(), b"slow".to_vec(), 4 * DEADLINE)
+            .await;
+        assert_eq!(reply, Ok(b"big".to_vec()));
+    }
+    let _ = dials.await;
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// An answer that takes long to arrive counts as open until it's there.
+#[tokio::test]
+async fn a_large_answer_over_a_slow_link_arrives_on_the_connection_that_loses() {
+    const SIZE: usize = 600_000;
+    let (a, b) = (listener().await, listener().await);
+    let ((small, mut small_rx), (big, big_rx)) = if a.0.local_id() < b.0.local_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    say("big", big_rx);
+    tokio::spawn(async move {
+        while let Some(msg) = small_rx.recv().await {
+            msg.reply(vec![7; SIZE]);
+        }
+    });
+    let to_small = slow_relay(small.local_addr().expect("addr"), 120_000).await;
+    let (to_big, on) = switched_relay(big.local_addr().expect("addr"), Duration::ZERO).await;
+    on.store(false, Ordering::SeqCst);
+    for (one, other, at) in [(&small, &big, to_big), (&big, &small, to_small)] {
+        one.trust().pin(other.local_id());
+        one.set_peer_addrs(other.local_id(), vec![at]);
+    }
+    let dials = tokio::spawn({
+        let (small, to) = (small.clone(), big.local_id());
+        async move { ask(&small, to).await }
+    });
+    until("it dials", || small.stats().connect_attempts == 1).await;
+    let large = tokio::spawn({
+        let (big, to) = (big.clone(), small.local_id());
+        async move { big.request(to, Vec::new(), 6 * DEADLINE).await }
+    });
+    until("the other is there", || small.stats().connections == 1).await;
+    on.store(true, Ordering::SeqCst);
+    dials.await.expect("join").expect("the smaller id's dial");
+    let reply = large.await.expect("join").expect("arrives");
+    assert_eq!(reply.len(), SIZE);
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// A request that keeps the losing connection open doesn't keep a revoked
+/// device in: the connection ends at once, and nothing comes over it again.
+#[tokio::test]
+async fn a_revoked_device_loses_the_connection_that_waits_for_its_request() {
+    let (small, big, request) = on_the_loser(b"never").await;
+    // The time a connection without a request gets.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(small.open_connections(), 2, "the request holds it");
+    small.revoke(&big.local_id());
+    let reply = tokio::time::timeout(Duration::from_secs(2), request).await;
+    let reply = reply.expect("at once").expect("join");
+    assert_eq!(reply, Err(MeshError::NotPaired(small.local_id())));
+    until("all ended", || small.open_connections() == 0).await;
+    assert!(ask(&big, small.local_id()).await.is_err());
+    for mesh in [&small, &big] {
+        mesh.close().await;
+    }
+}
+
+/// The replaced connection is dead (the app was killed): a request on it
+/// fails after the usual moment and doesn't wait for an answer.
+#[tokio::test]
+async fn a_request_on_a_dead_connection_that_was_replaced_fails_soon() {
+    let store = aitvaras_mesh::MemorySecretStore::new();
+    let load = || DeviceIdentity::load_or_create(&store).expect("identity");
+    let start = |id| QuicMesh::start(id, TrustStore::new(), QuicConfig::outgoing_only(loopback()));
+    let (me, rx) = listener().await;
+    let _seen = echo(rx);
+    let at = me.local_addr().expect("addr");
+    let (relay, on) = switched_relay(at, Duration::ZERO).await;
+    let (old, rx) = start(load()).await.expect("start");
+    say("old", rx);
+    old.pair(&me.open_pairing(vec![relay])).await.expect("pair");
+    let device = old.local_id();
+    assert_eq!(ask(&me, device).await, Ok(b"old".to_vec()));
+    on.store(false, Ordering::SeqCst);
+    let request = tokio::spawn({
+        let me = me.clone();
+        async move { me.request(device, b"never".to_vec(), 4 * DEADLINE).await }
+    });
+
+    let (new, rx) = start(load()).await.expect("start");
+    say("new", rx);
+    new.trust().pin(me.local_id());
+    new.set_peer_addrs(me.local_id(), vec![at]);
+    ask(&new, me.local_id()).await.expect("it comes in");
+    // Well before a silent connection would end by itself (15 s).
+    let reply = tokio::time::timeout(Duration::from_secs(8), request).await;
+    let reply = reply.expect("soon").expect("join");
+    assert_eq!(reply, Err(MeshError::Offline(device)));
+    assert_eq!(ask(&me, device).await, Ok(b"new".to_vec()));
+    for mesh in [&me, &old, &new] {
+        mesh.close().await;
+    }
+}
+
 /// Both dial at once, many times: every request is answered, and both end
 /// up with the same single connection.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -906,6 +1163,90 @@ async fn two_devices_that_dial_at_once_end_up_with_one_connection() {
         crossed += usize::from(round.await.expect("round"));
     }
     assert!(crossed > 0, "they never dialed at once");
+}
+
+/// A relay to `target` that holds back what the dialing side sends once the
+/// target answered its handshake, until it's released.
+async fn stalling_relay(
+    target: SocketAddr,
+) -> (
+    SocketAddr,
+    Arc<AtomicBool>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let sock = UdpSocket::bind(loopback()).await.expect("relay");
+    let addr = sock.local_addr().expect("addr");
+    let stalled = Arc::new(AtomicBool::new(false));
+    let (release, mut released) = tokio::sync::oneshot::channel();
+    let holds = stalled.clone();
+    tokio::spawn(async move {
+        let (mut client, mut open) = (None, false);
+        let mut held: Vec<Vec<u8>> = Vec::new();
+        let mut buf = vec![0u8; 65_536];
+        loop {
+            tokio::select! {
+                _ = &mut released, if !open => {
+                    open = true;
+                    for data in held.drain(..) {
+                        let _ = sock.send_to(&data, target).await;
+                    }
+                }
+                got = sock.recv_from(&mut buf) => {
+                    let Ok((n, from)) = got else { return };
+                    if from != target {
+                        client = Some(from);
+                        if !open && holds.load(Ordering::SeqCst) {
+                            held.push(buf[..n].to_vec());
+                        } else {
+                            let _ = sock.send_to(&buf[..n], target).await;
+                        }
+                    } else if let Some(to) = client {
+                        // Its part of the handshake, not the small packet
+                        // that checks the address.
+                        if n >= 1000 {
+                            holds.store(true, Ordering::SeqCst);
+                        }
+                        let _ = sock.send_to(&buf[..n], to).await;
+                    }
+                }
+            }
+        }
+    });
+    (addr, stalled, release)
+}
+
+/// A device connects in, and this one gets a new key and pins the device
+/// again before the handshake ends: the connection was made with the old
+/// key, so it doesn't count and nothing sent over it arrives.
+#[tokio::test]
+async fn a_handshake_with_the_old_key_doesnt_count_once_it_ends() {
+    let (me, rx) = listener().await;
+    let seen = echo(rx);
+    let (device, _rx) = phone().await;
+    let (at, stalled, release) = stalling_relay(me.local_addr().expect("addr")).await;
+    let old = me.local_id();
+    me.trust().pin(device.local_id());
+    device.trust().pin(old);
+    device.set_peer_addrs(old, vec![at]);
+    let request = tokio::spawn({
+        let device = device.clone();
+        async move { ask(&device, old).await }
+    });
+    until("it stalls", || stalled.load(Ordering::SeqCst)).await;
+    me.replace_identity(DeviceIdentity::generate().expect("identity"))
+        .expect("new key");
+    me.trust().pin(device.local_id());
+    release.send(()).expect("relay");
+    assert_eq!(
+        request.await.expect("join"),
+        Err(MeshError::NotPaired(old)),
+        "refused, not lost on the way"
+    );
+    assert_eq!(count(&seen), 0);
+    assert_eq!(me.stats().connections, 0);
+    for mesh in [&me, &device] {
+        mesh.close().await;
+    }
 }
 
 /// A UDP relay between the phone and the server. Records what the phone

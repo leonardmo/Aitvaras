@@ -26,6 +26,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import app.aitvaras.android.ui.Motion
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
+import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
@@ -70,6 +72,7 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.StopActions
@@ -219,7 +222,12 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
     if (live.reviewing.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
-        if (live.queue.isNotEmpty()) Queue(live.queue, live.queuePaused, ::turn) { message, text, finished ->
+        if (live.queue.isNotEmpty()) Queue(
+            live.queue, live.queuePaused, ::turn,
+            // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
+            quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
+            keep = { text -> chat.draft = if (chat.draft.isEmpty()) text else text + "\n" + chat.draft },
+        ) { message, text, finished ->
             session.act {
                 var saved = false
                 try {
@@ -241,7 +249,25 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
 
 /** In place of the composer: whose copy this is and what leads to the chat itself, or that the chat is archived. */
 @Composable
-fun InsteadOfComposer(session: Session, chat: OpenChat) = Row(
+fun InsteadOfComposer(session: Session, chat: OpenChat) = Column(Modifier.fillMaxWidth()) {
+    val device = chat.device
+    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty()) { session.act { device.core.turnAction(chat.id, it) } }
+    InsteadLine(session, chat)
+}
+
+/** The messages this phone keeps for an archived chat, which has no composer: their text is nowhere else, and they can be deleted. */
+@Composable
+internal fun KeptMessages(queue: List<QueuedMessage>, turn: (TurnAction) -> Unit) {
+    val kept = queue.filter { it.waitingOn != null }
+    if (kept.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
+        // These can't be edited, so nothing is kept or saved.
+        Queue(kept, false, turn, {}, {}, archived = true) { _, _, _ -> }
+    }
+}
+
+@Composable
+private fun InsteadLine(session: Session, chat: OpenChat) = Row(
     Modifier.fillMaxWidth().heightIn(min = Dock.height).padding(start = 20.dp, end = T.Space.md, top = T.Space.s, bottom = T.Space.s),
     horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
 ) {
@@ -257,7 +283,12 @@ fun InsteadOfComposer(session: Session, chat: OpenChat) = Row(
     val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
     Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
     Text(
-        if (owner?.isOnline == true) "A copy. $name runs this chat." else "A copy. $name is offline.", Modifier.weight(1f), color = T.Color.Text.primary(),
+        when (owner?.reach) {
+            Reach.CURRENT -> "A copy. $name runs this chat."
+            Reach.NOT_ALLOWED -> "A copy. $name doesn't allow this phone."
+            else -> "A copy. $name is offline."
+        },
+        Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),
     )
     if (owner?.isOnline == true) {
@@ -269,7 +300,8 @@ fun InsteadOfComposer(session: Session, chat: OpenChat) = Row(
 /** Messages that wait for their turn (chat.md, "Queue"). */
 @Composable
 private fun Queue(
-    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, keep: (String) -> Unit,
+    archived: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
@@ -278,7 +310,8 @@ private fun Queue(
             Symbol(R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
-                val note = message.waitingOn?.let { "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
+                val note = if (message.undelivered) "Not delivered: the project was deleted"
+                else message.waitingOn?.let { if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {
@@ -295,23 +328,56 @@ private fun Queue(
         var text by remember(message.id) { mutableStateOf(TextFieldValue(message.text, TextRange(message.text.length))) }
         val done = remember(message.id) { mutableStateOf(false) }
         var saving by remember(message.id) { mutableStateOf(false) }
+        val cancelled = remember(message.id) { mutableStateOf(false) }
+        // A Save is on its way. Its answer decides what happens to the text.
+        val tried = remember(message.id) { mutableStateOf(false) }
+        val disposed = remember(message.id) { mutableStateOf(false) }
+        val typed = rememberUpdatedState(text.text)
+        fun keepTyped() {
+            if (!cancelled.value && typed.value.isNotBlank() && typed.value != message.text) keep(typed.value)
+        }
         // However the dialog ends, the message doesn't stay held: it would stop the ones behind it.
         DisposableEffect(message.id) {
-            onDispose { if (!done.value) turn(TurnAction.ReleaseQueued(message.id)) }
+            onDispose {
+                if (!done.value) quietly(TurnAction.ReleaseQueued(message.id))
+                // The dialog went away under the user (the queue emptied, the chat was left): what was typed goes to the field.
+                disposed.value = true
+                if (!done.value && !tried.value) keepTyped()
+            }
+        }
+        // The hold is a lease of a minute in the core, so an app that is killed doesn't keep it (#463).
+        LaunchedEffect(message.id) {
+            while (true) {
+                delay(20_000)
+                if (!done.value && !saving) quietly(TurnAction.HoldQueued(message.id))
+            }
         }
         fun release() {
+            cancelled.value = true
             editing = null
+        }
+        // Sent or deleted from elsewhere, or its lease ended while the app was in the background: nothing left to edit.
+        val gone = queue.none { it.id == message.id }
+        LaunchedEffect(gone, tried.value) {
+            if (gone && !tried.value) editing = null
         }
         Ask(
             "Edit message", ::release,
             confirm = {
                 AitvarasButton("Save", kind = ButtonKind.Primary, enabled = text.text.isNotBlank() && !saving) {
                     saving = true
+                    tried.value = true
                     // It closes once the text has arrived, so an unreachable device loses nothing.
                     save(message, text.text) { saved ->
                         saving = false
                         done.value = saved
-                        if (saved) editing = null
+                        if (saved) {
+                            editing = null
+                        } else if (disposed.value) {
+                            // It failed and the dialog is gone already: the text stays.
+                            keepTyped()
+                        }
+                        tried.value = false
                     }
                 }
             },

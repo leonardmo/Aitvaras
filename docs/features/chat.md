@@ -64,6 +64,20 @@ issues from that app that are still wanted.
       sent alone (`/compact`, not a message that starts with a path) never
       raises it: it runs on the agent the chat still runs on, and the
       switch waits for the next message.
+    - Going back to the agent the chat still runs on (in the Model chip, or
+      with "Continue with" on a stopped chat) takes the switch back, so the
+      card goes too and the waiting message is sent as it is: at once, after
+      the continued turn, or after a turn this agent has open at the card
+      (one of its own, or the summary), never into it. Going back is the
+      user's word that this message goes, so a Stop or a paused queue ends
+      for it; a card whose message was deleted leaves a Stop alone and ends only the pause the core set for a summary. The card's answers and picking an agent
+      go one after the other: once an answer is switching the chat, the
+      message goes to the new agent, and picking the old one then is a
+      switch back from the next message.
+    - A waiting message that is deleted while its switch is under way
+      takes its card along and leaves the switch waiting: the chat doesn't
+      go to the new agent with nothing sent, and the next message gets its
+      own card.
     - The old agent can still start a turn of its own while the card is
       open (a wake-up, a finished background task). Until that turn has
       ended the card can't be answered ("The agent is still working"):
@@ -329,6 +343,14 @@ issues from that app that are still wanted.
   - Queued messages can be edited or deleted while they wait. Editing holds
     that message and everything behind it, so a half-edited message never
     goes out, even when the edit starts the moment a turn ends.
+    The hold lasts while the editor is open: the app renews it every 20
+    seconds, and an edit without a renewal for a minute ends like Cancel
+    (the app was closed or killed, its device is out of reach or asleep,
+    or the phone kept the app in the background). An editor that is still
+    open when its message went out puts what was typed into the message
+    field. No edit outlasts a restart of the device the chat runs on; a
+    queue that was held then waits as paused. While a chat moves its queue
+    can't change, so an edit left then ends when the Move has failed.
   - A failed, interrupted or waiting turn pauses the queue, and the queue
     says so ("Paused. Send one now, or send a message to go on."). A turn
     the agent starts itself doesn't resume it, even once it completes and
@@ -341,7 +363,10 @@ issues from that app that are still wanted.
     online" and go out in order once it's back. Each carries its ID, so a
     resend after a lost answer never sends twice. Only Delete works on a
     message waiting here. A message the other device would refuse (over
-    the size limit) isn't kept, so it can't hold up the ones behind it.
+    the size limit) isn't kept, so it can't hold up the ones behind it. If
+    the chat's project was deleted meanwhile, the message shows as "Not
+    delivered: the project was deleted" and isn't sent again. Delete removes
+    it.
   - Sent messages can't be edited. A wrong message is fixed by Stop and
     sending the right one.
 - **Attachments**, screenshots first:
@@ -393,6 +418,10 @@ issues from that app that are still wanted.
     files stay with the message being written. A chat whose agent then can't
     start stays, like one started there.
     An owner on an older version refuses such a start.
+  - When the answer to such a start is lost, the message stays in the draft.
+    Sending the same one again within an hour opens the chat the other device
+    already started, instead of starting a second one, unless that chat was
+    deleted meanwhile. If it moved to another device, the message says so. This needs the app to stay open, and an owner on an older version starts another chat.
   - Mirrors keep references. Opening a file fetches the original directly
     from the owner while the project permits sharing. The signed row supplies
     the expected size. A verified copy can be reopened while the owner is
@@ -502,8 +531,13 @@ issues from that app that are still wanted.
   on click or on Space: attachments, pictures in answers, file links in
   answers, and the files of Read, Edit and Write calls (their transcript
   rows and the turn panel's history). The core checks every path first:
-  only an existing file inside the chat's folder opens. Copies of chats
-  from other devices and chats running elsewhere have no file here, so
+  only an existing file inside the chat's folder opens. A tool row opens
+  the path its call names, not the shortened line it shows; a file Codex
+  renamed opens under its new name. A path is tried as written before it
+  is read as a link (without `#fragment` or `?query`, `%20` decoded), so a
+  name that holds `#`, `?` or `%` opens too. Copies of chats
+  from other devices and chats running elsewhere have no file here: the
+  core names no file for their tool rows and panels, so
   their paths stay text. Diffs stay in the Changes view.
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
   Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details

@@ -433,12 +433,18 @@ pub enum Action {
         project: String,
         agent: ChatAgent,
         text: String,
+        /// The try it belongs to ([`Action::attempt_mut`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<uuid::Uuid>,
     },
     StartChatInMode {
         project: String,
         agent: ChatAgent,
         text: String,
         mode: ChatMode,
+        /// The try it belongs to ([`Action::attempt_mut`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<uuid::Uuid>,
     },
     /// A new chat with a model and effort from this device's list
     /// (#282). The owner checks them against its own list; a distinct tag
@@ -453,6 +459,9 @@ pub enum Action {
         /// The account, when it isn't the agent's first one (#344).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        /// The try it belongs to ([`Action::attempt_mut`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<uuid::Uuid>,
     },
     /// A new chat in a worktree of its own, with files, or both. A distinct
     /// tag, so an older owner refuses instead of starting it in the
@@ -470,6 +479,9 @@ pub enum Action {
         /// Where the files can be fetched from while this call runs.
         transfer: uuid::Uuid,
         attachments: Vec<OfferedAttachment>,
+        /// The try it belongs to ([`Action::attempt_mut`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<uuid::Uuid>,
     },
     SetChatMode {
         chat: String,
@@ -645,6 +657,21 @@ pub enum Action {
         server: String,
         picks: Option<Vec<crate::proposals::ProposalToolChoice>>,
     },
+}
+
+impl Action {
+    /// For a new chat: the ID of this try to start it. The same try sent
+    /// again carries the same one, so the owner answers with the chat it
+    /// already has (#461). An older owner ignores it and starts another.
+    pub(crate) fn attempt_mut(&mut self) -> Option<&mut Option<uuid::Uuid>> {
+        match self {
+            Action::StartChat { attempt, .. }
+            | Action::StartChatInMode { attempt, .. }
+            | Action::StartChatWithModel { attempt, .. }
+            | Action::StartChatWithOptions { attempt, .. } => Some(attempt),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

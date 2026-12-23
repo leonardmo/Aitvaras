@@ -265,6 +265,13 @@ pub enum TranscriptItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ffi", uniffi(default))]
         memory: Option<MemoryLineView>,
+        /// The files a Read or an edit names, exactly as the call has
+        /// them, for the app's previewer; `summary` is cut and collapsed.
+        /// Empty where the chat's files aren't on this device: in a copy
+        /// of another device's chat and on a screen served elsewhere.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ffi", uniffi(default = []))]
+        files: Vec<String>,
     },
     Conversation {
         id: String,
@@ -676,6 +683,8 @@ type Card = (Row, TranscriptItem);
 /// What a row's view depends on besides the row.
 struct Context<'a> {
     mirror: bool,
+    /// The chat's files are on this device.
+    files_here: bool,
     conn: &'a Connection,
     /// The chat's ID, as memory changes name it.
     chat: String,
@@ -763,6 +772,15 @@ impl Context<'_> {
                     warnings: labels(warnings),
                     flagged: flagged.clone(),
                     memory,
+                    files: if self.files_here {
+                        crate::turn_activity::call_files(
+                            name,
+                            input,
+                            state == ToolRowState::Succeeded,
+                        )
+                    } else {
+                        Vec::new()
+                    },
                 }
             }
             Row::Conversation { message: m } => {
@@ -1169,6 +1187,9 @@ impl Screen for TranscriptScreen {
                 Some(record) => chats::folder(conn, record.project)?.map(PathBuf::from),
                 None => None,
             };
+            // The chat's files are where it runs: not in a copy of another
+            // device's chat, and not on a screen served elsewhere.
+            let files_here = self.local && !self.mirror;
             let range = request.range(total);
             self.turns = {
                 let mut turns = std::mem::take(&mut self.turns);
@@ -1188,12 +1209,14 @@ impl Screen for TranscriptScreen {
                 streaming: if fresh_text { &live.streaming } else { "" },
                 thinking: &live.thinking,
                 total,
+                files_here,
             };
             let placed = self.turns.place(range, &now);
             let held_back = self.turns.holds_back(&now);
             let context = Context {
                 conn,
                 mirror: self.mirror,
+                files_here,
                 chat: chat.to_string(),
                 live: &live,
                 placed: &placed,

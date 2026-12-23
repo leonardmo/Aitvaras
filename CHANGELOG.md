@@ -14,6 +14,7 @@ Notable changes per release. The format follows
 
 ### Security
 
+- The Mac app always requires a valid signature on the update feed (D32).
 - More of a project's Claude Code and Codex files (workflows, output styles,
   hook scripts, saved schedules, `loop.md`, Codex's agents and skills) are
   read-only for agents in the sandbox, except in the Docker image. A sandboxed
@@ -38,6 +39,27 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- At the card that asks how to hand a long chat to another agent: picking
+  the old agent again while it was working sent the waiting message into
+  its open turn; "Continue with" the old agent on a stopped chat left the
+  card and its message behind; deleting the waiting message in the wrong
+  moment switched the agent with nothing sent; and on the Mac a double
+  click on a button sent two answers.
+- When two devices connected to each other at the same moment, the first request
+  could fail if it took longer than two seconds.
+- Quick Look on the Mac opens files whose names hold `#`, `?` or `%`, files
+  with long paths or double spaces from a tool's row, and a file Codex
+  renamed under its new name. In copies of chats from other devices and in
+  chats that run elsewhere, files no longer look clickable in tool rows
+  and in the turn panel.
+- Chats of a device that took back "May use this device" kept looking live on
+  the other device: a running chat seemed to run and its approvals stayed
+  listed. They are now greyed out like an offline device's, and the approvals
+  are gone until the permission is back.
+- A queued message stayed on "Editing" and held the queue when the app was
+  closed or killed during the edit, or when the chat was left on the Mac. The
+  edit now ends on its own within a minute, and at once when the Mac's editor
+  goes away.
 - "The reviewer would have stopped this" was hidden inside the activity panel
   when the call had no other warning; the call now stays in the chat.
 - An account whose folder can't be made isn't added any more, and the error
@@ -50,6 +72,17 @@ Notable changes per release. The format follows
 - "Move when this turn ends" didn't happen when a message was queued: the
   queue started the next turn first. The Move goes first now, and the queue
   moves along and goes on where the chat arrives.
+- Sending a new chat's first message again after another device's answer was
+  lost opened a second chat there. It now opens the one that already started.
+- After a sign-in on another device was cancelled or finished with a code, the
+  next one within ten minutes could say that its port was taken.
+- A device that got a new key could lose copies of other devices' chats that it
+  was set to keep. Nothing brought back those of a device that was gone.
+- Deleting a chat left the messages that still waited in its queue in the
+  database. They go with it now, and the update removes older ones.
+- A message that waited for an offline device stayed "Queued" forever when the
+  chat's project had been deleted meanwhile. It now says that it wasn't
+  delivered, and you can delete it.
 
 ## [0.2.0] - 2026-12-22
 

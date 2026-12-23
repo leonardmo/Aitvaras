@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aitvaras_mesh::{DeviceId as MeshDeviceId, Mesh};
+use aitvaras_mesh::{DeviceId as MeshDeviceId, Mesh, VersionCheck};
 use aitvaras_store::Store;
 use aitvaras_store::ops::Op;
 use aitvaras_store::replication::{observe, ops_missing, version_vector};
@@ -53,16 +53,18 @@ impl PeerClient {
                 return Err(ProtocolError::UpdateNeeded(theirs));
             }
         }
-        self.exchange(request).await.map(|(response, _)| response)
+        self.exchange(request)
+            .await
+            .map(|(response, _, _)| response)
     }
 
     async fn exchange(
         &self,
         request: Request,
-    ) -> Result<(Response, ProtocolVersion), ProtocolError> {
-        let reply = self
+    ) -> Result<(Response, ProtocolVersion, VersionCheck), ProtocolError> {
+        let (reply, check) = self
             .mesh
-            .request(self.to, Envelope::new(request).encode(), self.deadline)
+            .request_with_check(self.to, Envelope::new(request).encode(), self.deadline)
             .await?;
         let envelope: Envelope<Response> =
             serde_json::from_slice(&reply).map_err(|_| ProtocolError::Malformed("reply".into()))?;
@@ -70,7 +72,7 @@ impl PeerClient {
             Response::UpdateNeeded { protocol } => Err(ProtocolError::UpdateNeeded(protocol)),
             Response::NotAccepted => Err(ProtocolError::NotAccepted),
             Response::Error { message } => Err(ProtocolError::Remote(message)),
-            other => Ok((other, envelope.protocol)),
+            other => Ok((other, envelope.protocol, check)),
         }
     }
 
@@ -81,13 +83,14 @@ impl PeerClient {
         let hello = Request::Hello {
             app_version: app_version.to_owned(),
         };
-        let (Response::Hello { app_version, .. }, theirs) = self.exchange(hello).await? else {
+        let (Response::Hello { app_version, .. }, theirs, check) = self.exchange(hello).await?
+        else {
             return Err(ProtocolError::Unexpected);
         };
         // Judged here, not by what the other device says.
         let compat = compatibility(PROTOCOL, theirs);
         if compat != Compatibility::UpdateNeeded {
-            self.mesh.mark_checked(&self.to);
+            check.mark();
         }
         Ok((app_version, compat, theirs))
     }

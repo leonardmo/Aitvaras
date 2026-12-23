@@ -33,17 +33,11 @@ const TAIL: WindowRequest = WindowRequest::Tail { rows: 50 };
 
 /// A real key, so pairing can sign: the same one for the same number.
 fn key(n: u8) -> aitvaras_mesh::DeviceIdentity {
-    static KEYS: std::sync::OnceLock<
-        Mutex<std::collections::HashMap<u8, Arc<aitvaras_mesh::MemorySecretStore>>>,
-    > = std::sync::OnceLock::new();
-    let store = KEYS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap()
-        .entry(n)
-        .or_default()
-        .clone();
-    aitvaras_mesh::DeviceIdentity::load_or_create(store.as_ref()).unwrap()
+    static KEYS: Mutex<std::collections::BTreeMap<u8, aitvaras_mesh::MemorySecretStore>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    // Made under the lock: tests in one process share the keys.
+    let mut keys = KEYS.lock().unwrap();
+    aitvaras_mesh::DeviceIdentity::load_or_create(keys.entry(n).or_default()).unwrap()
 }
 
 fn device(n: u8) -> DeviceId {
@@ -124,6 +118,7 @@ struct Peer {
     mesh: MemoryMesh,
     launcher: Arc<FakeLauncher>,
     dir: tempfile::TempDir,
+    clock: Arc<ManualClock>,
 }
 
 async fn peer(
@@ -161,6 +156,8 @@ enum Intercept {
         asked: Arc<tokio::sync::Notify>,
         answer: Arc<tokio::sync::Notify>,
     },
+    /// Hands the first start of a chat to the test instead of the core.
+    TakeStart(Mutex<Option<tokio::sync::oneshot::Sender<aitvaras_mesh::Incoming>>>),
     /// Keeps a copy of every request.
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
 }
@@ -182,7 +179,8 @@ async fn peer_with(
     let launcher = Arc::new(FakeLauncher::default());
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
-    config.clock = Some(ManualClock::new());
+    let clock = ManualClock::new();
+    config.clock = Some(clock.clone());
     config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
     config.agents = AgentSource::Custom {
         launcher: launcher.clone(),
@@ -206,6 +204,13 @@ async fn peer_with(
         let mut all = std::mem::replace(&mut inbox, received);
         tokio::spawn(async move {
             while let Some(incoming) = all.recv().await {
+                if let Intercept::TakeStart(test) = &intercept
+                    && String::from_utf8_lossy(&incoming.body).contains("\"startChat")
+                    && let Some(test) = test.lock().unwrap().take()
+                {
+                    test.send(incoming).unwrap();
+                    continue;
+                }
                 let body = String::from_utf8_lossy(&incoming.body).into_owned();
                 match &intercept {
                     Intercept::HoldFiles { asked, answer }
@@ -269,6 +274,7 @@ async fn peer_with(
         mesh,
         launcher,
         dir,
+        clock,
     }
 }
 
@@ -955,7 +961,8 @@ async fn relay_login(
     loop {
         let port = free_port();
         match remote.relay_login(login, port).await {
-            Err(error) if tries < 20 && error.to_string().contains("is taken") => tries += 1,
+            // Only a port something else took meanwhile answers with this kind.
+            Err(CoreError::Invalid { .. }) if tries < 20 => tries += 1,
             other => return other.map(|()| port),
         }
     }
@@ -986,7 +993,9 @@ async fn an_unanswered_sign_in_request_counts_as_work_only_for_its_window() {
         assert!(std::time::Instant::now() < deadline, "still not idle");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(started.elapsed() >= window, "idle before the window ended");
+    // The window ends on a whole millisecond, so up to one earlier.
+    let waited = started.elapsed() + Duration::from_millis(1);
+    assert!(waited >= window, "idle before the window ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1105,9 +1114,19 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
     })
     .await;
 
-    // A replayed callback is refused.
-    let replay = remote.core_replay(&request.login, &callback).await;
-    assert!(replay.is_err());
+    // A replayed callback is refused, because the sign-in is over. Sent past
+    // the Mac's relay, which ends with it (#462). One that comes earlier is
+    // in `a_callback_is_relayed_once_even_while_the_cli_still_waits`.
+    let replay = serde_json::json!({"type": "action", "action": {
+        "type": "loginCallback", "login": request.login, "target": callback
+    }});
+    let replay = Envelope::new(Request::App { body: replay }).encode();
+    let answer = mac.mesh.request(device(1), replay, Duration::from_secs(5));
+    let answer = String::from_utf8(answer.await.unwrap()).unwrap();
+    assert!(
+        answer.contains(r#""type":"failed""#) && answer.contains("This sign-in has ended."),
+        "{answer}"
+    );
 
     // Nothing kept the code, the state or the link: not the screen, not
     // the activity log, not either device's database. A copy cut short
@@ -1481,19 +1500,149 @@ async fn screens_whose_unsubscribe_was_lost_dont_lock_the_mac_out() {
         .await;
 }
 
+/// A port another program keeps: the sign-in says so and names the way
+/// without the browser. The other program keeps its port, and the same
+/// sign-in works once it's free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_on_a_taken_port_says_so() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let held = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = held.local_addr().unwrap().port();
+    let Err(CoreError::Invalid { message }) = remote.relay_login("one", port).await else {
+        panic!("the port is taken");
+    };
+    assert!(
+        message.contains(&format!("Port {port} is taken")) && message.contains("Use the code"),
+        "{message}"
+    );
+    let (reached, visitor) = tokio::join!(
+        held.accept(),
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+    );
+    assert!(reached.is_ok() && visitor.is_ok(), "still the other's port");
+    drop((reached, visitor, held));
+    remote.relay_login("one", port).await.unwrap();
+}
+
+/// A port that is given back while a sign-in asks for it is no failure, and
+/// a device that is removed takes its listeners along.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_waits_for_its_port_and_ends_with_the_device() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let id = device(1).to_hex();
+    let remote = mac.core.on(&id).unwrap();
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = held.local_addr().unwrap().port();
+    let (taken, ()) = tokio::join!(remote.relay_login("one", port), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(held);
+    });
+    taken.unwrap();
+    mac.core.unpair(&id).await.unwrap();
+    eventually("the listener ends", || {
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+    })
+    .await;
+}
+
+/// #462: once a sign-in is over, this device stops listening for it, and
+/// the next one can use the port. Another one's listener stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_that_is_over_gives_its_port_back() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (cli, _task) = cli_port_marking(None).await;
+    let (runner, done) = fake_login(scratch.path(), cli);
+    let (_server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let is = |login: &str, stage: LoginStage| {
+        let details = details.lock().unwrap();
+        let rows = details.as_ref().map(|d| d.logins.as_slice());
+        let mut rows = rows.unwrap_or_default().iter();
+        rows.any(|row| row.id == login && row.stage == stage)
+    };
+    let listens = |port: u16| std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+    // Below the range `free_port` gets its ports from: a parallel test must
+    // not take one that was given back, or be reached by the check above.
+    let start = 20_000 + u16::try_from(std::process::id() % 10_000).unwrap();
+    let mut ports = (start..).filter(|port| {
+        let port = *port;
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+    });
+
+    // Two at once, on ports of their own.
+    let mut logins = Vec::new();
+    for cli in [SignInCli::ClaudeCode, SignInCli::Codex] {
+        let request = remote.start_login(cli, None).await.unwrap();
+        remote.approve(&request.card, false).await.unwrap();
+        wait_on(&mut rx, || is(&request.login, LoginStage::Waiting)).await;
+        let port = ports.next().unwrap();
+        remote.relay_login(&request.login, port).await.unwrap();
+        assert!(listens(port));
+        logins.push((request.login, port));
+    }
+    let [(cancelled, first), (finished, second)] = logins.try_into().unwrap();
+
+    // Another device doesn't know these sign-ins: its list ends none.
+    let other = peer(&net, 3, true, None, Duration::from_secs(60)).await;
+    let link = other.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&other.core, &mac.core]).await;
+    let (tx, mut seen) = mpsc::unbounded_channel();
+    let others = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let feed = DeviceFeed {
+        details: others.clone(),
+        tx,
+    };
+    let there = mac.core.on(&device(3).to_hex()).unwrap();
+    let _other = there.subscribe_device(Arc::new(feed));
+    wait_on(&mut seen, || others.lock().unwrap().is_some()).await;
+    assert!(listens(first) && listens(second));
+
+    // Cancelled here: the next one can have the port at once.
+    remote.cancel_login(&cancelled).await.unwrap();
+    assert!(listens(second), "the other sign-in goes on");
+    remote.relay_login(&finished, first).await.unwrap();
+    eventually("one listener per sign-in", || !listens(second)).await;
+    // Its link opened a second time.
+    remote.relay_login(&finished, first).await.unwrap();
+
+    // Finished without the callback, as with a pasted code.
+    std::fs::write(&done, "").unwrap();
+    wait_on(&mut rx, || is(&finished, LoginStage::SignedIn)).await;
+    remote.relay_login("the next one", first).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
     let scratch = tempfile::tempdir().unwrap();
     let (port, _cli) = cli_port_marking(None).await;
     let (runner, _) = fake_login(scratch.path(), port);
-    let (server, mac, _net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let (server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let cards = ApprovalsMirror::new();
     let _cards = remote.subscribe_approvals(cards.clone());
     let request = remote.start_login(SignInCli::Codex, None).await.unwrap();
     cards.deliveries.until(|| cards.cards().len() == 1).await;
 
+    let port = relay_login(&remote, &request.login).await.unwrap();
+    // A cancel that doesn't get there leaves the sign-in as it was.
+    let listens = || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+    net.set_online(device(1), false);
+    remote.cancel_login(&request.login).await.unwrap_err();
+    assert!(listens(), "the sign-in is still open there");
+    net.bring_back(device(1));
+    // Without the device's page open, too, its port is free again (#462).
     remote.cancel_login(&request.login).await.unwrap();
+    remote.relay_login("the next one", port).await.unwrap();
     // Cards never time out (D14), so a stale one would wait forever.
     cards.deliveries.until(|| cards.cards().is_empty()).await;
     assert!(
@@ -2345,7 +2494,7 @@ async fn a_start_that_is_refused_keeps_the_file_and_leaves_no_chat() {
 }
 
 /// The offer ends with its call: the same request sent again gets no file
-/// and starts no second chat.
+/// and starts no second chat; it's answered with the first one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_replayed_start_with_files_starts_nothing() {
     let net = MemoryNetwork::new();
@@ -2372,7 +2521,7 @@ async fn a_replayed_start_with_files_starts_nothing() {
         .await
         .unwrap();
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
-    remote
+    let chat = remote
         .start_chat_with(
             &general(),
             ChatAgent::ClaudeCode,
@@ -2394,19 +2543,10 @@ async fn a_replayed_start_with_files_starts_nothing() {
         .find(|body| String::from_utf8_lossy(body).contains("\"startChatWithOptions\""))
         .cloned()
         .expect("the start was sent");
-    let answer = mac
-        .mesh
-        .request(device(1), start, Duration::from_secs(5))
-        .await
-        .unwrap();
-    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
-    let refused = match answer.body {
-        Response::Error { .. } => true,
-        Response::App { body } => body["type"] != "created",
-        _ => false,
-    };
-    assert!(refused);
+    requests.lock().unwrap().clear();
+    assert_eq!(send_again(&mac, start).await.as_ref(), Some(&chat));
     assert_eq!(server.launcher.launched(), 1);
+    assert_eq!(chats_of(&server), 1);
 
     // After a refused start the file is still here, but no longer on offer.
     requests.lock().unwrap().clear();
@@ -2444,6 +2584,164 @@ async fn a_replayed_start_with_files_starts_nothing() {
         answer.contains("not found") || answer.contains("notFound"),
         "{answer}"
     );
+}
+
+/// Sends a recorded start from `peer` once more: the chat it's answered
+/// with, if any.
+async fn send_again(peer: &Peer, start: Vec<u8>) -> Option<String> {
+    let answer = peer
+        .mesh
+        .request(device(1), start, Duration::from_secs(20))
+        .await
+        .unwrap();
+    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
+    match answer.body {
+        Response::App { body } if body["type"] == "created" => {
+            Some(body["id"].as_str().unwrap().to_owned())
+        }
+        _ => None,
+    }
+}
+
+fn chats_of(peer: &Peer) -> usize {
+    let store = peer.core.store();
+    store.read(aitvaras_store::chats::list).unwrap().len()
+}
+
+/// A server that hands the first start to the test, and a paired Mac.
+async fn taking_the_first_start() -> (
+    Peer,
+    Peer,
+    tokio::sync::oneshot::Receiver<aitvaras_mesh::Incoming>,
+    MemoryNetwork,
+) {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let (test, first) = tokio::sync::oneshot::channel();
+    let take = Intercept::TakeStart(Mutex::new(Some(test)));
+    let info = Arc::new(Info("server"));
+    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), take).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    (server, mac, first, net)
+}
+
+/// #461: the chat started, but the answer was lost. Sending the same
+/// message again opens that chat; once it's answered, the same words start
+/// a new one. With and without a file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_sent_again_after_a_lost_answer_finds_its_chat() {
+    for with_file in [false, true] {
+        let (server, mac, first, _net) = taking_the_first_start().await;
+        let mut ids = Vec::new();
+        if with_file {
+            let file = mac
+                .core
+                .stage_attachment_data("notes.txt", b"notes".to_vec())
+                .await
+                .unwrap();
+            ids.push(file.id);
+        }
+        let start = |ids: Vec<String>| {
+            let remote = mac.core.on(&device(1).to_hex()).unwrap();
+            async move {
+                let agent = ChatAgent::ClaudeCode;
+                remote
+                    .start_chat_with(&general(), agent, "Hello", None, false, &ids, None, None)
+                    .await
+            }
+        };
+        let lost = tokio::spawn(start(ids.clone()));
+        let request = first.await.unwrap();
+        // The server does it, but its answer never gets to the Mac's app.
+        let chat = send_again(&mac, request.body.clone()).await.unwrap();
+        drop(request);
+        assert!(lost.await.unwrap().is_err());
+
+        // Just within the hour.
+        mac.clock.advance_ms(60 * 60 * 1000 - 1);
+        assert_eq!(start(ids.clone()).await.unwrap(), chat, "file: {with_file}");
+        assert_eq!(chats_of(&server), 1);
+        // The agent launches on its own time.
+        eventually("the launch", || server.launcher.launched() == 1).await;
+
+        if !with_file {
+            assert_ne!(start(ids).await.unwrap(), chat);
+            assert_eq!(chats_of(&server), 2);
+        }
+    }
+}
+
+/// Tries that arrive while the first still runs: still one chat. The same attempt from another device
+/// is that device's own, and an older device, which sends none, gets a chat
+/// each time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_attempt_is_one_chat_of_the_device_that_made_it() {
+    let (server, mac, first, net) = taking_the_first_start().await;
+    let phone = peer(&net, 3, false, None, Duration::from_secs(60)).await;
+    let link = server.mesh.open_pairing().encode();
+    phone.core.pair(&link).await.unwrap();
+    approving::let_in(&mac.core, &phone.core).await;
+    approving::may_use_each_other(&[&server.core, &phone.core]).await;
+
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let lost = tokio::spawn(async move {
+        remote
+            .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+            .await
+    });
+    let start = first.await.unwrap().body;
+    assert!(lost.await.unwrap().is_err());
+
+    let again = || send_again(&mac, start.clone());
+    let tries = tokio::join!(again(), again(), again(), again());
+    let mut chats = vec![tries.0, tries.1, tries.2, tries.3];
+    chats.dedup();
+    assert_eq!(chats.len(), 1);
+    assert!(chats[0].is_some());
+    assert_eq!(chats_of(&server), 1);
+
+    let other = send_again(&phone, start.clone()).await;
+    assert!(other.is_some());
+    assert_ne!(other, chats[0]);
+    assert_eq!(chats_of(&server), 2);
+
+    let mut old: serde_json::Value = serde_json::from_slice(&start).unwrap();
+    let attempt = find_key(&old, "attempt").unwrap();
+    let text = old.to_string();
+    let without = text.replace(&format!(",\"attempt\":{attempt}"), "");
+    let without = without.replace(&format!("\"attempt\":{attempt},"), "");
+    assert_ne!(without, text);
+    old = serde_json::from_str(&without).unwrap();
+    for chats in [3, 4] {
+        let old = serde_json::to_vec(&old).unwrap();
+        assert!(send_again(&mac, old).await.is_some());
+        assert_eq!(chats_of(&server), chats);
+    }
+}
+
+/// A device that lost its access gets no answer to an old attempt either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attempt_is_refused_once_access_is_withdrawn() {
+    let (server, mac, first, _net) = taking_the_first_start().await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let lost = tokio::spawn(async move {
+        remote
+            .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+            .await
+    });
+    let start = first.await.unwrap().body;
+    assert!(lost.await.unwrap().is_err());
+    assert!(send_again(&mac, start.clone()).await.is_some());
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(send_again(&mac, start).await, None);
+    assert_eq!(chats_of(&server), 1);
 }
 
 fn find_key(value: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
@@ -2528,6 +2826,215 @@ async fn access_withdrawn_while_the_files_arrive_starts_nothing() {
         assert_eq!(agent.sent().len(), 1, "new chat: {new_chat}");
         approving::may_use_each_other(&[&server.core, &mac.core]).await;
     }
+}
+
+/// A try that waits behind the same one's files is refused too when the
+/// device loses its access meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn access_withdrawn_while_a_second_try_waits_starts_nothing() {
+    use aitvaras_viewmodels::remote::wire::{Action, AppMessage, OfferedAttachment, PartInfo};
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let (asked, answer) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let hold = Intercept::HoldFiles {
+        asked: asked.clone(),
+        answer: answer.clone(),
+    };
+    let info = Arc::new(Info("mac"));
+    let mac = peer_with(&net, 2, false, None, window, info, Vec::new(), hold).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+
+    let attempt = Some(uuid::Uuid::from_u128(7));
+    let (project, agent, text) = (general(), ChatAgent::ClaudeCode, "Hello".to_owned());
+    let body = |action| {
+        let body = serde_json::to_value(AppMessage::Action { action }).unwrap();
+        Envelope::new(Request::App { body }).encode()
+    };
+    let with_file = body(Action::StartChatWithOptions {
+        project: project.clone(),
+        agent,
+        text: text.clone(),
+        mode: None,
+        model: None,
+        effort: None,
+        account: None,
+        worktree: false,
+        transfer: uuid::Uuid::from_u128(8),
+        attachments: vec![OfferedAttachment {
+            id: uuid::Uuid::from_u128(9),
+            name: "notes.txt".into(),
+            info: PartInfo {
+                bytes: 5,
+                sha256: "ab".repeat(32),
+            },
+        }],
+        attempt,
+    });
+    let again = body(Action::StartChat {
+        project,
+        agent,
+        text,
+        attempt,
+    });
+    let withdraw = async {
+        let wait = tokio::time::timeout(Duration::from_secs(10), asked.notified());
+        wait.await.expect("the server asks for the file");
+        // The second one arrives and waits.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let id = device(2).to_hex();
+        let withdrawn = server.core.set_device_access(&id, false, None).await;
+        withdrawn.unwrap();
+        answer.notify_one();
+    };
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        send_again(&mac, again).await
+    };
+    let (first, second, ()) = tokio::join!(send_again(&mac, with_file), second, withdraw);
+    assert_eq!((first, second), (None, None));
+    assert_eq!(chats_of(&server), 0);
+}
+
+async fn hello(remote: &aitvaras_viewmodels::RemoteDevice) -> Result<String, CoreError> {
+    remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+}
+
+/// A chat that `mac` started on `server` without getting the answer, idle
+/// again.
+async fn lost_chat(
+    server: &Peer,
+    mac: &Peer,
+    first: tokio::sync::oneshot::Receiver<aitvaras_mesh::Incoming>,
+) -> String {
+    lost_start(server, mac, first).await.0
+}
+
+/// [`lost_chat`], with the request that started it.
+async fn lost_start(
+    server: &Peer,
+    mac: &Peer,
+    first: tokio::sync::oneshot::Receiver<aitvaras_mesh::Incoming>,
+) -> (String, Vec<u8>) {
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let project = general();
+    let (failed, (chat, start)) = tokio::join!(
+        remote.start_chat(&project, ChatAgent::ClaudeCode, "Hello"),
+        async {
+            let request = first.await.unwrap();
+            let start = request.body.clone();
+            (send_again(mac, start.clone()).await.unwrap(), start)
+        }
+    );
+    assert!(failed.is_err());
+    let agent = server.launcher.latest().await;
+    eventually("the first message", || agent.sent().len() == 1).await;
+    server.core.stop_chat(&chat).await.unwrap();
+    let id: aitvaras_model::ChatId = chat.parse().unwrap();
+    eventually("the chat to stop", || {
+        let found = server
+            .core
+            .store()
+            .read(|c| aitvaras_store::chats::get(c, id));
+        !found.unwrap().unwrap().status.is_active()
+    })
+    .await;
+    (chat, start)
+}
+
+/// After an hour, or with a clock set back, the same words are a new wish.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attempt_ends_after_an_hour() {
+    for back in [false, true] {
+        let (server, mac, first, _net) = taking_the_first_start().await;
+        let old = lost_chat(&server, &mac, first).await;
+        if back {
+            mac.clock.set_ms(1_796_083_200_000 - 1);
+        } else {
+            mac.clock.advance_ms(60 * 60 * 1000);
+        }
+        let remote = mac.core.on(&device(1).to_hex()).unwrap();
+        let new = hello(&remote);
+        assert_ne!(new.await.unwrap(), old, "clock set back: {back}");
+    }
+}
+
+/// The user deleted the chat whose answer was lost: the same message starts
+/// another one, never under the deleted ID.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deleted_chat_isnt_started_again_under_its_id() {
+    let (server, mac, first, _net) = taking_the_first_start().await;
+    let (old, start) = lost_start(&server, &mac, first).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let card = remote.delete_chat(&old).await.unwrap();
+    server.core.approve(&card, false).await.unwrap();
+    eventually("the chat to go", || chats_of(&server) == 0).await;
+
+    let new = hello(&remote).await.unwrap();
+    assert_ne!(new, old);
+    // That answer is lost as well: the next try finds the new one.
+    assert_eq!(send_again(&mac, start).await.as_ref(), Some(&new));
+    assert_eq!(chats_of(&server), 1);
+    let id: aitvaras_model::ChatId = new.parse().unwrap();
+    let store = server.core.store();
+    assert!(
+        !store
+            .read(|c| aitvaras_store::mirrors::is_deleted(c, id))
+            .unwrap()
+    );
+}
+
+/// The chat moved to another device meanwhile: it has the message, so
+/// nothing starts here, the chat keeps its one owner, and the user is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_moved_chat_isnt_started_again() {
+    let (server, mac, first, _net) = taking_the_first_start().await;
+    let old = lost_chat(&server, &mac, first).await;
+    let id: aitvaras_model::ChatId = old.parse().unwrap();
+    let to = device(2).to_hex();
+    let moved = server.core.store().write(move |ctx| {
+        let the_move = uuid::Uuid::from_u128(5);
+        aitvaras_store::moves::freeze(ctx, the_move, id, &to)?;
+        aitvaras_store::moves::commit(ctx, the_move, &to)
+    });
+    assert!(moved.await.unwrap());
+
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let told = hello(&remote).await.unwrap_err().to_string();
+    assert!(told.contains("moved to another device"), "{told}");
+    assert_eq!(chats_of(&server), 0);
+    assert_eq!(server.launcher.launched(), 1);
+}
+
+/// The chat was made, but its first message never got into it. The message
+/// isn't lost: sent again it starts another chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_without_its_first_message_is_no_answer() {
+    let (server, mac, first, _net) = taking_the_first_start().await;
+    // Its turn is over, so nothing writes to it any more.
+    let empty = lost_chat(&server, &mac, first).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let id = empty.clone();
+    server
+        .core
+        .store()
+        .write(move |ctx| {
+            let id = uuid::Uuid::parse_str(&id).unwrap();
+            let sql = "UPDATE chats SET rows = 0 WHERE id = ?1";
+            ctx.conn().execute(sql, [id.as_bytes().as_slice()])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_ne!(hello(&remote).await.unwrap(), empty);
+    assert_eq!(chats_of(&server), 2);
 }
 
 /// What an owner answers to an action from a newer version: an error, and

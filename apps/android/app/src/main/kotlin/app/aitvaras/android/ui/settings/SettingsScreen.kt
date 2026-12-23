@@ -154,7 +154,7 @@ private fun startsWith(session: Session): String {
 
 /** "2 chats running". */
 private val PairedDevice.running: String?
-    get() = chats.rows.count { it.state == ChatState.RUNNING && !it.archived }.takeIf { it > 0 && isOnline }?.let { if (it == 1) "1 chat running" else "$it chats running" }
+    get() = chats.rows.count { it.state == ChatState.RUNNING && !it.archived }.takeIf { it > 0 && isCurrent }?.let { if (it == 1) "1 chat running" else "$it chats running" }
 
 /** This phone's gradient; each device has its own. */
 @Composable

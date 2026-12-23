@@ -177,14 +177,17 @@ struct ChatPane: View {
     /// The composer, or what stands in for it.
     @ViewBuilder private var bottomBar: some View {
         if projectUnavailable {
-            Text("This project is unavailable. You can still read this chat.")
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .composerBar()
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                KeptMessages(session: session)
+                Text("This project is unavailable. You can still read this chat.")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .composerBar()
         } else if let mirror = openMirror {
             MirrorBar(session: session, mirror: mirror)
         } else if summary?.archived == true, let chat = session.openChat {
-            ArchivedBar(keptWorktree: session.keptWorktrees[chat.id]) {
+            ArchivedBar(session: session, keptWorktree: session.keptWorktrees[chat.id]) {
                 session.setArchived(false, for: chat.id, on: chat.place)
             } removeWorktree: {
                 session.removeWorktree(of: chat.id)
@@ -344,18 +347,31 @@ private struct MirrorBar: View {
     @State private var continuing = false
 
     private var owner: String { session.ownerName(of: mirror) }
-    private var online: Bool { session.isOnline(owner: mirror.owner) }
+    private var reach: DeviceReach { session.reach(owner: mirror.owner) }
+    private var online: Bool { reach == .current }
+    private var status: String {
+        switch reach {
+        case .current: "A copy. \(owner) runs this chat."
+        case .notAllowed: "A copy. \(owner) doesn't allow this Mac."
+        case .offline: "A copy. \(owner) is offline."
+        }
+    }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "doc.on.doc")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            Text(online ? "A copy. \(owner) runs this chat." : "A copy. \(owner) is offline.")
+            Text(status)
                 .font(.system(size: AitvarasTokens.Text.body))
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .lineLimit(1)
             Spacer()
-            if online, session.summary(of: mirror.chat.id, on: .device(mirror.owner)) != nil {
+            if reach == .notAllowed {
+                // Neither opening it there nor continuing here works until
+                // that device says yes: the button leads to its switch.
+                Button("Allow…") { session.showDevice(.device(mirror.owner)) }
+                    .buttonStyle(.aitvaras(.primary))
+            } else if online, session.summary(of: mirror.chat.id, on: .device(mirror.owner)) != nil {
                 Button("Open on \(owner)") {
                     session.select(.chat(mirror.chat.id, on: .device(mirror.owner)))
                 }
@@ -408,12 +424,21 @@ struct StartBar: View {
 
 /// In place of the composer for an archived chat.
 private struct ArchivedBar: View {
+    let session: AppSession
     /// Why its worktree stayed, when archiving couldn't remove it.
     let keptWorktree: String?
     let unarchive: () -> Void
     let removeWorktree: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            KeptMessages(session: session, archived: true)
+            line
+        }
+        .composerBar()
+    }
+
+    private var line: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "archivebox")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
@@ -437,7 +462,6 @@ private struct ArchivedBar: View {
             Button("Unarchive", action: unarchive)
                 .buttonStyle(.aitvaras(.secondary))
         }
-        .composerBar()
     }
 }
 
@@ -529,6 +553,9 @@ struct Composer: View {
     @State private var chromeHeight: CGFloat = 0
     /// Raised to put the caret in the message field.
     @State private var focusRequest = 0
+    /// The edit of a queued message. Here, because the queue strip goes
+    /// away with the last queued message.
+    @State private var queueEdit = QueueEdit()
 
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
@@ -673,13 +700,13 @@ struct Composer: View {
                 ReviewStrip(reviews: reviews)
             }
             if let queue = live?.queue, !queue.isEmpty {
-                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false)
+                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, edit: queueEdit)
             }
             if let handover = live?.handover {
                 if let card = handover.card {
                     HandoverCard(handover: handover, card: card) { choice in
                         // Cancel gives the message back to the editor.
-                        Task { await session.answerHandover(choice) }
+                        await session.answerHandover(choice)
                     }
                 } else {
                     CatchUpLine(handover: handover)
@@ -801,6 +828,10 @@ struct Composer: View {
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
             worktree = await session.suggestsWorktree(in: id)
         }
+        .onChange(of: QueueEdit.Shown(chat: session.openChat?.id, queue: live?.queue.map(\.id) ?? [])) { _, shown in
+            session.keepTyped(queueEdit.changed(chat: shown.chat, queue: shown.queue))
+        }
+        .onDisappear { session.keepTyped(queueEdit.abandon()) }
         .onChange(of: session.pendingMove, initial: true) {
             guard let destination = session.pendingMove, session.openChat != nil else { return }
             session.pendingMove = nil

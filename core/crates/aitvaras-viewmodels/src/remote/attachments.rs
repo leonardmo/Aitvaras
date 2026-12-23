@@ -17,7 +17,7 @@ use aitvaras_model::{
 };
 use aitvaras_peer::PeerClient;
 use aitvaras_policy::ToolCall;
-use aitvaras_store::{Store, StoreError, chats, devices, mirrors, turns};
+use aitvaras_store::{Store, StoreError, chats, devices, mirrors, ops, turns};
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
@@ -270,7 +270,7 @@ async fn peer_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
 
 /// Once the files are here: the user may have unpaired the device meanwhile
 /// or withdrawn that it may use this one (D35).
-async fn still_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
+pub(super) async fn still_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
     peer_allowed(store, peer).await?;
     if crate::access::may_use(store, peer).await {
         Ok(())
@@ -311,11 +311,7 @@ impl RemoteClient {
         validate_text(&text)?;
         let store = core.chats().attachments().clone();
         let prepared = prepare_files(&store, &ids, None).await?;
-        let peer = device.to_hex();
-        let behind = read_db(self.store(), move |conn| {
-            Ok(!turns::outbox(conn, &peer, Some(chat))?.is_empty())
-        })
-        .await?;
+        let behind = super::outbox::behind(self.store(), device, chat).await?;
         if !behind && self.link(&device) != Some(DeviceLink::Offline) {
             match self
                 .offer_attachments(core, device, chat, text.clone(), prepared, true)
@@ -424,21 +420,8 @@ impl NewChat {
             worktree: self.worktree,
             transfer,
             attachments,
+            attempt: None,
         }
-    }
-
-    async fn start(self, core: &Core, attachments: &[String]) -> Result<String, CoreError> {
-        core.start_chat_with(
-            &self.project,
-            self.agent,
-            &self.text,
-            self.mode,
-            self.worktree,
-            attachments,
-            self.model,
-            self.effort,
-        )
-        .await
     }
 }
 
@@ -491,13 +474,13 @@ pub(super) async fn receive_start(
     core: &Arc<Core>,
     mesh: Arc<dyn Mesh>,
     from: DeviceId,
+    id: Option<ChatId>,
     chat: NewChat,
-    transfer: Uuid,
-    attachments: Vec<OfferedAttachment>,
+    (transfer, attachments): (Uuid, Vec<OfferedAttachment>),
 ) -> Result<String, CoreError> {
     validate_text(&chat.text)?;
     if attachments.is_empty() {
-        return chat.start(core, &[]).await;
+        return core.start_new_chat(id, chat, &[]).await;
     }
     validate_offer(&attachments)?;
     peer_allowed(core.store(), from).await?;
@@ -508,7 +491,7 @@ pub(super) async fn receive_start(
         let staged = fetch_offered(&receiver, mesh, from, transfer, attachments).await?;
         still_allowed(receiver.store(), from).await?;
         let ids: Vec<String> = staged.ids.iter().map(Uuid::to_string).collect();
-        chat.start(&receiver, &ids).await
+        receiver.start_new_chat(id, chat, &ids).await
     })
     .await
 }
@@ -666,15 +649,9 @@ pub(super) async fn receive_send(
     validate_text(&text)?;
     peer_allowed(core.store(), from).await?;
     let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
-    let record = read_db(core.store(), move |conn| chats::get(conn, chat))
-        .await?
-        .ok_or_else(|| CoreError::not_found("chat"))?;
-    if record.archived || record.status == chats::ChatStatus::Moving {
-        return Err(invalid("This chat is archived or moving."));
-    }
-    let _slot = receive_slot(core)?;
     // A caller cannot consume a delivery ID chosen by a different device
     // or chat. Retries with the same staged IDs use the same delivery ID.
+    // One that arrived has arrived, whatever became of the chat since.
     let mut hash = Sha256::new();
     hash.update(b"aitvaras attachment delivery");
     hash.update(from.to_hex().as_bytes());
@@ -686,6 +663,22 @@ pub(super) async fn receive_send(
     if read_db(core.store(), move |conn| turns::was_delivered(conn, id)).await? {
         return Ok(());
     }
+    let record = read_db(core.store(), move |conn| chats::get(conn, chat))
+        .await?
+        .ok_or_else(|| CoreError::not_found("chat"))?;
+    let project = record.project;
+    if record.archived
+        && !read_db(core.store(), move |conn| {
+            ops::project_is_live(conn, project)
+        })
+        .await?
+    {
+        return Err(CoreError::not_found("project"));
+    }
+    if record.archived || record.status == chats::ChatStatus::Moving {
+        return Err(invalid("This chat is archived or moving."));
+    }
+    let _slot = receive_slot(core)?;
     let receiver = core.clone();
     audit(
         core,

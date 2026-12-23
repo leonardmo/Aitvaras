@@ -9,12 +9,24 @@ use crate::error::AgentError;
 use crate::event::{AgentEvent, RequestId};
 use crate::input::{CatchUp, TurnInput};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentKind {
-    Claude,
-    Codex,
+/// Defines [`AgentKind`] with the list of its kinds, so none is left out.
+macro_rules! agent_kinds {
+    ($($kind:ident),*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum AgentKind {
+            $($kind),*
+        }
+
+        impl AgentKind {
+            /// Every kind. What must hold for each of them, such as the
+            /// homes a sandbox denies, goes through this list.
+            pub const ALL: &'static [AgentKind] = &[$(AgentKind::$kind),*];
+        }
+    };
 }
+
+agent_kinds!(Claude, Codex);
 
 /// How a session begins.
 #[derive(Clone, Debug, PartialEq, Eq)]

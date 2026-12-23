@@ -158,6 +158,7 @@ private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, new
 val ChatOnDevice.line: String
     get() = when {
         copy -> "Copy from $deviceName"
+        notAllowed -> "$deviceName doesn't allow this phone"
         !online -> "$deviceName is offline"
         else -> when (chat.state) {
             ChatState.RUNNING -> "Running on $deviceName"

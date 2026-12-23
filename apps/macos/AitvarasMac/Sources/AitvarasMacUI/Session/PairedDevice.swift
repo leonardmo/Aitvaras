@@ -12,6 +12,28 @@ public enum Place: Hashable, Sendable {
     }
 }
 
+/// How much of a paired device this Mac sees now.
+enum DeviceReach: Equatable {
+    /// Online, and it lets this Mac in: what it shows here is current.
+    case current
+    /// Online, but it says this Mac may not use it (D35). It ended this
+    /// Mac's screens when it said so, so its rows here are the last ones
+    /// it sent, as an offline device's (#464).
+    case notAllowed
+    case offline
+
+    init(link: DeviceLink, mayUse: Bool?) {
+        self = link != .online ? .offline : mayUse == false ? .notAllowed : .current
+    }
+
+    /// The waiting cards to show of the ones a device sent last. None of a
+    /// device that doesn't let this Mac in, online or not: they can't be
+    /// answered from here, and nothing says whether they still wait.
+    static func waiting(_ cards: [ApprovalCardView], mayUse: Bool?) -> [ApprovalCardView] {
+        mayUse == false ? [] : cards
+    }
+}
+
 /// A paired device as the window sees it: its row in the Devices list and,
 /// over the mesh, its projects (with its own folders), chats, approval
 /// cards and its own page (status, agent CLIs, sign-ins). The same view
@@ -82,6 +104,13 @@ public final class PairedDevice {
     public var isOnline: Bool { row.link == .online }
     /// This Mac may run chats there now (D35).
     var takesChats: Bool { isOnline && !isBlocked }
+    var reach: DeviceReach { DeviceReach(link: row.link, mayUse: row.mayUse ?? details?.mayUse) }
+    /// Its chats and cards here are what it shows now, not what it sent last.
+    var isCurrent: Bool { reach == .current }
+    /// Its waiting cards, as far as this Mac may see them.
+    public var waitingCards: [ApprovalCardView] {
+        DeviceReach.waiting(approvals.rows, mayUse: row.mayUse ?? details?.mayUse)
+    }
     /// It says that this Mac may not use it. Its page can say so a moment
     /// before its row does.
     var isBlocked: Bool { (row.mayUse ?? details?.mayUse) == false }
@@ -114,7 +143,7 @@ public final class PairedDevice {
     /// The approval card a sign-in waits on, while it waits.
     public func card(forLogin login: String) -> ApprovalCardView? {
         guard let card = loginCards[login] else { return nil }
-        return approvals.rows.first { $0.id == card }
+        return waitingCards.first { $0.id == card }
     }
 
     func close() async {
@@ -382,8 +411,7 @@ public struct PlacedCard: Identifiable, Hashable {
 /// Which sign-ins' browser callbacks this Mac relays, and which it couldn't
 /// (the port is taken), with why. An entry lives only while its sign-in is
 /// still under way on the device; once the device's page shows it ended or
-/// gone, it is dropped. (The core's listener itself still runs until it
-/// relays a callback or the login window ends.)
+/// gone, it is dropped, and the core has ended its listener.
 public struct SignInRelays: Equatable, Sendable {
     /// Sign-ins whose callback this Mac listens for, or is about to.
     public private(set) var relaying: Set<String> = []

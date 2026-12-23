@@ -152,6 +152,32 @@ pub fn set_held(
     Ok(())
 }
 
+/// Ends every edit at once: no editor outlives the core that held the
+/// message for it. The queues they held wait for the user. Returns their
+/// chats.
+pub fn release_all_held(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError> {
+    let chats = {
+        let mut statement = ctx
+            .conn()
+            .prepare("SELECT DISTINCT chat FROM chat_queue WHERE held != 0")?;
+        statement
+            .query_map([], |row| row.get::<_, Vec<u8>>(0))?
+            .map(|id| {
+                let id = id?;
+                chat_id(&id)
+            })
+            .collect::<Result<Vec<_>, StoreError>>()?
+    };
+    for chat in &chats {
+        ctx.conn().execute(
+            "UPDATE chat_queue SET held = 0 WHERE chat = ?1",
+            [chat.as_bytes().as_slice()],
+        )?;
+        set_queue_paused(ctx, *chat, true)?;
+    }
+    Ok(chats)
+}
+
 /// Saves an edited message and lets it go.
 pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Result<(), StoreError> {
     let changed = ctx.conn().execute(
@@ -618,12 +644,17 @@ pub fn import_moved_with_attachments(
 
 /// Removes everything of the chat's turn flow: it moved away.
 pub(crate) fn forget(ctx: &mut WriteCtx<'_>, chat: &[u8]) -> Result<(), StoreError> {
-    for table in [
-        "chat_queue",
-        "chat_triggers",
-        "chat_attempts",
-        "chat_deliveries",
-    ] {
+    discard(ctx, chat)?;
+    ctx.conn()
+        .execute("DELETE FROM chat_deliveries WHERE chat = ?1", [chat])?;
+    Ok(())
+}
+
+/// Removes what a deleted chat still had to do. Its deliveries stay, which
+/// are only IDs: another device that didn't hear that its message arrived
+/// sends it again, and would keep it forever if this one didn't know it.
+pub(crate) fn discard(ctx: &mut WriteCtx<'_>, chat: &[u8]) -> Result<(), StoreError> {
+    for table in ["chat_queue", "chat_triggers", "chat_attempts"] {
         ctx.conn()
             .execute(&format!("DELETE FROM {table} WHERE chat = ?1"), [chat])?;
     }
@@ -662,6 +693,8 @@ pub struct Outgoing {
     pub chat: ChatId,
     pub text: String,
     pub attachments: Vec<Uuid>,
+    /// That device can't take it any more, so it isn't sent again.
+    pub undelivered: bool,
 }
 
 /// Puts a message for `chat` on `device` (its hex ID) at the end of its
@@ -724,7 +757,7 @@ pub fn outbox(
     chat: Option<ChatId>,
 ) -> Result<Vec<Outgoing>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, chat, text, attachments FROM remote_outbox \
+        "SELECT id, chat, text, attachments, undelivered FROM remote_outbox \
          WHERE device = ?1 AND (?2 IS NULL OR chat = ?2) ORDER BY chat, pos",
     )?;
     let chat = chat.map(|c| c.as_bytes().to_vec());
@@ -738,9 +771,20 @@ pub fn outbox(
             chat: chat_id(&chat)?,
             text: row.get(2)?,
             attachments: serde_json::from_str(&row.get::<_, String>(3)?)?,
+            undelivered: row.get(4)?,
         });
     }
     Ok(out)
+}
+
+/// The message can't be delivered any more: it stays, and isn't sent again.
+pub fn outbox_give_up(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE remote_outbox SET undelivered = 1 WHERE id = ?1 AND chat = ?2",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+    )?;
+    ctx.changed(Change::Chat(chat));
+    Ok(())
 }
 
 /// Removes a message from the outbox: delivered, or deleted by the user.

@@ -166,6 +166,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
   **Allow…**, which opens the switch. When only another device can say yes,
   the switch says so. On a server, `aitvarasd allow <device id>` does the
   same; it is the way in when the only other device with a screen is gone.
+  A device that takes the permission back while it is online ends the other
+  device's screens. Its chats there are then shown as an offline device's:
+  greyed out, with the last state it sent, or from the copy kept there, and
+  an open chat goes to its copy. Its waiting approvals are no longer listed.
+  Both come back with the permission.
   A worker the user started on a device still reports back to its chat here,
   also when that device may not use this one. That holds on the device the
   worker was started from: if the chat moves to another one, that one has to
@@ -238,8 +243,9 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   update key, the feed must name this app, and the version must be newer
   than the running one. Anything else installs nothing and says why: a
   tampered or re-signed archive or feed, a feed without a signature, an
-  older or the same version, garbage. Sparkle does these checks
-  (`SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`, key rotation
+  older or the same version, garbage. The feed's signature is always
+  required, whatever earlier checks found. Sparkle does these checks
+  (`SURequireSignedFeed`, `SUSignedFeedFailureExpirationInterval` 0, `SUVerifyUpdateBeforeExtraction`, key rotation
   and package installs off); the app refuses to update when any of these
   settings is missing.
 - **Signing.** Every release is signed with one stable identity, so an
@@ -372,7 +378,8 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   - A mirror opens read-only, with the same transcript as a local chat, and
     names its owner. In place of the composer it says whose copy it is and
     whether that device is online, with Continue Here while it isn't (Open
-    on it while it is). The project's "Copies of Chats" menu sets the
+    on it while it is, or Allow… while it is but doesn't allow this device,
+    which opens that device's switch). The project's "Copies of Chats" menu sets the
     setting; under "Only on" it suggests naming a device that's always on,
     such as the server.
   - **Delete** is for the owner, on an idle chat, after an approval card

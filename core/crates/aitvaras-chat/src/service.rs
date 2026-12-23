@@ -50,6 +50,8 @@ pub use worktrees::{BRANCH_PREFIX, Disagreement, RunningChat, WorktreeRemoval, s
 /// How a chat starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StartOptions {
+    /// The new chat's ID; `None` makes one.
+    pub id: Option<ChatId>,
     /// `None` takes the project's mode.
     pub mode: Option<Mode>,
     /// Work in a worktree of its own (git projects only).
@@ -525,6 +527,10 @@ pub struct ChatService {
     sessions: Mutex<HashMap<ChatId, Arc<Session>>>,
     /// Chats whose queue waits for a Move ([`ChatService::hold_queue`]).
     queue_holds: Mutex<HashSet<ChatId>>,
+    /// Queued messages being edited, and when each edit ends unless its
+    /// app renews it ([`ChatService::hold_queued`]).
+    edit_leases: Mutex<HashMap<(ChatId, uuid::Uuid), Instant>>,
+    edit_lease_ms: std::sync::atomic::AtomicU64,
     launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
     /// Every git command of this device goes through its locks.
@@ -574,6 +580,8 @@ impl ChatService {
             runtime: Handle::current(),
             sessions: Mutex::new(HashMap::new()),
             queue_holds: Mutex::new(HashSet::new()),
+            edit_leases: Mutex::new(HashMap::new()),
+            edit_lease_ms: std::sync::atomic::AtomicU64::new(flow::EDIT_LEASE.as_millis() as u64),
             launch_folders,
             context: std::sync::OnceLock::new(),
             git,
@@ -696,6 +704,9 @@ impl ChatService {
                 // No waiting Full access survives a restart, also where
                 // the handover card keeps the chat waiting.
                 chats::drop_all_waiting_full_access(ctx)?;
+                // Nor does an edit of a queued message (#463): its app is
+                // gone or opens the editor again.
+                turns::release_all_held(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
                     chats::drop_waiting_full_access(ctx, chat)?;
                     let record =
@@ -765,7 +776,9 @@ impl ChatService {
         let backend = backend.into();
         let text = validate_message(text, !options.attachments.is_empty())?;
         self.check_runs_here(project).await?;
-        let id = ChatId::new(self.store.ids().as_ref());
+        let id = options
+            .id
+            .unwrap_or_else(|| ChatId::new(self.store.ids().as_ref()));
         // Before the chat exists: an attachment that can't go (discarded,
         // or an image that only now turns out unreadable) leaves no empty
         // chat or worktree behind.
@@ -970,6 +983,14 @@ impl ChatService {
             .map(|_| ())
     }
 
+    /// Fails when the project was deleted: its chats take no messages.
+    async fn check_project(&self, project: ProjectId) -> Result<(), ChatError> {
+        let live = self
+            .read(move |store| store.read(|conn| ops::project_is_live(conn, project)))
+            .await?;
+        live.then_some(()).ok_or(ChatError::NotFound("project"))
+    }
+
     /// Starts a turn. `start` is stored in the same write as the turn's
     /// first row and running status, so both happen or neither does. With
     /// `queue_if_busy`, a message for a busy chat joins its queue instead.
@@ -994,6 +1015,8 @@ impl ChatService {
         };
         let record = self.record(chat).await?;
         if record.archived {
+            // Unarchiving wouldn't help a chat whose project is gone.
+            self.check_project(record.project).await?;
             return Err(ChatError::Invalid(
                 "Unarchive this chat before sending.".into(),
             ));
@@ -1007,13 +1030,7 @@ impl ChatService {
             && start.delivery.is_none()
             && !start.attachments.is_some()
         {
-            let project = record.project;
-            if !self
-                .read(move |store| store.read(|conn| ops::project_is_live(conn, project)))
-                .await?
-            {
-                return Err(ChatError::NotFound("project"));
-            }
+            self.check_project(record.project).await?;
             let mut live = lock(&session.live);
             if !live.compacting && !live.compact_queued {
                 live.compact_queued = true;

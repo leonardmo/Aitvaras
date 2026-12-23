@@ -13,21 +13,24 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, Mesh};
+use aitvaras_model::ChatId;
 use aitvaras_peer::{PeerClient, PeerHost};
-use aitvaras_store::{Change, Store, approvals};
+use aitvaras_store::{Change, Store, StoreError, approvals, chats, mirrors, moves, turns};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::accounts::AgentPick;
 use crate::approvals::{ApprovalsListener, ApprovalsPatch};
-use crate::chats::{ChatsListener, ChatsPatch};
+use crate::chats::{ChatMode, ChatsListener, ChatsPatch};
 use crate::core::Core;
 use crate::error::CoreError;
 use crate::logins::Logins;
 use crate::projects::{ProjectsListener, ProjectsPatch};
+use crate::remote::attachments::NewChat;
 use crate::remote::devices::{DeviceDetails, DevicePatch};
-use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
+use crate::remote::wire::{Action, AppMessage, OfferedAttachment, Reply, ScreenSpec};
 use crate::subscription::{Subscription, WindowSubscription};
 use crate::transcript::{TranscriptListener, TranscriptPatch};
 use crate::usage;
@@ -72,6 +75,8 @@ pub struct ScreenHost {
     subs: Mutex<HashMap<(DeviceId, u64), Hosted>>,
     generation: AtomicU64,
     notifier: Mutex<Option<JoinHandle<()>>>,
+    /// The starts under way that carry an attempt.
+    starting: Mutex<HashMap<ChatId, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 impl std::fmt::Debug for ScreenHost {
@@ -149,6 +154,82 @@ fn unreachable_core() -> String {
     "this device is shutting down".to_owned()
 }
 
+fn stopped() -> CoreError {
+    CoreError::Unreachable {
+        message: unreachable_core(),
+    }
+}
+
+fn new_chat(project: String, agent: AgentPick, text: String, mode: Option<ChatMode>) -> NewChat {
+    NewChat {
+        project,
+        agent,
+        text,
+        mode,
+        model: None,
+        effort: None,
+        worktree: false,
+    }
+}
+
+async fn start(
+    core: &Arc<Core>,
+    mesh: Arc<dyn Mesh>,
+    from: DeviceId,
+    id: Option<ChatId>,
+    chat: NewChat,
+    files: Option<(uuid::Uuid, Vec<OfferedAttachment>)>,
+) -> Result<String, CoreError> {
+    match files {
+        Some(files) => super::attachments::receive_start(core, mesh, from, id, chat, files).await,
+        None => core.start_new_chat(id, chat, &[]).await,
+    }
+}
+
+/// What became of the chat an attempt names.
+enum Repeated {
+    /// There was none yet.
+    No,
+    /// It's here and has the message.
+    Started,
+    /// It has the message, on another device by now.
+    Moved,
+    /// It was deleted, or its first message couldn't be sent and it stays
+    /// as it is. Its ID is never used for another chat.
+    Spent,
+}
+
+fn repeated(conn: &rusqlite::Connection, id: ChatId) -> Result<Repeated, StoreError> {
+    if let Some(chat) = chats::get(conn, id)? {
+        let sent = chat.rows > 0 || !turns::queue(conn, id)?.is_empty();
+        return Ok(if sent {
+            Repeated::Started
+        } else {
+            Repeated::Spent
+        });
+    }
+    Ok(if mirrors::is_deleted(conn, id)? {
+        Repeated::Spent
+    } else if moves::moved_to(conn, id)?.is_some() {
+        Repeated::Moved
+    } else {
+        Repeated::No
+    })
+}
+
+/// The ID of the chat that `attempt` of `from` starts on `owner`. It holds
+/// across restarts, and no device can name another one's chat with it.
+fn started_as(from: DeviceId, owner: DeviceId, attempt: uuid::Uuid) -> ChatId {
+    let mut hash = Sha256::new();
+    hash.update(b"aitvaras start chat 1");
+    hash.update(from.to_hex());
+    hash.update(owner.to_hex());
+    hash.update(attempt.as_bytes());
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash.finalize()[..16]);
+    ChatId(uuid::Builder::from_random_bytes(bytes).into_uuid())
+}
+
 impl ScreenHost {
     pub(crate) fn new(
         core: &Arc<Core>,
@@ -164,6 +245,7 @@ impl ScreenHost {
             subs: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
             notifier: Mutex::new(None),
+            starting: Mutex::default(),
         });
         let task = tokio::spawn(notify_ops(Arc::downgrade(&host), core.store().subscribe()));
         if let Ok(mut slot) = host.notifier.lock() {
@@ -326,6 +408,74 @@ impl ScreenHost {
         Reply::Done
     }
 
+    /// Starts a chat for `from`. The same `attempt` again gets the chat it
+    /// already started: its first answer was lost (#461).
+    async fn start_chat(
+        &self,
+        core: Arc<Core>,
+        from: DeviceId,
+        attempt: Option<uuid::Uuid>,
+        chat: NewChat,
+        files: Option<(uuid::Uuid, Vec<OfferedAttachment>)>,
+    ) -> Result<Reply, CoreError> {
+        let mesh = self.mesh.clone();
+        let Some(attempt) = attempt else {
+            let id = start(&core, mesh, from, None, chat, files).await?;
+            return Ok(Reply::Created { id });
+        };
+        let me = self.mesh.local_id();
+        let id = started_as(from, me, attempt);
+        // The same attempt's starts run one after the other.
+        let turn = {
+            let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+            starting.retain(|_, turn| turn.strong_count() > 0);
+            let turn = starting.get(&id).and_then(Weak::upgrade);
+            let turn = turn.unwrap_or_default();
+            starting.insert(id, Arc::downgrade(&turn));
+            turn
+        }
+        .lock_owned()
+        .await;
+        super::attachments::still_allowed(core.store(), from).await?;
+        // To its end, also when the caller gives up: a later try then finds
+        // the chat, not half of one.
+        tokio::spawn(async move {
+            let _turn = turn;
+            let store = core.store().clone();
+            let find = move || {
+                store.read(|conn| {
+                    let mut id = id;
+                    loop {
+                        match repeated(conn, id)? {
+                            // Found again by the next repeat.
+                            Repeated::Spent => id = started_as(from, me, id.0),
+                            other => return Ok((id, other)),
+                        }
+                    }
+                })
+            };
+            let (id, found) = tokio::task::spawn_blocking(find)
+                .await
+                .map_err(|_| stopped())??;
+            match found {
+                Repeated::Started => return Ok(Reply::Created { id: id.to_string() }),
+                // Its ID leads nowhere here.
+                Repeated::Moved => {
+                    return Err(CoreError::Invalid {
+                        message: "This message already started a chat, which has moved to \
+                                  another device since."
+                            .into(),
+                    });
+                }
+                Repeated::No | Repeated::Spent => {}
+            }
+            let id = start(&core, mesh, from, Some(id), chat, files).await?;
+            Ok(Reply::Created { id })
+        })
+        .await
+        .map_err(|_| stopped())?
+    }
+
     async fn act(&self, from: DeviceId, action: Action) -> Result<Reply, CoreError> {
         let core = self.core.upgrade().ok_or_else(|| CoreError::Unreachable {
             message: unreachable_core(),
@@ -335,19 +485,21 @@ impl ScreenHost {
                 project,
                 agent,
                 text,
-            } => Reply::Created {
-                id: core.start_chat(&project, agent, &text).await?,
-            },
+                attempt,
+            } => {
+                let chat = new_chat(project, AgentPick::new(agent, None), text, None);
+                self.start_chat(core, from, attempt, chat, None).await?
+            }
             Action::StartChatInMode {
                 project,
                 agent,
                 text,
                 mode,
-            } => Reply::Created {
-                id: core
-                    .start_chat_in_mode(&project, agent, &text, mode)
-                    .await?,
-            },
+                attempt,
+            } => {
+                let chat = new_chat(project, AgentPick::new(agent, None), text, Some(mode));
+                self.start_chat(core, from, attempt, chat, None).await?
+            }
             Action::StartChatWithModel {
                 project,
                 agent,
@@ -356,20 +508,15 @@ impl ScreenHost {
                 model,
                 effort,
                 account,
-            } => Reply::Created {
-                id: core
-                    .start_chat_with(
-                        &project,
-                        AgentPick::new(agent, account),
-                        &text,
-                        mode,
-                        false,
-                        &[],
-                        model,
-                        effort,
-                    )
-                    .await?,
-            },
+                attempt,
+            } => {
+                let chat = NewChat {
+                    model,
+                    effort,
+                    ..new_chat(project, AgentPick::new(agent, account), text, mode)
+                };
+                self.start_chat(core, from, attempt, chat, None).await?
+            }
             Action::StartChatWithOptions {
                 project,
                 agent,
@@ -381,25 +528,17 @@ impl ScreenHost {
                 worktree,
                 transfer,
                 attachments,
-            } => Reply::Created {
-                id: super::attachments::receive_start(
-                    &core,
-                    self.mesh.clone(),
-                    from,
-                    super::attachments::NewChat {
-                        project,
-                        agent: AgentPick::new(agent, account),
-                        text,
-                        mode,
-                        model,
-                        effort,
-                        worktree,
-                    },
-                    transfer,
-                    attachments,
-                )
-                .await?,
-            },
+                attempt,
+            } => {
+                let chat = NewChat {
+                    model,
+                    effort,
+                    worktree,
+                    ..new_chat(project, AgentPick::new(agent, account), text, mode)
+                };
+                let files = Some((transfer, attachments));
+                self.start_chat(core, from, attempt, chat, files).await?
+            }
             Action::SetChatModel {
                 chat,
                 model,

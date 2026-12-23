@@ -12,7 +12,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh, MeshError, PairingLink};
+use aitvaras_mesh::{
+    DeviceId, MemoryMesh, MemoryNetwork, Mesh, MeshError, PairingLink, VersionCheck,
+};
 use aitvaras_model::ChatId;
 use aitvaras_peer::protocol::{Envelope, Request, Response};
 use aitvaras_peer::{PeerHost, StatusReport};
@@ -28,17 +30,11 @@ use common::chat::{FakeLauncher, message};
 
 /// Device `n`'s key, the same every time it's asked for.
 fn key(n: u8) -> aitvaras_mesh::DeviceIdentity {
-    static KEYS: std::sync::OnceLock<
-        Mutex<std::collections::HashMap<u8, Arc<aitvaras_mesh::MemorySecretStore>>>,
-    > = std::sync::OnceLock::new();
-    let store = KEYS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap()
-        .entry(n)
-        .or_default()
-        .clone();
-    aitvaras_mesh::DeviceIdentity::load_or_create(store.as_ref()).unwrap()
+    static KEYS: Mutex<std::collections::BTreeMap<u8, aitvaras_mesh::MemorySecretStore>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    // Made under the lock: tests in one process share the keys.
+    let mut keys = KEYS.lock().unwrap();
+    aitvaras_mesh::DeviceIdentity::load_or_create(keys.entry(n).or_default()).unwrap()
 }
 
 fn device(n: u8) -> DeviceId {
@@ -116,12 +112,12 @@ impl Mesh for Faulty {
     fn local_id(&self) -> DeviceId {
         self.inner.local_id()
     }
-    async fn request(
+    async fn request_with_check(
         &self,
         to: DeviceId,
         body: Vec<u8>,
         deadline: Duration,
-    ) -> Result<Vec<u8>, MeshError> {
+    ) -> Result<(Vec<u8>, VersionCheck), MeshError> {
         if let Ok(Envelope {
             body: Request::App { body: app },
             ..
@@ -150,15 +146,15 @@ impl Mesh for Faulty {
             .push(String::from_utf8_lossy(&body).into_owned());
         match self.hit(&body) {
             None => {
-                let mut reply = self.inner.request(to, body, deadline).await;
+                let mut reply = self.inner.request_with_check(to, body, deadline).await;
                 if self.forge.load(std::sync::atomic::Ordering::Relaxed)
-                    && let Ok(bytes) = &reply
+                    && let Ok((bytes, _)) = &mut reply
                 {
                     let text =
                         String::from_utf8_lossy(bytes).replace("\"sig\":\"", "\"sig\":\"AAAA");
-                    reply = Ok(text.into_bytes());
+                    *bytes = text.into_bytes();
                 }
-                if let Ok(reply) = &reply {
+                if let Ok((reply, _)) = &reply {
                     self.seen
                         .lock()
                         .unwrap()
@@ -178,9 +174,6 @@ impl Mesh for Faulty {
     }
     fn is_checked(&self, to: &DeviceId) -> bool {
         self.inner.is_checked(to)
-    }
-    fn mark_checked(&self, to: &DeviceId) {
-        self.inner.mark_checked(to);
     }
     fn sign(&self, message: &[u8]) -> Option<aitvaras_mesh::Signature> {
         self.inner.sign(message)
@@ -437,6 +430,8 @@ async fn chat_on(mac: &Peer, project: &str) -> String {
         .unwrap();
     eventually(|| mac.launcher.launched() > before).await;
     let agent = mac.launcher.latest().await;
+    // The agent runs a moment before it gets the message.
+    eventually(|| agent.sent().len() == 1).await;
     agent.emit(message("m1", "Done: fixed"));
     agent.end_turn();
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
@@ -779,6 +774,7 @@ async fn a_move_during_a_turn_waits_for_it_and_a_waiting_card_comes_first() {
         .unwrap();
     assert_eq!(started, MoveStarted::AfterTurn);
 
+    eventually(|| agent.sent().len() == 1).await;
     // A card waits: the Move doesn't start, and asking again is refused.
     agent.request("r1", "Bash");
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::NeedsYou)).await;
@@ -1265,6 +1261,7 @@ async fn a_failed_move_after_a_turn_leaves_a_notice_that_stays() {
         .set_project_folder(&project, None)
         .await
         .unwrap();
+    eventually(|| agent.sent().len() == 1).await;
     agent.end_turn();
     let id: ChatId = chat.parse().unwrap();
     let rows = |peer: &Peer| -> Vec<String> {
@@ -1285,6 +1282,7 @@ async fn a_failed_move_after_a_turn_leaves_a_notice_that_stays() {
 
     mac.core.send_message(&chat, "Go on").await.unwrap();
     let agent = mac.launcher.latest().await;
+    eventually(|| agent.sent().last().is_some_and(|text| text == "Go on")).await;
     agent.emit(message("m2", "Went on"));
     agent.end_turn();
     eventually(|| rows(&mac).iter().any(|r| r.contains("Went on"))).await;
@@ -3134,7 +3132,9 @@ async fn worktree_chat(mac: &Peer, server: &Peer, project: &str) -> (String, Pat
         .await
         .unwrap();
     eventually(|| mac.launcher.launched() > before).await;
-    mac.launcher.latest().await.end_turn();
+    let agent = mac.launcher.latest().await;
+    eventually(|| agent.sent().len() == 1).await;
+    agent.end_turn();
     eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
     let path = PathBuf::from(registered(mac, &chat).unwrap().path);
     std::fs::write(path.join("done.txt"), "done\n").unwrap();

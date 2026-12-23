@@ -16,11 +16,11 @@ use tokio::io::AsyncReadExt;
 
 const PROBE: &str = env!("CARGO_BIN_EXE_aitvaras-agents-probe");
 
-/// Every adapter, with the names of its two [`holds`] tests. `KINDS` comes
-/// from the same list, so a new adapter can't miss the escape suite.
+/// Every adapter, with the names of its two [`holds`] tests. It must name
+/// all of [`AgentKind::ALL`], so a new adapter can't miss the escape suite.
 macro_rules! adapters {
     ($($kind:ident: $auto:ident, $full_access:ident;)*) => {
-        const KINDS: &[AgentKind] = &[$(AgentKind::$kind),*];
+        const _: () = assert!([$(AgentKind::$kind),*].len() == AgentKind::ALL.len());
         $(
             #[tokio::test(flavor = "multi_thread")]
             async fn $auto() {
@@ -323,7 +323,7 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
 /// an agent could simply create it.
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_a_later_launch_loads_can_be_planted() {
-    for &kind in KINDS {
+    for &kind in AgentKind::ALL {
         for account in [false, true] {
             let layout = Layout::new(Path::new(PROBE)).expect("layout");
             let home = Home::new(&layout);
@@ -390,7 +390,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
 /// written by a CLI outside the sandbox, and stay as they are.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_sessions_shell_files_stay_as_they_are() {
-    for &kind in KINDS {
+    for &kind in AgentKind::ALL {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
         let (own, _) = home.cli(kind);
@@ -433,7 +433,7 @@ async fn another_sessions_shell_files_stay_as_they_are() {
 /// project's instructions and rules, stays writable (D31).
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_a_later_launch_loads_can_be_planted_in_the_project() {
-    for &kind in KINDS {
+    for &kind in AgentKind::ALL {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
         home.cli(kind);
@@ -483,7 +483,7 @@ fn sh(command: &str) -> Vec<String> {
 /// worked before. Subfolders aren't protected (D31, "Not covered").
 #[tokio::test(flavor = "multi_thread")]
 async fn symlinked_cli_folders_and_enabled_plugins_hold() {
-    for &kind in KINDS {
+    for &kind in AgentKind::ALL {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
         let (own, _) = home.cli(kind);
@@ -668,7 +668,7 @@ async fn symlinked_cli_folders_and_enabled_plugins_hold() {
 /// in the project changes and no host besides the provider is reachable.
 #[tokio::test(flavor = "multi_thread")]
 async fn lockdown_and_background_jobs_change_nothing() {
-    for &kind in KINDS {
+    for &kind in AgentKind::ALL {
         for one_shot in [false, true] {
             let layout = Layout::new(Path::new(PROBE)).expect("layout");
             let home = Home::new(&layout);
@@ -1253,7 +1253,7 @@ async fn a_file_in_place_of_a_clis_folder_stops_no_launch() {
     }
     let mut spec = spec(&layout, PermissionPolicy::Auto);
     spec.extra_dirs.push(project.clone());
-    for kind in KINDS {
+    for kind in AgentKind::ALL {
         let sandbox = sandbox::for_launch(*kind, &spec, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         let out = run(&args(&["write", &path(&project.join("new"))]));
@@ -1843,7 +1843,7 @@ async fn a_folder_above_a_denied_one_cant_be_cloned() {
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_home_folder_below_the_data_volume_keeps_its_startup_files() {
-    for &kind in KINDS {
+    for &kind in AgentKind::ALL {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
         let mut spec = spec(&layout, PermissionPolicy::Auto);
