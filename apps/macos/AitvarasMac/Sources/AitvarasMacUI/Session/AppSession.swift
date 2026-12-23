@@ -35,6 +35,11 @@ public final class AppSession {
     private var beforeSettings: SidebarSelection = .newChat(project: nil)
     /// The chat, copy or new chat that was open last.
     private var lastChat: SidebarSelection = .newChat(project: nil)
+    /// What went wrong with an account's sign-in on this side: its device
+    /// didn't answer, or a code was refused.
+    private(set) var signInProblems: [SignInSpot: String] = [:]
+    /// Sign-ins asked for whose row hasn't come yet.
+    private(set) var signInsStarting: Set<SignInSpot> = []
     /// The selected chat's transcript, while a chat is selected.
     public private(set) var openChat: OpenChat? {
         didSet { tellNotifier() }
@@ -1290,12 +1295,16 @@ public final class AppSession {
     }
 
     /// Signs an account of `cli` in on `place`. On another device its
-    /// approval card shows on its page; nothing runs there until it's
-    /// approved.
+    /// approval card shows in its row; nothing runs there until it's
+    /// approved. What goes wrong shows in that row, too.
     func signIn(_ cli: SignInCli, account: String? = nil, on place: Place) {
+        let spot = SignInSpot(place: place, cli: cli, account: account)
+        guard signInsStarting.insert(spot).inserted else { return }
+        signInProblems[spot] = nil
         let core = core
         let device = place.deviceId.flatMap(device)
         Task {
+            defer { signInsStarting.remove(spot) }
             do {
                 if let device {
                     device.remember(login: try await device.remote.startLogin(cli: cli, account: account))
@@ -1303,7 +1312,7 @@ public final class AppSession {
                     _ = try await core.startLogin(cli: cli, account: account)
                 }
             } catch {
-                lastError = Self.describe(error)
+                signInProblems[spot] = Self.describe(error)
             }
         }
     }
@@ -1337,25 +1346,29 @@ public final class AppSession {
     }
 
     /// Hands a pasted code to the CLI on the device. Nothing keeps it.
-    func pasteCode(_ code: String, for login: LoginRow, on place: Place) async -> Bool {
+    func pasteCode(_ code: String, for login: LoginRow, at spot: SignInSpot) async {
         let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty else { return false }
+        guard !code.isEmpty else { return }
+        signInProblems[spot] = nil
         do {
-            if let device = place.deviceId.flatMap(device) {
+            if let device = spot.place.deviceId.flatMap(device) {
                 try await device.remote.pasteLoginCode(login: login.id, code: code)
             } else {
                 try await core.pasteLoginCode(login: login.id, code: code)
             }
-            return true
         } catch {
-            lastError = Self.describe(error)
-            return false
+            signInProblems[spot] = Self.describe(error)
         }
     }
 
-    func cancelSignIn(_ login: LoginRow, on place: Place) {
-        guard let target = target(place) else { return }
-        run(target) { try await $0.cancelLogin(login.id) }
+    func cancelSignIn(_ login: LoginRow, at spot: SignInSpot) {
+        guard let target = target(spot.place) else { return }
+        signInProblems[spot] = nil
+        Task {
+            do { try await target.cancelLogin(login.id) } catch {
+                signInProblems[spot] = Self.describe(error)
+            }
+        }
     }
 
     // MARK: Actions

@@ -27,7 +27,7 @@ struct SidebarRail: View {
             icon("waveform.path.ecg", waiting > 0 ? "Activity: \(waiting) waiting" : "Activity",
                  count: waiting, on: selection == .activity) { actions.select(.activity) }
             icon("slider.horizontal.3", "Settings (⌘,)", count: hasNotice ? 1 : 0, dot: true,
-                 on: selection == .settings) { actions.select(.settings) }
+                 on: selection.isSettings) { actions.select(.settings) }
         }
         .padding(.vertical, AitvarasTokens.Space.sm)
         .frame(maxWidth: .infinity)

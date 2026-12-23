@@ -159,7 +159,10 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   login, which has no accounts here.
 - **Sign-in state** comes from the CLI's own status command, read like the
   agent setup check: an API-key login shows as "API key", not as signed in.
-- **The card** shows the link's host in large type, so a wrong site stands
+- **In the account's row** (`design/components/devices-and-sign-in.md`): the
+  approval, the link, the code and what went wrong. A device lists a
+  sign-in in progress and how each account's last one ended, never a history.
+  The row shows the link's host in large type, so a wrong site stands
   out, and opens the link in the default browser only on a tap. Only
   `https` links with a host are shown. There is no host allowlist:
   providers move sign-in hosts, and passkeys and password managers already
