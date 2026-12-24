@@ -678,6 +678,29 @@ impl RemoteClient {
     }
 
     async fn background(self: Arc<Self>, mut changes: broadcast::Receiver<Change>) {
+        let (synced, changed) = watch::channel(());
+        // Listens during a round too: one can wait long for a device, and a
+        // streamed answer would fill the channel meanwhile.
+        let listen = async {
+            loop {
+                match changes.recv().await {
+                    Ok(change) if !change.is_synced() => {}
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                        synced.send_replace(());
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        };
+        tokio::select! {
+            () = listen => {}
+            () = self.rounds(changed) => {}
+        }
+    }
+
+    /// The rounds of [`RemoteClient::background`]; `changed` says that
+    /// synced data did. Never returns.
+    async fn rounds(self: &Arc<Self>, mut changed: watch::Receiver<()>) {
         // What each device was last told of the others.
         let mut told: HashMap<DeviceId, [u8; 32]> = HashMap::new();
         let mut resting = self.mesh.resting();
@@ -719,15 +742,11 @@ impl RemoteClient {
                     let resting = resting.borrow_and_update();
                     told.retain(|device, _| resting.contains(device));
                 }
-                change = changes.recv() => match change {
-                    Ok(Change::Projects | Change::Grants | Change::McpServers | Change::Devices)
-                    | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        tokio::time::sleep(Duration::from_millis(200)).await;
-                        while changes.try_recv().is_ok() {}
-                    }
-                    Ok(_) => continue,
-                    Err(broadcast::error::RecvError::Closed) => return,
-                },
+                Ok(()) = changed.changed() => {
+                    // A burst of writes makes one round.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    changed.mark_unchanged();
+                }
             }
         }
     }

@@ -162,6 +162,8 @@ enum Intercept {
     FailSync(Arc<std::sync::atomic::AtomicBool>),
     /// Keeps a copy of every request.
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
+    /// The same, and while set, each request waits two seconds.
+    Slow(Arc<Mutex<Vec<Vec<u8>>>>, Arc<std::sync::atomic::AtomicBool>),
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
@@ -223,6 +225,12 @@ async fn peer_with(
                     }
                     Intercept::Record(requests) => {
                         requests.lock().unwrap().push(incoming.body.clone());
+                    }
+                    Intercept::Slow(requests, slow) => {
+                        requests.lock().unwrap().push(incoming.body.clone());
+                        if slow.load(std::sync::atomic::Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        }
                     }
                     _ => {}
                 }
@@ -4398,6 +4406,146 @@ async fn a_resting_device_is_told_again_what_it_failed_to_take() {
         phone.core.store().read(standing).unwrap() == aitvaras_store::devices::Standing::Removed
     })
     .await;
+}
+
+/// How often `requests` were asked to sync: once per round.
+fn rounds(requests: &Mutex<Vec<Vec<u8>>>) -> usize {
+    let requests = requests.lock().unwrap();
+    let hello = |body: &&Vec<u8>| String::from_utf8_lossy(body).contains("\"hello\"");
+    requests.iter().filter(hello).count()
+}
+
+/// A streamed answer changes the chat many times a second. None of that is
+/// synced, so it starts no round with the other devices, while a setting or
+/// a memory changed meanwhile goes out at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_what_devices_sync_starts_a_round() {
+    use aitvaras_store::Change;
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let asked = [Arc::new(Mutex::new(Vec::new())), Arc::default()];
+    let mut others = Vec::new();
+    for (n, requests) in [2, 3].into_iter().zip(&asked) {
+        let other = peer_with(
+            &net,
+            n,
+            false,
+            None,
+            window,
+            Arc::new(Info("other")),
+            Vec::new(),
+            Intercept::Record(requests.clone()),
+        )
+        .await;
+        let link = server.mesh.open_pairing().encode();
+        other.core.pair(&link).await.unwrap();
+        others.push(other);
+    }
+    approving::let_in(&others[0].core, &others[1].core).await;
+    let all = || asked.iter().map(|r| rounds(r)).sum::<usize>();
+    let quiet = async || {
+        let mut before = usize::MAX;
+        while std::mem::replace(&mut before, all()) != all() {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        before
+    };
+
+    let chat = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let before = quiet().await;
+    let id = aitvaras_model::ChatId(chat.parse().unwrap());
+    let stream = async |until: Duration| {
+        let end = tokio::time::Instant::now() + until;
+        while tokio::time::Instant::now() < end {
+            for change in [
+                Change::Chat(id),
+                Change::Chats,
+                Change::Activity,
+                Change::Approvals,
+                Change::Usage,
+                Change::Agents,
+            ] {
+                server.core.store().announce(change);
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    };
+    stream(Duration::from_secs(3)).await;
+    assert_eq!(all() - before, 0, "rounds started by a streamed answer");
+
+    // While it goes on, what is synced doesn't wait for the next tick.
+    let web = aitvaras_model::settings::id::WEB_ACCESS;
+    let changed = async {
+        let set = server.core.set_setting(web, None, Some("false"), None);
+        set.await.unwrap();
+        for other in &others {
+            eventually_within(Duration::from_secs(3), "the setting", || {
+                let read = |c: &_| aitvaras_store::settings::value(c, web, None);
+                other.core.store().read(read).unwrap() == serde_json::json!(false)
+            })
+            .await;
+        }
+    };
+    tokio::select! {
+        () = changed => {}
+        () = stream(Duration::from_secs(20)) => panic!("the setting never arrived"),
+    }
+    let before = quiet().await;
+    server.core.store().announce(Change::Memories);
+    eventually_within(Duration::from_secs(3), "a round for a memory", || {
+        all() >= before + 2
+    })
+    .await;
+}
+
+/// An answer streamed while a round waits for a slow device doesn't make
+/// another one follow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_streamed_during_a_slow_round_starts_no_other() {
+    use aitvaras_store::Change;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let slow = Arc::new(AtomicBool::new(false));
+    let other = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("other")),
+        Vec::new(),
+        Intercept::Slow(requests.clone(), slow.clone()),
+    )
+    .await;
+    let link = server.mesh.open_pairing().encode();
+    other.core.pair(&link).await.unwrap();
+    let mut before = usize::MAX;
+    while std::mem::replace(&mut before, rounds(&requests)) != rounds(&requests) {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+
+    slow.store(true, Ordering::SeqCst);
+    server.core.store().announce(Change::Memories);
+    eventually("the round", || rounds(&requests) == before + 1).await;
+    // More than the store keeps for a listener that is busy.
+    let chat = aitvaras_model::ChatId(uuid::Uuid::from_u128(7));
+    for _ in 0..150 {
+        for _ in 0..20 {
+            server.core.store().announce(Change::Chat(chat));
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    slow.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(rounds(&requests), before + 1);
 }
 
 /// What the user changed just before locking the phone doesn't wait for its
