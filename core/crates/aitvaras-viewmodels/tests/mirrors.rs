@@ -2672,6 +2672,60 @@ async fn offline_attachment_waits_behind_the_outbox_and_delivers_on_reconnect() 
     assert_eq!(order, ["First", "Second"]);
 }
 
+/// A message that can't be delivered holds up the ones behind it. Once the
+/// user deletes it, they go out at once, not with the next round.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_stuck_message_sends_the_ones_behind_it() {
+    use aitvaras_store::turns;
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![]).await;
+    let server_id = server.id();
+    let remote = mac.core.on(&server_id).unwrap();
+    net.set_online(server.mesh.local_id(), false);
+    let id = chat.to_string();
+    assert!(remote.rename_chat(&id, "Unreachable").await.is_err());
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"lost later".to_vec())
+        .await
+        .unwrap();
+    // As above: a check under way may let the first tries fail.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = remote
+        .send_message_with(&id, "Stuck", std::slice::from_ref(&file.id))
+        .await
+    {
+        assert!(
+            matches!(error, aitvaras_viewmodels::CoreError::Unreachable { .. }),
+            "{error}"
+        );
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
+    }
+    remote.send_message(&id, "Behind").await.unwrap();
+    let queued = || {
+        mac.store()
+            .read(|conn| turns::outbox(conn, &server_id, Some(chat)))
+            .unwrap()
+    };
+    let stuck = queued()[0].id.to_string();
+    let kept = mac.dir.path().join("attachments/outbox").join(&stuck);
+    std::fs::remove_dir_all(kept).unwrap();
+
+    net.bring_back(server.mesh.local_id());
+    mac.core.look_for_devices().await;
+    // Until the rounds that coming back asked for are over.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(queued().len(), 2, "the first holds up the second");
+    remote
+        .turn_action(
+            &id,
+            aitvaras_viewmodels::TurnAction::DeleteQueued { id: stuck },
+        )
+        .await
+        .unwrap();
+    eventually(|| queued().is_empty()).await;
+}
+
 /// #345: messages kept here for a chat whose project was deleted on its
 /// device meanwhile. They stay as not delivered, with and without a file,
 /// aren't sent again, and can be deleted. Another chat's still go out.

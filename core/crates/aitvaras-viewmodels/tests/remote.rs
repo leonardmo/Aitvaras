@@ -4600,8 +4600,14 @@ async fn a_message_kept_behind_one_being_delivered_goes_out_at_once() {
     mirror.deliveries.until(|| mirror.window().total >= 1).await;
 
     net.set_online(device(1), false);
-    assert!(remote.send_message(&chat, "lost").await.is_err());
-    remote.send_message(&chat, "kept-first").await.unwrap();
+    assert!(remote.rename_chat(&chat, "Unreachable").await.is_err());
+    // A check that was under way may still mark the server online once: the
+    // send then fails without having reached it, and the next one waits.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = remote.send_message(&chat, "kept-first").await {
+        assert!(matches!(error, CoreError::Unreachable { .. }), "{error}");
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
+    }
     let arrived = |text: &str| {
         let requests = requests.lock().unwrap();
         requests
