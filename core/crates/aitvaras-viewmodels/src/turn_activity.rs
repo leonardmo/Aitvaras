@@ -203,6 +203,8 @@ struct Call {
     checks: Vec<Check>,
     /// The folder its command left Claude's shell in.
     moved_to: Option<String>,
+    /// Claude Code took its shell back to where it started.
+    went_back: bool,
     /// It changed a memory.
     remembers: bool,
 }
@@ -641,7 +643,9 @@ impl Turn<'_> {
                         turn_facts::add(&mut checks, check);
                     }
                     // After a failure it is back where it was.
-                    if call.state == ToolRowState::Succeeded {
+                    if call.went_back {
+                        folder = None;
+                    } else if call.state == ToolRowState::Succeeded {
                         folder = turn_facts::within(folder.as_deref(), call.moved_to.clone());
                     }
                     let ran = !matches!(
@@ -959,6 +963,7 @@ fn brief(row: Row) -> Brief {
                     .filter(|()| kind == ActivityKind::Terminal)
                     .filter(|()| !turn_facts::runs_on(&output))
                     .and_then(|()| turn_facts::moves_to(&input)),
+                went_back: kind == ActivityKind::Terminal && turn_facts::went_back(&output),
                 remembers: memory
                     && ["memory_save", "memory_update", "memory_trash"]
                         .iter()
@@ -1844,7 +1849,7 @@ mod tests {
             ]
         );
         let mut nowhere = tool("Bash", "failed", "cd web && cargo test");
-        nowhere["output"] = json!("Exit code 1\n(eval):cd:1: cd: no such file or directory: web");
+        nowhere["output"] = json!("Exit code 1\n(eval):cd:1: no such file or directory: web");
         let mut later = tool("Bash", "succeeded", "cd web && cargo test");
         later["output"] = json!("Command was moved to the background (ID: b1)");
         let first = || tool("Bash", "succeeded", "cd web && cargo test");
@@ -1858,6 +1863,17 @@ mod tests {
             [
                 ("cargo test in web".into(), None),
                 ("cargo test".into(), Some(true))
+            ]
+        );
+        let mut out = tool("Bash", "succeeded", "cd ../lib && ls");
+        out["output"] = json!("a\nShell cwd was reset to /repo");
+        let mut lib = tool("Bash", "succeeded", "cd ../lib && cargo test");
+        lib["output"] = json!("ok\nShell cwd was reset to /repo");
+        assert_eq!(
+            shown(&[user(), out, tool("Bash", "failed", "cargo test"), lib]),
+            [
+                ("cargo test".into(), Some(false)),
+                ("cargo test in ../lib".into(), Some(true))
             ]
         );
         let codex = |state: &str, cwd: &str| {

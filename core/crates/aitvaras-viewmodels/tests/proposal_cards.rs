@@ -135,7 +135,7 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
     };
     mirror
         .deliveries
-        .until(|| answered(ProposalAnswer::Waiting))
+        .until(|| answered(ProposalAnswer::Waiting) && lines(&mirror.window()).len() == 3)
         .await;
     let window = mirror.window();
     assert_eq!(window.live.as_ref().unwrap().proposals.len(), 1);

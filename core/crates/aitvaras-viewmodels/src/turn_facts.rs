@@ -265,6 +265,12 @@ fn folder(before: &[&str]) -> Option<String> {
         .fold(None, |at, to| within(at.as_deref(), Some(to)))
 }
 
+/// Claude Code says so when a command left the folders it may work in: the
+/// shell is back where it started.
+pub(crate) fn went_back(output: &str) -> bool {
+    output.contains("Shell cwd was reset to ")
+}
+
 /// Whether all a command said is that a folder it goes to first isn't
 /// there, so nothing after it ran.
 pub(crate) fn went_nowhere(output: &str) -> bool {
@@ -273,7 +279,7 @@ pub(crate) fn went_nowhere(output: &str) -> bool {
         .filter(|line| !line.trim().is_empty() && !line.starts_with("Exit code "));
     lines
         .next()
-        .is_some_and(|line| line.contains("cd: ") && line.to_lowercase().contains("no such file"))
+        .is_some_and(|line| line.contains("cd:") && line.to_lowercase().contains("no such file"))
         && lines.next().is_none()
 }
 
@@ -697,7 +703,7 @@ mod tests {
         );
 
         assert!(went_nowhere(
-            "Exit code 1\n(eval):cd:1: cd: no such file or directory: web"
+            "Exit code 1\n(eval):cd:1: no such file or directory: web"
         ));
         assert!(went_nowhere(
             "bash: line 1: cd: web: No such file or directory\n"
