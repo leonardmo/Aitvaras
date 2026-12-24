@@ -14,6 +14,8 @@ use aitvaras_model::{Mode, ProjectId};
 use aitvaras_store::Store;
 use aitvaras_store::memory::{self, Access};
 use aitvaras_tools::LaunchConnection;
+use aitvaras_tools::network::Commands;
+use aitvaras_tools::outside::passed_env;
 use async_trait::async_trait;
 
 use crate::bridge::{Backend, agent_title};
@@ -623,8 +625,25 @@ impl CliLauncher {
         let host = Host {
             read,
             caches,
+            hosts: chat.map(|chat| chat.hosts.clone()).unwrap_or_default(),
             ..self.host()
         };
+        // Outside the sandbox both CLIs read the shell files themselves.
+        let shell = match sandbox::for_launch(kind, &spec, &host) {
+            Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
+            None => Vec::new(),
+        };
+        let commands = sandbox::for_command(&spec, &host).map(|sandbox| {
+            let mut env = passed_env(self.parent_env.iter().cloned());
+            env.retain(|(key, _)| key != "PATH");
+            env.push((
+                "PATH".to_owned(),
+                first_in_path(&shell, &self.child_path(&program)),
+            ));
+            add_unset(&mut env, &shell);
+            Commands { sandbox, env }
+        });
+        let opens_hosts = commands.is_some();
         let (connection, missing_tools) = match (&self.gateway, chat) {
             (Some(gateway), Some(chat)) => {
                 let reachable = match sandbox::for_launch(kind, &spec, &host) {
@@ -634,7 +653,7 @@ impl CliLauncher {
                         }),
                     None => Ok(()),
                 };
-                match reachable.and_then(|()| gateway.open(&spec, kind, chat)) {
+                match reachable.and_then(|()| gateway.open(&spec, kind, chat, commands)) {
                     Ok((entry, connection)) => {
                         spec.gateway = Some(entry);
                         spec.allow_chat_title = chat.title_input.is_some();
@@ -651,15 +670,24 @@ impl CliLauncher {
                 None => SETUP_WITHOUT_TOOLS,
             };
             add_setup(&mut spec, setup);
+            if connection.is_some() && opens_hosts {
+                for text in [&mut spec.instructions, &mut spec.first_turn_context]
+                    .into_iter()
+                    .flatten()
+                {
+                    text.push_str(HOSTS);
+                    if !host.hosts.is_empty() {
+                        text.push_str(&format!(
+                            " The user also opened these for every command in this project: {}.",
+                            host.hosts.join(", ")
+                        ));
+                    }
+                }
+            }
             if kind == AgentKind::Claude && spec.web && spec.gateway_decides() {
                 spec.instructions.get_or_insert_default().push_str(PAGES);
             }
         }
-        // Outside the sandbox both CLIs read the shell files themselves.
-        let shell = match sandbox::for_launch(kind, &spec, &host) {
-            Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
-            None => Vec::new(),
-        };
         let agent = self.spawn(
             kind,
             program,
@@ -769,6 +797,13 @@ files for it.";
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
 page; curl and other commands reach only a few hosts.";
+
+/// Which hosts commands reach, and how to reach another (D31), for both
+/// CLIs: a refused `curl` alone says only "403".
+pub const HOSTS: &str = "\n\n\
+Your shell commands reach only GitHub and the package registries. If a command needs another \
+host (a download, an API), call the aitvaras MCP server's tool run_with_hosts with the command \
+and its hosts instead of running it yourself.";
 
 /// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
 /// keep the instructions it started with, the other one of the two among
@@ -1053,6 +1088,7 @@ mod tests {
             project: ProjectId::GENERAL,
             state: state.1,
             title_input: None,
+            hosts: Vec::new(),
             reviewer: None,
             model: String::new(),
             effort: String::new(),
@@ -1114,6 +1150,9 @@ mod tests {
                     "{helper}: {args}"
                 );
             }
+            // How to reach another host, only with the tool for it.
+            let hosts = args.contains(HOSTS.trim());
+            assert_eq!(hosts, note == Some(SETUP), "{args}");
             let pages = args.contains(PAGES.trim());
             assert_eq!(pages, kind == claude && note == Some(SETUP), "{args}");
         }
@@ -1310,6 +1349,7 @@ mod mode_tests {
             project,
             state: state.1,
             title_input: None,
+            hosts: Vec::new(),
             reviewer: None,
             model: String::new(),
             effort: String::new(),
@@ -1396,6 +1436,7 @@ mod mode_tests {
             })
             .1,
             title_input: None,
+            hosts: Vec::new(),
             reviewer: None,
             model: model.into(),
             effort: effort.into(),
@@ -1470,6 +1511,7 @@ mod mode_tests {
             project: ProjectId::GENERAL,
             state: state.1,
             title_input: None,
+            hosts: Vec::new(),
             reviewer: None,
             model: String::new(),
             effort: String::new(),

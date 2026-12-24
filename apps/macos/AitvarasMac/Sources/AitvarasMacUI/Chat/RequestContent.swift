@@ -21,6 +21,10 @@ struct RequestContent: Equatable {
     /// too long for it: a note, not a risk.
     var unreviewed: String?
 
+    /// What the button that remembers the answer says. For a command with
+    /// hosts of its own it opens the hosts, and later commands still ask.
+    var always = "Always allow in this project"
+
     var risky: Bool { alwaysRisky || !warnings.isEmpty || stopped != nil }
 
     /// The same request, stopped by the reviewer for `reason`, or not
@@ -43,10 +47,13 @@ struct RequestContent: Equatable {
         let input = (try? JSONSerialization.jsonObject(with: Data(detail.utf8))) as? [String: Any]
         let outside = Self.outside.contains(tool)
 
-        if outside || Self.shells.contains(tool.lowercased()),
+        let hosts = tool.hasPrefix(Self.withHosts)
+        if hosts { always = tool.contains(", ") ? "Always allow these hosts" : "Always allow this host" }
+
+        if outside || hosts || Self.shells.contains(tool.lowercased()),
            var input, let line = Self.commandLine(input["command"] ?? input["cmd"]) {
-            symbol = outside ? "exclamationmark.shield" : "terminal"
-            self.title = outside ? "Run a command outside the sandbox" : "Run a command"
+            symbol = outside ? "exclamationmark.shield" : hosts ? "globe" : "terminal"
+            self.title = outside ? "Run a command outside the sandbox" : hosts ? tool : "Run a command"
             alwaysRisky = outside
             command = Self.visible(line)
             input["command"] = nil
@@ -94,6 +101,9 @@ struct RequestContent: Equatable {
     private static let outside: Set = [
         "run_outside_sandbox", "mcp__aitvaras__run_outside_sandbox", "Run a command outside the sandbox",
     ]
+
+    /// How the title of a command with hosts of its own starts; they follow.
+    private static let withHosts = "Run a command with access to "
 
     /// The Activity pane's titles say who asks: "Bash (Claude Code)".
     private static func withoutAgent(_ title: String) -> String {

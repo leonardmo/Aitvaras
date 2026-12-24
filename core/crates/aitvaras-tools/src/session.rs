@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::gateway::Inner;
 use crate::launch::Launch;
+use crate::network::{self, RunWithHosts};
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::own;
 use crate::title::{self, SET_TITLE};
@@ -142,23 +143,58 @@ impl Session {
             Ok(request) => request,
             Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
         };
-        let input = Value::Object(arguments.cloned().unwrap_or_default());
         let tool = Arc::new(RunOutside::new(&self.launch.context.cwd, request));
-        let as_tool: Arc<dyn aitvaras_model::Tool> = tool.clone();
-        let result = self
+        let taken = tool.clone();
+        self.run_command(tool, || taken.take_result(), arguments, cancelled)
+            .await
+    }
+
+    /// One command with access to the hosts it names (D31): the reviewer
+    /// or the user decides, and only that command reaches them.
+    async fn run_with_hosts(
+        &self,
+        arguments: Option<&Map<String, Value>>,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> CallToolResult {
+        let context = &self.launch.context;
+        let Some(commands) = context.commands() else {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "This chat can't open other hosts for a command.",
+            )]);
+        };
+        let mode = context.state.borrow().mode;
+        let tool = match RunWithHosts::new(commands, &context.cwd, mode, arguments) {
+            Ok(tool) => Arc::new(tool),
+            Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
+        };
+        let taken = tool.clone();
+        self.run_command(tool, || taken.take_result(), arguments, cancelled)
+            .await
+    }
+
+    /// Runs a command's tool through the policy; `result` is what the
+    /// command printed, which only the agent gets.
+    async fn run_command(
+        &self,
+        tool: Arc<dyn aitvaras_model::Tool>,
+        result: impl Fn() -> Option<String>,
+        arguments: Option<&Map<String, Value>>,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> CallToolResult {
+        let input = Value::Object(arguments.cloned().unwrap_or_default());
+        let called = self
             .gateway
-            .invoke(&self.launch, self.launch.calls(), as_tool, input, cancelled)
+            .invoke(&self.launch, self.launch.calls(), tool, input, cancelled)
             .await;
-        match result {
+        match called {
             Ok(aitvaras_policy::CallResult::Succeeded(output)) => {
                 CallToolResult::success(vec![ContentBlock::text(
-                    tool.take_result().unwrap_or(output.summary),
+                    result().unwrap_or(output.summary),
                 )])
             }
             Ok(failed @ aitvaras_policy::CallResult::Failed(_)) => {
                 CallToolResult::error(vec![ContentBlock::text(
-                    tool.take_result()
-                        .unwrap_or_else(|| failed.message_for_agent()),
+                    result().unwrap_or_else(|| failed.message_for_agent()),
                 )])
             }
             Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
@@ -220,6 +256,9 @@ impl ServerHandler for Session {
         if self.launch.context.may_leave_sandbox() {
             names.push(RUN_OUTSIDE);
         }
+        if self.launch.context.commands().is_some() {
+            names.push(network::RUN_WITH_HOSTS);
+        }
         ServerConfig::new(
             ServerCapabilities::builder()
                 .enable_tools()
@@ -260,6 +299,9 @@ impl ServerHandler for Session {
         if self.launch.context.may_leave_sandbox() {
             tools.push(outside::exposed());
         }
+        if self.launch.context.commands().is_some() {
+            tools.push(network::exposed());
+        }
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -288,6 +330,10 @@ impl ServerHandler for Session {
             }
             RUN_OUTSIDE => {
                 self.run_outside(request.arguments.as_ref(), context.ct.clone())
+                    .await
+            }
+            network::RUN_WITH_HOSTS => {
+                self.run_with_hosts(request.arguments.as_ref(), context.ct.clone())
                     .await
             }
             CALL_TOOL => {

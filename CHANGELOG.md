@@ -13,6 +13,11 @@ Notable changes per release. The format follows
   devices on the phone. Agents run on a Mac or a server, not on the phone.
 - **Agents read any public web page:** Aitvaras opens it for them, without a
   card in Auto. Pages on your own device or network stay closed.
+- **Commands can reach other hosts:** an agent can ask to run one command with
+  the hosts it needs, such as a download. In Auto the reviewer lets ordinary
+  downloads through without a card. Sending your data, paste services and
+  running a download come to you. The host is open for that one command only,
+  unless you choose "Always allow this host".
 - **Web access** in Settings, Chats turns web search and page reading off.
 - MCP servers: Aitvaras can sign in to a hosted server in the browser and keep
   the sign-in in the device's secret store. The button for it follows.

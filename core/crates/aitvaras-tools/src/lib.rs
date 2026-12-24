@@ -25,6 +25,8 @@
 //!   [`devices`] and [`memory`] are.
 //! - [`page`]: `aitvaras_open_page`, a public web page as text. Which
 //!   addresses need the reviewer is in [`address`].
+//! - [`network`]: `run_with_hosts`, one command with hosts the sandbox
+//!   doesn't reach, in a sandbox and a proxy of its own (D31).
 //! - [`outside`]: `run_outside_sandbox`, one command outside Aitvaras's
 //!   sandbox, which always asks (D31).
 
@@ -34,6 +36,7 @@ mod gateway;
 pub mod helper;
 pub mod launch;
 pub mod memory;
+pub mod network;
 pub mod oauth;
 pub mod outside;
 pub mod own;

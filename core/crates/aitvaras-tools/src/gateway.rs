@@ -790,7 +790,12 @@ impl Inner {
                 .context
                 .reviewer
                 .as_ref()
-                .filter(|_| screening != aitvaras_model::Screening::Ordinary)
+                .filter(|_| {
+                    !matches!(
+                        screening,
+                        aitvaras_model::Screening::Ordinary | aitvaras_model::Screening::Blocked(_)
+                    )
+                })
                 .filter(|_| {
                     aitvaras_policy::reviews(call.mode, definition.risk, definition.always_asks)
                         // Full access: the reviewer looks without holding the
@@ -804,9 +809,15 @@ impl Inner {
                 .and_then(|reviewer| (reviewer.0)(definition, &call))
                 .or_else(|| {
                     // Nobody to judge it: the user does.
-                    (screening == aitvaras_model::Screening::Suspicious
-                        && call.mode == aitvaras_model::Mode::Auto)
-                        .then(|| Arc::new(NoReviewer) as Arc<dyn CallReview>)
+                    let reason = match &screening {
+                        aitvaras_model::Screening::Suspicious => {
+                            "This looks unusual, and no reviewer could check it."
+                        }
+                        aitvaras_model::Screening::Blocked(reason) => reason,
+                        _ => return None,
+                    };
+                    (call.mode == aitvaras_model::Mode::Auto)
+                        .then(|| Arc::new(NotReviewed(reason.to_owned())) as Arc<dyn CallReview>)
                 });
             match reviewer {
                 Some(reviewer) => self.engine.invoke_reviewed(id, tool, call, reviewer).await,
@@ -879,14 +890,15 @@ impl Inner {
     }
 }
 
-/// Stands in for a missing reviewer where a call must not run unseen.
-struct NoReviewer;
+/// Stands in for the reviewer where a call must not run unseen and nobody
+/// judges it: a block with this reason.
+struct NotReviewed(String);
 
 #[async_trait::async_trait]
-impl CallReview for NoReviewer {
+impl CallReview for NotReviewed {
     async fn review(&self) -> ReviewVerdict {
         ReviewVerdict::Block {
-            reason: "This looks unusual, and no reviewer could check it.".to_owned(),
+            reason: self.0.clone(),
         }
     }
 }

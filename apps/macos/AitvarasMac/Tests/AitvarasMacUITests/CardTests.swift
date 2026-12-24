@@ -35,6 +35,22 @@ final class CardTests: XCTestCase {
         XCTAssertNil(RequestContent.commandLine(""))
     }
 
+    /// Its "Always allow" is about the host, not about commands.
+    func testACommandWithHostsNamesThem() {
+        let detail = #"{"command":"curl -O https://a.example.org/x","hosts":["a.example.org"],"reason":"The data set"}"#
+        let content = request("Run a command with access to a.example.org", detail)
+        XCTAssertEqual(content.title, "Run a command with access to a.example.org")
+        XCTAssertEqual(content.command, "curl -O https://a.example.org/x")
+        XCTAssertEqual(content.reason, "The data set")
+        XCTAssertEqual(content.detail, #"hosts: ["a.example.org"]"#)
+        XCTAssertEqual(content.always, "Always allow this host")
+        XCTAssertFalse(content.risky)
+        XCTAssertEqual(
+            request("Run a command with access to a.example.org, b.example.org", detail).always,
+            "Always allow these hosts")
+        XCTAssertEqual(request("Bash", detail).always, "Always allow in this project")
+    }
+
     func testHiddenCharactersAreSpelledOut() {
         let content = request("Bash", #"{"command":"echo ‮h3llo​\r\nls"}"#)
         XCTAssertEqual(content.command, "echo ⟨U+202E⟩h3llo⟨U+200B⟩⟨U+000D⟩\nls")

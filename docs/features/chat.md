@@ -301,6 +301,13 @@ issues from that app that are still wanted.
     of what such a call does. Reads run, and a tool marked destructive or
     always asking gets its card without a review. The agents' other native
     tools ask as before.
+  - A command that needs a host the sandbox keeps closed comes through the
+    gateway's `run_with_hosts` (D31). In Auto the reviewer judges command and
+    hosts together; sending data, running a download and D30's fixed list are
+    cards by fixed rules. In Ask each is a card titled "Run a command with
+    access to <host>", with "Always allow this host" in place of "Always allow
+    in this project": it opens the host for the project's commands, and the
+    next `run_with_hosts` still asks.
   - While the reviewer runs, the call's row says "Reviewing" with the stage
     (quick check, then taking a closer look) and the time so far, and the
     chat isn't waiting for the user: only a block's card makes it wait. A

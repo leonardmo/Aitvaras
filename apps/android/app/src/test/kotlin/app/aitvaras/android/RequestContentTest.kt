@@ -41,6 +41,21 @@ class RequestContentTest {
         assertNull(RequestContent.commandLine(""))
     }
 
+    /** Its "Always allow" is about the host, not about commands. */
+    @Test
+    fun aCommandWithHostsNamesThem() {
+        val detail = """{"command":"curl -O https://a.example.org/x","hosts":["a.example.org"],"reason":"The data set"}"""
+        val content = request("Run a command with access to a.example.org", detail)
+        assertEquals("Run a command with access to a.example.org", content.title)
+        assertEquals("curl -O https://a.example.org/x", content.command)
+        assertEquals("The data set", content.reason)
+        assertTrue(content.detail!!.startsWith("hosts: "))
+        assertEquals("Always allow this host", content.always)
+        assertFalse(content.risky)
+        assertEquals("Always allow these hosts", request("Run a command with access to a.example.org, b.example.org", detail).always)
+        assertEquals("Always allow in this project", request("Bash", detail).always)
+    }
+
     @Test
     fun hiddenCharactersAreSpelledOut() {
         val content = request("Bash", "{\"command\":\"echo \u202Eh3llo\u200B\\r\\nls\"}")

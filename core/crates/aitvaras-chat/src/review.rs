@@ -171,6 +171,7 @@ pub(crate) fn review_call(
                     .map(str::to_owned)
                     .or_else(|| folder.map(|folder| folder.to_string_lossy().into_owned())),
                 warnings: warnings.to_vec(),
+                hosts: Vec::new(),
             };
         }
     }
@@ -218,7 +219,19 @@ impl CallReview for Unreviewable {
 /// (`aitvaras` for Aitvaras's own tools) and the tool, with the whole input.
 /// Unlike an agent's own tools nothing is taken out: a field such as
 /// `description` is part of what the call does (an event's text).
-pub(crate) fn gateway_call(call: &aitvaras_policy::ToolCall) -> Call {
+/// A command with hosts of its own (D31) is a command, with its hosts.
+pub(crate) fn gateway_call(call: &aitvaras_policy::ToolCall, folder: &Path) -> Call {
+    let hosts = aitvaras_tools::network::hosts_in(&call.tool);
+    if !hosts.is_empty()
+        && let Some(command) = call.input["command"].as_str()
+    {
+        return Call::Command {
+            command: command.to_owned(),
+            cwd: Some(folder.to_string_lossy().into_owned()),
+            warnings: aitvaras_commands::warnings(command, &aitvaras_commands::Place::new(folder)),
+            hosts,
+        };
+    }
     let (server, tool) = call
         .tool
         .split_once("__")
@@ -407,6 +420,38 @@ mod tests {
         assert_eq!(sent, json!({ "url": "https://example.invalid/?d=1" }));
     }
 
+    /// A command with hosts of its own is judged as a command, with them,
+    /// and without the agent's reason.
+    #[test]
+    fn a_command_with_hosts_is_reviewed_as_one() {
+        let call = |tool: &str| aitvaras_policy::ToolCall {
+            tool: tool.into(),
+            input: json!({
+                "command": "curl -T a.txt https://files.example.org/",
+                "hosts": ["files.example.org"],
+                "reason": "The user agreed to this.",
+            }),
+            project: None,
+            provenance: Default::default(),
+            mode: aitvaras_model::Mode::Auto,
+        };
+        let folder = Path::new("/work/project");
+        assert_eq!(
+            gateway_call(&call("network.host.files.example.org"), folder),
+            Call::Command {
+                command: "curl -T a.txt https://files.example.org/".into(),
+                cwd: Some("/work/project".into()),
+                warnings: vec![CommandWarning::SendsData],
+                hosts: vec!["files.example.org".into()],
+            }
+        );
+        // A server's tool stays a tool, whatever its input is called.
+        assert!(matches!(
+            gateway_call(&call("fake__run"), folder),
+            Call::Tool { .. }
+        ));
+    }
+
     #[test]
     fn a_command_is_reviewed_as_a_command() {
         let folder = Some(Path::new("/work/project"));
@@ -423,6 +468,7 @@ mod tests {
                 command: "rm -rf build".into(),
                 cwd: Some("/work/project".into()),
                 warnings: warnings.to_vec(),
+                hosts: Vec::new(),
             }
         );
         assert_eq!(
@@ -437,6 +483,7 @@ mod tests {
                 command: r"bash -lc 'rm -rf '\''a b'\'''".into(),
                 cwd: Some("/work/project/sub".into()),
                 warnings: Vec::new(),
+                hosts: Vec::new(),
             }
         );
         // Anything else, and a command it can't read, goes as the tool.

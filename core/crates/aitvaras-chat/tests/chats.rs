@@ -1658,6 +1658,46 @@ async fn turning_web_access_off_starts_the_agent_again_without_it() {
     assert_eq!(web, [true, false]);
 }
 
+/// A host the user always allows in the project (D31) reaches the agent from
+/// the next message, and goes away again with the grant.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_hosts_apply_from_the_next_message() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    for (launches, active) in [(2, true), (3, false)] {
+        fake.latest().end_turn();
+        s.finish_turn(chat, None).await;
+        s.store
+            .write(move |ctx| {
+                let grant = aitvaras_model::Grant {
+                    project: ProjectId::GENERAL,
+                    tool: "network.host.files.example.org".into(),
+                    definition_hash: aitvaras_model::DefinitionHash("h".into()),
+                };
+                ctx.set_grant(&grant, active)
+            })
+            .await
+            .unwrap();
+        s.service.send(chat, "again").await.unwrap();
+        s.wait_until("the relaunch", |_| {
+            (fake.launched() == launches).then_some(())
+        })
+        .await;
+    }
+    let hosts = fake.hosts.lock().unwrap().clone();
+    assert_eq!(
+        hosts,
+        [vec![], vec!["files.example.org".to_owned()], vec![]]
+    );
+}
+
 /// D14, D31: a new mode applies at the next turn. The running agent keeps
 /// its mode; the next message starts it again in the new one (inside or
 /// outside the sandbox), and the old process ends.

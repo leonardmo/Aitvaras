@@ -28,11 +28,19 @@ data class RequestContent(
     val stopped: String? = null,
     /** Why the reviewer couldn't judge this call at all, such as one too long for it: a note, not a risk. */
     val unreviewed: String? = null,
+    /**
+     * What the button that remembers the answer says. For a command with
+     * hosts of its own it opens the hosts, and later commands still ask.
+     */
+    val always: String = "Always allow in this project",
 ) {
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 
     companion object {
         private const val OUTSIDE_TITLE = "Run a command outside the sandbox"
+
+        /** How the title of a command with hosts of its own starts; they follow. */
+        private const val WITH_HOSTS = "Run a command with access to "
 
         /** Tools whose `command` is a shell line. */
         private val shells = setOf("bash", "shell", "commandexecution")
@@ -51,11 +59,12 @@ data class RequestContent(
             val plain = withoutAgent(tool)
             val name = plainName(plain)
             val outside = plain in outsideTools
+            val hosts = plain.startsWith(WITH_HOSTS)
             val lower = plain.lowercase()
             val input = parse(detail)
             val stopped = blocked?.let(::visible)?.takeIf { it.isNotEmpty() }
 
-            val line = if (outside || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
+            val line = if (outside || hosts || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
             if (input != null && line != null) {
                 val rest = input.toMutableMap()
                 rest.remove("command")
@@ -70,10 +79,15 @@ data class RequestContent(
                     }
                 }
                 return RequestContent(
-                    symbol = if (outside) R.drawable.sym_gpp_maybe else R.drawable.sym_terminal,
-                    title = if (outside) OUTSIDE_TITLE else "Run a command",
+                    symbol = if (outside) R.drawable.sym_gpp_maybe else if (hosts) R.drawable.sym_language else R.drawable.sym_terminal,
+                    title = if (outside) OUTSIDE_TITLE else if (hosts) plain else "Run a command",
                     reason = reason, command = visible(line), detail = lines(rest), warnings = warnings,
                     alwaysRisky = outside, stopped = stopped,
+                    always = when {
+                        !hosts -> "Always allow in this project"
+                        ", " in plain -> "Always allow these hosts"
+                        else -> "Always allow this host"
+                    },
                 )
             }
 
