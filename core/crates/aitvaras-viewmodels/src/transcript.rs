@@ -432,7 +432,8 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub worker: Option<crate::WorkerCard>,
-    /// Configuration proposals that still need the user, oldest first.
+    /// Configuration proposals that still need the user, oldest first, and
+    /// hosted servers that connected since their last message.
     /// They wait independently of the running turn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
@@ -1352,7 +1353,7 @@ impl Screen for TranscriptScreen {
                 proposals: if self.mirror {
                     Vec::new()
                 } else {
-                    aitvaras_store::proposals::waiting(conn, chat)?
+                    aitvaras_store::proposals::shown(conn, chat)?
                         .into_iter()
                         .map(Into::into)
                         .collect()

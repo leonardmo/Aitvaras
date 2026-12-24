@@ -83,6 +83,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeGroupListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeHandoverChoice
 import uniffi.aitvaras_viewmodels.FfiConverterTypeLoginRequest
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMarkdown
+import uniffi.aitvaras_viewmodels.FfiConverterTypeMcpConnection
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMcpServerInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMcpServersListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMcpSignInsListener
@@ -127,6 +128,7 @@ import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.HandoverChoice
 import uniffi.aitvaras_viewmodels.LoginRequest
 import uniffi.aitvaras_viewmodels.Markdown
+import uniffi.aitvaras_viewmodels.McpConnection
 import uniffi.aitvaras_viewmodels.McpServerInput
 import uniffi.aitvaras_viewmodels.McpServersListener
 import uniffi.aitvaras_viewmodels.McpSignInsListener
@@ -191,6 +193,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferGroupListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferHandoverChoice
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferLoginRequest
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMarkdown
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMcpConnection
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMcpServerInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMcpServersListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMcpSignInsListener
@@ -1094,6 +1097,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_mcp_server(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_continue_from_mirror(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_create_project(
@@ -1125,6 +1130,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
     ): Int
@@ -1209,6 +1216,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_model(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on(
     ): Int
@@ -1345,6 +1354,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_deny(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_id(
     ): Int
@@ -1511,6 +1522,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_devices(`ptr`: Long,`keys`: Long,`peersPath`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`appVersion`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_mcp_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_continue_from_mirror(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_create_project(`ptr`: Long,`name`: RustBuffer.ByValue,
@@ -1542,6 +1555,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`input`: RustBufferMemoryEditInput.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
     ): Long
@@ -1626,6 +1641,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_device_access(`ptr`: Long,`device`: RustBuffer.ByValue,`allowed`: Byte,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_key(`ptr`: Long,`serverId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_on(`ptr`: Long,`serverId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`on`: Byte,
     ): Long
@@ -1800,6 +1817,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_deny(`ptr`: Long,`cardId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_id(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -2084,6 +2103,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() and 0xFFFF) != 49384) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_mcp_server() and 0xFFFF) != 24155) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_continue_from_mirror() and 0xFFFF) != 34852) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2130,6 +2152,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() and 0xFFFF) != 41384) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() and 0xFFFF) != 39959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() and 0xFFFF) != 26714) {
@@ -2256,6 +2281,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access() and 0xFFFF) != 16750) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key() and 0xFFFF) != 32159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() and 0xFFFF) != 13107) {
@@ -2460,6 +2488,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_deny() and 0xFFFF) != 131) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() and 0xFFFF) != 26702) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_id() and 0xFFFF) != 20622) {
@@ -3504,6 +3535,12 @@ public interface AitvarasCoreInterface {
     suspend fun `connectDevices`(`keys`: DeviceKeyStore, `peersPath`: kotlin.String, `deviceName`: kotlin.String, `appVersion`: kotlin.String): kotlin.String
     
     /**
+     * Settings: tries a server, and starts its browser sign-in if it
+     * wants one.
+     */
+    suspend fun `connectMcpServer`(`serverId`: kotlin.String): McpConnection
+    
+    /**
      * Continues a mirrored chat whose device is offline in a new chat
      * here; returns the new chat's ID.
      */
@@ -3572,6 +3609,8 @@ public interface AitvarasCoreInterface {
      * Changes the fields that are set in `input`.
      */
     suspend fun `editMemory`(`memoryId`: kotlin.String, `input`: MemoryEditInput)
+    
+    suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
     /**
      * "Delete Now": erases the memory on every device. Can't be undone.
@@ -3745,6 +3784,8 @@ public interface AitvarasCoreInterface {
      * check first.
      */
     suspend fun `setDeviceAccess`(`device`: kotlin.String, `allowed`: kotlin.Boolean)
+    
+    suspend fun `setMcpServerKey`(`serverId`: kotlin.String, `key`: kotlin.String)
     
     /**
      * Switches a server on or off in one project.
@@ -4646,6 +4687,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Settings: tries a server, and starts its browser sign-in if it
+     * wants one.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `connectMcpServer`(`serverId`: kotlin.String) : McpConnection {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_mcp_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation).let { RustBufferMcpConnection.create(it.capacity.toULong(), it.len.toULong(), it.data) } },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeMcpConnection.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Continues a mirrored chat whose device is offline in a new chat
      * here; returns the new chat's ID.
      */
@@ -5020,6 +5087,31 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 
         FfiConverterString.lower(`memoryId`),
         FfiConverterTypeMemoryEditInput.lower(`input`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`proposal`),
+        FfiConverterString.lower(`server`),
+        FfiConverterSequenceTypeProposalCredential.lower(`keys`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -6061,6 +6153,30 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 
         FfiConverterString.lower(`device`),
         FfiConverterBoolean.lower(`allowed`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setMcpServerKey`(`serverId`: kotlin.String, `key`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_key(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
+        FfiConverterString.lower(`key`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -9234,6 +9350,8 @@ public interface RemoteCoreInterface {
     
     suspend fun `deny`(`cardId`: kotlin.String, `reason`: kotlin.String?)
     
+    suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
+    
     fun `id`(): kotlin.String
     
     /**
@@ -9817,6 +9935,31 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 
         FfiConverterString.lower(`cardId`),
         FfiConverterOptionalString.lower(`reason`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`proposal`),
+        FfiConverterString.lower(`server`),
+        FfiConverterSequenceTypeProposalCredential.lower(`keys`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -12037,6 +12180,8 @@ object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Core
             }
         )
 }
+
+
 
 
 

@@ -42,7 +42,7 @@ struct SettingsPane: View {
         case .chats:
             SettingsPageView(title: "Chats", model: model, rows: model.rows(on: .chats))
         case .mcpServers:
-            McpServersPage(model: model)
+            McpServersPage(model: model, projects: session.projects.rows)
         case .permissions:
             PermissionsPage(model: model)
         case .thisMac:

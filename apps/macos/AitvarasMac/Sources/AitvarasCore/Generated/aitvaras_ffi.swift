@@ -940,6 +940,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) async throws  -> String
     
     /**
+     * Settings: tries a server, and starts its browser sign-in if it
+     * wants one.
+     */
+    func connectMcpServer(serverId: String) async throws  -> McpConnection
+    
+    /**
      * Continues a mirrored chat whose device is offline in a new chat
      * here; returns the new chat's ID.
      */
@@ -1008,6 +1014,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Changes the fields that are set in `input`.
      */
     func editMemory(memoryId: String, input: MemoryEditInput) async throws 
+    
+    func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
     /**
      * "Delete Now": erases the memory on every device. Can't be undone.
@@ -1181,6 +1189,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * check first.
      */
     func setDeviceAccess(device: String, allowed: Bool) async throws 
+    
+    func setMcpServerKey(serverId: String, key: String) async throws 
     
     /**
      * Switches a server on or off in one project.
@@ -1876,6 +1886,26 @@ open func connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: St
 }
     
     /**
+     * Settings: tries a server, and starts its browser sign-in if it
+     * wants one.
+     */
+open func connectMcpServer(serverId: String)async throws  -> McpConnection  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_mcp_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeMcpConnection_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Continues a mirrored chat whose device is offline in a new chat
      * here; returns the new chat's ID.
      */
@@ -2146,6 +2176,22 @@ open func editMemory(memoryId: String, input: MemoryEditInput)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(
                         self.uniffiCloneHandle(),FfiConverterString.lower(memoryId),FfiConverterTypeMemoryEditInput_lower(input)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func enterServerKey(proposal: String, server: String, keys: [ProposalCredential])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(proposal),FfiConverterString.lower(server),FfiConverterSequenceTypeProposalCredential.lower(keys)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2889,6 +2935,22 @@ open func setDeviceAccess(device: String, allowed: Bool)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_device_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(allowed)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func setMcpServerKey(serverId: String, key: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(key)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -4913,6 +4975,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func deny(cardId: String, reason: String?) async throws 
     
+    func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
+    
     func id()  -> String
     
     /**
@@ -5328,6 +5392,22 @@ open func deny(cardId: String, reason: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_deny(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterOptionString.lower(reason)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func enterServerKey(proposal: String, server: String, keys: [ProposalCredential])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(proposal),FfiConverterString.lower(server),FfiConverterSequenceTypeProposalCredential.lower(keys)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7016,6 +7096,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() != 49384) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_mcp_server() != 24155) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_continue_from_mirror() != 34852) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7062,6 +7145,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() != 41384) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() != 39959) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
@@ -7188,6 +7274,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access() != 16750) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key() != 32159) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() != 13107) {
@@ -7392,6 +7481,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_deny() != 131) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() != 26702) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_id() != 20622) {

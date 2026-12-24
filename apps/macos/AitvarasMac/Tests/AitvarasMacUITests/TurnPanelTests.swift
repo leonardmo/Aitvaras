@@ -472,7 +472,7 @@ final class TurnPanelTests: XCTestCase {
     private func proposal(_ answer: ProposalAnswer, mayRepeat: Bool = false) -> RowLayout {
         TranscriptLayouts.proposalLine(
             ProposalLineView(id: "p", revision: 2, answer: answer, mayRepeat: mayRepeat, changes: [
-                ProposalChangeView(label: "Language", before: "English", after: "German", warning: nil),
+                ProposalChangeView(label: "Language", before: "English", after: "German", warning: nil, connect: nil),
             ]), actions: actions, expanded: false, toggle: {})
     }
 

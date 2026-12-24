@@ -1,4 +1,5 @@
 import AitvarasCore
+import AppKit
 import Foundation
 import Observation
 
@@ -23,6 +24,17 @@ public final class SettingsModel {
     public let rows = KeyedList<SettingsPatch>()
     public let grants = KeyedList<PermissionsPatch>()
     public let mcpServers = KeyedList<McpServersPatch>()
+    /// The browser sign-ins of hosted servers on this Mac, by server.
+    public private(set) var signIns: [String: McpSignIn] = [:]
+    /// Servers whose sign-in ended, until they are signed in to again.
+    private var ended: Set<String> = []
+    /// Not Now on a chat's "Sign in again" card.
+    private var putOff: Set<String> = []
+    /// What connecting a server from Settings came to.
+    private(set) var connections: [String: McpConnection] = [:]
+    private(set) var connecting: Set<String> = []
+    /// Why the last sign-in or connection attempt didn't start.
+    private(set) var serverProblems: [String: String] = [:]
     /// The page shown.
     public var location: SettingsLocation = .chats
     /// The setting a search result jumped to, for a moment.
@@ -68,6 +80,9 @@ public final class SettingsModel {
         }))
         subscriptions.append(core.subscribeMcpServers(listener: PatchFeed<McpServersPatch> { [weak self] in
             self?.mcpServers.apply($0)
+        }))
+        subscriptions.append(core.subscribeMcpSignIns(listener: SignInFeed { [weak self] in
+            self?.show($0)
         }))
         // Only a drag across the color picker waits; the rest goes at once,
         // so quitting right after a change doesn't lose it.
@@ -140,6 +155,101 @@ public final class SettingsModel {
         Task {
             do { try await core.deleteMcpServer(serverId: server.id) } catch { report(error) }
         }
+    }
+
+    // MARK: Hosted servers
+
+    func show(_ all: [McpSignIn]) {
+        signIns = Dictionary(all.map { ($0.serverId, $0) }, uniquingKeysWith: { _, last in last })
+        for signIn in all {
+            switch signIn.status {
+            // `needed` too: after a restart, or on a Mac that never had one,
+            // nothing says that it ended, but the tools don't work either.
+            case .again, .needed:
+                ended.insert(signIn.serverId)
+            case .signedIn:
+                ended.remove(signIn.serverId)
+                putOff.remove(signIn.serverId)
+                // Settings asked for it: say what it came to.
+                if connections[signIn.serverId] == .signIn { connect(signIn.serverId) }
+            case .waiting, .failed:
+                break
+            }
+        }
+        ended.formIntersection(signIns.keys)
+    }
+
+    /// The servers on in `project` whose sign-in ended or is missing here.
+    func endedSignIns(in project: String) -> [McpServerRow] {
+        mcpServers.rows.filter { server in
+            ended.contains(server.id) && !putOff.contains(server.id)
+                && server.projects.contains { $0.projectId == project && $0.on }
+        }
+    }
+
+    func putOffSignIn(_ server: String) {
+        cancelSignIn(server)
+        putOff.insert(server)
+    }
+
+    func signIn(_ server: String) async throws {
+        try await core.signInToMcpServer(serverId: server)
+    }
+
+    func cancelSignIn(_ server: String) {
+        try? core.cancelMcpSignIn(serverId: server)
+    }
+
+    /// Opens a sign-in page the core checked. Only ever on a click.
+    func openSignIn(_ page: String) {
+        guard let url = URL(string: page), Self.mayOpen(url) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// A web page over HTTPS, or one on this Mac.
+    static func mayOpen(_ url: URL) -> Bool {
+        url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "[::1]", "::1", "localhost"].contains(url.host()))
+    }
+
+    func signOut(_ server: String) {
+        // They know: no card in the chats.
+        putOff.insert(server)
+        connections[server] = nil
+        attempt(server) { [core] in try await core.signOutOfMcpServer(serverId: server) }
+    }
+
+    /// Tries a server; one that wants a browser sign-in gets one.
+    func connect(_ server: String) {
+        attempt(server) { [weak self, core] in
+            let connection = try await core.connectMcpServer(serverId: server)
+            self?.connections[server] = connection
+        }
+    }
+
+    func enterKey(_ key: String, for server: String) {
+        attempt(server) { [weak self, core] in
+            try await core.setMcpServerKey(serverId: server, key: key)
+            let connection = try await core.connectMcpServer(serverId: server)
+            self?.connections[server] = connection
+        }
+    }
+
+    private func attempt(_ server: String, _ work: @escaping @MainActor () async throws -> Void) {
+        guard connecting.insert(server).inserted else { return }
+        serverProblems[server] = nil
+        Task {
+            defer { connecting.remove(server) }
+            do { try await work() } catch { serverProblems[server] = AppSession.describe(error) }
+        }
+    }
+
+    /// Adds a hosted server, on in one project or in all, and connects it.
+    func addServer(name: String, address: String, project: String?) async throws {
+        let server = try await core.addMcpServer(input: McpServerInput(
+            name: name, kind: .http, target: address, args: [], settings: [], runsLocallyOnly: false,
+            allProjects: project == nil))
+        if let project { try await core.setMcpServerOn(serverId: server, projectId: project, on: true) }
+        connect(server)
     }
 
     public func search(_ query: String) -> [SettingsSearchHit] {
@@ -282,4 +392,21 @@ enum SettingJSON {
         else { return "null" }
         return text
     }
+}
+
+/// Hands the core's sign-ins to the main actor, in order.
+private final class SignInFeed: McpSignInsListener {
+    private let stream: AsyncStream<[McpSignIn]>.Continuation
+
+    init(_ apply: @escaping @MainActor ([McpSignIn]) -> Void) {
+        let (values, stream) = AsyncStream<[McpSignIn]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.stream = stream
+        Task { @MainActor in
+            for await signIns in values { apply(signIns) }
+        }
+    }
+
+    deinit { stream.finish() }
+
+    func onSignIns(signIns: [McpSignIn]) { stream.yield(signIns) }
 }

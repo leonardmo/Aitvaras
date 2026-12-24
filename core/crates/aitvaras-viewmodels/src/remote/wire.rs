@@ -657,6 +657,11 @@ pub enum Action {
         server: String,
         picks: Option<Vec<crate::proposals::ProposalToolChoice>>,
     },
+    EnterServerKey {
+        proposal: String,
+        server: String,
+        keys: Vec<crate::proposals::ProposalCredential>,
+    },
 }
 
 impl Action {

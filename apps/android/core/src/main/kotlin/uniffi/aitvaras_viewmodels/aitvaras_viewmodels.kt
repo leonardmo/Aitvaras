@@ -12007,6 +12007,11 @@ data class ProposalChangeView (
     var `after`: kotlin.String
     , 
     var `warning`: kotlin.String?
+    , 
+    /**
+     * For a hosted server, what its card shows instead of the lines above.
+     */
+    var `connect`: ProposalConnectView?
     
 ){
     
@@ -12027,6 +12032,7 @@ public object FfiConverterTypeProposalChangeView: FfiConverterRustBuffer<Proposa
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeProposalConnectView.read(buf),
         )
     }
 
@@ -12034,7 +12040,8 @@ public object FfiConverterTypeProposalChangeView: FfiConverterRustBuffer<Proposa
             FfiConverterString.allocationSize(value.`label`) +
             FfiConverterString.allocationSize(value.`before`) +
             FfiConverterString.allocationSize(value.`after`) +
-            FfiConverterOptionalString.allocationSize(value.`warning`)
+            FfiConverterOptionalString.allocationSize(value.`warning`) +
+            FfiConverterOptionalTypeProposalConnectView.allocationSize(value.`connect`)
     )
 
     override fun write(value: ProposalChangeView, buf: ByteBuffer) {
@@ -12042,6 +12049,63 @@ public object FfiConverterTypeProposalChangeView: FfiConverterRustBuffer<Proposa
             FfiConverterString.write(value.`before`, buf)
             FfiConverterString.write(value.`after`, buf)
             FfiConverterOptionalString.write(value.`warning`, buf)
+            FfiConverterOptionalTypeProposalConnectView.write(value.`connect`, buf)
+    }
+}
+
+
+
+data class ProposalConnectView (
+    var `name`: kotlin.String
+    , 
+    var `address`: kotlin.String
+    , 
+    var `scope`: kotlin.String
+    , 
+    var `location`: kotlin.String
+    , 
+    /**
+     * `name: value` of each header the agent chose a public value for.
+     */
+    var `headers`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProposalConnectView: FfiConverterRustBuffer<ProposalConnectView> {
+    override fun read(buf: ByteBuffer): ProposalConnectView {
+        return ProposalConnectView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProposalConnectView) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`address`) +
+            FfiConverterString.allocationSize(value.`scope`) +
+            FfiConverterString.allocationSize(value.`location`) +
+            FfiConverterSequenceString.allocationSize(value.`headers`)
+    )
+
+    override fun write(value: ProposalConnectView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`address`, buf)
+            FfiConverterString.write(value.`scope`, buf)
+            FfiConverterString.write(value.`location`, buf)
+            FfiConverterSequenceString.write(value.`headers`, buf)
     }
 }
 
@@ -12195,6 +12259,22 @@ data class ProposalServerView (
     var `status`: kotlin.String
     , 
     var `tools`: List<ToolMarkView>
+    , 
+    /**
+     * Hosted servers turn on by themselves once connected.
+     */
+    var `hosted`: kotlin.Boolean
+    , 
+    /**
+     * Waits for a browser sign-in on the device this chat runs on; its
+     * live state is in `subscribe_mcp_sign_ins` there.
+     */
+    var `needsSignIn`: kotlin.Boolean
+    , 
+    /**
+     * Header names to ask a key for: only when it has no browser sign-in.
+     */
+    var `keys`: List<kotlin.String>
     
 ){
     
@@ -12215,6 +12295,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeToolMarkView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -12222,7 +12305,10 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`status`) +
-            FfiConverterSequenceTypeToolMarkView.allocationSize(value.`tools`)
+            FfiConverterSequenceTypeToolMarkView.allocationSize(value.`tools`) +
+            FfiConverterBoolean.allocationSize(value.`hosted`) +
+            FfiConverterBoolean.allocationSize(value.`needsSignIn`) +
+            FfiConverterSequenceString.allocationSize(value.`keys`)
     )
 
     override fun write(value: ProposalServerView, buf: ByteBuffer) {
@@ -12230,6 +12316,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`status`, buf)
             FfiConverterSequenceTypeToolMarkView.write(value.`tools`, buf)
+            FfiConverterBoolean.write(value.`hosted`, buf)
+            FfiConverterBoolean.write(value.`needsSignIn`, buf)
+            FfiConverterSequenceString.write(value.`keys`, buf)
     }
 }
 
@@ -13097,7 +13186,8 @@ data class TranscriptLive (
     var `worker`: WorkerCard? = null 
     , 
     /**
-     * Configuration proposals that still need the user, oldest first.
+     * Configuration proposals that still need the user, oldest first, and
+     * hosted servers that connected since their last message.
      * They wait independently of the running turn.
      */
     var `proposals`: List<ProposalView> = listOf() 
@@ -15827,6 +15917,126 @@ public object FfiConverterTypeMarkerTone: FfiConverterRustBuffer<MarkerTone> {
 
     override fun write(value: MarkerTone, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What came of trying a server from Settings.
+ */
+sealed class McpConnection {
+    
+    data class Connected(
+        val `tools`: kotlin.UInt) : McpConnection()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Its page is ready to open: see `subscribe_mcp_sign_ins`.
+     */
+    object SignIn : McpConnection()
+    
+    
+    /**
+     * It has no browser sign-in, so it takes a key.
+     */
+    object NeedsKey : McpConnection()
+    
+    
+    data class Failed(
+        val `problem`: kotlin.String) : McpConnection()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnection>{
+    override fun read(buf: ByteBuffer): McpConnection {
+        return when(buf.getInt()) {
+            1 -> McpConnection.Connected(
+                FfiConverterUInt.read(buf),
+                )
+            2 -> McpConnection.SignIn
+            3 -> McpConnection.NeedsKey
+            4 -> McpConnection.Failed(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: McpConnection): ULong = when(value) {
+        is McpConnection.Connected -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`tools`)
+            )
+        }
+        is McpConnection.SignIn -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is McpConnection.NeedsKey -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is McpConnection.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`problem`)
+            )
+        }
+    }
+
+    override fun write(value: McpConnection, buf: ByteBuffer) {
+        when(value) {
+            is McpConnection.Connected -> {
+                buf.putInt(1)
+                FfiConverterUInt.write(value.`tools`, buf)
+                Unit
+            }
+            is McpConnection.SignIn -> {
+                buf.putInt(2)
+                Unit
+            }
+            is McpConnection.NeedsKey -> {
+                buf.putInt(3)
+                Unit
+            }
+            is McpConnection.Failed -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`problem`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
 
@@ -21054,6 +21264,38 @@ public object FfiConverterOptionalTypeNetworkView: FfiConverterRustBuffer<Networ
         } else {
             buf.put(1)
             FfiConverterTypeNetworkView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeProposalConnectView: FfiConverterRustBuffer<ProposalConnectView?> {
+    override fun read(buf: ByteBuffer): ProposalConnectView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProposalConnectView.read(buf)
+    }
+
+    override fun allocationSize(value: ProposalConnectView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProposalConnectView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ProposalConnectView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProposalConnectView.write(value, buf)
         }
     }
 }

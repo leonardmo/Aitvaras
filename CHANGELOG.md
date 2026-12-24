@@ -11,6 +11,10 @@ Notable changes per release. The format follows
 
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
+- Connect a hosted MCP server from one card in the chat, or with Add Server in
+  Settings: sign in in the browser, see its tools, and the agent carries on. A
+  key is asked for only if the server has no browser sign-in, and a sign-in
+  that ended shows a card with Sign In Again.
 - Mac: a finished turn ends with a short summary: what was done, the changed
   files, the tests that ran and what is still open.
 - **Agents read any public web page:** Aitvaras opens it for them, without a
@@ -21,8 +25,6 @@ Notable changes per release. The format follows
   running a download come to you. The host is open for that one command only,
   unless you choose "Always allow this host".
 - **Web access** in Settings, Chats turns web search and page reading off.
-- MCP servers: Aitvaras can sign in to a hosted server in the browser and keep
-  the sign-in in the device's secret store. The button for it follows.
 
 ### Changed
 

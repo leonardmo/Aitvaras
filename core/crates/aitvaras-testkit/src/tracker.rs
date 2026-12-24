@@ -178,6 +178,10 @@ pub struct Behaviour {
     pub resource: Option<String>,
     /// No sign-in service at all, only 401.
     pub no_metadata: bool,
+    /// Its 401 doesn't say what it wants (no `WWW-Authenticate`).
+    pub silent: bool,
+    /// What the service answers a new app instead of taking it.
+    pub register_status: Option<&'static str>,
     /// Tokens the MCP server takes.
     pub valid: Vec<String>,
     /// `expires_in` of new tokens.
@@ -201,6 +205,10 @@ pub struct Behaviour {
     pub client_secret: Option<String>,
     /// The tool gives back the token it got.
     pub echo_token: bool,
+    /// Its tool says it destroys things, not that it only reads.
+    pub destructive: bool,
+    /// Anyone may connect and list the tools, but not call them.
+    pub calls_need_sign_in: bool,
     /// The scope the server wants for the call (403 without it).
     pub wants_scope: Option<String>,
     /// PKCE challenges by code, as the sign-in page saw them.
@@ -215,6 +223,8 @@ impl Default for Behaviour {
             services: None,
             resource: None,
             no_metadata: false,
+            silent: false,
+            register_status: None,
             valid: vec![],
             lifetime: 3600,
             refresh_refused: false,
@@ -227,6 +237,8 @@ impl Default for Behaviour {
             redirect_token: None,
             client_secret: None,
             echo_token: false,
+            destructive: false,
+            calls_need_sign_in: false,
             wants_scope: None,
             codes: HashMap::new(),
             issued: 0,
@@ -326,6 +338,9 @@ fn sign_in_service(base: &str, shared: &Shared, request: &Request) -> Response {
             }),
             &b.metadata,
         )),
+        "/register" if b.register_status.is_some() => {
+            Response::empty(b.register_status.unwrap_or_default())
+        }
         "/register" => {
             let asked: Value = serde_json::from_str(&request.body).unwrap();
             let mut client = json!({
@@ -448,6 +463,9 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
     }
     let token = request.bearer().unwrap_or_default().to_owned();
     if !b.valid.contains(&token) {
+        if b.silent {
+            return Response::empty("401 Unauthorized");
+        }
         let challenge = if b.no_metadata {
             "Bearer".to_owned()
         } else {
@@ -474,7 +492,10 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
                 json!({
                     "name": name,
                     "inputSchema": {"type": "object"},
-                    "annotations": {"readOnlyHint": !b.asks_first},
+                    "annotations": {
+                        "readOnlyHint": !b.asks_first && !b.destructive,
+                        "destructiveHint": b.destructive,
+                    },
                 })
             };
             let mut tools = vec![tool("check")];
@@ -484,6 +505,12 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
         "tools/call" if asked["params"]["name"] == "slow" => {
             delay = b.slow_tool.unwrap_or_default();
             json!({"content": [{"type": "text", "text": "slow but done"}]})
+        }
+        "tools/call" if b.calls_need_sign_in && token.is_empty() => {
+            return Response::empty("401 Unauthorized").with(
+                "WWW-Authenticate",
+                format!("Bearer resource_metadata=\"{named}\""),
+            );
         }
         "tools/call" => {
             if let Some(scope) = &b.wants_scope {

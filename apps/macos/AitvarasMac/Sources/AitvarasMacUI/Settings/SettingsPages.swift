@@ -6,13 +6,20 @@ import SwiftUI
 /// and Remove. Adding one is still to come here.
 struct McpServersPage: View {
     let model: SettingsModel
+    var projects: [ProjectRow] = []
     @State private var removing: McpServerRow?
+    @State private var adding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
-            PageTitle("MCP servers")
+            HStack {
+                PageTitle("MCP servers")
+                Spacer()
+                Button("Add Server…") { adding = true }
+                    .buttonStyle(.aitvaras(.secondary))
+            }
             if model.mcpServers.rows.isEmpty {
-                Text("No servers yet. Ask an agent to set one up; you approve it on a card.")
+                Text("No servers yet. Add one, or ask an agent to connect one.")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
             ForEach(model.mcpServers.rows, id: \.id) { server in
@@ -22,6 +29,7 @@ struct McpServersPage: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(AitvarasTokens.Color.Text.link)
                     }
+                    if server.kind == .http { HostedServerRow(server: server, model: model) }
                     ForEach(server.projects, id: \.projectId) { project in
                         SettingsRow(label: project.projectName) {
                             Toggle(project.projectName, isOn: Binding(
@@ -34,6 +42,7 @@ struct McpServersPage: View {
                 }
             }
         }
+        .sheet(isPresented: $adding) { AddServerSheet(model: model, projects: projects) }
         .confirmationDialog(
             "Remove \(removing?.name ?? "")?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
