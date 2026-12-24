@@ -162,8 +162,8 @@ enum Intercept {
     FailSync(Arc<std::sync::atomic::AtomicBool>),
     /// Keeps a copy of every request.
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
-    /// The same, and while set, each request waits two seconds.
-    Slow(Arc<Mutex<Vec<Vec<u8>>>>, Arc<std::sync::atomic::AtomicBool>),
+    /// The same, and each request waits this many milliseconds.
+    Slow(Arc<Mutex<Vec<Vec<u8>>>>, Arc<std::sync::atomic::AtomicU64>),
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
@@ -228,9 +228,8 @@ async fn peer_with(
                     }
                     Intercept::Slow(requests, slow) => {
                         requests.lock().unwrap().push(incoming.body.clone());
-                        if slow.load(std::sync::atomic::Ordering::SeqCst) {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                        }
+                        let wait = slow.load(std::sync::atomic::Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(wait)).await;
                     }
                     _ => {}
                 }
@@ -4508,12 +4507,12 @@ async fn only_what_devices_sync_starts_a_round() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_answer_streamed_during_a_slow_round_starts_no_other() {
     use aitvaras_store::Change;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
     let net = MemoryNetwork::new();
     let window = Duration::from_secs(60);
     let server = peer(&net, 1, true, None, window).await;
     let requests = Arc::new(Mutex::new(Vec::new()));
-    let slow = Arc::new(AtomicBool::new(false));
+    let slow = Arc::new(AtomicU64::new(0));
     let other = peer_with(
         &net,
         2,
@@ -4532,7 +4531,16 @@ async fn an_answer_streamed_during_a_slow_round_starts_no_other() {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
 
-    slow.store(true, Ordering::SeqCst);
+    // A burst of changes makes one round.
+    for _ in 0..3 {
+        server.core.store().announce(Change::Memories);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    before += 1;
+    assert_eq!(rounds(&requests), before);
+
+    slow.store(2000, Ordering::SeqCst);
     server.core.store().announce(Change::Memories);
     eventually("the round", || rounds(&requests) == before + 1).await;
     // More than the store keeps for a listener that is busy.
@@ -4543,9 +4551,74 @@ async fn an_answer_streamed_during_a_slow_round_starts_no_other() {
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    slow.store(false, Ordering::SeqCst);
+    slow.store(0, Ordering::SeqCst);
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(rounds(&requests), before + 1);
+
+    // What changes meanwhile and is synced makes one follow.
+    slow.store(2000, Ordering::SeqCst);
+    server.core.store().announce(Change::Memories);
+    eventually("the round", || rounds(&requests) == before + 2).await;
+    server.core.store().announce(Change::Settings);
+    slow.store(0, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(rounds(&requests), before + 3);
+}
+
+/// The device is back and still takes an older kept message: one sent then
+/// goes out right behind it, not a minute later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_kept_behind_one_being_delivered_goes_out_at_once() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let slow = Arc::new(AtomicU64::new(0));
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        Arc::new(Info("server")),
+        Vec::new(),
+        Intercept::Slow(requests.clone(), slow.clone()),
+    )
+    .await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let _agent = server.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
+    mirror.deliveries.until(|| mirror.window().total >= 1).await;
+
+    net.set_online(device(1), false);
+    assert!(remote.send_message(&chat, "lost").await.is_err());
+    remote.send_message(&chat, "kept-first").await.unwrap();
+    let arrived = |text: &str| {
+        let requests = requests.lock().unwrap();
+        requests
+            .iter()
+            .any(|body| String::from_utf8_lossy(body).contains(text))
+    };
+    slow.store(700, Ordering::SeqCst);
+    net.set_online(device(1), true);
+    let limit = Duration::from_secs(30);
+    eventually_within(limit, "the first", || arrived("kept-first")).await;
+    // Coming back may itself have asked for one more round, which takes the
+    // second; nothing but the message asks for the third's.
+    remote.send_message(&chat, "kept-second").await.unwrap();
+    eventually_within(limit, "the second", || arrived("kept-second")).await;
+    remote.send_message(&chat, "kept-third").await.unwrap();
+    slow.store(0, Ordering::SeqCst);
+    eventually("the third", || arrived("kept-third")).await;
 }
 
 /// What the user changed just before locking the phone doesn't wait for its

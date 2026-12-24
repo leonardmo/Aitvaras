@@ -110,6 +110,8 @@ impl RemoteClient {
         self.store()
             .write(move |ctx| turns::outbox_add(ctx, &device, chat, &text))
             .await?;
+        // The device may be back already, still taking the older ones.
+        self.kick.notify_one();
         Ok(())
     }
 
@@ -208,7 +210,10 @@ impl RemoteClient {
                 message: format!("This message waits here until {until}. You can delete it."),
             }));
         }
-        Some(self.remove_kept(message).await)
+        let removed = self.remove_kept(message).await;
+        // The ones behind it may go now.
+        self.kick.notify_one();
+        Some(removed)
     }
 
     /// Delivers what waits for `device`, chat by chat in order. Stops a
