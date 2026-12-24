@@ -486,6 +486,12 @@ public final class TranscriptListController: NSObject {
             for seq in resized { heights[seq] = nil }
         }
         guard had != (footer != nil) || !resized.isEmpty else { return }
+        // A table that hasn't loaded its rows yet counts them now, with this
+        // one: it can't be inserted into them.
+        guard tableView.numberOfRows == textRowCount + (had ? 1 : 0) else {
+            adjust { tableView.reloadData() }
+            return
+        }
         adjust {
             if had, footer == nil {
                 tableView.removeRows(at: [textRowCount], withAnimation: [])

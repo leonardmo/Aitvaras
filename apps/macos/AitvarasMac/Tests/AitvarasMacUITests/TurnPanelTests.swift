@@ -362,6 +362,23 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertGreaterThan(h.table.rect(ofRow: 8).height, 10)
     }
 
+    /// Opening a chat with a card that waits: the card is there before the
+    /// chat's rows are.
+    func testACardBeforeTheFirstRowsIsARow() {
+        let controller = TranscriptListController(request: { _ in })
+        controller.setFooter(AnyView(Color.red.frame(height: 80)), cards: 1)
+        XCTAssertEqual(controller.tableView.numberOfRows, 1)
+        controller.apply([reset(messages(1...3), state: .needsYou)])
+        XCTAssertEqual(controller.tableView.numberOfRows, 4)
+        controller.setFooter(nil, cards: 0)
+        XCTAssertEqual(controller.tableView.numberOfRows, 3)
+
+        let gone = TranscriptListController(request: { _ in })
+        gone.setFooter(AnyView(Color.red.frame(height: 80)), cards: 1)
+        gone.setFooter(nil, cards: 0)
+        XCTAssertEqual(gone.tableView.numberOfRows, 0)
+    }
+
     /// The panel's row isn't loaded: nothing to draw, nothing to crash on.
     func testAPanelOutsideTheWindowIsNotDrawn() {
         let h = TranscriptHarness()

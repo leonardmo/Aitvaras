@@ -151,9 +151,48 @@ const CHECKS: &[&[&str]] = &[
     &["./gradlew", "test"],
 ];
 
+/// A check and the folder its command went to first, if it did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Check {
+    pub(crate) folder: Option<String>,
+    pub(crate) result: CheckResult,
+}
+
+/// Adds a check, in place of its earlier result. The same command in
+/// another folder is another check.
+pub(crate) fn add(checks: &mut Vec<Check>, check: Check) {
+    checks.retain(|known| {
+        (&known.folder, &known.result.command) != (&check.folder, &check.result.command)
+    });
+    checks.push(check);
+}
+
+/// The checks as the user sees them: with their folder where the command
+/// alone doesn't tell them apart.
+pub(crate) fn shown(checks: &[Check]) -> Vec<CheckResult> {
+    let twice = |command: &str| {
+        let same = checks
+            .iter()
+            .filter(|check| check.result.command == command);
+        same.count() > 1
+    };
+    checks
+        .iter()
+        .map(|check| {
+            let mut result = check.result.clone();
+            if let Some(folder) = &check.folder
+                && twice(&result.command)
+            {
+                result.command = format!("{} in {folder}", result.command);
+            }
+            result
+        })
+        .collect()
+}
+
 /// The checks one command ran. `succeeded`: how the whole command ended;
 /// `None` while that isn't known (it runs in the background).
-pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<CheckResult> {
+pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<Check> {
     let command = match &input["command"] {
         Value::String(command) => command.clone(),
         Value::Array(words) => words
@@ -167,56 +206,91 @@ pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<CheckResult>
     let background = input["run_in_background"].as_bool() == Some(true);
     // After these a command's end isn't that of every part. In a quoted
     // argument they only make the result unknown.
-    let (parts, plain) = parts(command);
+    let Some((parts, plain)) = parts(command) else {
+        return Vec::new();
+    };
     let known = succeeded.filter(|_| plain && !background);
     parts
         .iter()
         .enumerate()
         .filter(|(_, part)| is_check(part))
-        .map(|(index, part)| CheckResult {
-            command: part
-                .split_whitespace()
-                .take_while(|word| !redirects(word))
-                .collect::<Vec<_>>()
-                .join(" "),
-            passed: match known {
-                Some(true) => Some(true),
-                // Only the last part's failure is surely its own: another
-                // one may have failed or never run.
-                Some(false)
-                    if parts.len() == 1
-                        || index + 1 == parts.len() && only_moves(&parts[..index]) =>
-                {
+        .map(|(index, part)| Check {
+            folder: folder(&parts[..index]),
+            result: CheckResult {
+                command: part
+                    .split_whitespace()
+                    .take_while(|word| !redirects(word))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                passed: match known {
+                    Some(true) => Some(true),
+                    // Only the last part's failure is surely its own: another
+                    // one may have failed or never run.
                     Some(false)
-                }
-                _ => None,
+                        if parts.len() == 1
+                            || index + 1 == parts.len() && only_moves(&parts[..index]) =>
+                    {
+                        Some(false)
+                    }
+                    _ => None,
+                },
             },
         })
         .collect()
 }
 
+/// Where the parts before a check went.
+fn folder(before: &[&str]) -> Option<String> {
+    let to = before
+        .iter()
+        .rev()
+        .find_map(|part| part.strip_prefix("cd "))?;
+    let to = to.trim().trim_matches(['"', '\'']).trim_end_matches('/');
+    (!to.is_empty()).then(|| to.to_owned())
+}
+
 /// The commands in a line, and whether only `&&` joins them. The `&` of a
-/// redirection (`2>&1`, `&>file`) joins none.
-fn parts(line: &str) -> (Vec<&str>, bool) {
+/// redirection (`2>&1`, `&>file`) joins none, and neither does anything in
+/// quotes. `None` when that can't be told: quotes that stay open, or a
+/// here-document, whose lines are text.
+fn parts(line: &str) -> Option<(Vec<&str>, bool)> {
     let bytes = line.as_bytes();
-    let redirection = |at: usize| {
-        bytes[at] == b'&' && (at > 0 && bytes[at - 1] == b'>' || bytes.get(at + 1) == Some(&b'>'))
-    };
+    let next = |at: usize| bytes.get(at + 1).copied();
     let (mut parts, mut start, mut plain, mut at) = (Vec::new(), 0, true, 0);
+    let mut quote = None;
     while at < bytes.len() {
-        if !matches!(bytes[at], b'|' | b';' | b'&' | b'\n') || redirection(at) {
-            at += 1;
-            continue;
+        let byte = bytes[at];
+        let mut step = 1;
+        match quote {
+            _ if byte == b'\\' && quote != Some(b'\'') => step = 2,
+            Some(open) => {
+                if byte == open {
+                    quote = None;
+                }
+            }
+            None => match byte {
+                b'\'' | b'"' | b'`' => quote = Some(byte),
+                b'<' if next(at) == Some(b'<') => return None,
+                b'&' if at > 0 && bytes[at - 1] == b'>'
+                    || byte == b'&' && next(at) == Some(b'>') => {}
+                b'|' | b';' | b'&' | b'\n' => {
+                    let both = byte == b'&' && next(at) == Some(b'&');
+                    plain &= both;
+                    parts.push(line[start..at].trim());
+                    step = if both { 2 } else { 1 };
+                    start = at + step;
+                }
+                _ => {}
+            },
         }
-        let both = bytes[at..].starts_with(b"&&");
-        plain &= both;
-        parts.push(line[start..at].trim());
-        at += if both { 2 } else { 1 };
-        start = at;
+        at += step;
+    }
+    if quote.is_some() {
+        return None;
     }
     parts.push(line[start..].trim());
     parts.retain(|part| !part.is_empty());
-    (parts, plain)
+    Some((parts, plain))
 }
 
 /// `2>&1`, `>out.txt`, `&>`: where the output goes, not what runs.
@@ -286,7 +360,7 @@ mod tests {
     fn ran(command: &str, succeeded: bool) -> Vec<(String, Option<bool>)> {
         checks(&json!({ "command": command }), Some(succeeded))
             .into_iter()
-            .map(|check| (check.command, check.passed))
+            .map(|check| (check.result.command, check.result.passed))
             .collect()
     }
 
@@ -338,6 +412,33 @@ mod tests {
     }
 
     #[test]
+    fn the_same_check_in_two_folders_is_two() {
+        let mut known = Vec::new();
+        for (command, succeeded) in [
+            ("cd a/ && npm test", true),
+            ("cd a && npm test", false),
+            ("cd b && npm test", true),
+            ("cargo test", true),
+        ] {
+            for check in checks(&json!({ "command": command }), Some(succeeded)) {
+                add(&mut known, check);
+            }
+        }
+        let shown: Vec<_> = shown(&known)
+            .into_iter()
+            .map(|check| (check.command, check.passed))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("npm test in a".into(), Some(false)),
+                ("npm test in b".into(), Some(true)),
+                ("cargo test".into(), Some(true)),
+            ]
+        );
+    }
+
+    #[test]
     fn a_command_that_goes_on_in_the_background_is_noticed() {
         for output in [
             "Command running in background with ID: b1. Output is being written to: /tmp/x",
@@ -374,9 +475,11 @@ mod tests {
             [("cargo test".into(), None)]
         );
         let background = json!({"command": "cargo test", "run_in_background": true});
-        assert_eq!(checks(&background, Some(true))[0].passed, None);
+        assert_eq!(checks(&background, Some(true))[0].result.passed, None);
         assert_eq!(
-            checks(&json!({"command": "cargo test"}), None)[0].passed,
+            checks(&json!({"command": "cargo test"}), None)[0]
+                .result
+                .passed,
             None
         );
     }
@@ -385,6 +488,12 @@ mod tests {
     fn what_only_mentions_a_check_is_none() {
         for command in [
             "echo cargo test",
+            r#"git commit -m "Format && cargo test fixes""#,
+            r#"grep -rn "make fmt && make test all" docs"#,
+            "echo 'a; cargo test'",
+            "cat > run.sh <<'EOF'\ncargo test\nEOF",
+            "echo \"open && cargo test",
+            r"echo a\&\&cargo test",
             "cargo test --help",
             "grep pytest a.py",
             "makes test",

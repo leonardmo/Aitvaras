@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::approvals::labels;
 use crate::transcript::{ToolRowState, label, one_line};
-use crate::turn_facts::{self, CheckResult, FileChange, Lines};
+use crate::turn_facts::{self, Check, CheckResult, FileChange, Lines};
 use crate::window::Range;
 
 /// Entries sent per panel, the newest.
@@ -197,7 +197,7 @@ struct Call {
     /// warning (D30) or a memory operation.
     visible: bool,
     alert: Option<String>,
-    checks: Vec<CheckResult>,
+    checks: Vec<Check>,
     /// It changed a memory.
     remembers: bool,
 }
@@ -488,7 +488,27 @@ impl Turn<'_> {
         let last_call = self.calls().last().map(|(seq, _)| seq);
         let last_row = self.rows.last().map(|(seq, _)| *seq);
         let open = last_call.is_some() && now.is_some_and(|now| !now.waiting);
-        let note = |seq: u64| last_call.is_some_and(|call| seq < call);
+        // Once the turn is over, its answer stays in the chat also when a
+        // call came after it, such as saving a memory.
+        let answers = || {
+            let rows = self.rows.iter().rev();
+            rows.filter_map(|(seq, row)| match &row.brief {
+                Brief::Answer { lead, sentence, .. } => Some((*seq, lead, sentence)),
+                _ => None,
+            })
+        };
+        let answer = now.is_none().then(|| {
+            answers()
+                .find(|(_, lead, _)| lead.is_some())
+                .or_else(|| {
+                    answers()
+                        .next()
+                        .filter(|(seq, _, sentence)| Some(*seq) > last_call || sentence.is_none())
+                })
+                .map(|(seq, ..)| seq)
+        });
+        let answer = answer.flatten();
+        let note = |seq: u64| last_call.is_some_and(|call| seq < call) && Some(seq) != answer;
         let held = |seq: u64| open && last_row == Some(seq);
         let notes = self
             .rows
@@ -527,7 +547,7 @@ impl Turn<'_> {
         let mut files: Vec<FileChange> = Vec::new();
         // Where each name a file had is in `files`.
         let mut names: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut checks: Vec<CheckResult> = Vec::new();
+        let mut checks: Vec<Check> = Vec::new();
         let (mut commands, mut memories) = (0u32, 0u32);
         let mut alerts = Vec::new();
         let mut narration = None;
@@ -558,7 +578,10 @@ impl Turn<'_> {
             if detail {
                 details.insert(*seq);
             }
-            if !card_waits && (detail || matches!(row.brief, Brief::Plan(_))) {
+            if !card_waits
+                && answer.is_none_or(|answer| *seq < answer)
+                && (detail || matches!(row.brief, Brief::Plan(_)))
+            {
                 below = *seq;
             }
             match &row.brief {
@@ -594,8 +617,7 @@ impl Turn<'_> {
                         }
                     }
                     for check in &call.checks {
-                        checks.retain(|known| known.command != check.command);
-                        checks.push(check.clone());
+                        turn_facts::add(&mut checks, check.clone());
                     }
                     let ran = !matches!(
                         call.state,
@@ -670,6 +692,7 @@ impl Turn<'_> {
         }
         let file_count = u32::try_from(files.len()).unwrap_or(u32::MAX);
         files.truncate(MAX_FACTS);
+        let mut checks = turn_facts::shown(&checks);
         if checks.len() > MAX_FACTS {
             checks.drain(..checks.len() - MAX_FACTS);
         }
@@ -732,9 +755,14 @@ impl Turn<'_> {
     }
 }
 
+/// At most `most` characters, in any script.
+fn is_up_to(text: &str, most: usize) -> bool {
+    text.chars().nth(most).is_none()
+}
+
 fn is_sentence(text: &str) -> bool {
     let text = text.trim();
-    !text.is_empty() && text.len() <= MAX_SENTENCE && !text.contains('\n')
+    !text.is_empty() && is_up_to(text, MAX_SENTENCE) && !text.contains('\n')
 }
 
 /// "Finished: …", the last narration entry, and the answer after it, which
@@ -743,7 +771,7 @@ pub(crate) fn split_lead(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start();
     let (lead, rest) = text.split_once("\n\n").unwrap_or((text, ""));
     let lead = lead.trim();
-    (lead.starts_with(LEAD) && lead.len() <= MAX_LEAD && !lead.contains('\n'))
+    (lead.starts_with(LEAD) && is_up_to(lead, MAX_LEAD) && !lead.contains('\n'))
         .then(|| (lead, rest.trim_start()))
 }
 
@@ -794,7 +822,9 @@ fn digest(json: &str) -> Digest {
 
 fn brief(row: Row) -> Brief {
     match row {
-        Row::User { .. } | Row::Command { .. } | Row::Marker(Marker::Autonomous(_)) => Brief::Start,
+        Row::User { .. }
+        | Row::Command { .. }
+        | Row::Marker(Marker::Autonomous(_) | Marker::Instructed(_)) => Brief::Start,
         // An interrupted answer (no item) and longer text stay rows.
         Row::Assistant {
             item,
@@ -1653,7 +1683,7 @@ mod tests {
         assert!(placed[&3].lead_in_panel && placed[&3].grouped);
         // No calls, no panel: the answer keeps all of it.
         assert!(place(&[user(), said(lead, false)], false).is_empty());
-        // The agent went on after it: a detail like any other, in full.
+        // The agent went on after it: it stays the answer.
         let more = [
             user(),
             tool("Bash", "succeeded", "ls"),
@@ -1662,8 +1692,9 @@ mod tests {
             said("That's all.", false),
         ];
         let placed = place(&more, false);
-        assert!(placed[&3].details && !placed[&3].lead_in_panel);
-        assert_eq!(placed[&1].activity.as_ref().unwrap().narration, None);
+        assert!(!placed[&3].details && placed[&3].lead_in_panel);
+        let panel = placed[&1].activity.as_ref().unwrap();
+        assert_eq!(panel.narration.as_deref(), Some(lead));
     }
 
     #[test]
@@ -1748,6 +1779,61 @@ mod tests {
                 "The reviewer would have stopped this: It copies the database."
             ]
         );
+    }
+
+    /// The answer never disappears into the closed details.
+    #[test]
+    fn an_answer_before_a_last_call_stays_in_the_chat() {
+        let call = || tool("Bash", "succeeded", "ls");
+        let long = "First.\n\nSecond.";
+        let below = |placed: &BTreeMap<u64, Placement>| placed[&1].activity.clone().unwrap().below;
+
+        let rows = [user(), call(), said(long, false), call()];
+        assert_eq!(details(&place(&rows, true)), [2, 3, 4], "it may go on");
+        let placed = place(&rows, false);
+        assert_eq!((details(&placed), below(&placed)), (vec![2, 4], 2));
+
+        // Its last words, not what it said on the way.
+        let rows = [
+            user(),
+            said(long, false),
+            call(),
+            said("Finished: done.\n\nMore.", false),
+            call(),
+            said("Saved.", false),
+        ];
+        let placed = place(&rows, false);
+        assert_eq!((details(&placed), below(&placed)), (vec![2, 3, 5], 3));
+        let activity = placed[&1].activity.clone().unwrap();
+        assert_eq!(activity.narration.as_deref(), Some("Finished: done."));
+
+        // What it was about to do is no answer.
+        let rows = [user(), call(), said("Running the tests.", false), call()];
+        assert_eq!(details(&place(&rows, false)), [2, 3, 4]);
+    }
+
+    /// A turn Aitvaras opens is one of its own: the answer before it stays.
+    #[test]
+    fn instructions_from_aitvaras_open_a_turn() {
+        let rows = [
+            user(),
+            said("One.\n\nTwo.", false),
+            marker(Marker::Instructed("Commit your work.".into())),
+            tool("Bash", "succeeded", "git commit -am x"),
+            said("Committed.", false),
+        ];
+        for active in [true, false] {
+            let placed = place(&rows, active);
+            assert!(!details(&placed).contains(&2));
+            assert_eq!(placed[&3].activity.as_ref().unwrap().first, 3);
+        }
+    }
+
+    #[test]
+    fn a_sentence_is_measured_in_characters() {
+        let lead = format!("{LEAD} {}", "я".repeat(MAX_LEAD - LEAD.len() - 1));
+        assert!(split_lead(&lead).is_some());
+        assert!(split_lead(&format!("{lead}я")).is_none());
     }
 
     /// While the Auto reviewer judges a call, nothing needs the user: no
