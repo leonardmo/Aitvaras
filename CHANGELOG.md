@@ -14,6 +14,8 @@ Notable changes per release. The format follows
 - **Agents read any public web page:** Aitvaras opens it for them, without a
   card in Auto. Pages on your own device or network stay closed.
 - **Web access** in Settings, Chats turns web search and page reading off.
+- MCP servers: Aitvaras can sign in to a hosted server in the browser and keep
+  the sign-in in the device's secret store. The button for it follows.
 
 ### Changed
 

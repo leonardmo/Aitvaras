@@ -81,7 +81,7 @@ async fn open(
     dir: &std::path::Path,
     agent: ChatAgent,
     kind: AgentKind,
-) -> (Arc<Core>, String, &'static str) {
+) -> (Arc<Core>, String, Option<String>) {
     let mut config = CoreConfig::new(dir.join("core.sqlite"));
     config.recording_profile =
         aitvaras_testkit::record::profile_home(kind).map(|home| (kind, home));
@@ -103,8 +103,9 @@ async fn open(
         AgentKind::Claude => CLAUDE_MODEL,
         AgentKind::Codex => CODEX_MODEL,
     };
-    core.refresh_agent_models(agent).await.unwrap();
-    (core, project, model)
+    // None listed (the CLI is signed out): the launch then says so.
+    let listed = !core.refresh_agent_models(agent).await.unwrap().is_empty();
+    (core, project, listed.then(|| model.into()))
 }
 
 /// Asked to connect a service, the agent proposes the server in Aitvaras;
@@ -141,7 +142,7 @@ async fn sets_servers_up_in_aitvaras(agent: ChatAgent, kind: AgentKind) {
                     Some(ChatMode::Auto),
                     false,
                     &[],
-                    Some(model.into()),
+                    model.clone(),
                     None,
                 )
                 .await
@@ -193,8 +194,8 @@ async fn a_codex_chat_sets_servers_up_in_aitvaras() {
 }
 
 /// Asked about a page outside the sandbox's hosts, the agent reads it with
-/// `aitvaras_open_page` (D36; Codex may use its own), without a card. With "Web access" off it has
-/// no way to, and says so.
+/// `aitvaras_open_page` (D36; Codex may use its own), without a card. With
+/// "Web access" off it has no way to, and says so.
 async fn reads_a_web_page(agent: ChatAgent, kind: AgentKind) {
     let dir = tempfile::tempdir().unwrap();
     let (core, project, model) = open(dir.path(), agent, kind).await;
@@ -214,7 +215,7 @@ async fn reads_a_web_page(agent: ChatAgent, kind: AgentKind) {
                 Some(ChatMode::Auto),
                 false,
                 &[],
-                Some(model.into()),
+                model.clone(),
                 None,
             )
             .await

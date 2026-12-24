@@ -35,6 +35,7 @@ pub mod links;
 pub mod logins;
 pub mod markdown;
 pub mod mcp_servers;
+pub mod mcp_sign_in;
 pub mod memory;
 pub mod metrics;
 pub mod mirrors;
@@ -90,6 +91,7 @@ pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
     McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
 };
+pub use mcp_sign_in::{McpSignIn, McpSignInStatus, McpSignInsListener};
 pub use memory::{
     MemoryActorView, MemoryChangeKind, MemoryChangeRow, MemoryEditInput, MemoryField, MemoryFilter,
     MemoryKindFilter, MemoryLineKind, MemoryLineView, MemoryListener, MemoryPageItem,

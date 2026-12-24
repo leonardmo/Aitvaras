@@ -28,11 +28,13 @@ html5ever = "0.40"
 # This device's own network, which no page may lead to.
 if-addrs = "0.16"
 rusqlite.workspace = true
-rmcp = { version = "3.12", default-features = false, features = ["client", "server", "transport-child-process", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.12", default-features = false, features = ["client", "server", "transport-child-process", "transport-async-rw", "transport-streamable-http-client-reqwest", "auth"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# The stream type in `rmcp`'s HTTP client trait.
+sse-stream = "0.2"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "io-std"] }
 tokio-util = "0.7"
