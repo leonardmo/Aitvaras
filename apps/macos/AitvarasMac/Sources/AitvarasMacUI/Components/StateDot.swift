@@ -5,11 +5,12 @@ import SwiftUI
 
 /// What a chat's dot says. `seen` has none.
 enum DotState: String, CaseIterable {
-    case running, needsYou, finished, failed, stopped, seen
+    case running, stuck, needsYou, finished, failed, stopped, seen
 
     var label: String? {
         switch self {
         case .running: "Running"
+        case .stuck: "Not responding"
         case .needsYou: "Needs you"
         case .finished: "Finished, new"
         case .failed: "Failed"
@@ -27,7 +28,7 @@ struct StateDot: View {
 
     var size: CGFloat {
         switch state {
-        case .failed, .stopped: AitvarasTokens.Icon.badge
+        case .failed, .stopped, .stuck: AitvarasTokens.Icon.badge
         default: small ? AitvarasTokens.Icon.badgeSm : AitvarasTokens.Icon.badge
         }
     }
@@ -44,6 +45,9 @@ struct StateDot: View {
     @ViewBuilder private var face: some View {
         switch state {
         case .running: RunningDot()
+        case .stuck:
+            Circle().fill(diagonal(AitvarasTokens.Gradient.stuck))
+                .overlay(DotGlyph.ellipsis.fill(AitvarasTokens.Palette.Neutral.ink))
         case .needsYou: Circle().fill(diagonal(AitvarasTokens.Gradient.needsYou))
         case .finished: Circle().fill(diagonal(AitvarasTokens.Gradient.finished))
         case .failed:
@@ -76,7 +80,7 @@ extension DotState {
 /// Glyphs inside dots, drawn in a 12 × 12 box symmetric about its center, so
 /// they are centered at every size. The same shapes as the catalog's.
 enum DotGlyph: Shape {
-    case exclamation, pause
+    case exclamation, pause, ellipsis
 
     func path(in rect: CGRect) -> Path {
         let unit = rect.width / 12
@@ -90,6 +94,8 @@ enum DotGlyph: Shape {
             path.addRoundedRect(
                 in: box(5.05, 1.85, 1.9, 5.1), cornerSize: CGSize(width: 0.95 * unit, height: 0.95 * unit))
             path.addEllipse(in: box(4.85, 7.85, 2.3, 2.3))
+        case .ellipsis:
+            for x in [2.5, 5.1, 7.7] { path.addEllipse(in: box(x, 5.1, 1.8, 1.8)) }
         case .pause:
             let corner = CGSize(width: 0.5 * unit, height: 0.5 * unit)
             path.addRoundedRect(in: box(3.5, 3, 1.9, 6), cornerSize: corner)

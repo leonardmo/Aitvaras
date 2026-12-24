@@ -126,7 +126,8 @@ pub use transcript::{
     TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
-    ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
+    ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, StuckKind, TurnActivity,
+    TurnPhase, TurnStuck,
 };
 pub use turn_facts::{CheckResult, FileChange};
 pub use turn_flow::{

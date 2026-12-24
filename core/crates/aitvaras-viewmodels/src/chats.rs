@@ -170,6 +170,11 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub proposal_waits: bool,
+    /// The running turn doesn't get on (chat.md, "Is it really working?").
+    /// An older peer sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub stuck: Option<crate::StuckKind>,
 }
 
 /// One model an agent CLI offers on this device (#282), for the Model chip.
@@ -311,6 +316,7 @@ impl From<&ChatRecord> for ChatSummary {
                 .flatten(),
             pending_mode: record.mode_next.map(Into::into),
             proposal_waits: false,
+            stuck: None,
         }
     }
 }
@@ -336,6 +342,7 @@ pub trait ChatsListener: Send + Sync {
 }
 
 pub(crate) struct ChatsScreen {
+    pub(crate) service: Arc<aitvaras_chat::ChatService>,
     pub(crate) listener: Arc<dyn ChatsListener>,
 }
 
@@ -397,6 +404,10 @@ impl Screen for ChatsScreen {
                     row.keep_awake = awake.contains(&record.id);
                     row.proposal_waits =
                         aitvaras_store::proposals::has_unresolved(conn, record.id)?;
+                    if record.status == ChatStatus::Running {
+                        let stuck = self.service.live(record.id).stuck;
+                        row.stuck = stuck.map(|stuck| stuck.kind.into());
+                    }
                     Ok(row)
                 })
                 .collect()

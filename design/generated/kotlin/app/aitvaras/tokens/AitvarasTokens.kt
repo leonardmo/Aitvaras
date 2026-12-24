@@ -126,6 +126,11 @@ object AitvarasTokens {
             listOf(0f to ComposeColor(0xFFFF9A76), 1f to ComposeColor(0xFFEE6055)),
             listOf(0f to ComposeColor(0xFFFF9A76), 1f to ComposeColor(0xFFEE6055)),
         )
+        /** A running turn that doesn't get on: nothing heard, no network, or the provider doesn't answer. Orange, between needs-you amber and failed red. */
+        val stuck = Adaptive(
+            listOf(0f to ComposeColor(0xFFFFA25C), 1f to ComposeColor(0xFFE8702A)),
+            listOf(0f to ComposeColor(0xFFFFA25C), 1f to ComposeColor(0xFFE8702A)),
+        )
         val gaugeHigh = Adaptive(
             listOf(0f to ComposeColor(0xFFF062A6), 0.5f to ComposeColor(0xFFE42E77), 1f to ComposeColor(0xFFF46A50)),
             listOf(0f to ComposeColor(0xFFF062A6), 0.5f to ComposeColor(0xFFE42E77), 1f to ComposeColor(0xFFF46A50)),

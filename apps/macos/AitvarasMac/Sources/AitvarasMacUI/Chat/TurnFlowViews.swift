@@ -346,7 +346,7 @@ struct StopRow: View {
                         .font(.aitvaras(.footnote, weight: .semibold))
                         .foregroundStyle(AitvarasTokens.Color.Text.primary)
                 } else {
-                    Text("Stopped by you")
+                    Text(stop.reason.isEmpty ? "Stopped by you" : stop.reason)
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
                 Spacer(minLength: 0)

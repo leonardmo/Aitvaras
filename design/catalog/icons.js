@@ -103,6 +103,7 @@ const dotGlyphs = {
   // Bar 1.85-6.95 and dot 7.85-10.15: the whole mark spans 1.85-10.15 around 6.
   exclamation: '<rect x="5.05" y="1.85" width="1.9" height="5.1" rx=".95"/><circle cx="6" cy="9" r="1.15"/>',
   pause: '<rect x="3.5" y="3" width="1.9" height="6" rx=".5"/><rect x="6.6" y="3" width="1.9" height="6" rx=".5"/>',
+  ellipsis: '<circle cx="3.4" cy="6" r=".9"/><circle cx="6" cy="6" r=".9"/><circle cx="8.6" cy="6" r=".9"/>',
   check: '<path d="M3.1 6.1 5.2 8.2 8.9 3.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 

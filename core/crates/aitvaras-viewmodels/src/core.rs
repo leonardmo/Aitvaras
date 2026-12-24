@@ -2880,7 +2880,10 @@ impl Core {
         let (_keep, request) = watch::channel(());
         spawn(
             &self.runtime,
-            ChatsScreen { listener },
+            ChatsScreen {
+                service: self.chats.clone(),
+                listener,
+            },
             self.store.clone(),
             request,
             self.frame,

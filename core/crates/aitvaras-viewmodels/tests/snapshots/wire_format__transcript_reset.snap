@@ -28,7 +28,8 @@ expression: fresh.patches()
                 "/tmp/project/build.log"
               ],
               "state": "succeeded",
-              "detail": "error: missing semicolon"
+              "detail": "error: missing semicolon",
+              "result": "1 line"
             },
             {
               "seq": 4,
