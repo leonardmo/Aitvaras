@@ -18,7 +18,7 @@ use aitvaras_policy::{CallResult, CallReview, Engine, PolicyError, ToolCall, rev
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
-use aitvaras_store::{Change, Store, StoreError, approvals, moves, ops, usage};
+use aitvaras_store::{Change, Store, StoreError, approvals, drafts, moves, ops, usage};
 use aitvaras_tools::{CallState, LaunchConnection};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
@@ -70,6 +70,26 @@ pub struct StartOptions {
     /// The effort; `None` takes the project's last choice.
     pub effort: Option<String>,
 }
+
+/// A message not sent yet (chat.md, "Drafts").
+#[derive(Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub place: drafts::Place,
+    pub text: String,
+    /// Staged, so they can be sent.
+    pub attachments: Vec<AttachmentRef>,
+}
+
+/// Without what was typed: it never belongs in a log.
+impl std::fmt::Debug for Draft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Draft")
+            .field("place", &self.place)
+            .field("attachments", &self.attachments.len())
+            .finish_non_exhaustive()
+    }
+}
+
 mod flow;
 mod models;
 mod switch;
@@ -671,6 +691,71 @@ impl ChatService {
         blocking(move || attachments.discard(id)).await
     }
 
+    /// Removes the staged attachments of a draft that is gone. One left
+    /// behind is removed at the next start.
+    pub async fn discard_attachments(&self, ids: Vec<uuid::Uuid>) {
+        for id in ids {
+            let _ = self.discard_attachment(id).await;
+        }
+    }
+
+    /// Removes the drafts of chats and projects that were deleted, also on
+    /// another device, with their files.
+    pub async fn prune_drafts(&self) -> Result<(), ChatError> {
+        if self.read(|store| store.read(drafts::any_gone)).await? {
+            let files = self.store.write(drafts::prune).await?;
+            self.discard_attachments(files).await;
+        }
+        Ok(())
+    }
+
+    /// Every message not sent yet, with its attachments. One whose file is
+    /// gone comes without it.
+    pub async fn drafts(&self) -> Result<Vec<Draft>, ChatError> {
+        let attachments = self.attachments().clone();
+        let stored = self.read(|store| store.read(drafts::list)).await?;
+        blocking(move || {
+            Ok(stored
+                .into_iter()
+                .map(|draft| Draft {
+                    place: draft.place,
+                    text: draft.text,
+                    attachments: draft
+                        .attachments
+                        .into_iter()
+                        .filter_map(|id| attachments.restage(id).ok())
+                        .collect(),
+                })
+                .filter(|draft| !draft.text.trim().is_empty() || !draft.attachments.is_empty())
+                .collect())
+        })
+        .await
+    }
+
+    /// Keeps a message not sent yet, on this device only. An empty one is
+    /// removed.
+    pub async fn save_draft(
+        &self,
+        place: drafts::Place,
+        text: String,
+        attachments: Vec<uuid::Uuid>,
+    ) -> Result<(), ChatError> {
+        let files = attachments.clone();
+        let draft = drafts::Draft {
+            place,
+            text,
+            attachments,
+        };
+        let kept = self
+            .store
+            .write(move |ctx| drafts::save(ctx, &draft))
+            .await?;
+        if !kept {
+            self.discard_attachments(files).await;
+        }
+        Ok(())
+    }
+
     /// The folder a chat's agent works in on this device, if it is here:
     /// its worktree, or its project's folder.
     pub async fn folder_of(&self, chat: ChatId) -> Result<Option<PathBuf>, ChatError> {
@@ -709,18 +794,28 @@ impl ChatService {
 
     /// At startup: turns don't survive a restart. Chats that were running
     /// or waiting become stopped, each with a note in its transcript.
-    /// Attachments of messages never sent, and of chats no longer here,
-    /// are removed.
+    /// Attachments no draft has, and of chats no longer here, are removed.
     pub async fn recover(&self) -> Result<(), ChatError> {
         let attachments = self.attachments().clone();
         let store = self.store.clone();
+        // Best effort: the next start tries again.
+        let _ = self.prune_drafts().await;
         tokio::task::spawn_blocking(move || {
-            attachments.sweep(|chat| {
-                // When in doubt, keep.
-                store
-                    .read(|conn| aitvaras_store::mirrors::owns(conn, chat))
-                    .unwrap_or(true)
+            // When in doubt, keep.
+            let drafted = store.read(drafts::list).ok().map(|drafts| {
+                drafts
+                    .into_iter()
+                    .flat_map(|draft| draft.attachments)
+                    .collect::<HashSet<_>>()
             });
+            attachments.sweep(
+                |chat| {
+                    store
+                        .read(|conn| aitvaras_store::mirrors::owns(conn, chat))
+                        .unwrap_or(true)
+                },
+                |id| drafted.as_ref().is_none_or(|drafted| drafted.contains(&id)),
+            );
             attachments.sweep_outbox(|id| {
                 store
                     .read(|conn| turns::outbox_contains(conn, id))
@@ -2027,7 +2122,8 @@ impl ChatService {
         let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialized with Send, so no turn starts while the chat goes.
         let _sending = session.sending.lock().await;
-        self.store
+        let drafted = self
+            .store
             .write(move |ctx| {
                 let Some(record) = chats::get(ctx.conn(), chat)? else {
                     return Err(StoreError::NotFound("chat"));
@@ -2038,7 +2134,9 @@ impl ChatService {
                 if record.status == ChatStatus::Moving {
                     return Err(StoreError::Refused("the chat is already moving"));
                 }
-                aitvaras_store::mirrors::delete_own(ctx, chat)
+                let drafted = drafts::forget(ctx, drafts::Place::Chat(chat))?;
+                aitvaras_store::mirrors::delete_own(ctx, chat)?;
+                Ok(drafted)
             })
             .await
             .map_err(|error| match error {
@@ -2057,6 +2155,7 @@ impl ChatService {
         // removed at the next start (`recover`).
         let attachments = self.attachments().clone();
         let _ = tokio::task::spawn_blocking(move || attachments.remove_chat(chat)).await;
+        self.discard_attachments(drafted).await;
         Ok(())
     }
 

@@ -141,7 +141,7 @@ issues from that app that are still wanted.
   exception is the Aitvaras chat, which sits above all projects
   ([dispatcher.md](dispatcher.md)). With nothing
   selected, Chat shows an empty transcript and a ready composer. The first
-  Send creates the chat, so abandoned drafts leave nothing behind.
+  Send creates the chat, so an abandoned draft never leaves an empty one.
 - **Sidebar.** Projects and their chats share one list.
   - Each project shows its five most recent chats, plus every running or
     waiting one, with Show more / Show less.
@@ -441,8 +441,9 @@ issues from that app that are still wanted.
     limit in the message: 100 MB for any file, 64 MB and 64 megapixels for
     an image.
   - **Cleanup.** Deleting a chat deletes its attachments. Attached but
-    never sent: removed when taken off the message, and at the next start.
-    Archived chats keep theirs, like their transcript.
+    never sent: removed when taken off the message, and at the next start
+    unless a draft has them. Archived chats keep theirs, like their
+    transcript.
   - Attachments enter the chat's folder when its owner queues or starts the
     message. A queued file survives a restart and is removed if the message
     is deleted. Retry uses the attachments from the original message.
@@ -471,6 +472,32 @@ issues from that app that are still wanted.
     gives up ownership, it removes its copy. A peer that cannot move the files
     cannot take over a chat that has attachments.
 - Dictation and voice mode are in [voice-and-meetings.md](voice-and-meetings.md).
+
+### Drafts
+
+What is written and not sent yet belongs to its chat, with its attached files.
+
+- **One per chat**, and one per project for a new chat. Switching away keeps
+  it, switching back shows it again; a chat without one has an empty field.
+  A chat's copy from another device and the chat itself share one, and a
+  chat that moves keeps it.
+- **Only a sent message leaves its draft.** One that fails stays in its chat
+  with its files, also when another chat is open by then. What was typed
+  while it went out stays too; while a new chat starts, it goes along into
+  that chat's field. Emptying the field removes the draft.
+- **Kept across closing and updating the app.** The core stores drafts within
+  a second of a change, on leaving the chat and on quitting. A file that was
+  refused isn't kept.
+- **Only on the device they are typed on**: in its database, never synced,
+  in a copy, moved along with a chat or logged. (Syncing them is a later
+  idea.)
+- **Archiving** a chat keeps its draft. **Deleting** a chat or project
+  deletes its draft and the draft's files, also when another device deleted
+  it, as soon as this one hears of it.
+- The sidebar shows a pencil on a chat with a draft.
+
+The Mac app does all of this. The Android app keeps one text per chat only
+while it runs.
 
 ## Turns, activity and cards
 

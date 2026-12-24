@@ -717,19 +717,26 @@ impl Mirrorer {
         let Some(line) = proof::checked_tombstone(&tomb) else {
             return Ok(false);
         };
-        Ok(self
+        let chat = tomb.chat;
+        let (changed, drafted) = self
             .store
             .write(move |ctx| {
                 if !counts(ctx.conn(), &line)? {
-                    return Ok(false);
+                    return Ok((false, Vec::new()));
                 }
                 let held = stored::get(ctx.conn(), tomb.chat)?;
                 let drop = held.is_some_and(|m| {
                     proof::checked_head(&m.head).is_none_or(|held| proof::continues(&held, &line))
                 });
-                stored::bury(ctx, &tomb, drop)
+                let changed = stored::bury(ctx, &tomb, drop)?;
+                // What the user was writing here for it goes too.
+                Ok((changed, aitvaras_store::drafts::forget_deleted(ctx, chat)?))
             })
-            .await?)
+            .await?;
+        if let Some(core) = self.core.upgrade() {
+            core.chats().discard_attachments(drafted).await;
+        }
+        Ok(changed)
     }
 
     /// Fetches the rows of `head` changed after `since` from `device`.

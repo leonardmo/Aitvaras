@@ -1,0 +1,119 @@
+//! Messages not sent yet (chat.md, "Drafts").
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_store::drafts::{self, Draft, Place};
+
+fn draft(place: Place, text: &str) -> Draft {
+    Draft {
+        place,
+        text: text.into(),
+        attachments: Vec::new(),
+    }
+}
+
+#[test]
+fn one_draft_per_chat_and_per_project_and_an_empty_one_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open(dir.path(), 1);
+    // A chat on another device is unknown here and has its draft all the same.
+    let chat = Place::Chat(ChatId::new(peer.ids.as_ref()));
+    let general = Place::NewChat(ProjectId::GENERAL);
+    let with_file = Draft {
+        attachments: vec![uuid::Uuid::from_u128(7)],
+        ..draft(general, "")
+    };
+    let (a, b) = (draft(chat, "First"), with_file.clone());
+    peer.store
+        .write_blocking(move |ctx| {
+            drafts::save(ctx, &a)?;
+            drafts::save(ctx, &draft(chat, "Second"))?;
+            drafts::save(ctx, &b)
+        })
+        .unwrap();
+    assert_eq!(
+        peer.store.read(drafts::list).unwrap(),
+        [draft(chat, "Second"), with_file]
+    );
+    peer.store
+        .write_blocking(move |ctx| {
+            drafts::save(ctx, &draft(chat, " \n"))?;
+            drafts::save(ctx, &draft(general, ""))
+        })
+        .unwrap();
+    assert!(peer.store.read(drafts::list).unwrap().is_empty());
+}
+
+#[test]
+fn a_deleted_projects_draft_goes_and_stays_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open(dir.path(), 1);
+    let project = peer
+        .store
+        .write_blocking(|ctx| ctx.create_project("Trip"))
+        .unwrap()
+        .id;
+    let place = Place::NewChat(project);
+    peer.store
+        .write_blocking(move |ctx| {
+            drafts::save(ctx, &draft(place, "Pack"))?;
+            ctx.delete_project(project)
+        })
+        .unwrap();
+    assert!(peer.store.read(drafts::list).unwrap().is_empty());
+    // A save that was on its way.
+    peer.store
+        .write_blocking(move |ctx| drafts::save(ctx, &draft(place, "Pack")))
+        .unwrap();
+    assert!(peer.store.read(drafts::list).unwrap().is_empty());
+}
+
+#[test]
+fn a_draft_doesnt_print_its_text() {
+    let printed = format!("{:?}", draft(Place::NewChat(ProjectId::GENERAL), "secret"));
+    assert!(!printed.contains("secret"));
+}
+
+/// A copy of the chat is still here (a tombstone on another line of owners
+/// doesn't bury it), so the user can still open it with its draft.
+#[test]
+fn a_chat_here_as_a_copy_keeps_its_draft_despite_a_tombstone() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open(dir.path(), 1);
+    let chat = ChatId::new(peer.ids.as_ref());
+    let place = Place::Chat(chat);
+    peer.store
+        .write_blocking(move |ctx| {
+            let id = chat.as_bytes().as_slice();
+            ctx.conn().execute(
+                "INSERT INTO mirrors (id, owner, owner_name, hops, project, agent, title, \
+                 status, mode, created_ms, updated_ms, cert, sig) \
+                 VALUES (?1, 'a', 'A', 0, x'00', 'claude', 'Copy', 'idle', 'auto', 0, 0, x'', x'')",
+                [id],
+            )?;
+            ctx.conn().execute(
+                "INSERT INTO chat_tombstones (id, owner, hops, deleted_ms) VALUES (?1, 'b', 0, 1)",
+                [id],
+            )?;
+            assert!(drafts::save(ctx, &draft(place, "Kept"))?);
+            assert!(!drafts::any_gone(ctx.conn())?);
+            drafts::prune(ctx)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        peer.store.read(drafts::list).unwrap(),
+        [draft(place, "Kept")]
+    );
+    peer.store
+        .write_blocking(move |ctx| {
+            aitvaras_store::mirrors::drop_mirror(ctx, chat)?;
+            drafts::prune(ctx)?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(peer.store.read(drafts::list).unwrap().is_empty());
+}

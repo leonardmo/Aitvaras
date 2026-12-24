@@ -8742,6 +8742,55 @@ public object FfiConverterTypeChangesView: FfiConverterRustBuffer<ChangesView> {
 
 
 /**
+ * A message the user hasn't sent yet, on this device (chat.md, "Drafts").
+ */
+data class ChatDraft (
+    var `place`: DraftPlace
+    , 
+    var `text`: kotlin.String
+    , 
+    /**
+     * Staged, ready to be sent.
+     */
+    var `attachments`: List<AttachmentView>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatDraft: FfiConverterRustBuffer<ChatDraft> {
+    override fun read(buf: ByteBuffer): ChatDraft {
+        return ChatDraft(
+            FfiConverterTypeDraftPlace.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeAttachmentView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatDraft) = (
+            FfiConverterTypeDraftPlace.allocationSize(value.`place`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterSequenceTypeAttachmentView.allocationSize(value.`attachments`)
+    )
+
+    override fun write(value: ChatDraft, buf: ByteBuffer) {
+            FfiConverterTypeDraftPlace.write(value.`place`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterSequenceTypeAttachmentView.write(value.`attachments`, buf)
+    }
+}
+
+
+
+/**
  * A link to another chat and the device that owns it.
  */
 data class ChatLink (
@@ -15432,6 +15481,95 @@ public object FfiConverterTypeDevicesPatch : FfiConverterRustBuffer<DevicesPatch
             is DevicesPatch.Reset -> {
                 buf.putInt(1)
                 FfiConverterSequenceTypeDeviceRow.write(value.`devices`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Whose message field a draft is in.
+ */
+sealed class DraftPlace {
+    
+    data class Chat(
+        val `id`: kotlin.String) : DraftPlace()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A chat not started yet; `None` is General.
+     */
+    data class NewChat(
+        val `project`: kotlin.String?) : DraftPlace()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDraftPlace : FfiConverterRustBuffer<DraftPlace>{
+    override fun read(buf: ByteBuffer): DraftPlace {
+        return when(buf.getInt()) {
+            1 -> DraftPlace.Chat(
+                FfiConverterString.read(buf),
+                )
+            2 -> DraftPlace.NewChat(
+                FfiConverterOptionalString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: DraftPlace): ULong = when(value) {
+        is DraftPlace.Chat -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`id`)
+            )
+        }
+        is DraftPlace.NewChat -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalString.allocationSize(value.`project`)
+            )
+        }
+    }
+
+    override fun write(value: DraftPlace, buf: ByteBuffer) {
+        when(value) {
+            is DraftPlace.Chat -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`id`, buf)
+                Unit
+            }
+            is DraftPlace.NewChat -> {
+                buf.putInt(2)
+                FfiConverterOptionalString.write(value.`project`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

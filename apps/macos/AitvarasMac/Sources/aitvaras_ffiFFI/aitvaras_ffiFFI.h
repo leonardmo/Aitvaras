@@ -558,6 +558,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_attachment(uint64_t 
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_changes(uint64_t ptr, RustBuffer chat_id, RustBuffer paths
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DRAFTS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DRAFTS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_drafts(uint64_t ptr
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_EDIT_MEMORY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_EDIT_MEMORY
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(uint64_t ptr, RustBuffer memory_id, RustBuffer input
@@ -731,6 +736,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_review_proposal_server(uint6
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_RUN_DEMO
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_RUN_DEMO
 RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_run_demo(uint64_t ptr, RustBuffer action, RustBuffer project_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SAVE_DRAFT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SAVE_DRAFT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(uint64_t ptr, RustBuffer place, RustBuffer text, RustBuffer attachments
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEARCH_ACTIVITY
@@ -1982,6 +1992,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DRAFTS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DRAFTS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_EDIT_MEMORY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_EDIT_MEMORY
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(void
@@ -2189,6 +2205,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_RUN_DEMO
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_RUN_DEMO
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SAVE_DRAFT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SAVE_DRAFT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft(void
     
 );
 #endif

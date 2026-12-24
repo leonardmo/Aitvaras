@@ -30,7 +30,9 @@ use aitvaras_model::{
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
 use aitvaras_store::accepted::{self, DeviceRole};
-use aitvaras_store::{SharedClock, Store, StoreConfig, StoreError, activity, devices, memory};
+use aitvaras_store::{
+    Change, SharedClock, Store, StoreConfig, StoreError, activity, devices, drafts, memory,
+};
 use aitvaras_sync::SystemClock;
 use aitvaras_tools::devices::DevicesTool;
 use aitvaras_tools::memory::MemoryTool;
@@ -44,7 +46,9 @@ use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
 use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
-use crate::chats::{ChatAgent, ChatMode, ChatModel, ChatsListener, ChatsScreen};
+use crate::chats::{
+    ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPlace,
+};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
 use crate::folders::{
@@ -576,6 +580,26 @@ impl Core {
         // shows as gone. A repository that can't be read now is checked
         // again before each turn and git action, so this never blocks.
         let _ = chats.reconcile_worktrees().await;
+        // A project deleted on another device takes its draft along here.
+        {
+            let chats = Arc::downgrade(&chats);
+            let mut changes = store.subscribe();
+            tokio::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    match changes.recv().await {
+                        Ok(Change::Projects) | Err(RecvError::Lagged(_)) => {}
+                        Ok(_) => continue,
+                        Err(RecvError::Closed) => return,
+                    }
+                    let Some(chats) = chats.upgrade() else {
+                        return;
+                    };
+                    // Tried again at the next start.
+                    let _ = chats.prune_drafts().await;
+                }
+            });
+        }
         // The Model chip's lists (#282): read at start and again every few
         // minutes, so a CLI installed, updated or signed in while the
         // device runs shows up (a server runs for weeks). A read only
@@ -3370,6 +3394,44 @@ impl Core {
     pub async fn discard_attachment(&self, id: &str) -> Result<(), CoreError> {
         let id = attachment_ids(&[id.to_owned()])?[0];
         Ok(self.chats.discard_attachment(id).await?)
+    }
+
+    /// Every message not sent yet on this device (chat.md, "Drafts"): one
+    /// per chat, wherever it runs, and one per project for a new chat.
+    pub async fn drafts(&self) -> Result<Vec<ChatDraft>, CoreError> {
+        let drafts = self.chats.drafts().await?;
+        Ok(drafts
+            .into_iter()
+            .map(|draft| ChatDraft {
+                place: draft.place.into(),
+                text: draft.text,
+                attachments: draft
+                    .attachments
+                    .iter()
+                    .map(|staged| self.staged_view(staged))
+                    .collect(),
+            })
+            .collect())
+    }
+
+    /// Keeps the text and the staged attachments (their IDs) of a message
+    /// not sent yet; an empty one is removed. Stays on this device. Nothing
+    /// is kept for a chat or project that was deleted.
+    pub async fn save_draft(
+        &self,
+        place: DraftPlace,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let place = match place {
+            DraftPlace::Chat { id } => drafts::Place::Chat(chat_id(&id)?),
+            DraftPlace::NewChat { project: None } => drafts::Place::NewChat(ProjectId::GENERAL),
+            DraftPlace::NewChat { project: Some(id) } => {
+                drafts::Place::NewChat(id.parse().map_err(|_| CoreError::not_found("project"))?)
+            }
+        };
+        let attachments = attachment_ids(&attachments)?;
+        Ok(self.chats.save_draft(place, text, attachments).await?)
     }
 
     pub(crate) fn staged_view(&self, staged: &aitvaras_agents::AttachmentRef) -> AttachmentView {

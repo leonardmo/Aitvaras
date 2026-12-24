@@ -44,11 +44,8 @@ public final class AppSession {
     public private(set) var openChat: OpenChat? {
         didSet { tellNotifier() }
     }
-    /// The unsent message. It lives here, not in the composer, which makes
-    /// way for a bar while the open chat is a copy.
-    var draft = ""
-    /// Files on their way into the next message.
-    var staged: [StagedAttachment] = []
+    /// The unsent message of every chat (chat.md, "Drafts").
+    let drafts: Drafts
     /// The folder being picked on a paired device.
     var pickingFolder: FolderRequest?
     /// The project being created, kept while the user looks elsewhere.
@@ -96,11 +93,11 @@ public final class AppSession {
     @ObservationIgnored private var devicesSubscription: ScreenSubscription?
     @ObservationIgnored private var groupSubscription: ScreenSubscription?
     @ObservationIgnored private let userCheck: UserCheck
-    @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity])
+    @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity, .drafts])
     @ObservationIgnored private let notifier: MacNotifier
     @ObservationIgnored private let keepAwake = KeepAwake()
 
-    private enum Screen { case projects, approvals, chats, activity }
+    private enum Screen { case projects, approvals, chats, activity, drafts }
 
     /// Whether this process may start agent CLIs: not when
     /// `AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1` (isolated profiles).
@@ -136,6 +133,9 @@ public final class AppSession {
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
         memory = MemoryModel(core: core)
+        drafts = Drafts { [core] place, text, attachments in
+            try await core.saveDraft(place: place, text: text, attachments: attachments)
+        }
         updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
         settings.applyUpdates = { [updates] check, keep, automatic in
             updates.apply(checkAutomatically: check, keepVersion: keep, automatic: automatic)
@@ -143,6 +143,8 @@ public final class AppSession {
 
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        drafts.load { try await core.drafts() } then: { [weak self] in self?.markLoaded(.drafts) }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
         for change in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
@@ -220,6 +222,7 @@ public final class AppSession {
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
         await closeProjectDeletion()
+        await drafts.close()
         find.close()
         search.close()
         await settings.flush()
@@ -508,6 +511,7 @@ public final class AppSession {
     public func select(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         find.close()
+        drafts.flush()
         if selection.isSettings, !self.selection.isSettings { beforeSettings = self.selection }
         self.selection = selection
         if selection.isChat { lastChat = selection }
@@ -559,18 +563,34 @@ public final class AppSession {
         run(chat.target) { try await $0.markSeen(chat: id) }
     }
 
-    /// Starts a chat with its first message on `place` and shows it.
+    /// Starts a chat with its first message on `place` and shows it, unless
+    /// the user went elsewhere meanwhile. What was added to `draft` while it
+    /// started goes along into the new chat's field.
     public func startChat(
         in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil,
         worktree: Bool = false, attachments: [String] = [], model: String? = nil, effort: String? = nil,
         account: String? = nil
     ) async -> Bool {
+        await startChat(
+            from: nil, in: project, on: place, agent: agent, text: text, mode: mode, worktree: worktree,
+            attachments: attachments, model: model, effort: effort, account: account)
+    }
+
+    func startChat(
+        from draft: Draft?, in project: String?, on place: Place, agent: ChatAgent, text: String, mode: ChatMode?,
+        worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?
+    ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
+        let from = selection
         do {
             let id = try await target.startChat(
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
                 model: model, effort: effort, account: account)
-            select(.chat(id, on: place))
+            draft?.sent(text, attachments: attachments)
+            if selection == from {
+                if let draft { drafts.move(draft, to: .chat(id: id)) }
+                select(.chat(id, on: place))
+            }
             return true
         } catch {
             lastError = Self.describe(error)
@@ -750,27 +770,43 @@ public final class AppSession {
         }
     }
 
+    // MARK: Drafts
+
+    /// The message being written in the chat that is open, or was last.
+    /// The same one while the chat shows as a copy or moves to another
+    /// device.
+    var draft: Draft { drafts[draftPlace] }
+
+    var draftPlace: DraftPlace {
+        switch lastChat {
+        case .chat(let id, _), .mirror(let id): .chat(id: id)
+        case .newChat(let project): .newChat(project: project == generalProjectId ? nil : project)
+        default: .newChat(project: nil)
+        }
+    }
+
     // MARK: Attachments
 
-    /// Stages files for the next message (copied now, so they may change
-    /// afterwards).
-    func attach(files: [URL]) {
+    /// Stages files for the message in `draft` (copied now, so they may
+    /// change afterwards).
+    func attach(files: [URL], to draft: Draft) {
         let core = core
         for url in files {
-            stage(name: url.lastPathComponent) { try await Self.stage(file: url, core: core) }
+            stage(name: url.lastPathComponent, in: draft) { try await Self.stage(file: url, core: core) }
         }
     }
 
     /// Stages a pasted picture.
-    func attach(picture png: Data) {
+    func attach(picture png: Data, to draft: Draft) {
         let core = core
         let name = "Pasted image.png"
-        stage(name: name) { try await core.stageAttachmentData(name: name, data: png) }
+        stage(name: name, in: draft) { try await core.stageAttachmentData(name: name, data: png) }
     }
 
     func removeStaged(_ id: UUID) {
-        guard let index = staged.firstIndex(where: { $0.id == id }) else { return }
-        let removed = staged.remove(at: index)
+        let draft = draft
+        guard let index = draft.staged.firstIndex(where: { $0.id == id }) else { return }
+        let removed = draft.staged.remove(at: index)
         if let view = removed.core {
             let core = core
             Task { try? await core.discardAttachment(id: view.id) }
@@ -792,13 +828,15 @@ public final class AppSession {
 
     /// Opens a staged file in Quick Look.
     func preview(staged id: UUID) {
-        guard let path = staged.first(where: { $0.id == id })?.core?.path else { return }
+        guard let path = draft.staged.first(where: { $0.id == id })?.core?.path else { return }
         attachmentPreview = URL(filePath: path)
     }
 
-    private func stage(name: String, _ work: @escaping @Sendable () async throws -> AttachmentView) {
+    private func stage(
+        name: String, in draft: Draft, _ work: @escaping @Sendable () async throws -> AttachmentView
+    ) {
         let item = StagedAttachment(name: name, state: .staging)
-        staged.append(item)
+        draft.current.staged.append(item)
         Task {
             let state: StagedAttachment.State
             do {
@@ -806,8 +844,8 @@ public final class AppSession {
             } catch {
                 state = .refused(Self.describe(error))
             }
-            if let index = staged.firstIndex(where: { $0.id == item.id }) {
-                staged[index].state = state
+            if let draft = drafts.holding(item.id), let index = draft.staged.firstIndex(where: { $0.id == item.id }) {
+                draft.staged[index].state = state
             } else if case .ready(let view) = state {
                 // Removed while it was being added.
                 try? await core.discardAttachment(id: view.id)
@@ -835,6 +873,11 @@ public final class AppSession {
     /// composer keeps the text).
     public func send(_ text: String, attachments: [String] = []) async -> Bool {
         guard let chat = openChat else { return false }
+        return await send(text, attachments: attachments, to: chat)
+    }
+
+    /// Sends a message to `chat`, also when another one is open by now.
+    func send(_ text: String, attachments: [String], to chat: OpenChat) async -> Bool {
         // The reply streams into view: back to the bottom, following (T2).
         chat.transcript.jumpToLatest()
         do {
@@ -861,10 +904,10 @@ public final class AppSession {
     }
 
     /// Puts text typed elsewhere (an edit of a queued message that ended
-    /// under its editor, #463) in front of the draft, so it isn't lost.
-    func keepTyped(_ text: String?) {
-        guard let text else { return }
-        draft = draft.isEmpty ? text : text + "\n" + draft
+    /// under its editor, #463) in front of its chat's draft, so it isn't lost.
+    func keepTyped(_ text: String?, in chat: String?) {
+        guard let text, let chat else { return }
+        drafts[.chat(id: chat)].prepend(text)
     }
 
     /// One action on the open chat's queue or stopped row. False when it
@@ -891,9 +934,10 @@ public final class AppSession {
         do {
             let returned = try await chat.target.answerHandover(chat: chat.id, choice: choice)
             guard choice == .cancel, let text = returned?.text ?? waiting else { return }
-            draft = draft.isEmpty ? text : text + "\n" + draft
+            let draft = drafts[.chat(id: chat.id)]
+            draft.prepend(text)
             for attachment in returned?.attachments ?? [] {
-                staged.append(StagedAttachment(name: attachment.name, state: .ready(attachment)))
+                draft.staged.append(StagedAttachment(name: attachment.name, state: .ready(attachment)))
             }
         } catch {
             lastError = Self.describe(error)
