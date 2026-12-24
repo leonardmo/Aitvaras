@@ -128,7 +128,6 @@ async fn live_title(kind: AgentKind, model: &str, offered: bool) {
     assert_ne!(chat.title, "Explain how to prune basil in");
     let words = 2..=if offered { 4 } else { 5 };
     assert!(words.contains(&chat.title.split_whitespace().count()));
-    println!("{}: {}", chat.title, chat.glyph);
     assert!(!["chat", "folder"].contains(&chat.glyph.as_str()));
 }
 

@@ -342,19 +342,19 @@ mod tests {
         );
         assert_eq!(placeholder_title("   "), "New chat");
         assert_eq!(placeholder_title("please"), "Please");
-        assert_eq!(placeholder_title("Okay lets build"), "Build");
+        assert_eq!(placeholder_title("Ok lets start"), "Start");
         let long = "a".repeat(100);
         assert_eq!(placeholder_title(&long), "New chat");
     }
 
     #[test]
     fn a_message_that_names_nothing_takes_the_answers_words() {
-        let answer = "I'll set up the **launcher**: a home screen for the phone.\n\
+        let answer = "I'll write the **recipe**: a grocery list for the kitchen.\n\
             ```kotlin\nval grid = grid(grid, grid, grid)\n```\n\
-            The launcher needs a home screen grid, see https://example.org/launcher.";
-        let name = local_name("Build", "Okay lets build", answer).unwrap();
-        assert_eq!(name.title, "Launcher home screen");
-        assert_eq!(name.glyph, "phone");
+            The recipe needs a grocery list, see https://example.org/recipe.";
+        let name = local_name("Start", "Ok lets start", answer).unwrap();
+        assert_eq!(name.title, "Recipe grocery list");
+        assert_eq!(name.glyph, "food");
 
         // A placeholder that already says something stays.
         let name = local_name("Fix the login bug", "please fix the login bug", answer).unwrap();
@@ -384,24 +384,21 @@ mod tests {
     #[test]
     fn an_answer_names_the_chat_only_with_a_plain_title() {
         let name = parse_name(
-            "Here: ```json\n{\"title\": \"Phone launcher\", \"glyph\": \"phone\", \"project_glyph\": \"folder\"}\n```",
+            "Here: ```json\n{\"title\": \"Basil recipe\", \"glyph\": \"food\", \"project_glyph\": \"folder\"}\n```",
         )
         .unwrap();
-        assert_eq!(
-            (name.title.as_str(), name.glyph),
-            ("Phone launcher", "phone")
-        );
+        assert_eq!((name.title.as_str(), name.glyph), ("Basil recipe", "food"));
         assert_eq!(name.project_glyph, None);
         let other = parse_name(r#"{"title": "Recipe ideas", "glyph": "folder"}"#).unwrap();
         assert_eq!(other.glyph, "food");
         for garbage in [
             "",
-            "Phone launcher",
+            "Basil recipe",
             "}{",
             "{}",
-            r#"{"title": "", "glyph": "phone"}"#,
-            r#"{"title": "one two three four five six seven", "glyph": "phone"}"#,
-            r#"{"title": "<b>Launcher</b>", "glyph": "phone"}"#,
+            r#"{"title": "", "glyph": "food"}"#,
+            r#"{"title": "one two three four five six seven", "glyph": "food"}"#,
+            r#"{"title": "<b>Recipe</b>", "glyph": "food"}"#,
         ] {
             assert_eq!(parse_name(garbage), None, "{garbage}");
         }

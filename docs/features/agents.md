@@ -291,7 +291,8 @@ title generation, routine review, drafting a proposal, and the like.
   Set `wakeOnReceipt` to wake on receipt or failure. See
   [chat.md](chat.md#conversations-305).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
-  first turn. It needs no card and changes only the chat's own label.
+  first turn. It needs no card. Besides the chat's own label it can only
+  pick an icon for a project that has none yet.
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is
   added with `Gateway::add_tool`. Its risk level decides about cards and the
   activity log, so it needs no policy code of its own.

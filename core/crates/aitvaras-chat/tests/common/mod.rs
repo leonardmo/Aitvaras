@@ -361,6 +361,8 @@ pub struct FakeLauncher {
     pub name: Arc<Mutex<String>>,
     /// The prompt each of those runs got.
     pub name_prompts: Arc<Mutex<Vec<String>>>,
+    /// The agent of every such run and every review.
+    pub runs: Arc<Mutex<Vec<Arc<FakeAgent>>>>,
     /// Once set ([`FakeLauncher::hold_reviews`]), each review run waits
     /// for a permit ([`FakeLauncher::release_review`]) before it answers.
     pub held: Arc<Mutex<Option<Arc<tokio::sync::Semaphore>>>>,
@@ -488,11 +490,14 @@ impl Launcher for FakeLauncher {
         let prompts = Arc::clone(&self.prompts);
         let held = self.held.lock().unwrap().clone();
         let (name, name_prompts) = (Arc::clone(&self.name), Arc::clone(&self.name_prompts));
+        let runs = Arc::clone(&self.runs);
         Some(Box::new(move || {
+            let runs = Arc::clone(&runs);
             let (says, prompts, held) = (says.clone(), Arc::clone(&prompts), held.clone());
             let (name, name_prompts) = (Arc::clone(&name), Arc::clone(&name_prompts));
             Box::pin(async move {
                 let agent = FakeAgent::new();
+                runs.lock().unwrap().push(agent.clone());
                 let run = agent.clone();
                 tokio::spawn(async move {
                     let prompt = loop {

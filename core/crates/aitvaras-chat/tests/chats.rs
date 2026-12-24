@@ -8,6 +8,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
@@ -2070,12 +2071,12 @@ async fn unnamed(launcher: &Arc<FakeLauncher>, answer: &str) -> (Setup, ChatId) 
     let s = setup(launcher.clone()).await;
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, CLAUDE, "Okay lets build")
+        .start_chat(ProjectId::GENERAL, CLAUDE, "Ok lets start")
         .await
         .unwrap();
     s.wait_until("the agent", |_| (launcher.launched() == 1).then_some(()))
         .await;
-    assert_eq!(s.chat(chat).title, "Build");
+    assert_eq!(s.chat(chat).title, "Start");
     assert_eq!(s.chat(chat).glyph, "chat");
     launcher.latest().emit(AgentEvent::Message {
         item: "answer".into(),
@@ -2087,23 +2088,23 @@ async fn unnamed(launcher: &Arc<FakeLauncher>, answer: &str) -> (Setup, ChatId) 
     (s, chat)
 }
 
-const LAUNCHER_ANSWER: &str = "The launcher shows a home screen. The launcher runs on the phone.";
+const ANSWER: &str = "The recipe needs fresh basil. The recipe takes an hour.";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_its_agent_never_named_is_named_after_the_first_turn() {
     let launcher = Arc::new(FakeLauncher::default());
-    *launcher.name.lock().unwrap() = r#"{"title": "Phone launcher", "glyph": "phone"}"#.to_owned();
-    let (s, chat) = unnamed(&launcher, LAUNCHER_ANSWER).await;
+    *launcher.name.lock().unwrap() = r#"{"title": "Basil recipe", "glyph": "food"}"#.to_owned();
+    let (s, chat) = unnamed(&launcher, ANSWER).await;
     launcher.latest().end_turn();
     s.finish_turn(chat, None).await;
     s.wait_until("the name", |s| (!s.chat(chat).title_pending).then_some(()))
         .await;
-    assert_eq!(s.chat(chat).title, "Phone launcher");
-    assert_eq!(s.chat(chat).glyph, "phone");
+    assert_eq!(s.chat(chat).title, "Basil recipe");
+    assert_eq!(s.chat(chat).glyph, "food");
     let prompts = launcher.name_prompts.lock().unwrap().clone();
     assert_eq!(prompts.len(), 1);
-    assert!(prompts[0].contains("Okay lets build"));
-    assert!(prompts[0].contains(LAUNCHER_ANSWER));
+    assert!(prompts[0].contains("Ok lets start"));
+    assert!(prompts[0].contains(ANSWER));
     let entry = s
         .wait_until("the activity log's entry", |s| {
             s.all_entries().into_iter().find(|e| e.tool == "chat.name")
@@ -2117,7 +2118,7 @@ async fn a_chat_its_agent_never_named_is_named_after_the_first_turn() {
     launcher.latest().end_turn();
     s.finish_turn(chat, None).await;
     assert_eq!(launcher.name_prompts.lock().unwrap().len(), 1);
-    assert_eq!(s.chat(chat).title, "Phone launcher");
+    assert_eq!(s.chat(chat).title, "Basil recipe");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2127,13 +2128,13 @@ async fn a_chat_gets_a_name_without_any_model() {
         let launcher = Arc::new(FakeLauncher::default());
         launcher.says(says);
         *launcher.name.lock().unwrap() = "I'd call it something nice.".to_owned();
-        let (s, chat) = unnamed(&launcher, LAUNCHER_ANSWER).await;
+        let (s, chat) = unnamed(&launcher, ANSWER).await;
         launcher.latest().end_turn();
         s.finish_turn(chat, None).await;
         s.wait_until("the name", |s| (!s.chat(chat).title_pending).then_some(()))
             .await;
-        assert_eq!(s.chat(chat).title, "Launcher");
-        assert_eq!(s.chat(chat).glyph, "phone");
+        assert_eq!(s.chat(chat).title, "Recipe");
+        assert_eq!(s.chat(chat).glyph, "food");
     }
 }
 
@@ -2142,19 +2143,11 @@ async fn a_name_or_glyph_the_user_set_meanwhile_stays() {
     for rename in [true, false] {
         let launcher = Arc::new(FakeLauncher::default());
         launcher.hold_reviews();
-        *launcher.name.lock().unwrap() =
-            r#"{"title": "Phone launcher", "glyph": "phone"}"#.to_owned();
-        let (s, chat) = unnamed(&launcher, LAUNCHER_ANSWER).await;
+        *launcher.name.lock().unwrap() = r#"{"title": "Basil recipe", "glyph": "food"}"#.to_owned();
+        let (s, chat) = unnamed(&launcher, ANSWER).await;
         launcher.latest().end_turn();
         s.finish_turn(chat, None).await;
-        // Asking changes nothing in the store.
-        tokio::time::timeout(Duration::from_secs(20), async {
-            while launcher.name_prompts.lock().unwrap().is_empty() {
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-        })
-        .await
-        .expect("the question");
+        asked_for_a_name(&launcher).await;
         s.service.set_glyph(chat, "star").await.unwrap();
         if rename {
             s.service.rename(chat, "Mine").await.unwrap();
@@ -2168,7 +2161,7 @@ async fn a_name_or_glyph_the_user_set_meanwhile_stays() {
         } else {
             s.wait_until("the name", |s| (!s.chat(chat).title_pending).then_some(()))
                 .await;
-            assert_eq!(s.chat(chat).title, "Phone launcher");
+            assert_eq!(s.chat(chat).title, "Basil recipe");
         }
         assert_eq!(s.chat(chat).glyph, "star");
     }
@@ -2177,7 +2170,7 @@ async fn a_name_or_glyph_the_user_set_meanwhile_stays() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_first_turn_leaves_the_name_to_the_next() {
     let launcher = Arc::new(FakeLauncher::default());
-    let (s, chat) = unnamed(&launcher, LAUNCHER_ANSWER).await;
+    let (s, chat) = unnamed(&launcher, ANSWER).await;
     launcher
         .latest()
         .emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
@@ -2190,7 +2183,89 @@ async fn a_failed_first_turn_leaves_the_name_to_the_next() {
     s.finish_turn(chat, None).await;
     s.wait_until("the name", |s| (!s.chat(chat).title_pending).then_some(()))
         .await;
-    assert_eq!(s.chat(chat).title, "Launcher");
+    assert_eq!(s.chat(chat).title, "Recipe");
+}
+
+/// Waits for the question; asking changes nothing in the store.
+async fn asked_for_a_name(launcher: &FakeLauncher) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while launcher.name_prompts.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("the question");
+}
+
+/// `/rename` sent while Aitvaras asks for a name: the agent's answer to it
+/// wins, and the question's comes too late.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_sent_while_the_chat_is_being_named_wins() {
+    use aitvaras_store::chats;
+
+    let launcher = Arc::new(FakeLauncher::default());
+    launcher.hold_reviews();
+    *launcher.name.lock().unwrap() = r#"{"title": "Basil recipe", "glyph": "food"}"#.to_owned();
+    let (s, chat) = unnamed(&launcher, ANSWER).await;
+    launcher.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    asked_for_a_name(&launcher).await;
+
+    s.service.send(chat, "/rename dinner plan").await.unwrap();
+    let input = s
+        .wait_until("the rename's turn", |s| {
+            s.store
+                .read(|conn| {
+                    Ok(conn.query_row(
+                        "SELECT title_input FROM chats WHERE id = ?1",
+                        [chat.as_bytes().as_slice()],
+                        |row| row.get::<_, Option<String>>(0),
+                    )?)
+                })
+                .unwrap()
+        })
+        .await;
+    launcher.release_review();
+    s.wait_until("the late name's log entry", |s| {
+        s.all_entries().into_iter().find(|e| e.tool == "chat.name")
+    })
+    .await;
+    assert_ne!(s.chat(chat).title, "Basil recipe");
+    let renamed = s
+        .store
+        .write(move |ctx| chats::set_model_title(ctx, chat, &input, "Dinner plan", "note"))
+        .await
+        .unwrap();
+    assert!(renamed);
+    assert_eq!(s.chat(chat).title, "Dinner plan");
+}
+
+/// Nothing goes on reading a chat that was deleted, or after the app quit.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_the_chat_or_quitting_ends_the_naming_run() {
+    for delete in [true, false] {
+        let launcher = Arc::new(FakeLauncher::default());
+        launcher.hold_reviews();
+        let (s, chat) = unnamed(&launcher, ANSWER).await;
+        launcher.latest().end_turn();
+        s.finish_turn(chat, None).await;
+        asked_for_a_name(&launcher).await;
+        let run = launcher.runs.lock().unwrap()[0].clone();
+        assert!(!run.shut_down.load(Ordering::SeqCst));
+        if delete {
+            s.service.delete(chat).await.unwrap();
+        } else {
+            s.service.shutdown().await;
+        }
+        // Never released, so it can only end by being stopped.
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !run.shut_down.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the end of the run");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

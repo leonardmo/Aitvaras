@@ -89,7 +89,7 @@ pub fn matching(text: &str) -> Option<&'static str> {
     best.map(|(_, _, name)| name)
 }
 
-/// The words of `text` in lower case, with "HomeServer" as two.
+/// The words of `text` in lower case, with "SmartHome" as two.
 fn words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -186,8 +186,8 @@ mod tests {
         for (text, glyph) in [
             ("Garden planner", Some("house")),
             ("Recipes app", Some("food")),
-            ("AndroidEasyThing", Some("phone")),
-            ("HomeServerTest", Some("house")),
+            ("PhoneNotes", Some("phone")),
+            ("SmartHomeIdeas", Some("house")),
             ("Travel 2027", Some("trip")),
             ("Studium", Some("school")),
             ("Urlaubsplanung", Some("trip")),

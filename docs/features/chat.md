@@ -189,10 +189,11 @@ issues from that app that are still wanted.
     model) the words used most name the chat, with no model at all. This is
     the only separate run for titles, and a chat that has a name never
     causes one.
-  - The call needs no card; it changes only the chat's own label.
+  - The call needs no card. It changes the chat's own label and, where the
+    project has no icon of its own yet, that icon.
   - The tool is scoped to the chat and the first meaningful user message.
     A command or attachment alone leaves the title at "New chat" until
-    there is text to use. After a turn that failed, Aitvaras names the chat
+    there is text to use, from the user or in the agent's answer. After a turn that failed, Aitvaras names the chat
     at the end of the next one.
   - A title or glyph the user sets while the chat is being named stays.
   - No chat has the folder glyph, which would look like a project.

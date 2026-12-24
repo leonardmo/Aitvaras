@@ -23,6 +23,7 @@ use aitvaras_tools::{CallState, LaunchConnection};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
@@ -268,6 +269,8 @@ struct Session {
     flag_reviews: Arc<tokio::sync::Semaphore>,
     /// Held while the chat gets the name its agent didn't give it.
     naming: tokio::sync::Mutex<()>,
+    /// Ends that run: the chat was deleted or the app quits.
+    naming_ended: CancellationToken,
     /// The agent was asked to name the chat. Asking again would start it
     /// anew for the call's grant, so [`ChatService::name_if_pending`] does
     /// the rest.
@@ -1668,10 +1671,12 @@ impl ChatService {
             let Some(local) = local_name(&record.title, &user, &answer) else {
                 return;
             };
-            let name = service
-                .ask_for_name(&session, &user, &answer)
-                .await
-                .unwrap_or(local);
+            let said = tokio::select! {
+                biased;
+                () = session.naming_ended.cancelled() => return,
+                said = service.ask_for_name(&session, &user, &answer) => said,
+            };
+            let name = said.unwrap_or(local);
             if service
                 .record(session.chat)
                 .await
@@ -2016,6 +2021,7 @@ impl ChatService {
         let session = lock(&self.sessions).remove(&chat);
         if let Some(session) = session {
             session.flag_reviews.close();
+            session.naming_ended.cancel();
             let _launching = session.launching.lock().await;
             self.detach(&session).await;
         }
@@ -2051,6 +2057,7 @@ impl ChatService {
         for session in sessions {
             lock(&session.hook_token).take();
             session.flag_reviews.close();
+            session.naming_ended.cancel();
             let events = lock(&session.events).take();
             if let Some(events) = events {
                 events.abort();
@@ -3795,6 +3802,7 @@ impl ChatService {
             wakeup_calls: Mutex::new(HashMap::new()),
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
+            naming_ended: CancellationToken::new(),
             title_offered: std::sync::atomic::AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),
             caught_up: Mutex::new(None),

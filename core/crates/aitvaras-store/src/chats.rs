@@ -418,7 +418,8 @@ pub fn set_model_title(
 }
 
 /// Names a chat whose agent didn't. Does nothing once anyone else has: the
-/// user, or the agent in a later turn.
+/// user, or the agent in a later turn. An open offer means the agent is
+/// answering a `/rename` right now, which then names it.
 pub fn name_pending(
     ctx: &mut WriteCtx<'_>,
     id: ChatId,
@@ -428,8 +429,8 @@ pub fn name_pending(
     let count = ctx.conn().execute(
         "UPDATE chats SET title = ?2, title_input = NULL, title_pending = 0, rev = rev + 1,
             glyph = CASE WHEN glyph = 'chat' THEN ?3 ELSE glyph END
-         WHERE id = ?1 AND title_pending AND arriving IS NULL
-           AND NOT archived AND status != 'moving'",
+         WHERE id = ?1 AND title_pending AND title_input IS NULL
+           AND arriving IS NULL AND NOT archived AND status != 'moving'",
         params![id.as_bytes().as_slice(), title, glyph],
     )?;
     if count > 0 {
