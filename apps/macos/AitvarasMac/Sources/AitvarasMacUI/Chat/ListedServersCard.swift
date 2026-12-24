@@ -18,14 +18,20 @@ struct ListedServersCard: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CardHead(symbol: "list.bullet", title: Self.title(servers.count), tone: .needsYou, count: count)
+            details
+                .padding(.horizontal, AitvarasTokens.Space.lg)
+                .padding(.bottom, AitvarasTokens.Space.lg)
+        }
+        .foregroundStyle(AitvarasTokens.Color.Text.primary)
+        .background { CardSurface(tone: .needsYou) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Needs you: \(Self.title(servers.count))")
+    }
+
+    private var details: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            HStack(spacing: AitvarasTokens.Space.md) {
-                Text(Self.title(servers.count))
-                    .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let count { WaitingCount(text: count) }
-            }
             Text(verbatim: ConnectSteps.list(servers))
                 .font(.system(size: AitvarasTokens.Text.body))
                 .textSelection(.enabled)
@@ -46,12 +52,6 @@ struct ListedServersCard: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .foregroundStyle(AitvarasTokens.Color.Text.primary)
-        .padding(.horizontal, AitvarasTokens.Space.lg)
-        .padding(.vertical, 14)
-        .background { CardSurface(tone: .needsYou) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Needs you: \(Self.title(servers.count))")
     }
 }
 

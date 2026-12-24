@@ -356,11 +356,16 @@ impl Core {
                 message: "The connection check stopped.".into(),
             });
         };
+        // It lets anyone connect, but refused a call.
+        let refused = matches!(
+            gateway.sign_ins().borrow().get(&server),
+            Some(SignInState::Needed { .. })
+        );
         match result {
-            Ok(tools) => Ok(McpConnection::Connected {
+            Ok(tools) if !refused => Ok(McpConnection::Connected {
                 tools: tools as u32,
             }),
-            Err(UpstreamError::SignIn) => {
+            Ok(_) | Err(UpstreamError::SignIn) => {
                 let started = crate::mcp_sign_in::run(self, gateway.clone(), server, false).await;
                 match gateway.sign_ins().borrow().get(&server) {
                     Some(SignInState::Failed(SignInError::Unsupported)) => {
@@ -508,5 +513,110 @@ async fn a_chat_changed(changes: &mut broadcast::Receiver<Change>) {
             Ok(_) => {}
             Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use aitvaras_agents::launch::{LaunchSpec, Profile};
+    use aitvaras_model::Mode;
+    use aitvaras_testkit::RecordingNotifier;
+    use aitvaras_testkit::tracker::World;
+    use aitvaras_tools::socket::HANDSHAKE;
+    use aitvaras_tools::{CallState, LaunchContext};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::sync::watch;
+
+    use super::*;
+    use crate::proposals::StoredMcpSecrets;
+    use crate::{CoreConfig, GatewayHelper, McpServerInput, McpServerKind};
+
+    /// What an agent gets for its call of a tool.
+    async fn call(core: &Core, dir: &std::path::Path, tool: &str) -> String {
+        let gateway = core.running_gateway().unwrap();
+        let (_sender, state) = watch::channel(CallState {
+            mode: Mode::Ask,
+            turn: Some("turn-1".into()),
+        });
+        let spec = LaunchSpec::new(dir, Profile::default_home("default"));
+        let launch = LaunchContext::new(&spec, "claude", None, Some(ProjectId::GENERAL), state);
+        let registration = gateway.register_launch(launch).unwrap();
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        tokio::spawn(gateway.serve_stream(theirs));
+        let (read, mut write) = tokio::io::split(ours);
+        let hello = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}
+        }});
+        let ready = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": tool, "arguments": {}}});
+        let token = registration.token().expose();
+        let mut lines = BufReader::new(read).lines();
+        for (line, answer) in [
+            (format!("{HANDSHAKE} {token}"), None),
+            (hello.to_string(), Some("\"id\":1")),
+            (ready.to_string(), None),
+            (list.to_string(), Some("\"id\":2")),
+            (call.to_string(), Some("\"id\":3")),
+        ] {
+            write
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .unwrap();
+            let Some(answer) = answer else { continue };
+            loop {
+                let line = lines.next_line().await.unwrap().unwrap();
+                if line.contains(answer) {
+                    if answer.ends_with('3') {
+                        return line;
+                    }
+                    break;
+                }
+            }
+        }
+        unreachable!()
+    }
+
+    /// Settings' Sign In also helps with a server that lets anyone connect
+    /// and refuses only the calls.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn settings_signs_in_to_a_server_whose_calls_need_it() {
+        let world = World::start().await;
+        world.change(|b| {
+            b.valid = vec![String::new()];
+            b.calls_need_sign_in = true;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+        config.home = Some(dir.path().to_path_buf());
+        config.gateway_helper = Some(GatewayHelper {
+            program: "/nonexistent/aitvaras-mcp".into(),
+            args: vec![],
+        });
+        config.mcp_secrets = Some(Arc::new(StoredMcpSecrets(Arc::new(
+            aitvaras_mesh::MemorySecretStore::new(),
+        ))));
+        let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+        let input = McpServerInput {
+            name: "tracker".into(),
+            kind: McpServerKind::Http,
+            target: world.url(),
+            args: vec![],
+            settings: vec![],
+            runs_locally_only: false,
+            all_projects: true,
+        };
+        let server = core.add_mcp_server(input).await.unwrap();
+        let connected = core.connect_mcp_server(&server).await.unwrap();
+        assert!(matches!(connected, McpConnection::Connected { .. }));
+
+        let refused = call(&core, dir.path(), "tracker__check").await;
+        assert!(refused.contains("sign in"), "{refused}");
+        let connected = core.connect_mcp_server(&server).await.unwrap();
+        assert_eq!(connected, McpConnection::SignIn);
     }
 }

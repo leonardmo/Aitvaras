@@ -1040,3 +1040,29 @@ async fn no_key_for_a_plain_server() {
     assert!(entered.unwrap_err().to_string().contains("HTTPS"));
     assert!(s.secrets.get(id, "X-Api-Key").is_none());
 }
+
+/// The card of a connected server goes with the server, on this device or
+/// on all of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_servers_card_goes() {
+    for here in [true, false] {
+        let s = setup().await;
+        s.world.change(|b| b.valid = vec![String::new()]);
+        let mut change = add(s.world.url(), vec![]);
+        if let ChangeRequest::AddMcpServer { runs_on, .. } = &mut change
+            && !here
+        {
+            *runs_on = RunsOn::EveryDevice;
+        }
+        let card = s.stage("turn", change).await;
+        s.connect(&card).await;
+        s.until_server("connected", |server| server.status == "enabled")
+            .await;
+        let chat = s.chat;
+        let shown = || s.core.store().read(|c| proposals::shown(c, chat)).unwrap();
+        assert_eq!(shown().len(), 1);
+        let id = s.server().id;
+        s.core.delete_mcp_server(&id).await.unwrap();
+        assert!(shown().is_empty(), "here: {here}");
+    }
+}

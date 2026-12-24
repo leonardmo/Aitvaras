@@ -998,11 +998,6 @@ pub fn shown(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreErro
             WHERE json_extract(server.value, '$.hosted')
               AND json_extract(server.value, '$.enabled_after') IS NOT NULL
               AND NOT EXISTS (
-                SELECT 1 FROM local_mcp_definition AS local
-                WHERE lower(hex(local.server)) = replace(json_extract(server.value, '$.id'), '-', '')
-                  AND local.deleted = 1
-              )
-              AND NOT EXISTS (
                 SELECT 1 FROM transcript AS t
                 WHERE t.chat = ?1 AND t.seq > json_extract(server.value, '$.enabled_after')
                   AND json_extract(t.row, '$.row') = 'user'
@@ -1010,7 +1005,20 @@ pub fn shown(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreErro
          )) ORDER BY p.rowid"
     ))?;
     let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    let mut shown = Vec::new();
+    for row in rows {
+        let proposal: Proposal = serde_json::from_str(&row?)?;
+        // Nothing to tell about servers that were removed since.
+        let mut gone = !proposal.servers.is_empty();
+        for server in &proposal.servers {
+            gone &= server.check == ServerCheck::Enabled
+                && crate::mcp::get_mcp_server(conn, server.id)?.is_none();
+        }
+        if !gone {
+            shown.push(proposal);
+        }
+    }
+    Ok(shown)
 }
 
 /// Every open proposal and the newest decided ones.
