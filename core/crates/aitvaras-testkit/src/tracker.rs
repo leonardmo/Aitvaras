@@ -207,6 +207,8 @@ pub struct Behaviour {
     pub echo_token: bool,
     /// Its tool says it destroys things, not that it only reads.
     pub destructive: bool,
+    /// Anyone may connect and list the tools, but not call them.
+    pub calls_need_sign_in: bool,
     /// The scope the server wants for the call (403 without it).
     pub wants_scope: Option<String>,
     /// PKCE challenges by code, as the sign-in page saw them.
@@ -236,6 +238,7 @@ impl Default for Behaviour {
             client_secret: None,
             echo_token: false,
             destructive: false,
+            calls_need_sign_in: false,
             wants_scope: None,
             codes: HashMap::new(),
             issued: 0,
@@ -502,6 +505,12 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
         "tools/call" if asked["params"]["name"] == "slow" => {
             delay = b.slow_tool.unwrap_or_default();
             json!({"content": [{"type": "text", "text": "slow but done"}]})
+        }
+        "tools/call" if b.calls_need_sign_in && token.is_empty() => {
+            return Response::empty("401 Unauthorized").with(
+                "WWW-Authenticate",
+                format!("Bearer resource_metadata=\"{named}\""),
+            );
         }
         "tools/call" => {
             if let Some(scope) = &b.wants_scope {

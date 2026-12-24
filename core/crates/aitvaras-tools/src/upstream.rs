@@ -217,6 +217,7 @@ impl Upstream {
             if !wanted.more {
                 self.outdated.store(true, Ordering::Relaxed);
             }
+            self.sign_ins.call_refused(self.server, url);
             return self.sign_ins.needed(self.server, url, self.session, wanted);
         }
         self.safe_error(error.to_string())
@@ -625,7 +626,7 @@ async fn start(
                         if has_token {
                             sign_ins.connected(record.id);
                         } else {
-                            sign_ins.not_needed(record.id);
+                            sign_ins.connected_without(record.id, url);
                         }
                         Ok(service)
                     }

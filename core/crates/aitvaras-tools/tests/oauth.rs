@@ -722,6 +722,54 @@ async fn a_refused_call_leaves_the_others_alone() {
     assert!(refused.contains("sign in"), "{refused}");
 }
 
+/// Some servers let anyone connect and refuse only the calls: connecting
+/// again doesn't take back the request for a sign-in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_only_calls_need_stays_asked_for() {
+    for scope in [None, Some("write".to_owned())] {
+        let (w, s) = (World::start().await, setup().await);
+        w.change(|b| {
+            b.valid = vec![String::new()];
+            b.calls_need_sign_in = true;
+            b.wants_scope = scope.clone();
+        });
+        let server = s.add("tracker", &w.url(), vec![]).await;
+        assert!(s.agent().await.check().await.contains("sign in"));
+        let needed = Some(SignInState::Needed { again: false });
+        assert_eq!(s.state(&server), needed);
+        let folder = std::env::temp_dir();
+        s.gateway.check_server(&server, &folder).await.unwrap();
+        s.agent().await;
+        assert_eq!(s.state(&server), needed);
+
+        // Nor does it end a sign-in whose page is open.
+        let prompt = s.gateway.sign_in(&server).await.unwrap();
+        s.gateway.check_server(&server, &folder).await.unwrap();
+        let waiting = s.state(&server);
+        assert!(
+            matches!(waiting, Some(SignInState::Waiting(_))),
+            "{waiting:?}"
+        );
+        w.change(|b| b.wants_scope = None);
+        browse(&w.sign_in_on(&prompt.url)).await;
+        assert_eq!(s.ended(&server).await, SignInState::SignedIn);
+        assert_eq!(s.agent().await.check().await, "reachable");
+        assert_eq!(s.state(&server), Some(SignInState::SignedIn));
+    }
+}
+
+/// The same for a page opened before any call was refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn connecting_leaves_an_open_page_alone() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.gateway.sign_in(&server).await.unwrap();
+    w.change(|b| b.valid = vec![String::new()]);
+    let folder = std::env::temp_dir();
+    s.gateway.check_server(&server, &folder).await.unwrap();
+    assert!(matches!(s.state(&server), Some(SignInState::Waiting(_))));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn too_little_access_is_remembered_until_the_next_sign_in() {
     let (w, s) = (World::start().await, setup().await);
