@@ -171,6 +171,10 @@ the core.
   write `data/sessions/sessions.db`: after setting the mode to `auto` there,
   the rest of that turn and the next ones ran without asking, and a program
   added to the session started when it was loaded outside the sandbox.
+- **Not every unasked call has run.** In `approve` mode Goose reports a call with
+  broken input or an unknown tool as failed without asking, and never runs it.
+  In `auto` mode a command that ran and failed looks the same, so "failed"
+  alone doesn't tell them apart.
 - **Plugins in Goose's own home** run without asking too.
 - **Plugins are matched by path text.** In a project opened through a symlink, the
   disabled plugin's MCP server still ran. With an entry for both paths
