@@ -46,6 +46,7 @@ pub mod permissions;
 pub mod projects;
 pub mod proposals;
 pub mod remote;
+mod repo_servers;
 pub mod settings;
 pub mod streaming;
 mod subscription;

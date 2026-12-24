@@ -61,6 +61,10 @@ struct ChatPane: View {
                         SignInAgainCard(server: server, settings: session.settings)
                     }
                 }
+                if case .mac(let core) = chat.target {
+                    ListedServersOffer(chat: chat.id, core: core)
+                        .id(chat.id)
+                }
                 // Cards the policy asks for on this chat's gateway calls
                 // (run_outside_sandbox and other Aitvaras tools). Shown
                 // here, not only on the Activity page: unseen, they waited

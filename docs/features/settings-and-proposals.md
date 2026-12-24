@@ -188,6 +188,26 @@ is tracked in #123.
    start a chat the user stopped; there, the tools are ready for the next
    message.
 
+### A project's own list
+
+Some repositories list MCP servers in `.mcp.json`. Chats don't load that file
+(D16). Instead, a chat on this Mac in such a project offers once to look at
+them: Review or Not Now, remembered per project folder on this device.
+
+- **The file is untrusted input.** Reading it adds and starts nothing. Review
+  puts an ordinary card in the chat for each server, for this project on this
+  device only, and approving works as for any other: a command is shown in full
+  and turns on only after a look at its tools.
+- **Read narrowly:** only a regular file in the project's folder, at most 64 KB
+  and 10 servers. A link, a pipe or broken JSON is no offer.
+- **Left out:** servers with hidden characters or a secret in the address or the
+  arguments, ones that need variables (`${…}`), SSE, and names already in use.
+- **Secrets stay in the file.** A value with a credential's name, a variable or a
+  login becomes a secure field for the user to fill in.
+- Chats on other devices don't offer it yet.
+
+### Later
+
 - **When a sign-in ends,** the tools return an error that says so, and chats on
   this Mac whose project uses the server show a card with Sign In Again.
 - **In Settings,** each hosted server has a line for this Mac: Connect, Sign In,

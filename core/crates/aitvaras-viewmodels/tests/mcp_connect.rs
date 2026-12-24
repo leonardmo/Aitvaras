@@ -731,3 +731,119 @@ async fn a_key_from_settings_leaves_a_waiting_card_alone() {
     let retry = retry.unwrap_err().to_string();
     assert!(!retry.contains("changed"), "{retry}");
 }
+
+impl Setup {
+    fn list_servers(&self, servers: serde_json::Value) {
+        let file = serde_json::json!({ "mcpServers": servers }).to_string();
+        std::fs::write(self.dir.path().join("website/.mcp.json"), file).unwrap();
+    }
+
+    fn cards(&self) -> Vec<ProposalView> {
+        let chat = self.chat;
+        let cards = self.core.store().read(|c| proposals::list(c, chat));
+        cards.unwrap().into_iter().map(Into::into).collect()
+    }
+
+    async fn offered(&self) -> Vec<String> {
+        let chat = self.chat.to_string();
+        self.core.listed_servers(&chat).await.unwrap()
+    }
+
+    async fn answer(&self, review: bool) -> u32 {
+        let chat = self.chat.to_string();
+        self.core
+            .answer_listed_servers(&chat, review)
+            .await
+            .unwrap()
+    }
+}
+
+/// A repository's own list is only an offer: nothing runs, connects or is
+/// added before the user approved a server's own card.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_list_is_offered_once_and_adds_nothing_by_itself() {
+    let s = setup().await;
+    assert!(s.offered().await.is_empty(), "no list");
+    s.world.change(|b| b.valid = vec![String::new()]);
+    let ran = s.dir.path().join("ran");
+    s.list_servers(serde_json::json!({
+        "local": {"command": "/usr/bin/touch", "args": [ran]},
+        "tracker": {"type": "http", "url": s.world.url()},
+    }));
+    assert_eq!(s.offered().await, ["local", "tracker"]);
+    assert_eq!(s.offered().await.len(), 2, "looking isn't an answer");
+    assert!(s.cards().is_empty());
+
+    assert_eq!(s.answer(true).await, 2);
+    assert!(s.offered().await.is_empty());
+    assert_eq!(s.answer(true).await, 0, "a second click adds no cards");
+    let cards = s.cards();
+    assert_eq!(cards.len(), 2);
+    assert!(cards.iter().all(|card| card.status == "pending"));
+    let shown = format!("{cards:?}");
+    assert!(shown.contains("/usr/bin/touch"), "{shown}");
+    assert!(shown.contains(ran.to_str().unwrap()), "{shown}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!ran.exists() && s.world.mcp.all().is_empty());
+    let servers = s.core.store().read(mcp::list_mcp_servers).unwrap();
+    assert!(servers.is_empty());
+
+    // The user's own pick isn't an answer the agent waits for.
+    s.first_turn_ends().await;
+    let tracker = cards.iter().find(|card| card.changes[0].connect.is_some());
+    s.connect(&tracker.unwrap().id).await;
+    until(s.core.store(), "connected", || {
+        let cards = s.cards();
+        let mut servers = cards.iter().flat_map(|card| &card.servers);
+        servers.any(|server| server.status == "enabled")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.agent().await.sent().len(), 1);
+    let record = s
+        .core
+        .store()
+        .read(mcp::list_mcp_servers)
+        .unwrap()
+        .remove(0);
+    assert!(!record.all_projects, "only this project");
+    assert!(!ran.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn not_now_ends_the_offer_and_known_servers_are_left_out() {
+    let s = setup().await;
+    s.core
+        .add_mcp_server(McpServerInput {
+            name: "tracker".into(),
+            kind: McpServerKind::Http,
+            target: UNREACHABLE.into(),
+            args: vec![],
+            settings: vec![],
+            runs_locally_only: false,
+            all_projects: true,
+        })
+        .await
+        .unwrap();
+    s.list_servers(serde_json::json!({"Tracker": {"command": "example-mcp"}}));
+    assert!(s.offered().await.is_empty(), "already there");
+    s.list_servers(serde_json::json!({"other": {"command": "example-mcp"}}));
+    assert_eq!(s.offered().await, ["other"]);
+    assert_eq!(s.answer(false).await, 0);
+    assert!(s.offered().await.is_empty() && s.cards().is_empty());
+}
+
+/// Ten open cards are the most a chat holds: the offer waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_that_finds_no_room_stays() {
+    let s = setup().await;
+    for n in 0..10 {
+        let name = format!("Project {n}");
+        s.stage(&format!("turn-{n}"), ChangeRequest::CreateProject { name })
+            .await;
+    }
+    s.list_servers(serde_json::json!({"other": {"command": "example-mcp"}}));
+    let chat = s.chat.to_string();
+    assert!(s.core.answer_listed_servers(&chat, true).await.is_err());
+    assert_eq!(s.offered().await, ["other"]);
+}

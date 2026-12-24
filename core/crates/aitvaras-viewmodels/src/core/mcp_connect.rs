@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use aitvaras_chat::ChatError;
 use aitvaras_model::{
-    ChatId, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput,
+    ChatId, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput, Trigger,
 };
-use aitvaras_store::mcp::{McpServerRecord, get_mcp_server, servers_in_project};
+use aitvaras_store::mcp::{McpServerRecord, get_mcp_server, list_mcp_servers, servers_in_project};
 use aitvaras_store::proposals::{self, Asks, Proposal, ServerCheck};
 use aitvaras_store::{Change, Store, StoreError, chats};
 use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInState, UpstreamError};
@@ -28,6 +28,7 @@ use crate::mcp_sign_in::{run_for_user, user_action};
 use crate::proposals::{
     ProposalCredential, ServerStep, bearer, is_credential, review_server, save_credential,
 };
+use crate::repo_servers::Listed;
 
 /// What came of trying a server from Settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +49,14 @@ pub enum McpConnection {
 /// How long the agent's turn may still run before it hears of the server
 /// only with the user's next message.
 const CARRY_ON: Duration = Duration::from_secs(10 * 60);
+
+/// A project's own list of servers, not yet answered.
+struct Offer {
+    chat: ChatId,
+    project: ProjectId,
+    folder: String,
+    servers: Vec<Listed>,
+}
 
 /// Reaching a server and changing its key pass the policy as the user's own
 /// action and are in the activity log (D14).
@@ -164,6 +173,7 @@ impl Core {
             (ServerCheck::Ready(_), _) => {
                 let (chat, name) = (approved.provenance.chat, review.name.clone());
                 let project = approved.project;
+                let asked = approved.provenance.trigger == Trigger::Agent;
                 let step = ServerStep::TurnOn(Default::default());
                 let on = review_server(self, gateway, approved, server, step).await;
                 if on.is_err() && self.is_on(proposal, server).await {
@@ -174,7 +184,10 @@ impl Core {
                 let here = self
                     .read_blocking(move |conn| servers_in_project(conn, project))
                     .await?;
+                // A server the user picked from a list isn't the answer to
+                // anything the agent does.
                 if let Some(chat) = chat
+                    && asked
                     && here.iter().any(|on| on.id == server)
                 {
                     self.carry_on(chat, &name);
@@ -215,6 +228,85 @@ impl Core {
         let step = ServerStep::keys(keys);
         review_server(self, gateway.clone(), approved, server, step).await?;
         self.check_proposed(gateway, id, server).await
+    }
+
+    /// The names of the servers this chat's project lists in its own
+    /// `.mcp.json`, while the user hasn't answered the offer to look at them.
+    /// Nothing is added or started: the file is untrusted input.
+    pub async fn listed_servers(&self, chat: &str) -> Result<Vec<String>, CoreError> {
+        let Some(offer) = self.offer(chat).await? else {
+            return Ok(Vec::new());
+        };
+        Ok(offer
+            .servers
+            .into_iter()
+            .map(|server| server.name)
+            .collect())
+    }
+
+    /// The user's answer. To `review`, each server gets its own card in the
+    /// chat, with what the file says now; Connect and Approve stay theirs.
+    /// Returns how many cards there are.
+    pub async fn answer_listed_servers(&self, chat: &str, review: bool) -> Result<u32, CoreError> {
+        let Some(offer) = self.offer(chat).await? else {
+            return Ok(0);
+        };
+        let (chat, project) = (offer.chat, offer.project);
+        let requests = offer
+            .servers
+            .into_iter()
+            .map(|server| server.into_request(project))
+            .collect();
+        let (folder, device) = (offer.folder, self.store.device_hex());
+        let staged = self
+            .store
+            .write(move |ctx| {
+                proposals::set_list_offered(ctx, &folder)?;
+                if !review {
+                    return Ok(0);
+                }
+                match proposals::stage_listed(ctx, chat, project, device, requests)? {
+                    // The offer stays for later.
+                    0 => Err(StoreError::Refused(
+                        "This chat has too many open cards. Answer those first.",
+                    )),
+                    staged => Ok(staged),
+                }
+            })
+            .await?;
+        Ok(staged as u32)
+    }
+
+    async fn offer(&self, chat: &str) -> Result<Option<Offer>, CoreError> {
+        let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
+        self.read_blocking(move |conn| {
+            let Some(record) = chats::get(conn, chat)? else {
+                return Ok(None);
+            };
+            // Only a chat that could propose servers itself.
+            if !record.user_started || record.archived {
+                return Ok(None);
+            }
+            let Some(folder) = chats::folder(conn, record.project)? else {
+                return Ok(None);
+            };
+            if proposals::list_offered(conn, &folder)? {
+                return Ok(None);
+            }
+            let known: Vec<_> = list_mcp_servers(conn)?
+                .into_iter()
+                .map(|server| server.definition.name.to_lowercase())
+                .collect();
+            let mut servers = crate::repo_servers::read(std::path::Path::new(&folder));
+            servers.retain(|server| !known.contains(&server.name.to_lowercase()));
+            Ok((!servers.is_empty()).then_some(Offer {
+                chat,
+                project: record.project,
+                folder,
+                servers,
+            }))
+        })
+        .await
     }
 
     /// Settings: tries a server and starts its browser sign-in if it wants

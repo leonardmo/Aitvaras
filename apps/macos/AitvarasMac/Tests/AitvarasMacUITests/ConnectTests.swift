@@ -48,6 +48,11 @@ final class ConnectTests: XCTestCase {
         }
     }
 
+    func testAProjectsListIsCounted() {
+        XCTAssertEqual(ListedServersCard.title(1), "This project lists an MCP server")
+        XCTAssertEqual(ListedServersCard.title(3), "This project lists 3 MCP servers")
+    }
+
     func testALongToolListIsCut() {
         let tools = (1...10).map { "tool\($0)" }
         XCTAssertTrue(ConnectSteps.list(tools).hasSuffix("tool8 and 2 more"))
