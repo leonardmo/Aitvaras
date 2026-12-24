@@ -536,6 +536,8 @@ impl ChatService {
         let session = ChatService::new_session(&fresh, parse_backend(&fresh.agent)?);
         let sending = Arc::clone(&session.sending).lock_owned().await;
         lock(&self.sessions).insert(chat, Arc::clone(&session));
+        // The new agent names the chat; nothing could end the old one's run.
+        old.naming_ended.cancel();
         let seen = prepared.seen;
         let catch_up = made.as_ref().map(|(text, _)| text.clone());
         let dequeue = start.dequeue;

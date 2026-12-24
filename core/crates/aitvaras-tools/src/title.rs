@@ -1,6 +1,6 @@
 //! The label of the chat that owns this gateway launch.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use aitvaras_model::{ChatId, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_store::{Store, chats};
@@ -10,43 +10,22 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::glyphs;
+
 pub use aitvaras_agents::launch::SET_CHAT_TITLE_TOOL as SET_TITLE;
 
-#[derive(Deserialize)]
-struct Glyphs {
-    fallback: String,
-    glyphs: Vec<Glyph>,
-}
-
-#[derive(Deserialize)]
-struct Glyph {
-    name: String,
-    #[serde(rename = "use")]
-    purpose: String,
-}
-
-static GLYPHS: LazyLock<Glyphs> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../design/glyphs.json"))
-        .expect("design/glyphs.json is checked by make design")
-});
-
-pub fn glyph_name(name: &str) -> &str {
-    GLYPHS
-        .glyphs
-        .iter()
-        .find(|glyph| glyph.name == name)
-        .map_or(GLYPHS.fallback.as_str(), |glyph| glyph.name.as_str())
-}
-
-pub fn instructions() -> String {
-    let names = GLYPHS
-        .glyphs
-        .iter()
-        .map(|glyph| format!("{} ({})", glyph.name, glyph.purpose))
-        .collect::<Vec<_>>();
+/// What the agent is asked in the turn that names its chat. `project`: the
+/// project's name, where it has no icon of its own yet.
+pub fn instructions(project: Option<&str>) -> String {
+    let project = project.map_or_else(String::new, |name| {
+        format!(
+            " Also pass project_glyph: the glyph from that list that fits the whole project {}.",
+            Value::from(name)
+        )
+    });
     format!(
-        "Call {SET_TITLE} once for this chat with a plain 2–4 word title based on the user's message, and one glyph from: {}. Then answer the user normally.",
-        names.join(", ")
+        "Before anything else, call {SET_TITLE} once for this chat with a plain 2–4 word title based on the user's message, and one glyph from: {}. Do it for a vague or short message too, with your best guess from the message and the project.{project} Then answer the user normally.",
+        glyphs::choices()
     )
 }
 
@@ -63,7 +42,8 @@ fn definition() -> ToolDefinition {
             "additionalProperties": false,
             "properties": {
                 "title": { "type": "string", "description": "A plain 2–4 word title" },
-                "glyph": { "type": "string", "description": "A glyph name from Aitvaras's set" }
+                "glyph": { "type": "string", "description": "A glyph name from Aitvaras's set" },
+                "project_glyph": { "type": "string", "description": "Only when asked for: a glyph name for the whole project" }
             }
         }),
         annotations: None,
@@ -123,6 +103,24 @@ impl SetTitle {
 struct Label {
     title: String,
     glyph: String,
+    #[serde(default)]
+    project_glyph: Option<String>,
+}
+
+/// A title as it may be stored: one to five plain words. Agents are asked for
+/// 2–4; one that misses that by a word still named the chat.
+pub fn plain_title(title: &str) -> Option<String> {
+    let words = title.split_whitespace().collect::<Vec<_>>();
+    let plain = (1..=5).contains(&words.len())
+        && words
+            .iter()
+            .all(|word| word.chars().any(char::is_alphanumeric))
+        && title.trim().chars().count() <= 60
+        && title
+            .trim()
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -'’.,&/+#:".contains(c));
+    plain.then(|| words.join(" "))
 }
 
 #[async_trait]
@@ -138,24 +136,14 @@ impl Tool for SetTitle {
     async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
         let label: Label = serde_json::from_value(input)
             .map_err(|_| ToolError::InvalidInput("Expected a title and glyph.".into()))?;
-        let title = label.title.trim();
-        let words = title.split_whitespace().collect::<Vec<_>>();
-        if !(2..=4).contains(&words.len())
-            || words
-                .iter()
-                .any(|word| !word.chars().any(char::is_alphanumeric))
-            || title.chars().count() > 60
-            || !label
-                .title
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == ' ' || "-'’.,".contains(c))
-        {
-            return Err(ToolError::InvalidInput(
-                "Use a plain title of 2–4 words.".into(),
-            ));
-        }
-        let title = words.join(" ");
-        let glyph = glyph_name(&label.glyph).to_owned();
+        let title = plain_title(&label.title)
+            .ok_or_else(|| ToolError::InvalidInput("Use a plain title of 2–4 words.".into()))?;
+        // A name outside the set, or one no chat uses, is as good as none.
+        let glyph = glyphs::for_chat(&label.glyph)
+            .or_else(|| glyphs::matching(&title))
+            .unwrap_or(glyphs::PLAIN)
+            .to_owned();
+        let project_glyph = label.project_glyph.as_deref().and_then(glyphs::for_chat);
         let chat = self.chat;
         let input_id = self.input_id.clone();
         let calls = self.calls.clone();
@@ -167,7 +155,11 @@ impl Tool for SetTitle {
                 if calls.is_cancelled() || cancelled.is_cancelled() || ended.is_cancelled() {
                     return Ok(false);
                 }
-                chats::set_model_title(ctx, chat, &input_id, &title, &glyph)
+                let changed = chats::set_model_title(ctx, chat, &input_id, &title, &glyph)?;
+                if changed && let Some(glyph) = project_glyph {
+                    glyphs::pick_for_project(ctx, chat, glyph)?;
+                }
+                Ok(changed)
             })
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;

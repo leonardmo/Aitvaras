@@ -462,6 +462,53 @@ async fn a_project_is_renamed_and_general_is_not() {
     assert_eq!(mirror.names(), ["General", "New"]);
 }
 
+/// Each project has an icon that fits its name, until the user picks one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_has_an_icon_the_user_can_change() {
+    let h = open().await;
+    let mirror = ProjectsMirror::new();
+    let _p = h.core.subscribe_projects(mirror.clone());
+    let row = h.core.create_project("Garden").await.unwrap();
+    assert_eq!((row.glyph.as_str(), row.glyph_chosen), ("house", false));
+    let plain = h.core.create_project("Zephyr").await.unwrap();
+    assert_eq!(plain.glyph, "folder");
+    let shows = async |id: &str, glyph: &str, chosen: bool| {
+        mirror
+            .deliveries
+            .until(|| {
+                let rows = mirror.rows.lock().unwrap();
+                rows.iter()
+                    .any(|r| r.id == id && r.glyph == glyph && r.glyph_chosen == chosen)
+            })
+            .await;
+    };
+    shows(&row.id, "house", false).await;
+    h.core
+        .set_project_glyph(&row.id, Some("star"))
+        .await
+        .unwrap();
+    shows(&row.id, "star", true).await;
+    // The user's stays when the name says something else.
+    h.core.rename_project(&row.id, "Recipes").await.unwrap();
+    assert!(
+        h.core
+            .set_project_glyph(&row.id, Some("no-such-glyph"))
+            .await
+            .is_err()
+    );
+    let nobody = uuid::Uuid::from_u128(7_000).to_string();
+    assert!(
+        h.core
+            .set_project_glyph(&nobody, Some("star"))
+            .await
+            .is_err()
+    );
+    shows(&row.id, "star", true).await;
+    // Back to Aitvaras's pick.
+    h.core.set_project_glyph(&row.id, None).await.unwrap();
+    shows(&row.id, "food", false).await;
+}
+
 /// J1: the preset folder is made in this user's home, and two projects of
 /// one name never share it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

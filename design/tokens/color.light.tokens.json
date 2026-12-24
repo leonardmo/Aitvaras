@@ -10,6 +10,10 @@
         "$value": "rgba(246, 246, 248, 0.62)",
         "$description": "Tint over the backdrop where the platform has no sidebar material (web, Android without blur)."
       },
+      "sidebarBox": {
+        "$value": "rgba(255, 255, 255, 0.60)",
+        "$description": "A project's box in the sidebar, over the sidebar material: just enough to hold its chats together."
+      },
       "glass": {
         "$value": "rgba(255, 255, 255, 0.62)",
         "$description": "Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text."

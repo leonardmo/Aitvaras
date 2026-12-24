@@ -25,6 +25,7 @@ struct ProjectPage: View {
                 CreateBar(session: session, draft: draft)
             case .existing(let project):
                 PaneHeader {
+                    GlyphIcon(project.icon)
                     PaneTitle(title: project.name)
                     Spacer()
                     Button("New Chat") { session.select(.newChat(project: project.id)) }
@@ -75,11 +76,12 @@ private struct CreateBar: View {
 
 // MARK: The groups both use
 
-private struct NameGroup: View {
+private struct NameGroup<Icon: View>: View {
     @Binding var name: String
     @Binding var instructions: String
     var fixedName = false
     var commit: () -> Void = {}
+    @ViewBuilder let icon: Icon
     @FocusState private var focused: Field?
 
     private enum Field { case name, instructions }
@@ -94,6 +96,7 @@ private struct NameGroup: View {
                     .disabled(fixedName)
                     .onSubmit(commit)
             }
+            icon
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.s) {
                 Text("Instructions").font(.aitvaras(.body))
                 Text("What every agent in this project is told. Optional.")
@@ -112,6 +115,27 @@ private struct NameGroup: View {
             .padding(.vertical, AitvarasTokens.Space.md)
         }
         .onChange(of: focused) { old, _ in if old != nil { commit() } }
+    }
+}
+
+private struct IconRow: View {
+    let session: AppSession
+    let project: ProjectRow
+    @State private var choosing = false
+
+    var body: some View {
+        SettingsRow(label: "Icon", hint: project.glyphChosen ? "" : "Aitvaras picked it.") {
+            Button { choosing = true } label: { GlyphIcon(project.icon) }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+                .accessibilityLabel("Icon: \(project.icon.rawValue)")
+                .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                    ProjectIconPicker(project: project) { icon in
+                        session.setIcon(icon, for: project.id)
+                        choosing = false
+                    }
+                    .pickerSurface()
+                }
+        }
     }
 }
 
@@ -176,7 +200,7 @@ private struct NewProjectGroups: View {
     @State private var last: ModelChoice?
 
     var body: some View {
-        NameGroup(name: $draft.name, instructions: $draft.instructions)
+        NameGroup(name: $draft.name, instructions: $draft.instructions) {}
         SettingsGroup(title: "Folders") {
             FolderRow(name: "This Mac", path: macPath, note: draft.macFolder == .none ? "Not on this Mac" : "~/Aitvaras/Projects") {
                 Button("Choose…") {
@@ -268,7 +292,9 @@ private struct ProjectGroups: View {
     @State private var last: ModelChoice?
 
     var body: some View {
-        NameGroup(name: $name, instructions: $instructions, fixedName: project.isGeneral, commit: commit)
+        NameGroup(name: $name, instructions: $instructions, fixedName: project.isGeneral, commit: commit) {
+            IconRow(session: session, project: project)
+        }
             .onAppear(perform: load)
             .onChange(of: project.name) { load() }
             .onChange(of: project.instructions) { load() }

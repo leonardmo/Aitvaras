@@ -21,6 +21,10 @@ test('anything outside the set falls back to the chat bubble', () => {
   }
 });
 
+test('an agent gets neither the plain bubble nor a project\'s folder', () => {
+  for (const name of [set.fallback, 'folder', 'Folder']) assert.equal(resolveGlyph(name, set), null);
+});
+
 test('once set, the glyph never changes on its own', () => {
   assert.equal(nextGlyph({ current: 'bug', proposal: 'chart', reason: 'firstExchange' }, set), 'bug');
   assert.equal(nextGlyph({ current: 'bug', proposal: 'chart', reason: 'topicDrift' }, set), 'bug');
@@ -34,10 +38,12 @@ test('a bad requested name keeps the current glyph', () => {
   assert.equal(nextGlyph({ current: 'bug', proposal: 'rocket', reason: 'requested' }, set), 'bug');
 });
 
-test('the agent instruction lists every glyph once', () => {
+test('the agent instruction lists every glyph a chat can get once', () => {
   const lines = pickInstruction(set).split('\n').slice(1);
-  assert.equal(lines.length, set.glyphs.length);
-  assert.equal(new Set(lines.map((l) => l.split(':')[0])).size, set.glyphs.length);
+  const names = new Set(lines.map((l) => l.split(':')[0]));
+  assert.equal(lines.length, names.size);
+  assert.equal(names.size, set.glyphs.length - 2);
+  assert.ok(!names.has(set.fallback) && !names.has('folder'));
 });
 
 test('the fallback is in the set', () => {

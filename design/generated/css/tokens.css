@@ -171,6 +171,7 @@
   --shadow-popover: 0px 10px 36px 0px rgba(0, 0, 0, 0.18);
   --color-surface-content: #FFFFFF;
   --color-surface-sidebar-tint: rgba(246, 246, 248, 0.62);
+  --color-surface-sidebar-box: rgba(255, 255, 255, 0.60);
   --color-surface-glass: rgba(255, 255, 255, 0.62);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.95);
   --color-surface-card-well: rgba(0, 0, 0, 0.045);
@@ -219,6 +220,7 @@
 [data-theme="dark"] {
   --color-surface-content: #161618;
   --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
+  --color-surface-sidebar-box: rgba(0, 0, 0, 0.22);
   --color-surface-glass: rgba(44, 44, 48, 0.58);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
   --color-surface-card-well: rgba(0, 0, 0, 0.24);
@@ -268,6 +270,7 @@
   :root:not([data-theme="light"]) {
     --color-surface-content: #161618;
     --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
+    --color-surface-sidebar-box: rgba(0, 0, 0, 0.22);
     --color-surface-glass: rgba(44, 44, 48, 0.58);
     --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
     --color-surface-card-well: rgba(0, 0, 0, 0.24);

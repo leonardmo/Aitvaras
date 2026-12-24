@@ -696,6 +696,8 @@ fn older_project_rows_leave_mode_unspecified() {
     });
     let row: aitvaras_viewmodels::ProjectRow = serde_json::from_value(old).unwrap();
     assert_eq!(row.mode, None);
+    // The app shows a folder then.
+    assert!(row.glyph.is_empty() && !row.glyph_chosen);
 }
 
 /// A device one minor version older (same protocol major) sends chats and

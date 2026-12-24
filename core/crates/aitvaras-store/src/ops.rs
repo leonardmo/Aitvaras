@@ -144,6 +144,10 @@ pub(crate) mod field {
     pub const RUNS_ON: &str = "runsOn";
     pub const MIRRORS: &str = "mirrors";
     pub const INSTRUCTIONS: &str = "instructions";
+    /// The icon the user chose, and the one an agent picked. Two fields, so
+    /// an agent's pick on one device never beats the user's on another.
+    pub const GLYPH: &str = "glyph";
+    pub const GLYPH_PICKED: &str = "glyphPicked";
     pub const MESH_ID: &str = "meshId";
     pub const PAIRED_MS: &str = "pairedMs";
     pub const REVOKED_MS: &str = "revokedMs";
@@ -431,6 +435,25 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Sets the project's icon, a name of the design set (empty: Aitvaras
+    /// picks one). The caller checks the name.
+    pub fn set_project_glyph(&mut self, id: ProjectId, glyph: &str) -> Result<(), StoreError> {
+        self.project_glyph(id, field::GLYPH, glyph)
+    }
+
+    /// Stores the icon an agent picked. The user's own stays in front.
+    pub fn pick_project_glyph(&mut self, id: ProjectId, glyph: &str) -> Result<(), StoreError> {
+        self.project_glyph(id, field::GLYPH_PICKED, glyph)
+    }
+
+    fn project_glyph(&mut self, id: ProjectId, field: &str, glyph: &str) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        self.local_op(EntityKind::Project, id.0, field, Value::from(glyph))?;
+        Ok(())
+    }
+
     /// Sets which devices keep mirrors of the project's chats.
     pub fn set_project_mirrors(
         &mut self,
@@ -686,6 +709,39 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
     }
     follow_keys(conn, &mut settings.mirrors)?;
     Ok(settings)
+}
+
+/// A project's stored icons; empty and unreadable ones count as none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectGlyphs {
+    pub chosen: Option<String>,
+    pub picked: Option<String>,
+}
+
+pub fn project_glyphs(conn: &Connection, id: ProjectId) -> Result<ProjectGlyphs, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
+         AND field IN (?2, ?3)",
+    )?;
+    let mut rows = statement.query(params![
+        id.0.as_bytes().as_slice(),
+        field::GLYPH,
+        field::GLYPH_PICKED
+    ])?;
+    let mut glyphs = ProjectGlyphs::default();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let value: String = row.get(1)?;
+        let glyph = serde_json::from_str::<String>(&value)
+            .ok()
+            .filter(|glyph| !glyph.is_empty());
+        if name == field::GLYPH {
+            glyphs.chosen = glyph;
+        } else {
+            glyphs.picked = glyph;
+        }
+    }
+    Ok(glyphs)
 }
 
 /// Names the devices of a mirror setting by the keys they use now.
