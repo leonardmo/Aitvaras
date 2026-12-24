@@ -693,6 +693,8 @@ impl CliLauncher {
                     text.push_str(HOSTS);
                     if !spec.web {
                         text.push_str(HOSTS_WITHOUT_WEB);
+                    } else if spec.gateway_decides() {
+                        text.push_str(HOSTS_NOT_PAGES);
                     }
                     if !host.hosts.is_empty() {
                         text.push_str(&format!(
@@ -729,6 +731,10 @@ impl CliLauncher {
         })
     }
 }
+
+/// Follows [`HOSTS`] where the page tool is there (D36).
+const HOSTS_NOT_PAGES: &str = " To read a web page, use the server's aitvaras_open_page, never \
+this tool.";
 
 /// Follows [`HOSTS`] with web access off (D36).
 const HOSTS_WITHOUT_WEB: &str = " The user turned web access off: use it only for what their \
@@ -1179,6 +1185,8 @@ mod tests {
             let hosts = args.contains(HOSTS.trim());
             assert_eq!(hosts, note == Some(SETUP), "{args}");
             assert!(!args.contains(HOSTS_WITHOUT_WEB.trim()), "{args}");
+            let not_pages = args.contains(HOSTS_NOT_PAGES.trim());
+            assert_eq!(not_pages, note == Some(SETUP), "{args}");
             // The project's own hosts are open and named.
             let open = args.contains("every command in this project: files.example.org.");
             assert_eq!(open, note == Some(SETUP), "{args}");
