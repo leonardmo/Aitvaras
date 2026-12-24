@@ -2144,6 +2144,30 @@ async fn an_unanswered_request_finds_a_dead_connection_while_resting() {
     l.close().await;
 }
 
+/// A resting device may take long to wake: a request it doesn't answer in
+/// time doesn't cost it the connection that brings it the news.
+#[tokio::test]
+async fn a_resting_device_that_wakes_slowly_keeps_its_connection() {
+    let l = line(Pace {
+        within: MS(200),
+        resting_within: MS(4000),
+        ..quick()
+    })
+    .await;
+    l.phone.set_resting(true);
+    until("the server knows", || l.rests()).await;
+    l.on.store(false, Ordering::SeqCst);
+    let to = l.phone.local_id();
+    let hi = l.server.request(to, b"hi".to_vec(), MS(100)).await;
+    assert_eq!(hi, Err(MeshError::Timeout));
+    tokio::time::sleep(MS(500)).await;
+    l.on.store(true, Ordering::SeqCst);
+    let news = l.server.request(to, b"news".to_vec(), DEADLINE).await;
+    assert_eq!(news, Ok(b"echo:news".to_vec()));
+    assert_eq!(l.phone.stats().connect_attempts, 1, "the same connection");
+    l.close().await;
+}
+
 /// A device says only of itself that it rests, and saying so keeps nothing
 /// open: removed, it's cut off at once.
 #[tokio::test]

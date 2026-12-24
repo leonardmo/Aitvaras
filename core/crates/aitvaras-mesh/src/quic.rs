@@ -836,7 +836,12 @@ impl QuicMesh {
             // so, and while this one rests nothing else would find out. The
             // next request then gets a new connection.
             if let Some(conn) = asked {
-                let within = inner.pace.within;
+                // A resting device may take long to wake.
+                let within = if inner.resting.borrow().contains(&to) {
+                    inner.pace.resting_within
+                } else {
+                    inner.pace.within
+                };
                 tokio::spawn(async move { ask(&conn, within).await });
             }
             Err(MeshError::Timeout)
