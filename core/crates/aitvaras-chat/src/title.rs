@@ -292,10 +292,10 @@ impl aitvaras_model::Tool for EditLabel {
             .write(move |ctx| match edit {
                 LabelEdit::Rename(title) => chats::rename(ctx, chat, &title),
                 LabelEdit::Name(name) => {
-                    // The user or the agent was faster: nothing changes, and
-                    // the activity log says so.
+                    // Named by the user or the agent, or archived, meanwhile:
+                    // nothing changes, and the activity log says so.
                     if !chats::name_pending(ctx, chat, &name.title, name.glyph)? {
-                        return Err(StoreError::Refused("the chat got a name meanwhile"));
+                        return Err(StoreError::Refused("the chat no longer waits for a name"));
                     }
                     if let Some(glyph) = name.project_glyph {
                         glyphs::pick_for_project(ctx, chat, glyph)?;
