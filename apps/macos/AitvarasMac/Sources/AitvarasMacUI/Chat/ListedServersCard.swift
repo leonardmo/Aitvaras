@@ -9,6 +9,8 @@ struct ListedServersCard: View {
     let servers: [String]
     var error: String?
     var busy = false
+    /// "1 of 3" when others wait too.
+    var count: String?
     let answer: (_ review: Bool) -> Void
 
     static func title(_ count: Int) -> String {
@@ -17,9 +19,13 @@ struct ListedServersCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            Text(Self.title(servers.count))
-                .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: AitvarasTokens.Space.md) {
+                Text(Self.title(servers.count))
+                    .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let count { WaitingCount(text: count) }
+            }
             Text(verbatim: ConnectSteps.list(servers))
                 .font(.system(size: AitvarasTokens.Text.body))
                 .textSelection(.enabled)
@@ -49,39 +55,21 @@ struct ListedServersCard: View {
     }
 }
 
-/// Asks the core whether `chat`'s project has an offer. Only for chats on
-/// this Mac: the file and its commands are on the device the chat runs on.
+/// The offer in a chat, until it is answered.
 struct ListedServersOffer: View {
-    let chat: String
-    let core: AitvarasCore
-    @State private var servers: [String] = []
+    let servers: [String]
+    let count: @MainActor () -> String?
+    let decide: @MainActor (_ review: Bool) async throws -> Void
     @State private var error: String?
     @State private var busy = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !servers.isEmpty {
-                ListedServersCard(servers: servers, error: error, busy: busy, answer: answer)
-                    .padding(.horizontal, AitvarasTokens.Space.md)
-                    .padding(.top, AitvarasTokens.Space.md)
-            }
-        }
-        .task(id: chat) {
-            // A file that can't be read is no offer.
-            servers = (try? await core.listedServers(chat: chat)) ?? []
-        }
-    }
-
-    private func answer(_ review: Bool) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do {
-                _ = try await core.answerListedServers(chat: chat, review: review)
-                servers = []
-            } catch {
-                self.error = AppSession.describe(error)
+        ListedServersCard(servers: servers, error: error, busy: busy, count: count()) { review in
+            busy = true
+            error = nil
+            Task {
+                defer { busy = false }
+                do { try await decide(review) } catch { self.error = AppSession.describe(error) }
             }
         }
     }

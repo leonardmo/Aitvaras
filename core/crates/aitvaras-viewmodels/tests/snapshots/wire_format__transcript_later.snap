@@ -47,7 +47,11 @@ expression: later
           "thinking": null,
           "startedMs": 1796083200000,
           "stoppedMs": 1796083200000,
-          "waitedMs": 0
+          "waitedMs": 0,
+          "first": 1,
+          "below": 5,
+          "commands": 0,
+          "memories": 0
         }
       }
     ]

@@ -298,6 +298,9 @@ pub(crate) struct Account {
     challenge: Mutex<Option<String>>,
     /// The sign-in that works, but grants less than the server wants.
     too_little: Mutex<Option<Uuid>>,
+    /// The address that refused a call on a running connection. Some servers
+    /// let anyone connect and list their tools.
+    refused_call: Mutex<Option<String>>,
 }
 
 impl fmt::Debug for Account {
@@ -616,6 +619,7 @@ impl SignIns {
                     renewing: tokio::sync::Mutex::new(()),
                     challenge: Mutex::new(None),
                     too_little: Mutex::new(None),
+                    refused_call: Mutex::new(None),
                 })
             })
             .clone()
@@ -671,8 +675,20 @@ impl SignIns {
         UpstreamError::SignIn
     }
 
-    /// The server works without a sign-in, or has a key instead: whatever it
-    /// said about one before no longer counts.
+    /// A call was refused, so connecting without a sign-in proves nothing.
+    pub(crate) fn call_refused(&self, server: Uuid, url: &str) {
+        *lock(&self.account_of(server).refused_call) = Some(url.to_owned());
+    }
+
+    /// The server connected without a sign-in.
+    pub(crate) fn connected_without(&self, server: Uuid, url: &str) {
+        if lock(&self.account_of(server).refused_call).as_deref() != Some(url) {
+            self.not_needed(server);
+        }
+    }
+
+    /// The server has a key, or works without a sign-in: whatever it said
+    /// about one before no longer counts.
     pub(crate) fn not_needed(&self, server: Uuid) {
         if !lock(&self.flows).contains_key(&server) {
             self.states
@@ -684,6 +700,7 @@ impl SignIns {
         let account = self.account_of(server);
         // Another connection with a sign-in that grants too little changes
         // nothing: the user still has to sign in again.
+        *lock(&account.refused_call) = None;
         let too_little = *lock(&account.too_little);
         let still = too_little.is_some() && too_little == account.known().map(|saved| saved.id);
         if !still && !lock(&self.flows).contains_key(&server) {

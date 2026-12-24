@@ -39,50 +39,6 @@ struct ChatPane: View {
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
-            if !displaysChanges, !projectUnavailable, let chat = session.openChat, !chat.isMirror {
-                if let worker = chat.transcript.state.live.worker, worker.creator == chat.id {
-                    WorkerStartCard(card: worker) { edit in
-                        switch chat.target {
-                        case .mac(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
-                        case .device(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
-                        }
-                    }
-                    .id(worker.id)
-                }
-                let proposals = chat.transcript.state.live.proposals
-                if !proposals.isEmpty {
-                    ConfigurationProposals(
-                        proposals: proposals, target: chat.target, settings: session.settings,
-                        device: session.name(of: chat.place))
-                        .id(ObjectIdentifier(chat))
-                }
-                if chat.place == .mac, let project = summary?.projectId {
-                    ForEach(session.settings.endedSignIns(in: project), id: \.id) { server in
-                        SignInAgainCard(server: server, settings: session.settings)
-                    }
-                }
-                if case .mac(let core) = chat.target {
-                    ListedServersOffer(chat: chat.id, core: core)
-                        .id(chat.id)
-                }
-                // Cards the policy asks for on this chat's gateway calls
-                // (run_outside_sandbox and other Aitvaras tools). Shown
-                // here, not only on the Activity page: unseen, they waited
-                // until a new message stopped the turn (S1).
-                let cards = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
-                if !cards.isEmpty {
-                    ScrollView {
-                        VStack(spacing: AitvarasTokens.Space.md) {
-                            ForEach(cards) { ApprovalCardBox(card: $0, session: session) }
-                        }
-                        .frame(maxWidth: Appearance.shared.chatSize * AitvarasTokens.ChatRatio.columnWidth)
-                        .padding(AitvarasTokens.Space.lg)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .frame(maxHeight: 360)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
             if displaysChanges, let changes {
                 ChangesPane(model: changes, session: session)
                     .task(id: summary?.state) { await changes.refresh() }
@@ -122,7 +78,8 @@ struct ChatPane: View {
                 if let chat = session.openChat {
                     // Keyed by the object, not the chat's ID: a chat and its
                     // copy share the ID but not the transcript view.
-                    TranscriptArea(chat: chat, bottomInset: barHeight)
+                    TranscriptArea(session: session, chat: chat, bottomInset: barHeight, showsCards: !projectUnavailable,
+                        project: summary?.projectId)
                         .id(ObjectIdentifier(chat))
                 } else {
                     emptyTranscript.padding(.bottom, barHeight)
@@ -254,7 +211,7 @@ struct ChatPane: View {
     private var header: some View {
         PaneHeader {
             if let summary {
-                GlyphIcon(name: summary.glyph, state: DotState(summary.state))
+                GlyphIcon(name: summary.glyph, state: summary.dot)
                 PaneTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)")
                 if let worktree = summary.worktree, !worktree.gone {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
@@ -495,14 +452,42 @@ extension View {
 
 /// The transcript list with "Jump to latest" while scrolled back.
 private struct TranscriptArea: View {
+    let session: AppSession
     let chat: OpenChat
     let bottomInset: CGFloat
+    let showsCards: Bool
+    let project: String?
+    /// Servers the project's `.mcp.json` lists, while the user hasn't
+    /// answered that offer. Only for chats on this Mac: the file and its
+    /// commands are on the device the chat runs on.
+    @State private var offered: [String] = []
 
     private var follow: TranscriptFollowState { chat.transcript.state }
 
+    /// Cards that aren't rows of the transcript. A copy of another device's
+    /// chat has none.
+    private var cards: ChatCards? {
+        guard showsCards, !chat.isMirror else { return nil }
+        let live = follow.live
+        let worker = live.worker.flatMap { $0.creator == chat.id ? $0 : nil }
+        let approvals = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
+        let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
+        guard worker != nil || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
+        else { return nil }
+        return ChatCards(
+            session: session, chat: chat, worker: worker, proposals: live.proposals, signIns: signIns,
+            approvals: approvals, offered: offered, answerOffer: answerOffer)
+    }
+
+    private func answerOffer(_ review: Bool) async throws {
+        guard case .mac(let core) = chat.target else { return }
+        _ = try await core.answerListedServers(chat: chat.id, review: review)
+        offered = []
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            TranscriptListView(controller: chat.transcript, bottomInset: bottomInset)
+            TranscriptListView(controller: chat.transcript, bottomInset: bottomInset, cards: cards)
                 .padding(.top, AitvarasTokens.Space.sm)
             if !follow.isFollowing {
                 JumpToLatest(newer: follow.newer) { chat.transcript.jumpToLatest() }
@@ -512,15 +497,24 @@ private struct TranscriptArea: View {
             }
         }
         .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .linear(duration: AitvarasTokens.Duration.fast), value: follow.isFollowing)
+        .task {
+            // A file that can't be read is no offer.
+            guard case .mac(let core) = chat.target, !chat.isMirror else { return }
+            offered = (try? await core.listedServers(chat: chat.id)) ?? []
+        }
     }
 }
 
 struct TranscriptListView: NSViewRepresentable {
     let controller: TranscriptListController
     var bottomInset: CGFloat = 0
+    var cards: ChatCards?
 
     func makeNSView(context: Context) -> NSScrollView { controller.scrollView }
-    func updateNSView(_ view: NSScrollView, context: Context) { controller.bottomInset = bottomInset }
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        controller.bottomInset = bottomInset
+        controller.setFooter(cards.map { AnyView($0) }, cards: cards?.count ?? 0)
+    }
 }
 
 /// The message field, the agent for a new chat, and Send or Stop.

@@ -5,13 +5,18 @@ import SwiftUI
 /// The draft stays editable until the owner records this particular Start.
 struct WorkerStartCard: View {
     let card: WorkerCard
+    var count: () -> String?
     let decide: (WorkerEdit?) async throws -> Void
     @State private var edit: WorkerEdit
     @State private var submitting = false
     @State private var error: String?
 
-    init(card: WorkerCard, decide: @escaping (WorkerEdit?) async throws -> Void) {
+    init(
+        card: WorkerCard, count: @escaping () -> String? = { nil },
+        decide: @escaping (WorkerEdit?) async throws -> Void
+    ) {
         self.card = card
+        self.count = count
         self.decide = decide
         _edit = State(initialValue: card.edit)
     }
@@ -50,6 +55,7 @@ struct WorkerStartCard: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
             HStack {
                 Text(title).font(.headline)
+                if let count = count() { WaitingCount(text: count) }
                 Spacer()
                 if card.state != .starting {
                     Button(card.state == .started || card.state == .failed ? "Dismiss" : "Cancel") {
@@ -103,7 +109,6 @@ struct WorkerStartCard: View {
         .disabled(submitting)
         .padding(AitvarasTokens.Space.md)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, AitvarasTokens.Space.md)
     }
 
     private var canUseWorktree: Bool {

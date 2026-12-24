@@ -52,6 +52,7 @@ pub mod streaming;
 mod subscription;
 pub mod transcript;
 pub mod turn_activity;
+mod turn_facts;
 pub mod turn_flow;
 pub mod usage;
 mod window;
@@ -127,6 +128,7 @@ pub use transcript::{
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
 };
+pub use turn_facts::{CheckResult, FileChange};
 pub use turn_flow::{
     HandoverChoice, QueuedMessage, ReturnedMessage, StopActions, TurnAction, UsageLimitOptions,
 };

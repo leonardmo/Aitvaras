@@ -215,6 +215,13 @@ fn memory_ids(text: &str) -> Value {
     serde_json::json!({ "memories": ids })
 }
 
+/// The ID of the proposal a call made; the rest of its answer isn't kept.
+fn proposal_id(text: &str) -> String {
+    text.rsplit_once("Proposal ID: ")
+        .and_then(|(_, id)| Uuid::try_parse(id.trim().get(..36)?).ok())
+        .map_or_else(String::new, |id| id.to_string())
+}
+
 /// Keep only typed result references. UUIDs in titles, memory text and
 /// error strings are not references.
 fn memory_result(text: &str) -> Value {
@@ -527,9 +534,9 @@ impl Transcript {
                     if let Some(text) = output_text(output) {
                         *shown = if is_memory_call(name, input) {
                             memory_result(&text).to_string()
-                        } else if is_configuration_proposal_call(name, input)
-                            || history_call(name, input).is_some()
-                        {
+                        } else if is_configuration_proposal_call(name, input) {
+                            proposal_id(&text)
+                        } else if history_call(name, input).is_some() {
                             String::new()
                         } else {
                             text
