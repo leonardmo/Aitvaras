@@ -591,6 +591,9 @@ async fn start(
         }
         McpTransport::Http { url, headers } => {
             let (http, config) = http_client(&record.definition, url, headers, &environment)?;
+            if environment.account.is_none() {
+                sign_ins.not_needed(record.id);
+            }
             let connect = async {
                 let signed_in = match &environment.account {
                     Some(account) => {
@@ -621,6 +624,8 @@ async fn start(
                     Ok(service) => {
                         if has_token {
                             sign_ins.connected(record.id);
+                        } else {
+                            sign_ins.not_needed(record.id);
                         }
                         Ok(service)
                     }

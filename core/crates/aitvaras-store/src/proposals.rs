@@ -141,11 +141,11 @@ impl Transport {
             return Err(refused);
         }
         match url::Url::parse(url) {
-            Ok(real) if real.username().is_empty() && real.password().is_none() => {
+            Ok(real) => {
                 *url = real.into();
                 Ok(())
             }
-            _ => Err(refused),
+            Err(_) => Err(refused),
         }
     }
 
