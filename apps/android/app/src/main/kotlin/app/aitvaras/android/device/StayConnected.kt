@@ -83,12 +83,13 @@ class StayConnected : Service() {
         // A sleeping phone's timers stand still, so without this a connection that died in the night stays unnoticed.
         getSystemService(AlarmManager::class.java)
             .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + LOOK_EVERY_MS, nextLook(this))
-        val session = (application as? AitvarasApp)?.session ?: return
+        val app = application as? AitvarasApp ?: return
+        if (app.session == null) return
         val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aitvaras:look")
         awake.acquire(LOOK_MS)
         scope.launch {
             try {
-                session.look()
+                app.lookForNews()
             } finally {
                 if (awake.isHeld) awake.release()
             }

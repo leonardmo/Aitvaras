@@ -57,8 +57,6 @@ class AitvarasApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // No backup copy ever leaves the phone, also from a tool that ignores the manifest.
-        val state = File(noBackupFilesDir, "state")
         main.launch {
             try {
                 val opened = Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this@AitvarasApp), SharedFiles(this@AitvarasApp), main)
@@ -70,8 +68,7 @@ class AitvarasApp : Application() {
                         opened.inFront = true
                         resting?.cancel()
                         opened.rest(false)
-                        // The Keystore may only have been busy, as after a restart.
-                        if (opened.devicesProblem != null) main.launch { connect(opened, state) }
+                        main.launch { connectAfterProblem(opened) }
                     }
 
                     override fun onStop(owner: LifecycleOwner) {
@@ -92,14 +89,29 @@ class AitvarasApp : Application() {
                 registerReceiver(dark, IntentFilter(Intent.ACTION_SCREEN_OFF))
                 saved?.let(opened::restore)
                 wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
-                connect(opened, state)
+                connect(opened)
             } catch (error: Exception) {
                 problem = error.words()
             }
         }
     }
 
-    private suspend fun connect(session: Session, state: File) {
+    // No backup copy ever leaves the phone, also from a tool that ignores the manifest.
+    private val state by lazy { File(noBackupFilesDir, "state") }
+
+    /** The Keystore may only have been busy, as after a restart. */
+    private suspend fun connectAfterProblem(session: Session) {
+        if (session.devicesProblem != null) connect(session)
+    }
+
+    /** Asks the devices for news now, for the service that keeps the app connected. */
+    suspend fun lookForNews() {
+        val session = session ?: return
+        connectAfterProblem(session)
+        session.look()
+    }
+
+    private suspend fun connect(session: Session) {
         session.connect(
             keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
             peers = File(state, "peers.json"),

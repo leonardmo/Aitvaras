@@ -345,12 +345,16 @@ class Session(
     /** Whether the list of paired devices has been read. */
     private var knowsDevices by mutableStateOf(false)
 
-    /** Whether to stay connected in the background: with a device to hear from, unless the user switched it off. Null until that is known. */
+    /**
+     * Whether to stay connected in the background: with a device to hear from, unless the user switched it off. Null
+     * until that is known, also while the device key can't be read: that may pass, and must not switch it off for good.
+     */
     val staysConnected: Boolean?
         get() = when {
-            devicesProblem != null -> false
-            !knowsDevices || !settings.hasLoaded -> null
-            else -> devices.isNotEmpty() && (settings.rows.firstOrNull { it.id == STAY_CONNECTED }?.let { SettingValues.bool(it.valueJson) } ?: true)
+            !settings.hasLoaded -> null
+            settings.rows.firstOrNull { it.id == STAY_CONNECTED }?.let { SettingValues.bool(it.valueJson) } == false -> false
+            devicesProblem != null || !knowsDevices -> null
+            else -> devices.isNotEmpty()
         }
 
     /** The app is off the screen: its devices send only what can become a notification. */

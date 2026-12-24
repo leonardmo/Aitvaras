@@ -78,7 +78,13 @@ import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.QueuedMessage
+import uniffi.aitvaras_viewmodels.SettingControl
+import uniffi.aitvaras_viewmodels.SettingRow
+import uniffi.aitvaras_viewmodels.SettingScope
+import uniffi.aitvaras_viewmodels.SettingSensitivity
 import uniffi.aitvaras_viewmodels.SettingsListener
+import uniffi.aitvaras_viewmodels.SettingsPage
+import uniffi.aitvaras_viewmodels.SettingsPatch
 import uniffi.aitvaras_viewmodels.SpanKind
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.WindowRequest
@@ -95,7 +101,9 @@ private class SilentRemote : RemoteCore(NoHandle) {
 /** A core with nothing in it, whose devices the test names. */
 private class SilentCore : AitvarasCore(NoHandle) {
     lateinit var devices: DevicesListener
-    override suspend fun connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) = ""
+    lateinit var settings: SettingsListener
+    var problem: Exception? = null
+    override suspend fun connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) = problem?.let { throw it } ?: ""
     override fun device(device: String): RemoteCore = SilentRemote()
     override fun subscribeActivity(window: WindowRequest, listener: ActivityListener) = WindowScreenSubscription(NoHandle)
     override fun subscribeDevices(listener: DevicesListener) = ScreenSubscription(NoHandle).also { devices = listener }
@@ -105,7 +113,7 @@ private class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeMirrors(listener: MirrorsListener) = ScreenSubscription(NoHandle)
     override fun subscribePermissions(listener: PermissionsListener) = ScreenSubscription(NoHandle)
     override fun subscribeProjects(listener: ProjectsListener) = ScreenSubscription(NoHandle)
-    override fun subscribeSettings(projectId: String?, listener: SettingsListener) = ScreenSubscription(NoHandle)
+    override fun subscribeSettings(projectId: String?, listener: SettingsListener) = ScreenSubscription(NoHandle).also { settings = listener }
 }
 
 private object NoKeys : DeviceKeyStore {
@@ -186,6 +194,32 @@ class ScreensTest {
         core.devices.onPatches(listOf(DevicesPatch.Reset(listOf("1", "2").map { DeviceRow(it, "Server", false, DeviceLink.OFFLINE, null, false, null, null) })))
         compose.setContent { AitvarasTheme(dark = false) { CompositionLocalProvider(LocalDock provides DockState()) { BackLayer(session) } } }
         assertEquals(2, compose.onAllNodes(hasText("Server is offline")).fetchSemanticsNodes().size)
+    }
+
+    /** After a restart the Keystore can be busy: that must not switch "Stay connected" off, which nothing but the open app would undo. */
+    @Test
+    fun aKeyThatCantBeReadYetSwitchesNothingOff() {
+        val context = RuntimeEnvironment.getApplication()
+        val core = SilentCore()
+        val session = Session(core, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
+        fun stay(on: Boolean) = core.settings.onPatches(listOf(SettingsPatch.Reset(listOf(
+            SettingRow(Session.STAY_CONNECTED, "", "", SettingsPage.DEVICE, "", SettingScope.THIS_DEVICE, SettingSensitivity.USER_ONLY, SettingControl.Toggle, "$on", on),
+        ))))
+        stay(true)
+        core.problem = Exception("busy")
+        runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
+        assertTrue(session.devicesProblem != null)
+        assertEquals("not known yet", null, session.staysConnected)
+        stay(false)
+        assertEquals("the user's word counts all the same", false, session.staysConnected)
+
+        stay(true)
+        core.problem = null
+        runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
+        core.devices.onPatches(listOf(DevicesPatch.Reset(emptyList())))
+        assertEquals("nothing to hear from", false, session.staysConnected)
+        core.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("1", "Server", false, DeviceLink.OFFLINE, null, false, null, null)))))
+        assertEquals(true, session.staysConnected)
     }
 
     /** Above the keyboard, a tall request starts below the header; its buttons take scrolling. */
