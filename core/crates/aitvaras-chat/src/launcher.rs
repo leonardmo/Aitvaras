@@ -686,6 +686,7 @@ impl CliLauncher {
             };
             add_setup(&mut spec, setup);
             if connection.is_some() && opens_hosts {
+                let pages = spec.web && spec.gateway_decides();
                 for text in [&mut spec.instructions, &mut spec.first_turn_context]
                     .into_iter()
                     .flatten()
@@ -693,7 +694,7 @@ impl CliLauncher {
                     text.push_str(HOSTS);
                     if !spec.web {
                         text.push_str(HOSTS_WITHOUT_WEB);
-                    } else if spec.gateway_decides() {
+                    } else if pages {
                         text.push_str(HOSTS_NOT_PAGES);
                     }
                     if !host.hosts.is_empty() {
