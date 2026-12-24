@@ -13,9 +13,15 @@ final class Draft {
     var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
     /// Send is on its way.
     var sending = false
+    /// The chat's draft this one went into when its chat started.
+    @ObservationIgnored fileprivate var continued: Draft?
     @ObservationIgnored fileprivate var changed: (Draft) -> Void = { _ in }
 
     init(_ place: DraftPlace) { self.place = place }
+
+    /// Where something that began here belongs now: a file picked or dropped
+    /// while the chat started goes into the chat.
+    var current: Draft { continued?.current ?? self }
 
     var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -91,7 +97,8 @@ final class Drafts {
     }
 
     /// What is still in `draft` goes on in `place`, whose field the user
-    /// sees now.
+    /// sees now, and so does what is added to it later. Its own place
+    /// starts afresh.
     func move(_ draft: Draft, to place: DraftPlace) {
         let target = self[place]
         guard target !== draft else { return }
@@ -99,6 +106,8 @@ final class Drafts {
         target.staged = draft.staged + target.staged
         draft.text = ""
         draft.staged = []
+        draft.continued = target
+        all[draft.place] = nil
     }
 
     /// Reads what was unsent when the app closed. Saves wait for it.

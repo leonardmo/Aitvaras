@@ -836,7 +836,7 @@ public final class AppSession {
         name: String, in draft: Draft, _ work: @escaping @Sendable () async throws -> AttachmentView
     ) {
         let item = StagedAttachment(name: name, state: .staging)
-        draft.staged.append(item)
+        draft.current.staged.append(item)
         Task {
             let state: StagedAttachment.State
             do {

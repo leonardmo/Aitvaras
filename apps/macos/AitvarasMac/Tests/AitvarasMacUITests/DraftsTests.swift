@@ -187,6 +187,41 @@ final class DraftsTests: XCTestCase {
         await session.close()
     }
 
+    func testFilesAddedAroundAStartEndUpInTheNewChat() async throws {
+        let session = try await open()
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-draft-\(UUID().uuidString).txt")
+        try Data("hello".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        // Nothing added: the sent message doesn't show up again.
+        session.draft.text = "First"
+        await sendNew(session) { _ in }
+        XCTAssertNotNil(session.openChat)
+        XCTAssertEqual(session.draft.text, "")
+
+        // Added during the start, and with a picker that was still open.
+        session.select(.newChat(project: nil))
+        session.draft.text = "Second"
+        let old = session.draft
+        await sendNew(session) { session.attach(files: [file], to: $0) }
+        XCTAssertNotNil(session.openChat)
+        session.attach(files: [file], to: old)
+        XCTAssertEqual(session.draft.staged.count, 2)
+        try await until("the files") { session.draft.ready.count == 2 }
+        XCTAssertTrue(session.draft.staged.allSatisfy { $0.core?.path.map(FileManager.default.fileExists) == true })
+
+        // The next new chat starts with nothing, and works as before.
+        session.select(.newChat(project: nil))
+        XCTAssertTrue(session.draft.staged.isEmpty)
+        XCTAssertFalse(session.draft === old)
+        session.draft.text = "Third"
+        await session.close()
+        let again = try await open()
+        XCTAssertEqual(again.draft.text, "Third")
+        await again.close()
+    }
+
     func testAnEditThatEndsGoesToTheChatItWasIn() async throws {
         let session = try await open()
         let first = try await startChat(session, "One")
