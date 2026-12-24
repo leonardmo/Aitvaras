@@ -980,6 +980,7 @@ mod conversation_tests {
         let row = TranscriptRow {
             seq: 1,
             grouped: false,
+            details: false,
             activity: None,
             item: TranscriptItem::Conversation {
                 id: "example".into(),

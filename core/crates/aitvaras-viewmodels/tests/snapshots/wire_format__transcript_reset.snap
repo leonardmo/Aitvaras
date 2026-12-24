@@ -47,7 +47,11 @@ expression: fresh.patches()
           "thinking": null,
           "startedMs": 1796083200000,
           "stoppedMs": 1796083200000,
-          "waitedMs": 0
+          "waitedMs": 0,
+          "first": 1,
+          "below": 5,
+          "commands": 0,
+          "memories": 0
         }
       },
       {
@@ -168,7 +172,8 @@ expression: fresh.patches()
             ]
           },
           "commentary": true
-        }
+        },
+        "details": true
       },
       {
         "seq": 3,
@@ -184,7 +189,8 @@ expression: fresh.patches()
             "/tmp/project/build.log"
           ]
         },
-        "grouped": true
+        "grouped": true,
+        "details": true
       },
       {
         "seq": 4,
@@ -197,7 +203,8 @@ expression: fresh.patches()
           "output": "",
           "outputCut": false
         },
-        "grouped": true
+        "grouped": true,
+        "details": true
       },
       {
         "seq": 5,
@@ -211,7 +218,8 @@ expression: fresh.patches()
           "canAllowForProject": false,
           "answered": true,
           "actionable": false
-        }
+        },
+        "details": true
       },
       {
         "seq": 6,

@@ -364,6 +364,43 @@ fn moving_cannot_lose_a_pending_proposal_or_server_review() {
     assert!(stage(&store, chat, "second", vec![theme()]).is_err());
 }
 
+/// Finding 15: a decided proposal is gone for good, also for a store that
+/// opens the file again; one with a server to turn on still needs the user.
+#[test]
+fn only_what_needs_the_user_waits() {
+    let (dir, store, chat) = fixture();
+    let rejected = stage(&store, chat, "first", vec![theme()]).unwrap();
+    let server = stage(&store, chat, "second", changes()).unwrap();
+    let ids = |store: &Store| {
+        store
+            .read(|conn| proposals::waiting(conn, chat))
+            .unwrap()
+            .into_iter()
+            .map(|proposal| proposal.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&store), [rejected, server], "oldest first");
+    assert_eq!(
+        decide(&store, rejected, 1, false).unwrap(),
+        Decision::Rejected
+    );
+    assert_eq!(ids(&store), [server]);
+    decide(&store, server, 1, true).unwrap();
+    assert_eq!(
+        ids(&store),
+        [server],
+        "its server still has to be turned on"
+    );
+    assert!(
+        store
+            .read(|conn| proposals::has_unresolved(conn, chat))
+            .unwrap()
+    );
+    drop(store);
+    let store = common::open(dir.path(), 1).store;
+    assert_eq!(ids(&store), [server]);
+}
+
 /// An agent started this chat, so its proposal is refused, and the agent
 /// hears where the user can ask instead.
 #[test]

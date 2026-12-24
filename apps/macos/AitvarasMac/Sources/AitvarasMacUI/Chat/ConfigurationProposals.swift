@@ -2,127 +2,83 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
-struct ConfigurationProposals: View {
-    let proposals: [ProposalView]
-    let target: ChatTarget
-    @State private var contentHeight: CGFloat = 120
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-                ForEach(proposals, id: \.id) { proposal in
-                    ConfigurationProposalCard(proposal: proposal, target: target)
-                        .id(proposal.revision)
-                }
-            }
-            .padding(AitvarasTokens.Space.md)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-        }
-        .defaultScrollAnchor(.top)
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(contentHeight, 290))
-    }
-}
-
-private struct ConfigurationProposalCard: View {
+/// A configuration proposal that needs the user (settings-and-proposals.md):
+/// what changes, then the answer, then the check of a new server. It goes
+/// once it's decided; the details keep it with the answer.
+struct ConfigurationProposalCard: View {
     let proposal: ProposalView
-    let target: ChatTarget
-    @State private var expanded: Bool
+    /// None in the gallery.
+    let target: ChatTarget?
+    var count: @MainActor () -> String? = { nil }
     @State private var credentials: [ProposalFieldView: String] = [:]
     @State private var submitting = false
     @State private var error: String?
 
-    init(proposal: ProposalView, target: ChatTarget) {
-        self.proposal = proposal
-        self.target = target
-        _expanded = State(initialValue: proposal.status == "pending")
-    }
+    private var pending: Bool { proposal.status == "pending" }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-                if proposal.revision > 1, proposal.status == "pending" {
-                    Text("The previous values changed. Review this updated proposal.")
-                }
-                ForEach(Array(proposal.changes.enumerated()), id: \.offset) { _, change in
-                    VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
-                        Text(change.label).fontWeight(.semibold)
-                        Text("Before \(change.before)").foregroundStyle(.secondary)
-                        Text("After \(change.after)").textSelection(.enabled)
-                        if let warning = change.warning {
-                            Label(warning, systemImage: "exclamationmark.triangle")
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            CardHead(
+                symbol: "slider.horizontal.3",
+                title: pending ? "Change your configuration?" : "Finish setting up",
+                subtitle: pending && proposal.revision > 1 ? "The previous values changed. Review this update." : nil,
+                tone: .needsYou, count: count())
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
+                if pending {
+                    ForEach(Array(proposal.changes.enumerated()), id: \.offset) { _, change in row(change) }
                 }
                 ForEach(proposal.servers, id: \.id) { server in
                     ConfigurationServerReview(proposal: proposal.id, server: server, target: target)
                 }
-                if proposal.status == "pending" {
+                if pending {
                     ForEach(proposal.fields, id: \.self) { field in
                         SecureField("\(field.server): \(field.field)", text: Binding(
                             get: { credentials[field, default: ""] },
                             set: { credentials[field] = $0 }
                         ))
+                        .textFieldStyle(.roundedBorder)
                     }
-                    if let error {
-                        Text(error).foregroundStyle(.red)
-                    }
-                    HStack {
-                        Button("Reject") { decide(approve: false) }
-                            .buttonStyle(.aitvaras(.secondary))
-                        Button("Approve") { decide(approve: true) }
-                            .buttonStyle(.aitvaras(.primary))
-                            .disabled(proposal.fields.contains { credentials[$0, default: ""].isEmpty })
-                    }
-                    .disabled(submitting)
                 }
-                if proposal.status == "rejected" {
-                    if proposal.mayRepeat {
-                        Text("The agent can draft this proposal again.")
-                    } else {
-                        Button("Allow Proposal Again", action: allowAgain)
-                            .buttonStyle(.aitvaras(.secondary))
-                            .disabled(submitting)
-                    }
-                    if let error { Text(error).foregroundStyle(AitvarasTokens.Color.Accent.destructive) }
+                if let error {
+                    Text(error).foregroundStyle(AitvarasTokens.Color.Accent.destructive)
                 }
             }
-            .padding(.top, AitvarasTokens.Space.sm)
-        } label: {
-            Text(title).fontWeight(.semibold)
-        }
-        .padding(AitvarasTokens.Space.md)
-        .glassPanel(radius: AitvarasTokens.Radius.lg)
-        .onChange(of: proposal.status) {
-            credentials.removeAll()
-            expanded = proposal.status == "pending" || !proposal.servers.isEmpty
-        }
-    }
-
-    private var title: String {
-        switch proposal.status {
-        case "approved": "Configuration proposal approved"
-        case "rejected": "Configuration proposal rejected"
-        default: "Review configuration changes"
-        }
-    }
-
-    private func allowAgain() {
-        submitting = true
-        error = nil
-        Task {
-            defer { submitting = false }
-            do {
-                switch target {
-                case .mac(let core):
-                    try await core.allowProposalAgain(id: proposal.id, revision: proposal.revision)
-                case .device(let core):
-                    try await core.allowProposalAgain(id: proposal.id, revision: proposal.revision)
+            .font(.system(size: AitvarasTokens.Text.body))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, AitvarasTokens.Space.lg)
+            .padding(.bottom, 14)
+            if pending {
+                CardLine()
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    Spacer(minLength: 0)
+                    Button("Reject") { decide(approve: false) }
+                        .buttonStyle(.aitvaras(.secondary))
+                    Button("Approve") { decide(approve: true) }
+                        .buttonStyle(.aitvaras(.primary))
+                        .disabled(proposal.fields.contains { credentials[$0, default: ""].isEmpty })
                 }
-            } catch {
-                self.error = error.localizedDescription
+                .disabled(submitting)
+                .padding(.horizontal, AitvarasTokens.Space.lg)
+                .padding(.vertical, 10)
             }
         }
+        .background { CardSurface(tone: .needsYou) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Needs you: configuration changes")
+        .onChange(of: proposal.status) { credentials.removeAll() }
+    }
+
+    private func row(_ change: ProposalChangeView) -> some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+            Text(verbatim: change.label).fontWeight(AitvarasTokens.FontWeight.semibold)
+            Text(verbatim: "Before: \(change.before)").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            Text(verbatim: "After: \(change.after)").textSelection(.enabled)
+            if let warning = change.warning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(AitvarasTokens.Color.Risk.text)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func decide(approve: Bool) {
@@ -141,6 +97,7 @@ private struct ConfigurationProposalCard: View {
                 case .device(let core):
                     try await core.decideProposal(id: proposal.id, revision: proposal.revision,
                                                   approve: approve, credentials: fields)
+                case nil: break
                 }
                 credentials.removeAll()
             } catch {
@@ -153,7 +110,8 @@ private struct ConfigurationProposalCard: View {
 private struct ConfigurationServerReview: View {
     let proposal: String
     let server: ProposalServerView
-    let target: ChatTarget
+    /// None in the gallery.
+    let target: ChatTarget?
     @State private var choices: [String: ToolMarkKind] = [:]
     @State private var error: String?
     @State private var working = false
@@ -220,6 +178,7 @@ private struct ConfigurationServerReview: View {
                     try await core.reviewProposalServer(proposal: proposal, server: server.id, picks: picks)
                 case .device(let core):
                     try await core.reviewProposalServer(proposal: proposal, server: server.id, picks: picks)
+                case nil: break
                 }
             } catch {
                 self.error = error.localizedDescription

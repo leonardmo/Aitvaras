@@ -194,7 +194,8 @@ private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?) {
     val over = !activity.phase.isActive
     val now = secondsNow(activity.phase == TurnPhase.WORKING && activity.stoppedMs == null)
     val wash = T.Color.workingWash()
-    val shape = CircleShape
+    // Its last sentence may take several lines.
+    val shape = RoundedCornerShape(20.dp)
     val ground = when (activity.phase) {
         TurnPhase.WORKING -> Modifier.runningFlow(T.Duration.runningCycle * 2, wash).border(0.5.dp, T.Color.Line.border(), shape)
         TurnPhase.WAITING -> Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash).border(0.5.dp, T.Color.Line.border(), shape)
@@ -208,7 +209,8 @@ private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?) {
     ) {
         StateDot(activity.phase.dot, size = 11.dp)
         Text(
-            TurnWords.doing(activity), Modifier.weight(1f, fill = false), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            TurnWords.doing(activity), Modifier.weight(1f, fill = false).then(if (over) Modifier.padding(vertical = T.Space.s) else Modifier), color = ink,
+            maxLines = if (over) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
             style = TypeRole.Body.style(if (over) T.FontWeight.regular else T.FontWeight.medium),
         )
         activity.workedMs(now)?.let { Text(clock(it), color = T.Color.Text.secondary(), maxLines = 1, style = TypeRole.Body.style().steady()) }
@@ -258,7 +260,10 @@ private fun PanelBody(stage: TurnStage, close: () -> Unit) {
             }
         }
         Row(Modifier.padding(start = T.Space.md, end = T.Space.s, top = T.Space.sm, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-            Narration(TurnWords.narration(activity).orEmpty(), Modifier.weight(1f).height(42.dp * large))
+            val said = TurnWords.narration(activity).orEmpty()
+            // What came of it is never cut.
+            if (activity.phase.isActive) Narration(said, Modifier.weight(1f).height(42.dp * large))
+            else Text(said, Modifier.weight(1f).heightIn(min = 42.dp * large), color = T.Color.Text.primary(), style = TypeRole.Row.style())
             AitvarasButton("History", kind = if (history) ButtonKind.Secondary else ButtonKind.Plain, small = true) { history = !history }
         }
     }

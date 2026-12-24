@@ -6055,6 +6055,11 @@ public struct ChatSummary: Equatable, Hashable {
      * A mode chosen during the running turn, which applies when it ends.
      */
     public var pendingMode: ChatMode?
+    /**
+     * A configuration proposal waits for the user, whatever the chat's
+     * turn does. An older peer sends none.
+     */
+    public var proposalWaits: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6101,7 +6106,11 @@ public struct ChatSummary: Equatable, Hashable {
          */fullAccessEndsMs: UInt64? = nil, 
         /**
          * A mode chosen during the running turn, which applies when it ends.
-         */pendingMode: ChatMode? = nil) {
+         */pendingMode: ChatMode? = nil, 
+        /**
+         * A configuration proposal waits for the user, whatever the chat's
+         * turn does. An older peer sends none.
+         */proposalWaits: Bool = false) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -6123,6 +6132,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.effort = effort
         self.fullAccessEndsMs = fullAccessEndsMs
         self.pendingMode = pendingMode
+        self.proposalWaits = proposalWaits
     }
 
     
@@ -6161,7 +6171,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
                 fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
-                pendingMode: FfiConverterOptionTypeChatMode.read(from: &buf)
+                pendingMode: FfiConverterOptionTypeChatMode.read(from: &buf), 
+                proposalWaits: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6187,6 +6198,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.pendingMode, into: &buf)
+        FfiConverterBool.write(value.proposalWaits, into: &buf)
     }
 }
 
@@ -6270,6 +6282,71 @@ public func FfiConverterTypeChatWorktree_lift(_ buf: RustBuffer) throws -> ChatW
 #endif
 @Sendable public func FfiConverterTypeChatWorktree_lower(_ value: ChatWorktree) -> RustBuffer {
     return FfiConverterTypeChatWorktree.lower(value)
+}
+
+
+/**
+ * A command that tests or checks, with its latest result in the turn.
+ */
+public struct CheckResult: Equatable, Hashable {
+    public var command: String
+    /**
+     * Missing when the command's result isn't the check's own, as in
+     * `cargo test | tail`.
+     */
+    public var passed: Bool?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(command: String, 
+        /**
+         * Missing when the command's result isn't the check's own, as in
+         * `cargo test | tail`.
+         */passed: Bool?) {
+        self.command = command
+        self.passed = passed
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CheckResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCheckResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CheckResult {
+        return
+            try CheckResult(
+                command: FfiConverterString.read(from: &buf), 
+                passed: FfiConverterOptionBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CheckResult, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.command, into: &buf)
+        FfiConverterOptionBool.write(value.passed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCheckResult_lift(_ buf: RustBuffer) throws -> CheckResult {
+    return try FfiConverterTypeCheckResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCheckResult_lower(_ value: CheckResult) -> RustBuffer {
+    return FfiConverterTypeCheckResult.lower(value)
 }
 
 
@@ -6659,6 +6736,75 @@ public func FfiConverterTypeDeviceRow_lift(_ buf: RustBuffer) throws -> DeviceRo
 #endif
 @Sendable public func FfiConverterTypeDeviceRow_lower(_ value: DeviceRow) -> RustBuffer {
     return FfiConverterTypeDeviceRow.lower(value)
+}
+
+
+/**
+ * One file the turn's edits changed. Files a command changed aren't known.
+ */
+public struct FileChange: Equatable, Hashable {
+    public var path: String
+    /**
+     * Lines added and removed, over all its edits. Missing when an edit
+     * didn't say, such as writing over a file that was there before.
+     */
+    public var added: UInt32?
+    public var removed: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(path: String, 
+        /**
+         * Lines added and removed, over all its edits. Missing when an edit
+         * didn't say, such as writing over a file that was there before.
+         */added: UInt32?, removed: UInt32?) {
+        self.path = path
+        self.added = added
+        self.removed = removed
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FileChange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFileChange: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FileChange {
+        return
+            try FileChange(
+                path: FfiConverterString.read(from: &buf), 
+                added: FfiConverterOptionUInt32.read(from: &buf), 
+                removed: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FileChange, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterOptionUInt32.write(value.added, into: &buf)
+        FfiConverterOptionUInt32.write(value.removed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileChange_lift(_ buf: RustBuffer) throws -> FileChange {
+    return try FfiConverterTypeFileChange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFileChange_lower(_ value: FileChange) -> RustBuffer {
+    return FfiConverterTypeFileChange.lower(value)
 }
 
 
@@ -10054,6 +10200,81 @@ public func FfiConverterTypeProposalFieldView_lift(_ buf: RustBuffer) throws -> 
 }
 
 
+/**
+ * A proposal on the row of the call that made it.
+ */
+public struct ProposalLineView: Equatable, Hashable {
+    public var id: String
+    public var revision: UInt32
+    public var answer: ProposalAnswer
+    /**
+     * The agent may make a rejected proposal again.
+     */
+    public var mayRepeat: Bool
+    public var changes: [ProposalChangeView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, revision: UInt32, answer: ProposalAnswer, 
+        /**
+         * The agent may make a rejected proposal again.
+         */mayRepeat: Bool, changes: [ProposalChangeView]) {
+        self.id = id
+        self.revision = revision
+        self.answer = answer
+        self.mayRepeat = mayRepeat
+        self.changes = changes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalLineView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalLineView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalLineView {
+        return
+            try ProposalLineView(
+                id: FfiConverterString.read(from: &buf), 
+                revision: FfiConverterUInt32.read(from: &buf), 
+                answer: FfiConverterTypeProposalAnswer.read(from: &buf), 
+                mayRepeat: FfiConverterBool.read(from: &buf), 
+                changes: FfiConverterSequenceTypeProposalChangeView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalLineView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterUInt32.write(value.revision, into: &buf)
+        FfiConverterTypeProposalAnswer.write(value.answer, into: &buf)
+        FfiConverterBool.write(value.mayRepeat, into: &buf)
+        FfiConverterSequenceTypeProposalChangeView.write(value.changes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalLineView_lift(_ buf: RustBuffer) throws -> ProposalLineView {
+    return try FfiConverterTypeProposalLineView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalLineView_lower(_ value: ProposalLineView) -> RustBuffer {
+    return FfiConverterTypeProposalLineView.lower(value)
+}
+
+
 public struct ProposalServerView: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -11260,7 +11481,8 @@ public struct TranscriptLive: Equatable, Hashable {
     public var queue: [QueuedMessage]
     public var worker: WorkerCard?
     /**
-     * Configuration cards wait independently of the running turn.
+     * Configuration proposals that still need the user, oldest first.
+     * They wait independently of the running turn.
      */
     public var proposals: [ProposalView]
     /**
@@ -11308,7 +11530,8 @@ public struct TranscriptLive: Equatable, Hashable {
          * older peer sends none.
          */queue: [QueuedMessage], worker: WorkerCard? = nil, 
         /**
-         * Configuration cards wait independently of the running turn.
+         * Configuration proposals that still need the user, oldest first.
+         * They wait independently of the running turn.
          */proposals: [ProposalView] = [], 
         /**
          * The queue waits for the user (a turn stopped or failed): their next
@@ -11432,6 +11655,13 @@ public struct TranscriptRow: Equatable, Hashable {
      * The turn's activity panel, drawn below this row.
      */
     public var activity: TurnActivity?
+    /**
+     * Belongs to its turn's list of details, which a screen with the panel
+     * below the work (`TurnActivity::below`) shows only when asked. Unlike
+     * `grouped`, also set where the row must be found some other way:
+     * calls with a warning, memory lines, answered cards, longer messages.
+     */
+    public var details: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11444,11 +11674,18 @@ public struct TranscriptRow: Equatable, Hashable {
          */grouped: Bool = false, 
         /**
          * The turn's activity panel, drawn below this row.
-         */activity: TurnActivity? = nil) {
+         */activity: TurnActivity? = nil, 
+        /**
+         * Belongs to its turn's list of details, which a screen with the panel
+         * below the work (`TurnActivity::below`) shows only when asked. Unlike
+         * `grouped`, also set where the row must be found some other way:
+         * calls with a warning, memory lines, answered cards, longer messages.
+         */details: Bool = false) {
         self.seq = seq
         self.item = item
         self.grouped = grouped
         self.activity = activity
+        self.details = details
     }
 
     
@@ -11470,7 +11707,8 @@ public struct FfiConverterTypeTranscriptRow: FfiConverterRustBuffer {
                 seq: FfiConverterUInt64.read(from: &buf), 
                 item: FfiConverterTypeTranscriptItem.read(from: &buf), 
                 grouped: FfiConverterBool.read(from: &buf), 
-                activity: FfiConverterOptionTypeTurnActivity.read(from: &buf)
+                activity: FfiConverterOptionTypeTurnActivity.read(from: &buf), 
+                details: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -11479,6 +11717,7 @@ public struct FfiConverterTypeTranscriptRow: FfiConverterRustBuffer {
         FfiConverterTypeTranscriptItem.write(value.item, into: &buf)
         FfiConverterBool.write(value.grouped, into: &buf)
         FfiConverterOptionTypeTurnActivity.write(value.activity, into: &buf)
+        FfiConverterBool.write(value.details, into: &buf)
     }
 }
 
@@ -11540,6 +11779,34 @@ public struct TurnActivity: Equatable, Hashable {
      * Time spent waiting for the user's answers.
      */
     public var waitedMs: UInt64
+    /**
+     * The turn's first row, and the one the panel belongs below: after all
+     * the work so far, before a card that waits and before the answer. 0 from
+     * an older peer, whose panel goes below the row that carries it.
+     */
+    public var first: UInt64
+    public var below: UInt64
+    /**
+     * The files its edits changed, in the order of their first edit.
+     */
+    public var changes: [FileChange]
+    /**
+     * The tests and checks it ran, each with its latest result.
+     */
+    public var checks: [CheckResult]
+    /**
+     * Commands it ran.
+     */
+    public var commands: UInt32
+    /**
+     * What deserved a second look (D30, D33): one line per call that ran
+     * with a warning.
+     */
+    public var alerts: [String]
+    /**
+     * Memories it saved, changed or moved to the trash.
+     */
+    public var memories: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11570,7 +11837,28 @@ public struct TurnActivity: Equatable, Hashable {
          */stoppedMs: UInt64?, 
         /**
          * Time spent waiting for the user's answers.
-         */waitedMs: UInt64) {
+         */waitedMs: UInt64, 
+        /**
+         * The turn's first row, and the one the panel belongs below: after all
+         * the work so far, before a card that waits and before the answer. 0 from
+         * an older peer, whose panel goes below the row that carries it.
+         */first: UInt64 = UInt64(0), below: UInt64 = UInt64(0), 
+        /**
+         * The files its edits changed, in the order of their first edit.
+         */changes: [FileChange] = [], 
+        /**
+         * The tests and checks it ran, each with its latest result.
+         */checks: [CheckResult] = [], 
+        /**
+         * Commands it ran.
+         */commands: UInt32 = UInt32(0), 
+        /**
+         * What deserved a second look (D30, D33): one line per call that ran
+         * with a warning.
+         */alerts: [String] = [], 
+        /**
+         * Memories it saved, changed or moved to the trash.
+         */memories: UInt32 = UInt32(0)) {
         self.phase = phase
         self.panel = panel
         self.steps = steps
@@ -11582,6 +11870,13 @@ public struct TurnActivity: Equatable, Hashable {
         self.startedMs = startedMs
         self.stoppedMs = stoppedMs
         self.waitedMs = waitedMs
+        self.first = first
+        self.below = below
+        self.changes = changes
+        self.checks = checks
+        self.commands = commands
+        self.alerts = alerts
+        self.memories = memories
     }
 
     
@@ -11610,7 +11905,14 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
                 thinking: FfiConverterOptionString.read(from: &buf), 
                 startedMs: FfiConverterOptionUInt64.read(from: &buf), 
                 stoppedMs: FfiConverterOptionUInt64.read(from: &buf), 
-                waitedMs: FfiConverterUInt64.read(from: &buf)
+                waitedMs: FfiConverterUInt64.read(from: &buf), 
+                first: FfiConverterUInt64.read(from: &buf), 
+                below: FfiConverterUInt64.read(from: &buf), 
+                changes: FfiConverterSequenceTypeFileChange.read(from: &buf), 
+                checks: FfiConverterSequenceTypeCheckResult.read(from: &buf), 
+                commands: FfiConverterUInt32.read(from: &buf), 
+                alerts: FfiConverterSequenceString.read(from: &buf), 
+                memories: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -11626,6 +11928,13 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
         FfiConverterOptionUInt64.write(value.startedMs, into: &buf)
         FfiConverterOptionUInt64.write(value.stoppedMs, into: &buf)
         FfiConverterUInt64.write(value.waitedMs, into: &buf)
+        FfiConverterUInt64.write(value.first, into: &buf)
+        FfiConverterUInt64.write(value.below, into: &buf)
+        FfiConverterSequenceTypeFileChange.write(value.changes, into: &buf)
+        FfiConverterSequenceTypeCheckResult.write(value.checks, into: &buf)
+        FfiConverterUInt32.write(value.commands, into: &buf)
+        FfiConverterSequenceString.write(value.alerts, into: &buf)
+        FfiConverterUInt32.write(value.memories, into: &buf)
     }
 }
 
@@ -16874,6 +17183,79 @@ public func FfiConverterTypeProjectsPatch_lift(_ buf: RustBuffer) throws -> Proj
 
 
 
+public enum ProposalAnswer: Equatable, Hashable {
+    
+    case waiting
+    case approved
+    case rejected
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProposalAnswer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalAnswer: FfiConverterRustBuffer {
+    typealias SwiftType = ProposalAnswer
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalAnswer {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .waiting
+        
+        case 2: return .approved
+        
+        case 3: return .rejected
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProposalAnswer, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .waiting:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .approved:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .rejected:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalAnswer_lift(_ buf: RustBuffer) throws -> ProposalAnswer {
+    return try FfiConverterTypeProposalAnswer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalAnswer_lower(_ value: ProposalAnswer) -> RustBuffer {
+    return FfiConverterTypeProposalAnswer.lower(value)
+}
+
+
+
+
 public enum ReviewStage: Equatable, Hashable {
     
     /**
@@ -18065,7 +18447,11 @@ public enum TranscriptItem: Equatable, Hashable {
         /**
          * The call in plain words, such as "Searched the web", where the
          * tool's name isn't one.
-         */label: String? = nil
+         */label: String? = nil, 
+        /**
+         * The configuration proposal this call made, with the user's
+         * answer.
+         */proposal: ProposalLineView? = nil
     )
     case conversation(id: String, summary: String, detail: String, cancellable: Bool
     )
@@ -18152,7 +18538,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
+        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf), proposal: try FfiConverterOptionTypeProposalLineView.read(from: &buf)
         )
         
         case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf)
@@ -18197,7 +18583,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(commentary, into: &buf)
             
         
-        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files,label):
+        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files,label,proposal):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
@@ -18210,6 +18596,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionTypeMemoryLineView.write(memory, into: &buf)
             FfiConverterSequenceString.write(files, into: &buf)
             FfiConverterOptionString.write(label, into: &buf)
+            FfiConverterOptionTypeProposalLineView.write(proposal, into: &buf)
             
         
         case let .conversation(id,summary,detail,cancellable):
@@ -19479,6 +19866,30 @@ fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeProposalLineView: FfiConverterRustBuffer {
+    typealias SwiftType = ProposalLineView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProposalLineView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProposalLineView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
     typealias SwiftType = ReviewingView?
 
@@ -20264,6 +20675,31 @@ fileprivate struct FfiConverterSequenceTypeChatSummary: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCheckResult: FfiConverterRustBuffer {
+    typealias SwiftType = [CheckResult]
+
+    public static func write(_ value: [CheckResult], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCheckResult.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CheckResult] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CheckResult]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCheckResult.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeCliRow: FfiConverterRustBuffer {
     typealias SwiftType = [CliRow]
 
@@ -20306,6 +20742,31 @@ fileprivate struct FfiConverterSequenceTypeDeviceRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeDeviceRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFileChange: FfiConverterRustBuffer {
+    typealias SwiftType = [FileChange]
+
+    public static func write(_ value: [FileChange], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFileChange.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FileChange] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FileChange]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFileChange.read(from: &buf))
         }
         return seq
     }

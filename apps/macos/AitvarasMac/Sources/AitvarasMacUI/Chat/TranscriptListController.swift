@@ -3,6 +3,7 @@ import AitvarasTokens
 import AppKit
 import QuartzCore
 import Observation
+import SwiftUI
 
 /// What the chat pane shows around the transcript: "Jump to latest" and
 /// the chat's state.
@@ -87,8 +88,22 @@ public final class TranscriptListController: NSObject {
     private var expandedMessages: Set<UInt64> = []
     /// Answers being typed in question cards, by row.
     private var inputs: [UInt64: CardInputs] = [:]
-    /// Activity panels, by the row they belong to.
+    /// Activity panels, by their turn's first row.
     private(set) var panels: [UInt64: TurnPanelModel] = [:]
+    /// Their views: a panel moves down as the work goes on, and must not
+    /// start over in each row.
+    private var panelViews: [UInt64: NSHostingView<TurnPanel>] = [:]
+    /// Turns whose details the user opened.
+    private var openDetails: Set<UInt64> = []
+    /// What a row shows besides its own item, by `seq`.
+    private(set) var placements: [UInt64: Placement] = [:]
+    /// Panels that changed their height inside a batch.
+    private var resizedPanels: Set<UInt64> = []
+    /// Everything that waits for the user, in the order it shows.
+    let waiting = WaitingCards()
+    /// The cards that aren't part of the transcript, below its end.
+    private var footer: NSHostingView<AnyView>?
+    private(set) var footerHeight: CGFloat = 0
 
     public init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
         self.request = request
@@ -148,13 +163,16 @@ public final class TranscriptListController: NSObject {
 
     // MARK: Patches
 
-    /// Rows the table shows: the window, plus streaming text at the end.
-    var tableRowCount: Int { window.rows.count + (window.streaming == nil ? 0 : 1) }
+    /// Rows with text: the window, plus streaming text at the end.
+    private var textRowCount: Int { window.rows.count + (window.streaming == nil ? 0 : 1) }
+
+    /// Rows the table shows: those and the cards below them.
+    var tableRowCount: Int { textRowCount + (footer == nil ? 0 : 1) }
 
     /// Streaming text has the number its message will be stored under, so a
     /// selection in it stays.
     private func seq(ofRow row: Int) -> UInt64? {
-        guard row >= 0, row < tableRowCount else { return nil }
+        guard row >= 0, row < textRowCount else { return nil }
         return row < window.rows.count ? window.rows[row].seq : (window.rows.last?.seq ?? 0) + 1
     }
 
@@ -183,14 +201,14 @@ public final class TranscriptListController: NSObject {
             // Row numbers stay stable, including a question still being answered.
             inputs = inputs.filter { !$0.value.typed.isEmpty || !$0.value.picks.isEmpty || $0.value.sent }
             panels.removeAll()
+            panelViews.removeAll()
         }
         // A panel's news redraws the panel, not its row.
         let redraw = change.updated.filter { seq in
             guard let old = rowsBefore.first(where: { $0.seq == seq }),
                   let index = window.index(of: seq) else { return true }
             let new = window.rows[index]
-            return old.item != new.item || old.grouped != new.grouped
-                || (old.activity == nil) != (new.activity == nil)
+            return old.item != new.item
         }
         // Rows coming back into the window may have changed while they were
         // out of it (the core sends them as new rows, not as updates).
@@ -203,6 +221,10 @@ public final class TranscriptListController: NSObject {
             heights[seq] = nil
         }
         for seq in redraw { inputs[seq] = nil }
+        // Where the panel and the details are now. A row that only gets or
+        // loses the panel keeps what the user typed into it.
+        var moved: (redraw: Set<UInt64>, resize: Set<UInt64>) = ([], [])
+        adjust { moved = updatePlacements() }
         if heights.count > 3 * max(window.rows.count, 50) {
             let first = window.rows.first?.seq ?? 0
             let last = window.rows.last?.seq ?? 0
@@ -210,7 +232,6 @@ public final class TranscriptListController: NSObject {
         }
 
         adjust {
-            updatePanels()
             if change.reset {
                 tableView.reloadData()
             } else {
@@ -243,11 +264,11 @@ public final class TranscriptListController: NSObject {
                     refresh(.streaming)
                 }
                 tableView.endUpdates()
-                let changed = IndexSet(change.updated.compactMap { window.index(of: $0) })
+                let changed = moved.redraw.union(moved.resize).union(change.updated)
                 if !changed.isEmpty {
-                    tableView.noteHeightOfRows(withIndexesChanged: changed)
+                    tableView.noteHeightOfRows(withIndexesChanged: indexes(of: changed))
                     tableView.reloadData(
-                        forRowIndexes: IndexSet(redraw.compactMap { window.index(of: $0) }), columnIndexes: [0])
+                        forRowIndexes: indexes(of: moved.redraw.union(redraw)), columnIndexes: [0])
                 }
             }
             tableView.tile()
@@ -282,6 +303,10 @@ public final class TranscriptListController: NSObject {
             case .trimFront(let gone): keep(0..<Int(gone), above: true)
             case .trimBack(let gone): keep(max(0, count - Int(gone))..<count, above: false)
             case .reset:
+                // Streaming text goes with a jump too.
+                if window.streaming != nil, let seq = seq(ofRow: count), selection.covers(seq) {
+                    selection.keep(seq, layout(ofRow: count).fields)
+                }
                 for row in 0..<count where selection.covers(window.rows[row].seq) { keep(row..<row + 1, above: true) }
             default: break
             }
@@ -290,39 +315,103 @@ public final class TranscriptListController: NSObject {
 
     // MARK: Activity panels
 
-    private func updatePanels() {
-        // A turn that starts above the window has its panel on the first row
-        // in it, which changes as the turn goes on.
-        let anchors = Dictionary(window.rows.compactMap { row in row.activity.map { (row.seq, $0) } }) { $1 }
-        for (seq, activity) in anchors where panels[seq] == nil {
-            guard let started = activity.startedMs,
-                  let old = panels.first(where: { anchors[$0.key] == nil && $0.value.activity.startedMs == started })
-            else { continue }
-            panels[old.key] = nil
-            heights[old.key] = nil
-            old.value.resized = { [weak self] in self?.panelResized(seq) }
-            panels[seq] = old.value
-        }
+    /// What a row shows besides its own item.
+    struct Placement: Equatable {
+        var hidden = false
+        /// The turn whose panel is below the row.
+        var panel: UInt64?
+        /// Whether it is a card that waits for the user.
+        var waits = false
+    }
+
+    private func indexes(of seqs: Set<UInt64>) -> IndexSet { IndexSet(seqs.compactMap { window.index(of: $0) }) }
+
+    /// Finds every panel's place and the rows it stands for (activity-panel.md,
+    /// "Place"). Returns the rows that look different now, and those that
+    /// only have another height. Drops what was measured of them.
+    private func updatePlacements() -> (redraw: Set<UInt64>, resize: Set<UInt64>) {
+        var next: [UInt64: Placement] = [:]
+        next.reserveCapacity(window.rows.count)
+        var turn: UInt64?
+        var turns: Set<UInt64> = []
         for row in window.rows {
-            guard let activity = row.activity else {
-                panels[row.seq] = nil
-                continue
+            var placement = next[row.seq] ?? Placement()
+            if let activity = row.activity {
+                // A turn that starts above the window has its activity on
+                // the first row in it.
+                let key = activity.first == 0 ? row.seq : activity.first
+                turn = key
+                turns.insert(key)
+                updatePanel(key, activity)
+                let place = activity.below == 0 ? row.seq : activity.below
+                if place == row.seq { placement.panel = key } else { next[place, default: Placement()].panel = key }
+            } else if case .user = row.item {
+                turn = nil
             }
-            if let panel = panels[row.seq] {
-                if panel.activity != activity { panel.update(activity) }
-            } else {
-                let panel = TurnPanelModel(activity)
-                panel.resized = { [weak self] in self?.panelResized(row.seq) }
-                panels[row.seq] = panel
-            }
+            let open = turn.map { openDetails.contains($0) } ?? false
+            placement.hidden = row.details ? !open : row.grouped
+            placement.waits = TranscriptLayouts.waits(row.item) && !placement.hidden
+            next[row.seq] = placement
         }
+        for gone in panels.keys where !turns.contains(gone) {
+            panels[gone] = nil
+            panelViews[gone] = nil
+        }
+        var redraw: Set<UInt64> = [], resize: Set<UInt64> = []
+        for row in window.rows {
+            let new = next[row.seq] ?? Placement()
+            if let old = placements[row.seq], old.hidden != new.hidden || old.panel != new.panel {
+                redraw.insert(row.seq)
+            }
+            if let panel = new.panel, resizedPanels.contains(panel) { resize.insert(row.seq) }
+        }
+        resizedPanels = []
+        placements = next
+        // "1 of 3" may take room in a card's head.
+        let cards = window.rows.map(\.seq).filter { next[$0]?.waits == true }
+        if waiting.update(rows: cards) { resize.formUnion(cards) }
+        for seq in redraw.union(resize) { heights[seq] = nil }
+        return (redraw, resize)
+    }
+
+    private func updatePanel(_ key: UInt64, _ activity: TurnActivity) {
+        if let panel = panels[key] {
+            if panel.activity != activity { panel.update(activity) }
+            return
+        }
+        let panel = TurnPanelModel(activity)
+        panel.detailsOpen = openDetails.contains(key)
+        panel.resized = { [weak self] in self?.panelResized(key) }
+        panel.toggleDetails = { [weak self] in self?.toggleDetails(key) }
+        panels[key] = panel
+    }
+
+    private func panelView(_ key: UInt64) -> NSView? {
+        guard let panel = panels[key] else { return nil }
+        if let view = panelViews[key] { return view }
+        let view = NSHostingView(rootView: TurnPanel(model: panel))
+        view.sizingOptions = []
+        panelViews[key] = view
+        return view
+    }
+
+    /// The row a turn's panel is below, if it's in the window.
+    func row(ofPanel key: UInt64) -> Int? {
+        window.rows.firstIndex { placements[$0.seq]?.panel == key }
     }
 
     /// The user opened or closed a panel, or its plan arrived.
-    private func panelResized(_ seq: UInt64) {
-        heights[seq] = nil
+    private func panelResized(_ key: UInt64) {
         // Inside a batch, `apply` does the rest.
-        guard adjusting == 0, let index = window.index(of: seq) else { return }
+        guard adjusting == 0, let index = row(ofPanel: key) else {
+            resizedPanels.insert(key)
+            return
+        }
+        rowResized(index)
+    }
+
+    private func rowResized(_ index: Int) {
+        heights[window.rows[index].seq] = nil
         let anchor = state.isFollowing ? nil : captureAnchorForReveal()
         adjust {
             NSAnimationContext.runAnimationGroup { context in
@@ -334,6 +423,101 @@ public final class TranscriptListController: NSObject {
             restoreAfterReveal(anchor)
         }
     }
+
+    /// Shows or hides a turn's rows above its panel. The panel stays where
+    /// it is on screen, so the button does too.
+    func toggleDetails(_ key: UInt64) {
+        openDetails.formSymmetricDifference([key])
+        panels[key]?.detailsOpen = openDetails.contains(key)
+        let top = scrollView.contentView.bounds.minY
+        let before = row(ofPanel: key).map { tableView.rect(ofRow: $0).maxY - top }
+        let moved = updatePlacements()
+        let rows = indexes(of: moved.redraw.union(moved.resize))
+        adjust {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                tableView.noteHeightOfRows(withIndexesChanged: rows)
+            }
+            tableView.reloadData(forRowIndexes: rows, columnIndexes: [0])
+            tableView.tile()
+            if let before, let index = row(ofPanel: key) {
+                setTop(tableView.rect(ofRow: index).maxY - before)
+            }
+        }
+        // The list may end elsewhere now.
+        userScrolled()
+        fillViewport()
+        tableView.showSelection()
+    }
+
+    // MARK: Cards below the transcript
+
+    /// Shows `view` after the last row, or nothing. `cards` of them wait for
+    /// the user.
+    func setFooter(_ view: AnyView?, cards: Int) {
+        let had = footer != nil
+        // Before the row is gone: its place is still the old one.
+        let anchor = state.isFollowing ? nil : captureAnchorForReveal()
+        if let view {
+            // Its own height, whatever the row has.
+            let measured = AnyView(view
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] in self?.footerResized($0) }
+                .frame(maxHeight: .infinity, alignment: .top))
+            if let footer {
+                footer.rootView = measured
+            } else {
+                let host = NSHostingView(rootView: measured)
+                host.sizingOptions = []
+                footer = host
+                // The table only draws rows with a height; from then on the
+                // view tells its own.
+                footerHeight = ceil(NSHostingController(rootView: view.fixedSize(horizontal: false, vertical: true))
+                    .sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+            }
+        } else {
+            footer = nil
+            footerHeight = 0
+        }
+        // "1 of 3" may take room in the other cards' heads.
+        var resized: Set<UInt64> = []
+        if waiting.update(footer: cards) {
+            resized = Set(window.rows.map(\.seq).filter { placements[$0]?.waits == true })
+            for seq in resized { heights[seq] = nil }
+        }
+        guard had != (footer != nil) || !resized.isEmpty else { return }
+        // A table that hasn't loaded its rows yet counts them now, with this
+        // one: it can't be inserted into them.
+        guard tableView.numberOfRows == textRowCount + (had ? 1 : 0) else {
+            adjust { tableView.reloadData() }
+            return
+        }
+        adjust {
+            if had, footer == nil {
+                tableView.removeRows(at: [textRowCount], withAnimation: [])
+            } else if !had, footer != nil {
+                tableView.insertRows(at: [textRowCount], withAnimation: [])
+            }
+            tableView.noteHeightOfRows(withIndexesChanged: indexes(of: resized))
+            restoreAfterReveal(anchor)
+        }
+    }
+
+    private func footerResized(_ height: CGFloat) {
+        let height = ceil(height)
+        guard footer != nil, height != footerHeight else { return }
+        footerHeight = height
+        let anchor = state.isFollowing ? nil : captureAnchorForReveal()
+        adjust {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                tableView.noteHeightOfRows(withIndexesChanged: [textRowCount])
+            }
+            restoreAfterReveal(anchor)
+        }
+    }
+
+    private func isFooter(_ row: Int) -> Bool { footer != nil && row == textRowCount }
 
     /// Most rows a tail grows to by itself, to fill the window.
     static let mostTailRows: UInt32 = 5_000
@@ -361,7 +545,8 @@ public final class TranscriptListController: NSObject {
         if row < window.rows.count {
             let entry = window.rows[row]
             let selected = entry.seq == findSeq
-            var layout = entry.grouped && !selected
+            let placement = placements[entry.seq]
+            var layout = placement?.hidden == true && !selected
                 ? RowLayout(parts: [])
                 : TranscriptLayouts.layout(
                     entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq,
@@ -369,7 +554,7 @@ public final class TranscriptListController: NSObject {
                 ) { [weak self] in
                     guard let self, let index = window.index(of: entry.seq) else { return }
                     expandedMessages.formSymmetricDifference([entry.seq])
-                    panelResized(entry.seq)
+                    rowResized(index)
                     tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
                 }
             if selected, !findPreview.isEmpty {
@@ -378,7 +563,8 @@ public final class TranscriptListController: NSObject {
                 layout.parts.insert(.text(RowStyle.caption(
                     "Match: " + findPreview, color: AitvarasTokens.Color.Text.link)), at: 0)
             }
-            layout.panel = panels[entry.seq]
+            if placement?.waits == true { layout.count(waiting, .row(entry.seq)) }
+            layout.panel = placement?.panel.flatMap { panels[$0] }
             return layout
         }
         return RowLayout(parts: [])
@@ -404,7 +590,7 @@ public final class TranscriptListController: NSObject {
             return height
         }
         if row >= window.rows.count {
-            return 0
+            return isFooter(row) ? max(footerHeight, 1) : 0
         }
         let seq = window.rows[row].seq
         if let height = heights[seq] { return height }
@@ -771,13 +957,24 @@ extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
     public func tableView(
         _ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int
     ) -> NSView? {
+        if isFooter(row), let footer {
+            let cell = NSTableCellView()
+            footer.frame = cell.bounds
+            footer.autoresizingMask = [.width, .height]
+            cell.addSubview(footer)
+            return cell
+        }
         let view = tableView.makeView(withIdentifier: TranscriptRowView.identifier, owner: nil)
             as? TranscriptRowView ?? TranscriptRowView()
         if let answer = revealAnswer(ofRow: row) {
             show(answer, in: view)
             return view
         }
-        view.show(layout(ofRow: row))
+        var layout = layout(ofRow: row)
+        if row < window.rows.count, let panel = placements[window.rows[row].seq]?.panel {
+            layout.panelView = panelView(panel)
+        }
+        view.show(layout)
         return view
     }
 }

@@ -11,6 +11,8 @@ Notable changes per release. The format follows
 
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
+- Mac: a finished turn ends with a short summary: what was done, the changed
+  files, the tests that ran and what is still open.
 - **Agents read any public web page:** Aitvaras opens it for them, without a
   card in Auto. Pages on your own device or network stay closed.
 - **Web access** in Settings, Chats turns web search and page reading off.
@@ -19,6 +21,10 @@ Notable changes per release. The format follows
 
 ### Changed
 
+- Mac: chats are easier to read. One panel at the end of the chat shows what
+  the agent does, and commands and in-between messages are in its details.
+- Mac: what needs you, configuration proposals included, is right below that
+  panel, with "1 of 3" when several wait.
 - **Auto asks less:** Claude Code's web searches and visits to ordinary web
   pages run without a card or a review. An address that looks like it carries
   a secret or a lot of data, or that isn't a public website, still goes to the
@@ -37,6 +43,8 @@ Notable changes per release. The format follows
   streams and after scrolling, and copies as it reads.
 - Mac: the compact activity card fills the chat's width and says "Waiting for
   you" only when the agent needs you.
+- A configuration proposal you accepted or declined goes away and stays gone.
+- The agent's closing sentence shows once and in full.
 - Web searches and other tool calls show in plain words instead of JSON.
 
 ### Security

@@ -102,7 +102,9 @@ searching.
 
 ### What the user sees
 
-- **A line in the chat for every operation:** saved, changed, trashed, found.
+- **A line for every operation** in the turn's details (the activity panel's
+  list, chat.md): saved, changed, trashed, found. The summary says how many
+  memories changed.
   Each change offers its own Undo, including any memories trashed by a
   replacement. An approved change also shows the current fact and source,
   with Forget and Edit while the memory is in use or archived. Sensitive
