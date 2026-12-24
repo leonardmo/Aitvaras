@@ -996,6 +996,9 @@ pub(crate) fn plan_lines(tool: &str, input: &Value) -> Option<String> {
 }
 
 fn kind(tool: &str) -> ActivityKind {
+    if aitvaras_model::is_open_page(tool) {
+        return ActivityKind::Web;
+    }
     match tool.to_ascii_lowercase().as_str() {
         "bash" | "shell" | "bashoutput" | "killshell" => ActivityKind::Terminal,
         "read" | "notebookread" => ActivityKind::Read,

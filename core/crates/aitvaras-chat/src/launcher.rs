@@ -34,6 +34,8 @@ pub enum LaunchError {
 pub struct LaunchMode {
     pub mode: Mode,
     pub user_started: bool,
+    /// The user's "Web access" setting.
+    pub web: bool,
 }
 
 impl LaunchMode {
@@ -58,6 +60,7 @@ impl Default for LaunchMode {
         LaunchMode {
             mode: Mode::Auto,
             user_started: true,
+            web: true,
         }
     }
 }
@@ -478,6 +481,9 @@ impl CliLauncher {
         spec.model = self.model.clone();
         spec.policy = PermissionPolicy::Ask;
         spec.one_shot = true;
+        // It judges by what it is given; the call it reads never leaves in
+        // a search.
+        spec.web = false;
         Ok(spec)
     }
 
@@ -645,6 +651,9 @@ impl CliLauncher {
                 None => SETUP_WITHOUT_TOOLS,
             };
             add_setup(&mut spec, setup);
+            if kind == AgentKind::Claude && spec.web && spec.gateway_decides() {
+                spec.instructions.get_or_insert_default().push_str(PAGES);
+            }
         }
         // Outside the sandbox both CLIs read the shell files themselves.
         let shell = match sandbox::for_launch(kind, &spec, &host) {
@@ -760,6 +769,13 @@ as /mcp, /config and /permissions, `claude mcp add`, `codex mcp`, and its config
 home folder. Never send the user to a terminal or a slash command for it, and don't edit those \
 files for it.";
 
+/// Claude Code loads the gateway's tools only when it looks for them, and
+/// without its own page tool (D36) it tries `curl` first. It hears this at
+/// every launch, so it holds while web access is on. Codex has its provider's.
+pub const PAGES: &str = "\n\n\
+To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
+page; curl and other commands reach only a few hosts.";
+
 /// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
 /// keep the instructions it started with, the other one of the two among
 /// them, so it hears it in its first turn too, like the rest of what
@@ -805,6 +821,7 @@ fn chat_spec(cwd: &Path, mode: LaunchMode, profile: Profile) -> LaunchSpec {
     let mut spec = LaunchSpec::new(cwd, profile);
     spec.policy = mode.policy();
     spec.unsandboxed = !mode.sandboxed();
+    spec.web = mode.web;
     spec.instructions = Some(format!("{CHAT_DISPLAY}\n\n{NARRATION}"));
     spec
 }
@@ -851,6 +868,12 @@ mod tests {
         assert!(
             !codex_args.iter().any(|arg| arg.contains("mcp_servers.")),
             "{codex_args:?}"
+        );
+        // No search either: the call it reads stays with it.
+        assert!(
+            codex_args
+                .iter()
+                .any(|arg| arg == "web_search=\"disabled\"")
         );
         for args in [&claude_args, &codex_args] {
             assert!(
@@ -941,6 +964,7 @@ mod tests {
             let mode = LaunchMode {
                 mode: Mode::Auto,
                 user_started: true,
+                web: true,
             };
             let chat = launcher.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
             assert!(chat.await.is_err());
@@ -1074,6 +1098,16 @@ mod tests {
             launcher.home = Some(home.clone());
             launcher.profile.home = Some(home.clone());
             launcher.parent_env = vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+            // With web access off, nobody hears of the page tool.
+            let off = LaunchMode {
+                web: false,
+                ..LaunchMode::default()
+            };
+            let new = SessionStart::New;
+            let failed = launcher.start(kind, &project, new, off, chat);
+            assert!(failed.await.is_err());
+            let args = std::fs::read_to_string(&got).unwrap();
+            assert!(!args.contains("aitvaras_open_page"), "{args}");
             // The scripts start no session, so the start fails.
             let start = launcher.start(kind, &project, start, LaunchMode::default(), chat);
             assert!(start.await.is_err());
@@ -1086,6 +1120,8 @@ mod tests {
                     "{helper}: {args}"
                 );
             }
+            let pages = args.contains(PAGES.trim());
+            assert_eq!(pages, kind == claude && note == Some(SETUP), "{args}");
         }
     }
 
@@ -1126,6 +1162,7 @@ mod tests {
             let mode = LaunchMode {
                 mode,
                 user_started: true,
+                web: true,
             };
             // The script ends without a word, so the start fails.
             let chat = launcher.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
@@ -1207,10 +1244,12 @@ mod mode_tests {
         let user = |mode| LaunchMode {
             mode,
             user_started: true,
+            web: true,
         };
         let other = |mode| LaunchMode {
             mode,
             user_started: false,
+            web: true,
         };
         assert!(!user(Mode::FullAccess).sandboxed());
         assert!(other(Mode::FullAccess).sandboxed());

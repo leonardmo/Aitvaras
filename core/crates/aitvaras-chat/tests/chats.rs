@@ -1632,6 +1632,32 @@ async fn an_autonomous_turn_is_interrupted_if_its_start_cannot_be_saved() {
     assert!(!s.chat(chat).status.is_active());
 }
 
+/// "Web access" (D36) applies from the next message, as a new mode does.
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_web_access_off_starts_the_agent_again_without_it() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    let id = aitvaras_model::settings::id::WEB_ACCESS;
+    s.store
+        .write(move |ctx| ctx.set_setting(id, None, serde_json::json!(false)))
+        .await
+        .unwrap();
+    s.service.send(chat, "again").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let web: Vec<bool> = fake.modes.lock().unwrap().iter().map(|m| m.web).collect();
+    assert_eq!(web, [true, false]);
+}
+
 /// D14, D31: a new mode applies at the next turn. The running agent keeps
 /// its mode; the next message starts it again in the new one (inside or
 /// outside the sandbox), and the old process ends.
@@ -1655,7 +1681,8 @@ async fn a_new_mode_applies_at_the_next_turn() {
         fake.modes.lock().unwrap()[0],
         LaunchMode {
             mode: Mode::Auto,
-            user_started: true
+            user_started: true,
+            web: true,
         },
         "a project without a choice starts in Auto"
     );
@@ -1675,7 +1702,8 @@ async fn a_new_mode_applies_at_the_next_turn() {
         mode,
         LaunchMode {
             mode: Mode::FullAccess,
-            user_started: true
+            user_started: true,
+            web: true,
         }
     );
     assert!(

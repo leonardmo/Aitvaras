@@ -9,6 +9,8 @@
 //! - [`scenario`]: scripted sessions shared by the recorder and the tests.
 //! - [`record`] and `aitvaras-record`: re-recording fixtures from the
 //!   installed CLIs into sanitized files.
+//! - [`tracker`] and `aitvaras-fake-tracker`: a fake MCP server with a
+//!   browser sign-in.
 //!
 //! Simulated time is tokio's paused clock (`start_paused = true`): no test
 //! sleeps on wall-clock time, and a stuck wait fails at once.
@@ -21,6 +23,7 @@ pub mod replay;
 pub mod sanitize;
 pub mod scenario;
 pub mod sink;
+pub mod tracker;
 
 pub use agent::FakeAgent;
 pub use fakes::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};

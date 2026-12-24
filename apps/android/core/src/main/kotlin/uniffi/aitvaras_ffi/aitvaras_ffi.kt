@@ -85,6 +85,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeLoginRequest
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMarkdown
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMcpServerInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMcpServersListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeMcpSignInsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMemoryChangeRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMemoryEditInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMemoryFilter
@@ -128,6 +129,7 @@ import uniffi.aitvaras_viewmodels.LoginRequest
 import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.McpServerInput
 import uniffi.aitvaras_viewmodels.McpServersListener
+import uniffi.aitvaras_viewmodels.McpSignInsListener
 import uniffi.aitvaras_viewmodels.MemoryChangeRow
 import uniffi.aitvaras_viewmodels.MemoryEditInput
 import uniffi.aitvaras_viewmodels.MemoryFilter
@@ -191,6 +193,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferLoginRequest
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMarkdown
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMcpServerInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMcpServersListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMcpSignInsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMemoryChangeRow
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMemoryEditInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMemoryFilter
@@ -1073,6 +1076,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_mcp_sign_in(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_changes(
@@ -1227,6 +1232,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_states(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_to_mcp_server(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_out_of_mcp_server(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment_data(
@@ -1256,6 +1265,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_memories(
     ): Int
@@ -1480,6 +1491,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_login(`ptr`: Long,`login`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_mcp_sign_in(`ptr`: Long,`serverId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_message(`ptr`: Long,`chatId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,
@@ -1634,6 +1647,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_in_states(`ptr`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_in_to_mcp_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_out_of_mcp_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stage_attachment(`ptr`: Long,`path`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stage_attachment_data(`ptr`: Long,`name`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,
@@ -1663,6 +1680,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_group(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mcp_servers(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mcp_sign_ins(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_memories(`ptr`: Long,`filter`: RustBufferMemoryFilter.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2034,6 +2053,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login() and 0xFFFF) != 7982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_mcp_sign_in() and 0xFFFF) != 28475) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message() and 0xFFFF) != 14730) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2265,6 +2287,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_states() and 0xFFFF) != 21143) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_to_mcp_server() and 0xFFFF) != 30949) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_out_of_mcp_server() and 0xFFFF) != 23781) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment() and 0xFFFF) != 42517) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2308,6 +2336,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() and 0xFFFF) != 3252) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() and 0xFFFF) != 38705) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_memories() and 0xFFFF) != 36026) {
@@ -3426,6 +3457,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `cancelLogin`(`login`: kotlin.String)
     
+    fun `cancelMcpSignIn`(`serverId`: kotlin.String)
+    
     suspend fun `cancelMessage`(`chatId`: kotlin.String, `message`: kotlin.String)
     
     /**
@@ -3762,6 +3795,15 @@ public interface AitvarasCoreInterface {
     suspend fun `signInStates`(): List<CliRow>
     
     /**
+     * Starts a browser sign-in for the user's tap. The page's host and
+     * address arrive through `subscribe_mcp_sign_ins`; open it only on
+     * another tap.
+     */
+    suspend fun `signInToMcpServer`(`serverId`: kotlin.String)
+    
+    suspend fun `signOutOfMcpServer`(`serverId`: kotlin.String)
+    
+    /**
      * Stages a copy of a file for the message being written. Refused,
      * with the limit in the message, when it can't go.
      */
@@ -3830,6 +3872,11 @@ public interface AitvarasCoreInterface {
      * Settings → MCP servers.
      */
     fun `subscribeMcpServers`(`listener`: McpServersListener): ScreenSubscription
+    
+    /**
+     * The browser sign-ins to MCP servers on this device.
+     */
+    fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription
     
     /**
      * The Memory page (D20). Its filters change with `set_filter`.
@@ -4373,6 +4420,20 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         CoreExceptionExternalErrorHandler,
     )
     }
+
+    
+    @Throws(CoreException::class)override fun `cancelMcpSignIn`(`serverId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_mcp_sign_in(
+        it,
+        
+        FfiConverterString.lower(`serverId`),_status)
+}
+    }
+    
+    
 
     
     @Throws(CoreException::class)
@@ -6297,6 +6358,57 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Starts a browser sign-in for the user's tap. The page's host and
+     * address arrive through `subscribe_mcp_sign_ins`; open it only on
+     * another tap.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `signInToMcpServer`(`serverId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_in_to_mcp_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `signOutOfMcpServer`(`serverId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_out_of_mcp_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Stages a copy of a file for the message being written. Refused,
      * with the limit in the message, when it can't go.
      */
@@ -6620,6 +6732,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         it,
         
         FfiConverterTypeMcpServersListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The browser sign-ins to MCP servers on this device.
+     */override fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mcp_sign_ins(
+        it,
+        
+        FfiConverterTypeMcpSignInsListener.lower(`listener`),_status)
 }
     }
     )
@@ -11754,6 +11883,8 @@ public object FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer<
         }
     }
 }
+
+
 
 
 

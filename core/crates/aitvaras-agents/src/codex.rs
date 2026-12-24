@@ -108,7 +108,9 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
         set("features.shell_tool".into(), json!(false));
         set("features.unified_exec".into(), json!(false));
     }
-    if spec.policy == PermissionPolicy::Lockdown {
+    if !spec.web {
+        set("web_search".into(), json!("disabled"));
+    } else if spec.policy == PermissionPolicy::Lockdown {
         set("web_search".into(), json!("live"));
     }
     args.push("app-server".to_owned());

@@ -200,6 +200,7 @@ pub struct SettingDef {
 /// Ids, kept in one place so a typo can't make a second setting.
 pub mod id {
     pub const GENERAL_HISTORY: &str = "chats.generalHistory";
+    pub const WEB_ACCESS: &str = "chats.webAccess";
     pub const CHATS_AGENT: &str = "chats.agent";
     pub const CHATS_MODEL: &str = "chats.model";
     pub const CHATS_EFFORT: &str = "chats.effort";
@@ -353,6 +354,20 @@ pub const REGISTRY: &[SettingDef] = &[
         },
         class: SettingClass::UserOnly,
         default: DefaultValue::Bool(false),
+        ..BASE
+    },
+    SettingDef {
+        id: id::WEB_ACCESS,
+        name: "Web access",
+        hint: "Agents can search the web and open pages. Commands have network rules of their own.",
+        search: &["internet", "search", "browse", "pages", "online"],
+        place: Place {
+            page: Page::Chats,
+            group: "Privacy",
+        },
+        // An agent must not be able to turn it back on.
+        class: SettingClass::UserOnly,
+        default: DefaultValue::Bool(true),
         ..BASE
     },
     SettingDef {

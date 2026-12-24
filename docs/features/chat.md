@@ -317,8 +317,8 @@ issues from that app that are still wanted.
     git only in the project's own repository) is a read: it runs without a
     card in every mode and isn't logged as an effect. A native edit whose
     files all lie in the chat's folder is an edit in the project. Claude Code's
-    web search, and its fetch of an ordinary public address
-    (`web::is_ordinary`), run in Auto and ask in Ask. An address that looks
+    web search, and a visit to an ordinary public address
+    (`address::is_ordinary`), run in Auto and ask in Ask. An address that looks
     like it carries a secret or a lot of data, or that isn't a public
     website, is a change like any other command or native edit, which the
     reviewer judges in Auto; the agent's own explanation in the call

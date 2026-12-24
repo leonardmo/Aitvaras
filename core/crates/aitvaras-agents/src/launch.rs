@@ -586,6 +586,8 @@ pub struct LaunchSpec {
     /// Run without Aitvaras's sandbox (D31). Only honored for Full access
     /// in a chat the user started; see [`crate::sandbox::leaves_sandbox`].
     pub unsandboxed: bool,
+    /// The user's "Web access" setting: off, the CLI's own web tools are too.
+    pub web: bool,
 }
 
 impl LaunchSpec {
@@ -603,6 +605,7 @@ impl LaunchSpec {
             one_shot: false,
             extra_dirs: Vec::new(),
             unsandboxed: false,
+            web: true,
         }
     }
 

@@ -52,7 +52,7 @@ sidebar shows where a setting applies:
 
 | Group | Page | Contains |
 |---|---|---|
-| All devices | Chats | defaults for new chats and user-only access switch for General history (off by default) |
+| All devices | Chats | defaults for new chats and user-only access switch for General history (off by default) and for web access (on by default, D36) |
 | | MCP servers | servers, on or off |
 | | Permissions | what the user always allowed, per project, with Remove |
 | Devices | one page per device | updates, notifications, agents and sign-ins, network, what other devices may use, activity |
@@ -150,8 +150,9 @@ starts disabled. Its connection check lists the discovered tools and the
 user can confirm or tighten their marks before turning the server on.
 The app keeps the definition on this device until that review finishes.
 Servers assigned to this device keep their definition and project scope here.
-OAuth setup and forwarding a device's server to other devices are tracked
-in #123.
+Servers with a browser sign-in: [agents.md](agents.md#mcp-gateway),
+"Signing in to an MCP server". Forwarding a device's server to other devices
+is tracked in #123.
 
 ## Home and attention
 
