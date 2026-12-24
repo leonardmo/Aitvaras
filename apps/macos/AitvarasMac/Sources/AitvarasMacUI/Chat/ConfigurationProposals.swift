@@ -10,8 +10,8 @@ extension ProposalView {
         return changes[0].connect
     }
 
-    /// A server that just connected only tells so.
-    var waits: Bool { connects == nil || status == "pending" || servers.first?.status != "enabled" }
+    /// Servers that just connected only tell so.
+    var waits: Bool { status == "pending" || servers.isEmpty || servers.contains { $0.status != "enabled" } }
 }
 
 extension ChatTarget {
@@ -155,14 +155,15 @@ struct ConfigurationProposalCard: View {
     @State private var error: String?
 
     private var pending: Bool { proposal.status == "pending" }
+    private var tone: CardContent.Tone { proposal.waits ? .needsYou : .quiet }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             CardHead(
                 symbol: "slider.horizontal.3",
-                title: pending ? "Change your configuration?" : "Finish setting up",
+                title: pending ? "Change your configuration?" : proposal.waits ? "Finish setting up" : "All set up",
                 subtitle: pending && proposal.revision > 1 ? "The previous values changed. Review this update." : nil,
-                tone: .needsYou, count: count())
+                tone: tone, count: count())
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 if pending {
                     ForEach(Array(proposal.changes.enumerated()), id: \.offset) { _, change in row(change) }
@@ -203,9 +204,9 @@ struct ConfigurationProposalCard: View {
                 .padding(.vertical, 10)
             }
         }
-        .background { CardSurface(tone: .needsYou) }
+        .background { CardSurface(tone: tone) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Needs you: configuration changes")
+        .accessibilityLabel(proposal.waits ? "Needs you: configuration changes" : "Configuration changes")
         .onChange(of: proposal.status) { credentials.removeAll() }
     }
 

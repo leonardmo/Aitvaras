@@ -13,9 +13,9 @@ use std::time::Duration;
 use aitvaras_chat::ChatError;
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
-    ChatId, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput,
+    ChatId, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput, Trigger,
 };
-use aitvaras_store::mcp::{McpServerRecord, get_mcp_server, servers_in_project};
+use aitvaras_store::mcp::{McpServerRecord, get_mcp_server, list_mcp_servers, servers_in_project};
 use aitvaras_store::proposals::{self, Asks, Proposal, ServerCheck};
 use aitvaras_store::{Change, Store, StoreError, chats};
 use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInState, UpstreamError};
@@ -29,6 +29,7 @@ use crate::mcp_sign_in::{run_for_user, user_action};
 use crate::proposals::{
     ProposalCredential, ServerStep, header_value, is_credential, review_server, save_credential,
 };
+use crate::repo_servers::Listed;
 
 /// What came of trying a server from Settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +50,14 @@ pub enum McpConnection {
 /// How long the agent's turn may still run before it hears of the server
 /// only with the user's next message.
 const CARRY_ON: Duration = Duration::from_secs(10 * 60);
+
+/// A project's own list of servers, not yet answered.
+struct Offer {
+    chat: ChatId,
+    project: ProjectId,
+    folder: String,
+    servers: Vec<Listed>,
+}
 
 /// Reaching a server and changing its key pass the policy as the user's own
 /// action and are in the activity log (D14).
@@ -166,6 +175,7 @@ impl Core {
             (ServerCheck::Ready(_), _) => {
                 let (chat, name) = (approved.provenance.chat, review.name.clone());
                 let project = approved.project;
+                let asked = approved.provenance.trigger == Trigger::Agent;
                 let step = ServerStep::TurnOn(Default::default());
                 let on = review_server(self, gateway, approved, server, step).await;
                 if on.is_err() && self.is_on(proposal, server).await {
@@ -176,7 +186,10 @@ impl Core {
                 let here = self
                     .read_blocking(move |conn| servers_in_project(conn, project))
                     .await?;
+                // A server the user picked from a list isn't the answer to
+                // anything the agent does.
                 if let Some(chat) = chat
+                    && asked
                     && here.iter().any(|on| on.id == server)
                 {
                     self.carry_on(chat, &name);
@@ -233,6 +246,80 @@ impl Core {
         self.check_proposed(gateway, id, server).await
     }
 
+    /// The names of the servers this chat's project lists in its own
+    /// `.mcp.json`, while the user hasn't answered the offer to look at them.
+    /// Nothing is added or started: the file is untrusted input.
+    pub async fn listed_servers(&self, chat: &str) -> Result<Vec<String>, CoreError> {
+        let Some(offer) = self.offer(chat).await? else {
+            return Ok(Vec::new());
+        };
+        Ok(offer
+            .servers
+            .into_iter()
+            .map(|server| server.name)
+            .collect())
+    }
+
+    /// The user's answer. To `review`, each server gets its own card in the
+    /// chat, with what the file says now; Connect and Approve stay theirs.
+    /// Returns how many cards there are.
+    pub async fn answer_listed_servers(&self, chat: &str, review: bool) -> Result<u32, CoreError> {
+        let Some(offer) = self.offer(chat).await? else {
+            return Ok(0);
+        };
+        let (chat, project) = (offer.chat, offer.project);
+        let requests = offer
+            .servers
+            .into_iter()
+            .map(|server| server.into_request(project))
+            .collect();
+        let (folder, device) = (offer.folder, self.store.device_hex());
+        let staged = self
+            .store
+            .write(move |ctx| {
+                proposals::set_list_offered(ctx, &folder)?;
+                if !review {
+                    return Ok(0);
+                }
+                // Without room for all, the offer stays for later.
+                proposals::stage_listed(ctx, chat, project, device, requests)
+            })
+            .await?;
+        Ok(staged as u32)
+    }
+
+    async fn offer(&self, chat: &str) -> Result<Option<Offer>, CoreError> {
+        let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
+        self.read_blocking(move |conn| {
+            let Some(record) = chats::get(conn, chat)? else {
+                return Ok(None);
+            };
+            // Only a chat that could propose servers itself.
+            if !record.user_started || record.archived {
+                return Ok(None);
+            }
+            let Some(folder) = chats::folder(conn, record.project)? else {
+                return Ok(None);
+            };
+            if proposals::list_offered(conn, &folder)? {
+                return Ok(None);
+            }
+            let known: Vec<_> = list_mcp_servers(conn)?
+                .into_iter()
+                .map(|server| server.definition.name.to_lowercase())
+                .collect();
+            let mut servers = crate::repo_servers::read(std::path::Path::new(&folder));
+            servers.retain(|server| !known.contains(&server.name.to_lowercase()));
+            Ok((!servers.is_empty()).then_some(Offer {
+                chat,
+                project: record.project,
+                folder,
+                servers,
+            }))
+        })
+        .await
+    }
+
     /// Settings: tries a server and starts its browser sign-in if it wants
     /// one (Add server, Sign In, Try Again).
     pub async fn connect_mcp_server(
@@ -264,11 +351,16 @@ impl Core {
                 message: "The connection check stopped.".into(),
             });
         };
+        // It lets anyone connect, but refused a call.
+        let refused = matches!(
+            gateway.sign_ins().borrow().get(&server),
+            Some(SignInState::Needed { .. })
+        );
         match result {
-            Ok(tools) => Ok(McpConnection::Connected {
+            Ok(tools) if !refused => Ok(McpConnection::Connected {
                 tools: tools as u32,
             }),
-            Err(UpstreamError::SignIn) => {
+            Ok(_) | Err(UpstreamError::SignIn) => {
                 let started = crate::mcp_sign_in::run(self, gateway.clone(), server, false).await;
                 match gateway.sign_ins().borrow().get(&server) {
                     Some(SignInState::Failed(SignInError::Unsupported)) => {
@@ -416,5 +508,110 @@ async fn a_chat_changed(changes: &mut broadcast::Receiver<Change>) {
             Ok(_) => {}
             Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use aitvaras_agents::launch::{LaunchSpec, Profile};
+    use aitvaras_model::Mode;
+    use aitvaras_testkit::RecordingNotifier;
+    use aitvaras_testkit::tracker::World;
+    use aitvaras_tools::socket::HANDSHAKE;
+    use aitvaras_tools::{CallState, LaunchContext};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::sync::watch;
+
+    use super::*;
+    use crate::proposals::StoredMcpSecrets;
+    use crate::{CoreConfig, GatewayHelper, McpServerInput, McpServerKind};
+
+    /// What an agent gets for its call of a tool.
+    async fn call(core: &Core, dir: &std::path::Path, tool: &str) -> String {
+        let gateway = core.running_gateway().unwrap();
+        let (_sender, state) = watch::channel(CallState {
+            mode: Mode::Ask,
+            turn: Some("turn-1".into()),
+        });
+        let spec = LaunchSpec::new(dir, Profile::default_home("default"));
+        let launch = LaunchContext::new(&spec, "claude", None, Some(ProjectId::GENERAL), state);
+        let registration = gateway.register_launch(launch).unwrap();
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        tokio::spawn(gateway.serve_stream(theirs));
+        let (read, mut write) = tokio::io::split(ours);
+        let hello = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}
+        }});
+        let ready = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": tool, "arguments": {}}});
+        let token = registration.token().expose();
+        let mut lines = BufReader::new(read).lines();
+        for (line, answer) in [
+            (format!("{HANDSHAKE} {token}"), None),
+            (hello.to_string(), Some("\"id\":1")),
+            (ready.to_string(), None),
+            (list.to_string(), Some("\"id\":2")),
+            (call.to_string(), Some("\"id\":3")),
+        ] {
+            write
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .unwrap();
+            let Some(answer) = answer else { continue };
+            loop {
+                let line = lines.next_line().await.unwrap().unwrap();
+                if line.contains(answer) {
+                    if answer.ends_with('3') {
+                        return line;
+                    }
+                    break;
+                }
+            }
+        }
+        unreachable!()
+    }
+
+    /// Settings' Sign In also helps with a server that lets anyone connect
+    /// and refuses only the calls.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn settings_signs_in_to_a_server_whose_calls_need_it() {
+        let world = World::start().await;
+        world.change(|b| {
+            b.valid = vec![String::new()];
+            b.calls_need_sign_in = true;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+        config.home = Some(dir.path().to_path_buf());
+        config.gateway_helper = Some(GatewayHelper {
+            program: "/nonexistent/aitvaras-mcp".into(),
+            args: vec![],
+        });
+        config.mcp_secrets = Some(Arc::new(StoredMcpSecrets(Arc::new(
+            aitvaras_mesh::MemorySecretStore::new(),
+        ))));
+        let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+        let input = McpServerInput {
+            name: "tracker".into(),
+            kind: McpServerKind::Http,
+            target: world.url(),
+            args: vec![],
+            settings: vec![],
+            runs_locally_only: false,
+            all_projects: true,
+        };
+        let server = core.add_mcp_server(input).await.unwrap();
+        let connected = core.connect_mcp_server(&server).await.unwrap();
+        assert!(matches!(connected, McpConnection::Connected { .. }));
+
+        let refused = call(&core, dir.path(), "tracker__check").await;
+        assert!(refused.contains("sign in"), "{refused}");
+        let connected = core.connect_mcp_server(&server).await.unwrap();
+        assert_eq!(connected, McpConnection::SignIn);
     }
 }

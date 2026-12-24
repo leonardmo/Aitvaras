@@ -203,3 +203,35 @@ is tracked in #123.
   and saving a key are in the activity log. A server whose card still waits in
   a chat gets its key there.
 - **A chat on another device** needs that device's sign-in; its card says so.
+
+### A project's own list
+
+Some repositories list MCP servers in `.mcp.json`. Chats don't load that
+file. Instead, a chat on this Mac in such a project offers once to look at
+them: Review or Not Now, remembered per project folder on this device.
+
+- **The file is untrusted input.** Reading it adds and starts nothing. Review
+  puts an ordinary card in the chat for each server, for this project on this
+  device only, and approving works as for any other: a command is shown in full
+  and turns on only after a look at its tools.
+- **Read narrowly:** only a regular file in the project's folder, at most 64 KB
+  and 10 servers. A link, a pipe or broken JSON is no offer.
+- **No values from the file.** A card and the database never hold what the file
+  sets for a header or an environment variable. A command's card asks for each
+  variable (empty ones aside), whatever its name. A web server is tried without
+  its key first, as always; one with any other header is left out.
+- **Only plain addresses and arguments,** because the card and the database hold
+  them in full. A server is offered only if each argument is a known flag, a
+  switch, or a plain value: a path, a word, a package or image with its version,
+  a web address without login, query or fragment, or `-e NAME` for a variable the
+  file sets. A flag Aitvaras doesn't know may not have a value
+  (`VALUE_FLAGS` in `repo_servers.rs`). Words such as `key` or `password` and parts
+  that look generated leave the server out, as do SSE and plain HTTP with
+  headers. So some harmless servers aren't offered; an agent can still propose
+  them. Limit: a short password that stands alone or under a harmless name
+  can't be told from other text.
+- **Names** have up to 24 lowercase letters, digits, `-` and `_`, as everywhere.
+  Others, such as `GitHub`, and ones already in use are left out.
+- **Review needs room for all of them** (ten open cards per chat); until then the
+  offer stays.
+- Chats on other devices don't offer it yet.

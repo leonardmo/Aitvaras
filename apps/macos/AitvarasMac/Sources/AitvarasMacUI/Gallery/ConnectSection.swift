@@ -13,6 +13,7 @@ struct ConnectSection: View {
 
     var body: some View {
         VStack(spacing: 14) {
+            ListedServersCard(servers: ["tracker", "local-files"], answer: { _ in })
             ForEach(Self.steps.indices, id: \.self) { index in
                 ConnectCard(
                     name: "Tracker", address: "https://mcp.example.com/mcp", place: "Website, on all your devices",

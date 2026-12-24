@@ -48,20 +48,27 @@ final class ConnectTests: XCTestCase {
         }
     }
 
+    func testAProjectsListIsCounted() {
+        XCTAssertEqual(ListedServersCard.title(1), "This project lists an MCP server")
+        XCTAssertEqual(ListedServersCard.title(3), "This project lists 3 MCP servers")
+    }
+
     /// "1 of 3" counts what the user still has to do.
     func testAConnectedServerNoLongerWaits() {
-        func proposal(_ status: String, _ server: ProposalServerView?) -> ProposalView {
+        func proposal(_ status: String, _ server: ProposalServerView?, changes: Int = 1) -> ProposalView {
             let connect = ProposalConnectView(
                 name: "Tracker", address: "https://mcp.example.com/mcp", scope: "Website", location: "all your devices",
                 headers: [])
             let change = ProposalChangeView(label: "", before: "", after: "", warning: nil, connect: connect)
             return ProposalView(
-                id: "p", revision: 1, status: status, mayRepeat: false, changes: [change], fields: [],
+                id: "p", revision: 1, status: status, mayRepeat: false, changes: Array(repeating: change, count: changes), fields: [],
                 servers: server.map { [$0] } ?? [])
         }
         XCTAssertTrue(proposal("pending", nil).waits)
         XCTAssertTrue(proposal("approved", server("failed", needsSignIn: true)).waits)
         XCTAssertFalse(proposal("approved", server("enabled")).waits)
+        XCTAssertTrue(proposal("approved", server("failed"), changes: 2).waits)
+        XCTAssertFalse(proposal("approved", server("enabled"), changes: 2).waits, "several changes, all done")
         XCTAssertTrue(GallerySample.proposal.waits)
     }
 

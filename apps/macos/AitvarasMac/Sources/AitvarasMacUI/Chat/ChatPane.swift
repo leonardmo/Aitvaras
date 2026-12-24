@@ -457,6 +457,10 @@ private struct TranscriptArea: View {
     let bottomInset: CGFloat
     let showsCards: Bool
     let project: String?
+    /// Servers the project's `.mcp.json` lists, while the user hasn't
+    /// answered that offer. Only for chats on this Mac: the file and its
+    /// commands are on the device the chat runs on.
+    @State private var offered: [String] = []
 
     private var follow: TranscriptFollowState { chat.transcript.state }
 
@@ -468,10 +472,17 @@ private struct TranscriptArea: View {
         let worker = live.worker.flatMap { $0.creator == chat.id ? $0 : nil }
         let approvals = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
         let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
-        guard worker != nil || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty else { return nil }
+        guard worker != nil || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
+        else { return nil }
         return ChatCards(
             session: session, chat: chat, worker: worker, proposals: live.proposals, signIns: signIns,
-            approvals: approvals)
+            approvals: approvals, offered: offered, answerOffer: answerOffer)
+    }
+
+    private func answerOffer(_ review: Bool) async throws {
+        guard case .mac(let core) = chat.target else { return }
+        _ = try await core.answerListedServers(chat: chat.id, review: review)
+        offered = []
     }
 
     var body: some View {
@@ -486,6 +497,11 @@ private struct TranscriptArea: View {
             }
         }
         .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .linear(duration: AitvarasTokens.Duration.fast), value: follow.isFollowing)
+        .task {
+            // A file that can't be read is no offer.
+            guard case .mac(let core) = chat.target, !chat.isMirror else { return }
+            offered = (try? await core.listedServers(chat: chat.id)) ?? []
+        }
     }
 }
 

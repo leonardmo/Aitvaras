@@ -15,6 +15,8 @@ Notable changes per release. The format follows
   Settings: sign in in the browser, see its tools, and the agent carries on. A
   key is asked for only if the server has no browser sign-in, and a sign-in
   that ended shows a card with Sign In Again.
+- A chat in a project with an `.mcp.json` offers once to look at the servers it
+  lists. Nothing from that file is added or started without your approval.
 - Mac: a finished turn ends with a short summary: what was done, the changed
   files, the tests that ran and what is still open.
 - **Agents read any public web page:** Aitvaras opens it for them, without a

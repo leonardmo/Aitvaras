@@ -1234,6 +1234,25 @@ impl AitvarasCore {
             .await
     }
 
+    /// The servers the chat's project lists in its `.mcp.json`, while the
+    /// user hasn't answered the offer to look at them.
+    pub async fn listed_servers(&self, chat: String) -> Result<Vec<String>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.listed_servers(&chat).await })
+            .await
+    }
+
+    /// Review gives each its own card in the chat; how many there are.
+    pub async fn answer_listed_servers(
+        &self,
+        chat: String,
+        review: bool,
+    ) -> Result<u32, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.answer_listed_servers(&chat, review).await })
+            .await
+    }
+
     /// Settings: tries a server, and starts its browser sign-in if it
     /// wants one.
     pub async fn connect_mcp_server(
