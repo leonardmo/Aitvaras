@@ -3368,3 +3368,88 @@ async fn a_silent_turn_is_stopped_and_continued_in_a_new_process() {
         assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
     }
 }
+
+async fn until_sent(s: &Setup, fake: &FakeLauncher, launches: usize) {
+    s.wait_until("the new agent's message", |_| {
+        (fake.launched() == launches && !fake.latest().sent().is_empty()).then_some(())
+    })
+    .await;
+}
+
+/// A CLI that hung before it took the message gets the message again, not
+/// "Continue where you stopped."
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_the_silent_agent_never_took_is_sent_again() {
+    // Without a session yet, then in one.
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    s.service.set_quiet_after(Duration::from_millis(200));
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "work")
+        .await
+        .unwrap();
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    s.service.stop_and_continue(chat).await.unwrap();
+    until_sent(&s, &fake, 2).await;
+    assert_eq!(fake.latest().sent()[0], "work");
+
+    let agent = fake.latest();
+    agent.emit(AgentEvent::SessionStarted {
+        session: "native-1".into(),
+    });
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    agent.no_ack.store(true, Ordering::SeqCst);
+    s.service.send(chat, "more").await.unwrap();
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    s.service.stop_and_continue(chat).await.unwrap();
+    until_sent(&s, &fake, 3).await;
+    assert_eq!(fake.latest().sent()[0], "more");
+    let resumed = SessionStart::Resume {
+        session: "native-1".into(),
+    };
+    assert_eq!(fake.starts.lock().unwrap()[2], resumed);
+}
+
+/// The turn finishes while it is stopped: nothing is left to continue, and
+/// the chat's automation goes on. One the user stopped stays paused.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_continue_leaves_a_finished_turn_and_a_paused_chat_as_they_are() {
+    let (s, fake, chat) = quiet_chat(Duration::from_millis(200)).await;
+    let agent = fake.latest();
+    agent.late_interrupt.store(true, Ordering::SeqCst);
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    let service = s.service.clone();
+    let click = tokio::spawn(async move { service.stop_and_continue(chat).await });
+    s.wait_until("the interrupt", |_| {
+        agent.interrupted.load(Ordering::SeqCst).then_some(())
+    })
+    .await;
+    agent.end_turn();
+    click.await.unwrap().unwrap();
+    assert_eq!(fake.launched(), 1);
+    assert_eq!(s.chat(chat).status, ChatStatus::Idle);
+    assert!(!s.chat(chat).automation_paused);
+
+    let (s, fake, chat) = quiet_chat(Duration::from_millis(200)).await;
+    fake.latest().late_interrupt.store(true, Ordering::SeqCst);
+    s.service.stop(chat).await.unwrap();
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    s.service.stop_and_continue(chat).await.unwrap();
+    until_sent(&s, &fake, 2).await;
+    assert!(s.chat(chat).automation_paused);
+}
+
+/// A CLI that doesn't even answer the interrupt holds nothing up.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_continue_does_not_wait_for_a_hung_interrupt() {
+    let (s, fake, chat) = quiet_chat(Duration::from_millis(200)).await;
+    fake.latest().hangs_interrupt.store(true, Ordering::SeqCst);
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    let clicked = std::time::Instant::now();
+    s.service.stop_and_continue(chat).await.unwrap();
+    until_sent(&s, &fake, 2).await;
+    assert!(clicked.elapsed() < Duration::from_secs(20));
+    assert!(!s.chat(chat).automation_paused);
+}

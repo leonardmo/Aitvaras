@@ -1316,7 +1316,11 @@ impl Screen for TranscriptScreen {
                 .stuck
                 .as_ref()
                 .filter(|_| status == ChatStatus::Running)
-                .zip(record.as_ref().and_then(|r| parse_agent(&r.agent).ok()))
+                .zip(
+                    record
+                        .as_ref()
+                        .and_then(|r| parse_agent(r.running_agent()).ok()),
+                )
                 .map(|(stuck, agent)| TurnStuck::new(stuck, agent));
             let now = Now {
                 stuck: stuck.as_ref(),

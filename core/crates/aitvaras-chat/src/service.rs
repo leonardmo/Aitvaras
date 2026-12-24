@@ -2563,7 +2563,10 @@ impl ChatService {
             let Some(event) = event else { break };
             lock(&session.pulse).event(&event, Instant::now());
             self.check_pulse(&session, agent.as_ref());
-            if matches!(event, AgentEvent::Retrying { .. }) {
+            if matches!(
+                event,
+                AgentEvent::Retrying { .. } | AgentEvent::Compacting { .. }
+            ) {
                 continue;
             }
             if let AgentEvent::Exited { failure: f } = &event {

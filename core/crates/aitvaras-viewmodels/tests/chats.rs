@@ -1674,6 +1674,24 @@ async fn a_turn_in_trouble_shows_in_its_panel_and_the_list() {
     );
     assert_eq!(listed(), Some(StuckKind::Provider));
 
+    // The next turn's agent isn't the one in trouble.
+    core.set_chat_agent(&chat, ChatAgent::ClaudeCode, "", "")
+        .await
+        .unwrap();
+    let switched = || list.get(&chat).is_some_and(|c| c.agent_title.contains("Claude"));
+    list.deliveries.until(switched).await;
+    agent.emit(AgentEvent::Retrying {
+        cause: RetryCause::Network,
+    });
+    let network = || stuck().is_some_and(|s| s.kind == StuckKind::Network);
+    mirror.deliveries.until(network).await;
+    agent.emit(AgentEvent::Retrying {
+        cause: RetryCause::Provider,
+    });
+    mirror.deliveries.until(|| !network()).await;
+    let note = stuck().unwrap().note.unwrap();
+    assert!(note.starts_with("OpenAI"), "{note}");
+
     // A card waits for the user: that is no trouble.
     agent.request("r1", "Bash");
     mirror.deliveries.until(|| stuck().is_none()).await;

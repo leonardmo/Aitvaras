@@ -216,6 +216,11 @@ pub enum AgentEvent {
     Retrying {
         cause: RetryCause,
     },
+    /// The CLI shortens its context, which can take minutes without news.
+    /// [`AgentEvent::Compacted`] ends it too.
+    Compacting {
+        running: bool,
+    },
     /// The native session ID, needed to resume or fork later.
     SessionStarted {
         session: String,

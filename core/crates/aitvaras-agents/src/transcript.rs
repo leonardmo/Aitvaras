@@ -632,6 +632,7 @@ impl Transcript {
             | AgentEvent::ContextAdded { .. }
             | AgentEvent::RateLimit(_)
             | AgentEvent::Retrying { .. }
+            | AgentEvent::Compacting { .. }
             | AgentEvent::Exited { .. } => {}
         }
     }

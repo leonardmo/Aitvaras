@@ -13,7 +13,7 @@ use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::{Change, turns};
 use tokio::time::Instant;
 
-use super::{ChatError, ChatService, Session, lock};
+use super::{ChatError, ChatService, Live, Session, lock};
 
 /// Silence shorter than this is normal.
 pub const QUIET_AFTER: Duration = Duration::from_secs(120);
@@ -22,6 +22,8 @@ pub const QUIET_AFTER: Duration = Duration::from_secs(120);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// How long a stopped turn gets to end before its process does.
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// Notices that can follow a turn's stop.
+const MAX_NOTICES: u64 = 20;
 
 /// Why a turn doesn't get on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,7 @@ pub(super) struct Pulse {
     life: Option<Instant>,
     /// Calls that run. Their end is an event.
     calls: HashSet<String>,
+    compacting: bool,
     retrying: Option<Retrying>,
     /// The user was told about this one.
     said: bool,
@@ -115,6 +118,8 @@ impl Pulse {
             AgentEvent::ToolFinished { call, .. } => {
                 self.calls.remove(call);
             }
+            AgentEvent::Compacting { running } => self.compacting = *running,
+            AgentEvent::Compacted { .. } => self.compacting = false,
             _ => {}
         }
         self.life = Some(now);
@@ -135,7 +140,7 @@ impl Pulse {
         let life = self.life?;
         let stuck = if let Some(retrying) = self.retrying {
             Some((retrying.kind, retrying.since))
-        } else if busy || !self.calls.is_empty() {
+        } else if busy || self.compacting || !self.calls.is_empty() {
             self.life = Some(now);
             None
         } else {
@@ -161,6 +166,11 @@ impl Pulse {
     }
 }
 
+/// The turn waits for the user, the reviewer or a compaction, not for news.
+fn busy(live: &Live) -> bool {
+    !live.open_requests.is_empty() || !live.reviewing_tools.is_empty() || live.compacting
+}
+
 impl ChatService {
     /// How long a turn may be silent, for tests.
     pub fn set_quiet_after(&self, after: Duration) {
@@ -176,10 +186,7 @@ impl ChatService {
     /// it stays stuck. It never stops a turn.
     pub(super) fn check_pulse(&self, session: &Session, agent: &dyn Agent) {
         let (now, after) = (Instant::now(), self.quiet_after());
-        let busy = {
-            let live = lock(&session.live);
-            !live.open_requests.is_empty() || !live.reviewing_tools.is_empty() || live.compacting
-        };
+        let busy = busy(&lock(&session.live));
         let (found, say) = {
             let mut pulse = lock(&session.pulse);
             pulse.sign(agent.last_sign());
@@ -249,20 +256,51 @@ impl ChatService {
     }
 
     /// The button beside "No sign of life": ends the turn and its process,
-    /// which may hang, and goes on in the same session. Does nothing when
-    /// the agent came back or the turn ended meanwhile.
+    /// which may hang, and goes on in the same session, or with the message
+    /// again if the agent never took it. Does nothing when the agent came
+    /// back or the turn ended meanwhile.
     pub async fn stop_and_continue(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
         let session = lock(&self.sessions).get(&chat).cloned();
         let Some(session) = session.filter(|session| lock(&session.live).stuck.is_some()) else {
             return Ok(());
         };
         let was_paused = self.record(chat).await?.automation_paused;
-        self.stop(chat).await?;
+        let opened = {
+            let state = session.state.lock().await;
+            state.edit_turn.as_ref().map(|turn| turn.first_seq)
+        };
+        let went_on = self.end_and_go_on(&session, opened).await;
+        // Stop pauses the chat's automation and queue; this one goes on.
+        if !was_paused {
+            self.store
+                .write(move |ctx| turns::pause_automation(ctx, chat, false))
+                .await?;
+            self.kick_queue(chat);
+        }
+        went_on
+    }
+
+    async fn end_and_go_on(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        opened: Option<u64>,
+    ) -> Result<(), ChatError> {
+        let chat = session.chat;
+        // A hung CLI may never answer the interrupt. Its process ends below,
+        // and with it this wait.
+        let mut stop = {
+            let service = Arc::clone(self);
+            self.runtime.spawn(async move { service.stop(chat).await })
+        };
         let ended = tokio::time::timeout(STOP_WAIT, async {
+            match (&mut stop).await {
+                Ok(stopped) => stopped?,
+                Err(error) => return Err(ChatError::Invalid(error.to_string())),
+            }
             while self.record(chat).await?.status.is_active() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            Ok::<_, ChatError>(())
+            Ok(())
         })
         .await;
         if let Ok(result) = ended {
@@ -271,40 +309,57 @@ impl ChatService {
         {
             let _sending = session.sending.lock().await;
             let _launching = session.launching.lock().await;
-            self.detach(&session).await;
+            self.detach(session).await;
             if self.record(chat).await?.status.is_active() {
                 self.end_turn(
-                    &session,
+                    session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
                     ChatStatus::Stopped,
                 )
                 .await;
             }
         }
-        let last = self
+        let has_session = self.record(chat).await?.session.is_some();
+        let row = |json: &str| serde_json::from_str::<Row>(json).ok();
+        let (last, stopped, taken) = self
             .read(move |store| {
                 store.read(|conn| {
-                    let seq = aitvaras_store::conversation::last_turn_row(conn, chat)?;
-                    Ok(chats::range(conn, chat, seq, seq)?.pop())
+                    let last = aitvaras_store::conversation::last_turn_row(conn, chat)?;
+                    // Notices about the turn follow its stop.
+                    let from = last.saturating_sub(MAX_NOTICES).max(1);
+                    let end = chats::range(conn, chat, from, last)?
+                        .iter()
+                        .rev()
+                        .filter_map(|stored| row(&stored.json))
+                        .find(|row| !matches!(row, Row::Marker(Marker::Notice(_))));
+                    let stopped = matches!(
+                        end,
+                        Some(Row::Marker(Marker::Stopped(TurnOutcome::Interrupted)))
+                    );
+                    let opening = match opened {
+                        Some(seq) => chats::range(conn, chat, seq, seq)?.pop(),
+                        None => None,
+                    };
+                    let taken = !matches!(
+                        opening.and_then(|stored| row(&stored.json)),
+                        Some(Row::User {
+                            accepted: false,
+                            ..
+                        })
+                    );
+                    let has_input = turns::last_input(conn, chat)?.is_some();
+                    Ok((last, stopped, (taken && has_session) || !has_input))
                 })
             })
             .await?;
-        // It may have finished in the last moment.
-        let stopped = last.filter(|row| {
-            matches!(
-                serde_json::from_str::<Row>(&row.json),
-                Ok(Row::Marker(Marker::Stopped(TurnOutcome::Interrupted)))
-            )
-        });
-        let Some(row) = stopped else { return Ok(()) };
-        self.continue_turn(chat, row.seq).await?;
-        // Stop pauses the chat's automation and queue; this one goes on.
-        if !was_paused {
-            self.store
-                .write(move |ctx| turns::pause_automation(ctx, chat, false))
-                .await?;
+        if !stopped {
+            // It finished in the last moment.
+            Ok(())
+        } else if taken {
+            self.continue_turn(chat, last).await
+        } else {
+            self.retry(chat, last).await
         }
-        Ok(())
     }
 }
 
@@ -381,6 +436,33 @@ mod tests {
         assert_eq!(pulse.stuck(true, AFTER, at(9_000)), None);
         assert_eq!(pulse.stuck(false, AFTER, at(9_100)), None);
         assert!(pulse.stuck(false, AFTER, at(9_120)).is_some());
+    }
+
+    #[test]
+    fn a_compaction_and_whatever_the_turn_waits_for_are_no_silence() {
+        let (mut pulse, at) = started();
+        pulse.event(&AgentEvent::Compacting { running: true }, at(1));
+        assert_eq!(pulse.stuck(false, AFTER, at(900)), None);
+        // It may also fail, without a Compacted.
+        pulse.event(&AgentEvent::Compacting { running: false }, at(900));
+        assert!(pulse.stuck(false, AFTER, at(1_020)).is_some());
+
+        assert!(!busy(&Live::default()));
+        assert!(busy(&Live {
+            compacting: true,
+            ..Live::default()
+        }));
+        let mut live = Live::default();
+        live.reviewing_tools.push(super::super::ToolReview {
+            key: 1,
+            tool: "t".into(),
+            title: "T".into(),
+            reviewing: super::super::Reviewing {
+                stage: aitvaras_review::Stage::Quick,
+                started_ms: 1,
+            },
+        });
+        assert!(busy(&live));
     }
 
     #[test]

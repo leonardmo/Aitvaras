@@ -1174,6 +1174,7 @@ impl CodexProtocol {
                     .is_none_or(|(active, _)| active != id)
             {
                 turn.context_compaction = Some((id.into(), None));
+                out.events.push(AgentEvent::Compacting { running: true });
             }
         }
         if TOOL_ITEMS.contains(&kind) {
@@ -1835,5 +1836,15 @@ mod tests {
             "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 5 },
         });
         assert!(limits(model).is_empty());
+    }
+
+    #[test]
+    fn only_news_of_the_work_is_a_sign_of_life() {
+        let is_sign = |frame: Value| CodexProtocol::default().is_sign(&frame);
+        assert!(!is_sign(json!({ "id": 3, "result": {} })));
+        let error = |retry: bool| json!({ "method": "error", "params": { "willRetry": retry } });
+        assert!(!is_sign(error(true)));
+        assert!(is_sign(error(false)));
+        assert!(is_sign(json!({ "method": "item/started", "params": {} })));
     }
 }

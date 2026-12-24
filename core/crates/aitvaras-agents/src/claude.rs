@@ -776,6 +776,7 @@ struct LocalCommand {
 
 #[derive(Debug, Default)]
 struct ClaudeProtocol {
+    compacting: bool,
     edit_hook: Option<Arc<dyn EditHook>>,
     session: Option<String>,
     commands: Vec<CommandInfo>,
@@ -945,6 +946,13 @@ impl ClaudeProtocol {
                     } else {
                         RetryCause::Provider
                     },
+                });
+            }
+            // "compacting", then null, also when it failed.
+            Some("status") if self.compacting || frame["status"] == "compacting" => {
+                self.compacting = frame["status"] == "compacting";
+                out.events.push(AgentEvent::Compacting {
+                    running: self.compacting,
                 });
             }
             Some("compact_boundary") => {
@@ -1477,7 +1485,10 @@ impl Protocol for ClaudeProtocol {
     }
 
     fn is_sign(&self, frame: &Value) -> bool {
-        frame["type"] != "control_response" && frame["subtype"] != "api_retry"
+        !matches!(
+            frame["type"].as_str(),
+            Some("control_response" | "keep_alive")
+        ) && frame["subtype"] != "api_retry"
     }
 
     fn on_frame(&mut self, frame: Value, out: &mut Out) {
@@ -1903,5 +1914,22 @@ mod edit_checks {
         frame["request"]["callback_id"] = json!(EDIT_HOOK);
         frame["request"]["subtype"] = json!("can_use_tool");
         assert!(protocol.advisory(&frame).is_none());
+    }
+
+    #[test]
+    fn only_news_of_the_work_is_a_sign_of_life() {
+        let is_sign = |frame: Value| ClaudeProtocol::default().is_sign(&frame);
+        for quiet in [
+            json!({ "type": "control_response", "response": {} }),
+            json!({ "type": "keep_alive" }),
+            json!({ "type": "system", "subtype": "api_retry", "error_status": 529 }),
+        ] {
+            assert!(!is_sign(quiet.clone()), "{quiet}");
+        }
+        assert!(is_sign(json!({ "type": "stream_event" })));
+        // A subagent's step has no event.
+        assert!(is_sign(
+            json!({ "type": "assistant", "parent_tool_use_id": "t" })
+        ));
     }
 }
