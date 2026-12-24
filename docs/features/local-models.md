@@ -77,24 +77,41 @@ facts more often. The app offers them for work that fits and doesn't hide it.
   localhost, so it needs D31's localhost access first. If opencode turns out
   clearly better on the same tasks and model, the default can change.
 - **The user can add any ACP harness** with its start command. Adding one is a
-  Sensitive proposal (D16) that shows the exact command. It is labelled untested
-  and says that it may not ask before every step: ACP lets a harness ask, but
-  doesn't make it. It has every mode and ability a tested one has, Full
-  access included. As for every agent, Full access in a chat the user started
-  has no sandbox (D31). It gets its own home folder and none of Aitvaras's
-  keys.
+  Sensitive proposal (D16) that shows the exact command. It gets its own home
+  folder and none of Aitvaras's keys.
+  - It is labelled untested, and has the modes a tested one has, Full access
+    included. ACP lets a harness ask, but doesn't make it, so the label and
+    the chat say that Ask may not hold. D14 has this exception and what
+    still applies.
+  - It can't power the Aitvaras chat, which needs tool lockdown
+    ([agents.md](agents.md)).
+  - It may have a cloud login of its own, so it counts as cloud (D4, D20),
+    except while it runs in the sandbox with only the model address and that
+    model is local.
 - **The built-in agent** (D12) comes after coding chats work: background jobs,
-  the Aitvaras chat, voice, the phone. It has no file or shell tools.
+  the Aitvaras chat, voice, the phone. It has no file or shell tools. Until
+  then a background job asks the local model once, without a harness, and the
+  Aitvaras chat isn't available in local-only mode.
 
 ### The Goose profile
 
 - It starts in `approve` mode, so Goose asks before every call and Aitvaras's
   policy answers. Ask, Auto and Full access are Aitvaras's, never Goose's
   own `auto` modes.
-- **A project's plugins never run.** Goose starts MCP servers and hooks from a
-  project's `.agents/plugins` without asking. Before each launch Aitvaras turns
-  every plugin there off in Goose's settings, which works without a sandbox
-  too, and the sandbox also denies reading the folder.
+- **Goose must not remember permissions.** A tool saved under "always allow"
+  in its `permission.yaml` runs without asking, in later chats too. The
+  adapter only ever answers "allow once" or "reject once", and Aitvaras writes
+  that file empty before each launch.
+- **Goose's settings, saved permissions and plugin folders in its home are
+  read-only** in the sandbox, like the CLIs' (D31, "What runs later stays
+  read-only"). Otherwise a sandboxed chat could plant something that runs in
+  a later Full access chat without one.
+- **No plugin runs, from a project or from Goose's home.** Goose starts their MCP
+  servers and hooks without asking. Before each launch Aitvaras empties the
+  plugin folder in Goose's home and turns every plugin of the project off in
+  Goose's settings, under the path as opened and the resolved one: Goose
+  compares the text, and a symlink got past a single entry. The sandbox also denies
+  reading the project's folder.
 - Cards and warnings use the full command from the call's input, never its
   title, which Goose shortens. Goose marks every call as `other`, so the
   profile knows which tools are commands, edits and reads. A tool it doesn't
@@ -122,17 +139,29 @@ facts more often. The app offers them for work that fits and doesn't hide it.
 
 - **One address per launch.** The core offers the chosen model at an
   OpenAI-compatible address on the port the launch's proxy already uses. The
-  sandbox needs no new hole, no provider is reachable, and a model on another
-  paired device (D7) looks the same to the harness.
+  sandbox needs no new hole, and a model on another paired device (D7) looks
+  the same to the harness. A launch without a sandbox gets the same
+  address on a port of its own; there nothing keeps the harness from
+  reaching other hosts.
 - **Its token** opens only this address and ends with the launch, because
   commands and MCP servers inherit it from the harness.
 - **Sources** report their models, real context size, whether they take images
-  and tools, and whether they run. Cloud models offered by a local server
-  (Ollama's `:cloud` names) count as cloud and disappear in local-only mode.
+  and tools, and whether they run.
+- **A model counts as cloud unless it is known to be local.** Local-only mode and
+  sensitive memories (D20) go by this. Local is:
+  - a model on a paired device;
+  - a server on this device's loopback, unless it says the model runs
+    elsewhere. Ollama's cloud models are recognized by what Ollama reports
+    and by both forms of their name (`:cloud` and `-cloud`);
+  - a server in the user's own network, only after they confirm that it is
+    their own machine.
+
+  A public address is always cloud, whatever it calls itself.
 - **The context size is read, never assumed.** A model with less than 32k
   usable tokens isn't offered for coding chats.
-- **One queue per model.** The user's chat goes first, then the reviewer, then
-  background jobs.
+- **One queue per model.** The reviewer goes first, because a chat waits for it
+  and a late verdict means a card, or in Full access no warning. Then the user's
+  chats, then background jobs.
 - **The Auto reviewer** (D33) asks the same local model, without a harness.
   If it proves too weak in the weekly test set, Auto falls back to the fixed
   rules, as D33 says.
@@ -169,3 +198,5 @@ facts more often. The app offers them for work that fits and doesn't hide it.
 - **Local-only mode leaves both on:** it is about models and agents, not about
   the internet. The switch says so, and that a search sends its words to the
   search service. Web access has its own off switch.
+- **Open:** a local chat knows sensitive memories (D20) and could put one into a
+  search. To be decided before `web_search` is built.

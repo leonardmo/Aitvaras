@@ -136,7 +136,7 @@ the phone or read the Mac's calendar.
 - Per device and per capability: always / ask / never. Per project: which
   devices a chat may run on and whose capabilities it may use.
 - **Local models are a capability too** (`inference`). A chat can use a
-  model on another device (MLX on the Mac, a model server on the Linux box)
+  model on another device (a model server on the Mac or the Linux box)
   without running there; only the prompts cross the mesh, and nothing
   changes on that device. They count as local models (D4, D20). Cloud
   agents always run where the chat runs: using them from another device
@@ -367,7 +367,8 @@ format (UUIDv7) and ownership and version fields from the start.
   default, because it starts in Aitvaras's sandbox (D31) and asks before every
   call; opencode comes second. The user can add any other ACP harness. It is
   labelled untested, since ACP doesn't make a harness ask, and has the same
-  modes and abilities: limits would make it useless.
+  modes: limits would make it useless (D14 has the exception). It can't power
+  the Aitvaras chat without tool lockdown.
 - **External agents run over their most complete native interface:**
   - Claude Code: stream-json plus its control protocol.
   - Codex: `app-server`.
@@ -443,6 +444,11 @@ format (UUIDv7) and ownership and version fields from the start.
     back to the mode it had before, or to the project's default if it
     started in Full access.
   - Plan is not a mode but a separate toggle (#133).
+- **One exception: a harness the user added** (D12). The policy decides
+  every call it asks about. It may not ask about its own tools, and then a call
+  has no card, and no log entry if it isn't reported. What still holds:
+  the sandbox in Ask and Auto (D31), the policy for every gateway tool, and a
+  label that says so where the harness is added and in its chats.
 - **Risk levels are marks:** `read`, `reversibleWrite` (a change) and
   `confirmable` (critical). Aitvaras's own tools declare theirs. For an MCP
   tool it's the user's mark, starting from the server's annotations: an
@@ -547,7 +553,7 @@ command comes with something they can judge.
 
 ### D31: Every agent runs in Aitvaras's sandbox ✅
 - **One sandbox, for every provider.** Every agent process Aitvaras starts
-  runs in Aitvaras's own OS sandbox: Claude Code, Codex, opencode, the
+  runs in Aitvaras's own OS sandbox: Claude Code, Codex, Goose, opencode, the
   built-in agent's tools and any later CLI, on local and cloud models
   alike. Seatbelt on macOS; Landlock plus seccomp on Linux (no extra
   install, kernel 6.7 or later; an older kernel refuses the launch instead
@@ -700,7 +706,8 @@ command comes with something they can judge.
   skills, memory file, rules, workflows, output styles, hook scripts and
   `loop.md` (Claude Code), and its config, `AGENTS.md`,
   `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
-  `.env` and `environments.toml` (Codex; #363), in every account's home.
+  `.env` and `environments.toml` (Codex; #363), and its config, saved
+  permissions, plugins and hooks (Goose), in every account's home.
   The skills folders stay
   read-only as a whole (#184), although the CLIs write part of them by
   themselves (Claude Code syncs the account's skills into
@@ -867,7 +874,7 @@ Auto stacks three layers: the sandbox decides what is possible (D31), a
 reviewer judges intent, and a short fixed list (D30) always asks.
 - **One reviewer, in Aitvaras, for every agent.** The CLIs' own auto modes
   aren't used. The reviewer is part of the policy (D14) and behaves the
-  same for Claude Code, Codex, opencode and the built-in agent, with one
+  same for Claude Code, Codex, Goose, opencode and the built-in agent, with one
   activity log.
 - **What it sees:** the user's messages in this chat, the project's
   description, folders and git remotes from Aitvaras's project settings,
@@ -954,6 +961,9 @@ consolidation, titles…), the user picks a preferred model, local or cloud,
 with a local fallback.
 - The router respects scopes: anything touching local-only data uses a local
   model.
+- **Cloud unless known to be local:** a server on the device itself, on a
+  paired device, or one in the user's network they confirmed as their own is
+  local, unless it passes the model on to a cloud. Everything else is cloud.
 - **Engines:** Aitvaras first connects to model servers the user already runs
   (Ollama, LM Studio, llama.cpp, any OpenAI-compatible address). The one it
   installs itself later is llama.cpp's server, the same on Mac and Linux; MLX

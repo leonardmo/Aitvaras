@@ -163,6 +163,14 @@ the core.
   folder in the sandbox, and listing the plugin as `enabled: false` in Goose's own
   settings, which also works without a sandbox. Aitvaras does both before each
   launch.
+- **It remembers permissions.** With the shell saved under "always allow" in
+  `permission.yaml`, by hand or by answering a request that way, later
+  sessions ran it in `approve` mode without asking. With the folder
+  read-only, that answer crashes Goose; "allow once" works.
+- **Plugins in Goose's own home** run without asking too.
+- **Plugins are matched by path text.** In a project opened through a symlink, the
+  disabled plugin's MCP server still ran. With an entry for both paths
+  nothing ran.
 - **Turn limits.** A subagent that never gave its final answer went on for 1,000
   model calls. `GOOSE_MAX_TURNS` and `GOOSE_SUBAGENT_MAX_TURNS` stop that.
 - **Tokens in the environment.** Shell commands and MCP servers inherit
