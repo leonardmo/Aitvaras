@@ -31,6 +31,7 @@
 pub mod address;
 pub mod devices;
 mod gateway;
+pub mod glyphs;
 pub mod helper;
 pub mod launch;
 pub mod memory;

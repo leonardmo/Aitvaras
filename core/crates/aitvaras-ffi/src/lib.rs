@@ -990,6 +990,17 @@ impl AitvarasCore {
         .await
     }
 
+    /// Sets the project's icon on every device; `None` lets Aitvaras pick.
+    pub async fn set_project_glyph(
+        &self,
+        project_id: String,
+        glyph: Option<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_project_glyph(&project_id, glyph.as_deref()).await })
+            .await
+    }
+
     /// Sets what every agent in the project is told (replicated).
     pub async fn set_project_instructions(
         &self,

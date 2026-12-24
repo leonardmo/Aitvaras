@@ -216,6 +216,23 @@ final class ShellTests: XCTestCase {
     func testACollapsedFolderShowsItsLoudestState() {
         let folders = GallerySample.sidebar.projects
         XCTAssertEqual(folders.map(\.loudest), [.needsYou, .failed, .needsYou, .seen])
+        XCTAssertEqual(folders.map(\.running), [1, 0, 0, 0])
+        XCTAssertEqual(folders.map(\.waiting), [1, 0, 1, 0])
+        XCTAssertEqual(ActiveCount(running: 2, waiting: 1).words, "1 waiting, 2 running")
+    }
+
+    func testAProjectWithoutAKnownIconShowsAFolder() {
+        let icon = { (glyph: String) in
+            ProjectRow(
+                id: "p", name: "P", isGeneral: false, folder: nil, mode: nil, storage: nil, runsOn: nil,
+                mirrors: nil, glyph: glyph).icon
+        }
+        XCTAssertEqual(icon("trip"), .trip)
+        // An older device sends none, a newer one may know more.
+        XCTAssertEqual(icon(""), .folder)
+        XCTAssertEqual(icon("from-the-future"), .folder)
+        // A chat never looks like a project.
+        XCTAssertFalse(GlyphPicker(selected: nil) { _ in }.glyphs.contains(.folder))
     }
 
     func testAMovingChatHasNoDot() {

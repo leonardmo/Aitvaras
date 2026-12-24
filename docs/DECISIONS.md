@@ -449,8 +449,9 @@ format (UUIDv7) and ownership and version fields from the start.
   explicit `readOnlyHint` makes it a read, an explicit `destructiveHint`
   critical, anything else a change. Marks apply in every project.
 - A chat's title tool has a grant scoped to the chat and one user message.
-  It can update that chat's title and glyph once. It runs without a card
-  and logs the write. A manual rename revokes the outstanding grant.
+  It can update that chat's title and glyph once, and in the same call pick
+  its project's icon, only while the project has none that fits or was
+  chosen. It runs without a card and logs the write. A manual rename revokes the outstanding grant.
 - **Some cards ignore the mode:** proposals (D16) and other hard rules ask
   in every mode, Full access included, and no grant covers them.
 - Every non-read action goes into the activity log with provenance: which

@@ -360,6 +360,8 @@ object AitvarasTokens {
             val content = Adaptive(ComposeColor(0xFFFFFFFF), ComposeColor(0xFF161618))
             /** Tint over the backdrop where the platform has no sidebar material (web, Android without blur). */
             val sidebarTint = Adaptive(ComposeColor(0x9EF6F6F8), ComposeColor(0x941E1E20))
+            /** A project's box in the sidebar, over the sidebar material: just enough to hold its chats together. */
+            val sidebarBox = Adaptive(ComposeColor(0x99FFFFFF), ComposeColor(0x38000000))
             /** Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text. */
             val glass = Adaptive(ComposeColor(0x9EFFFFFF), ComposeColor(0x942C2C30))
             /** Specular rim on the lit (top) edge of glass. */

@@ -262,13 +262,25 @@ impl ChatSummary {
     }
 }
 
+/// An older version let agents give a chat the folder, which looks like a
+/// project; it shows what fits its title instead.
+fn chat_glyph(record: &ChatRecord) -> String {
+    use aitvaras_tools::glyphs;
+    if record.glyph == glyphs::FOLDER {
+        return glyphs::matching(&record.title)
+            .unwrap_or(glyphs::PLAIN)
+            .to_owned();
+    }
+    record.glyph.clone()
+}
+
 impl From<&ChatRecord> for ChatSummary {
     fn from(record: &ChatRecord) -> Self {
         ChatSummary {
             id: record.id.to_string(),
             project_id: record.project.to_string(),
             title: record.title.clone(),
-            glyph: record.glyph.clone(),
+            glyph: chat_glyph(record),
             archived: record.archived,
             agent_title: parse_agent(&record.agent).map_or_else(
                 |_| record.agent.clone(),
