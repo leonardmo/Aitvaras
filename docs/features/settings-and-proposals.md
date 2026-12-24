@@ -188,10 +188,18 @@ is tracked in #123.
    start a chat the user stopped; there, the tools are ready for the next
    message.
 
+- **When a sign-in ends,** the tools return an error that says so, and chats on
+  this Mac whose project uses the server show a card with Sign In Again.
+- **In Settings,** each hosted server has a line for this Mac: Connect, Sign In,
+  the key, Try Again or Sign Out. Every device signs in for itself. Connecting
+  and saving a key are in the activity log. A server whose card still waits in
+  a chat gets its key there.
+- **A chat on another device** needs that device's sign-in; its card says so.
+
 ### A project's own list
 
-Some repositories list MCP servers in `.mcp.json`. Chats don't load that file
-(D16). Instead, a chat on this Mac in such a project offers once to look at
+Some repositories list MCP servers in `.mcp.json`. Chats don't load that
+file. Instead, a chat on this Mac in such a project offers once to look at
 them: Review or Not Now, remembered per project folder on this device.
 
 - **The file is untrusted input.** Reading it adds and starts nothing. Review
@@ -205,13 +213,3 @@ them: Review or Not Now, remembered per project folder on this device.
 - **Secrets stay in the file.** A value with a credential's name, a variable or a
   login becomes a secure field for the user to fill in.
 - Chats on other devices don't offer it yet.
-
-### Later
-
-- **When a sign-in ends,** the tools return an error that says so, and chats on
-  this Mac whose project uses the server show a card with Sign In Again.
-- **In Settings,** each hosted server has a line for this Mac: Connect, Sign In,
-  the key, Try Again or Sign Out. Every device signs in for itself. Connecting
-  and saving a key are in the activity log. A server whose card still waits in
-  a chat gets its key there.
-- **A chat on another device** needs that device's sign-in; its card says so.

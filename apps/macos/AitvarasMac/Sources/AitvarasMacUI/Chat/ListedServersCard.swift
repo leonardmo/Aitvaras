@@ -33,7 +33,7 @@ struct ListedServersCard: View {
             }
             HStack(spacing: AitvarasTokens.Space.sm) {
                 Spacer(minLength: 0)
-                Button("Not Now") { answer(false) }.buttonStyle(.aitvaras(.plain))
+                Button("Not Now") { answer(false) }.buttonStyle(.aitvaras(.secondary))
                 Button("Review") { answer(true) }.buttonStyle(.aitvaras(.primary))
             }
             .disabled(busy)
