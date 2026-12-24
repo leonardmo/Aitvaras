@@ -35,6 +35,9 @@ const CHUNK: u64 = 100;
 /// Text streaming in between tool calls that is this short may be a
 /// narration sentence: it shows in the panel until it turns out longer.
 const MAX_SENTENCE: usize = 240;
+/// A long message this few calls before the turn's end is its answer; before
+/// more, it was said on the way.
+const LAST_CALLS: usize = 2;
 /// The longest "Finished: …" paragraph: two or three sentences.
 const MAX_LEAD: usize = 600;
 const LEAD: &str = "Finished:";
@@ -198,6 +201,8 @@ struct Call {
     visible: bool,
     alert: Option<String>,
     checks: Vec<Check>,
+    /// The folder its command left Claude's shell in.
+    moved_to: Option<String>,
     /// It changed a memory.
     remembers: bool,
 }
@@ -214,6 +219,8 @@ struct Counted {
 #[derive(Clone, Debug)]
 enum Brief {
     Start,
+    /// A message from Aitvaras.
+    Notice,
     Narration(String),
     Answer {
         /// Its "Finished: …" paragraph.
@@ -377,7 +384,15 @@ impl Turns {
     fn turns(&self) -> Vec<Turn<'_>> {
         let mut turns: Vec<Turn<'_>> = Vec::new();
         for (seq, row) in &self.rows {
-            if turns.is_empty() || matches!(row.brief, Brief::Start) {
+            // Aitvaras opens a turn with a notice: to get ready for a Move,
+            // or to sum the chat up. It comes after the answer of the one
+            // before; stored rows don't tell it from other notices.
+            let opens = matches!(row.brief, Brief::Notice)
+                && turns.last().is_some_and(|turn| {
+                    let last = turn.rows.last();
+                    last.is_some_and(|(_, row)| matches!(row.brief, Brief::Answer { .. }))
+                });
+            if turns.is_empty() || opens || matches!(row.brief, Brief::Start) {
                 turns.push(Turn::default());
             }
             if let Some(turn) = turns.last_mut() {
@@ -425,7 +440,7 @@ impl Turns {
             }
             // On the message that started it, or on the turn's first row
             // in the window when that one is far above.
-            let anchor = if *low >= first && matches!(start.brief, Brief::Start) {
+            let anchor = if *low >= first && matches!(start.brief, Brief::Start | Brief::Notice) {
                 *low
             } else {
                 rows.grouped
@@ -502,8 +517,10 @@ impl Turn<'_> {
                 .find(|(_, lead, _)| lead.is_some())
                 .or_else(|| {
                     answers()
-                        .next()
-                        .filter(|(seq, _, sentence)| Some(*seq) > last_call || sentence.is_none())
+                        .find(|(_, _, sentence)| sentence.is_none())
+                        .filter(|(seq, ..)| {
+                            self.calls().filter(|(call, _)| call > seq).count() <= LAST_CALLS
+                        })
                 })
                 .map(|(seq, ..)| seq)
         });
@@ -548,6 +565,7 @@ impl Turn<'_> {
         // Where each name a file had is in `files`.
         let mut names: BTreeMap<&str, usize> = BTreeMap::new();
         let mut checks: Vec<Check> = Vec::new();
+        let mut folder: Option<String> = None;
         let (mut commands, mut memories) = (0u32, 0u32);
         let mut alerts = Vec::new();
         let mut narration = None;
@@ -573,7 +591,7 @@ impl Turn<'_> {
                 }
                 // The running panel has the steps itself.
                 Brief::Plan(_) => now.is_none(),
-                Brief::Start | Brief::Stopped { .. } | Brief::Other => false,
+                Brief::Start | Brief::Notice | Brief::Stopped { .. } | Brief::Other => false,
             };
             if detail {
                 details.insert(*seq);
@@ -617,7 +635,15 @@ impl Turn<'_> {
                         }
                     }
                     for check in &call.checks {
-                        turn_facts::add(&mut checks, check.clone());
+                        let mut check = check.clone();
+                        // Claude's shell stays where a command went.
+                        if check.folder.is_none() {
+                            check.folder.clone_from(&folder);
+                        }
+                        turn_facts::add(&mut checks, check);
+                    }
+                    if call.moved_to.is_some() {
+                        folder.clone_from(&call.moved_to);
                     }
                     let ran = !matches!(
                         call.state,
@@ -684,6 +710,7 @@ impl Turn<'_> {
                 }
                 Brief::Stopped { failed: bad } => failed = Some(*bad),
                 Brief::Start
+                | Brief::Notice
                 | Brief::Narration(_)
                 | Brief::Answer { .. }
                 | Brief::Note
@@ -822,9 +849,8 @@ fn digest(json: &str) -> Digest {
 
 fn brief(row: Row) -> Brief {
     match row {
-        Row::User { .. }
-        | Row::Command { .. }
-        | Row::Marker(Marker::Autonomous(_) | Marker::Instructed(_)) => Brief::Start,
+        Row::User { .. } | Row::Command { .. } | Row::Marker(Marker::Autonomous(_)) => Brief::Start,
+        Row::Marker(Marker::Notice(_)) => Brief::Notice,
         // An interrupted answer (no item) and longer text stay rows.
         Row::Assistant {
             item,
@@ -929,6 +955,9 @@ fn brief(row: Row) -> Brief {
                 visible: !warnings.is_empty() || flagged.is_some() || memory,
                 alert,
                 checks,
+                moved_to: (kind == ActivityKind::Terminal)
+                    .then(|| turn_facts::moves_to(&input))
+                    .flatten(),
                 remembers: memory
                     && ["memory_save", "memory_update", "memory_trash"]
                         .iter()
@@ -1781,6 +1810,41 @@ mod tests {
         );
     }
 
+    /// Claude's shell stays in the folder a command went to; Codex names
+    /// each command's.
+    #[test]
+    fn a_check_that_passes_later_replaces_its_failure() {
+        let shown = |rows: &[Value]| -> Vec<_> {
+            let panel = place(rows, false)[&1].activity.clone().unwrap();
+            let checks = panel.checks.into_iter();
+            checks.map(|c| (c.command, c.passed)).collect()
+        };
+        let claude = [
+            user(),
+            tool("Bash", "failed", "cd /repo && cargo test"),
+            tool("Bash", "succeeded", "cargo test"),
+        ];
+        assert_eq!(shown(&claude), [("cargo test".into(), Some(true))]);
+        let codex = |state: &str, cwd: &str| {
+            let mut call = tool("Bash", state, "cargo test");
+            call["input"]["cwd"] = json!(cwd);
+            call
+        };
+        let rows = [
+            user(),
+            codex("failed", "/a"),
+            codex("succeeded", "/b"),
+            codex("succeeded", "/b"),
+        ];
+        assert_eq!(
+            shown(&rows),
+            [
+                ("cargo test in /a".into(), Some(false)),
+                ("cargo test in /b".into(), Some(true))
+            ]
+        );
+    }
+
     /// The answer never disappears into the closed details.
     #[test]
     fn an_answer_before_a_last_call_stays_in_the_chat() {
@@ -1807,6 +1871,26 @@ mod tests {
         let activity = placed[&1].activity.clone().unwrap();
         assert_eq!(activity.narration.as_deref(), Some("Finished: done."));
 
+        // Without that paragraph too, whatever stands beside the last call.
+        for last in [
+            [call(), said("Saved.", false)],
+            [said("Saving this to memory.", false), call()],
+        ] {
+            let mut rows = vec![user(), call(), said(long, false)];
+            rows.extend(last);
+            assert!(!details(&place(&rows, false)).contains(&3));
+        }
+        // Long words on the way are none.
+        let rows = [
+            user(),
+            said(long, false),
+            call(),
+            call(),
+            call(),
+            said("Done.", false),
+        ];
+        assert_eq!(details(&place(&rows, false)), [2, 3, 4, 5]);
+
         // What it was about to do is no answer.
         let rows = [user(), call(), said("Running the tests.", false), call()];
         assert_eq!(details(&place(&rows, false)), [2, 3, 4]);
@@ -1818,7 +1902,7 @@ mod tests {
         let rows = [
             user(),
             said("One.\n\nTwo.", false),
-            marker(Marker::Instructed("Commit your work.".into())),
+            marker(Marker::Notice("Commit your work.".into())),
             tool("Bash", "succeeded", "git commit -am x"),
             said("Committed.", false),
         ];

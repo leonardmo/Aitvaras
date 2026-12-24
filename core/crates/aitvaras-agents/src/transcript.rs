@@ -44,9 +44,6 @@ pub enum Marker {
     /// A message from Aitvaras itself, such as a setup problem ("Claude Code
     /// isn't installed").
     Notice(String),
-    /// What Aitvaras itself told the agent, which opens a turn: to get ready
-    /// for a Move, or to sum the chat up for another agent.
-    Instructed(String),
     /// A concurrent native edit in a shared folder.
     Overlap(String),
     /// A catch-up handover went out with the next message after the agent

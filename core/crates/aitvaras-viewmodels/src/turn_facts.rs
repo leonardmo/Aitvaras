@@ -193,20 +193,13 @@ pub(crate) fn shown(checks: &[Check]) -> Vec<CheckResult> {
 /// The checks one command ran. `succeeded`: how the whole command ended;
 /// `None` while that isn't known (it runs in the background).
 pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<Check> {
-    let command = match &input["command"] {
-        Value::String(command) => command.clone(),
-        Value::Array(words) => words
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" "),
-        _ => return Vec::new(),
+    let Some(command) = command(input) else {
+        return Vec::new();
     };
-    let command = unwrapped(command.trim());
     let background = input["run_in_background"].as_bool() == Some(true);
     // After these a command's end isn't that of every part. In a quoted
     // argument they only make the result unknown.
-    let Some((parts, plain)) = parts(command) else {
+    let Some((parts, plain)) = parts(&command) else {
         return Vec::new();
     };
     let known = succeeded.filter(|_| plain && !background);
@@ -215,7 +208,7 @@ pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<Check> {
         .enumerate()
         .filter(|(_, part)| is_check(part))
         .map(|(index, part)| Check {
-            folder: folder(&parts[..index]),
+            folder: folder(&parts[..index]).or_else(|| input["cwd"].as_str().map(str::to_owned)),
             result: CheckResult {
                 command: part
                     .split_whitespace()
@@ -317,21 +310,66 @@ fn only_moves(parts: &[&str]) -> bool {
     parts.iter().all(|part| part.starts_with("cd "))
 }
 
-/// The command inside `bash -lc '…'`, which Codex wraps around each.
-fn unwrapped(command: &str) -> &str {
-    let mut words = command.splitn(3, ' ');
-    let (Some(shell), Some(flag), Some(rest)) = (words.next(), words.next(), words.next()) else {
-        return command;
+/// The command a call runs, out of the `bash -lc '…'` Codex wraps around
+/// each. `None` for a call without one, or one that can't be read.
+fn command(input: &Value) -> Option<String> {
+    let is_shell = |shell: &str, flag: &str| {
+        let shell = shell.rsplit('/').next().unwrap_or(shell);
+        matches!(shell, "bash" | "zsh" | "sh") && matches!(flag, "-lc" | "-c")
     };
-    let shell = shell.rsplit('/').next().unwrap_or(shell);
-    if !matches!(shell, "bash" | "zsh" | "sh") || !matches!(flag, "-lc" | "-c") {
-        return command;
+    match &input["command"] {
+        Value::String(command) => {
+            let command = command.trim();
+            let mut words = command.splitn(3, ' ');
+            match (words.next(), words.next(), words.next()) {
+                (Some(shell), Some(flag), Some(rest)) if is_shell(shell, flag) => {
+                    first_word(rest.trim())
+                }
+                _ => Some(command.to_owned()),
+            }
+        }
+        Value::Array(words) => {
+            let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
+            match words[..] {
+                [shell, flag, command, ..] if is_shell(shell, flag) => Some(command.to_owned()),
+                _ => Some(words.join(" ")),
+            }
+        }
+        _ => None,
     }
-    let rest = rest.trim();
-    ['\'', '"']
-        .iter()
-        .find_map(|quote| rest.strip_prefix(*quote)?.strip_suffix(*quote))
-        .unwrap_or(rest)
+}
+
+/// The first word of a shell line, without its quotes and escapes.
+fn first_word(line: &str) -> Option<String> {
+    let (mut word, mut quote) = (String::new(), None);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (Some('"'), '\\') => {
+                // Before anything else the backslash stays.
+                match chars.next_if(|c| matches!(c, '"' | '\\' | '$' | '`')) {
+                    Some(escaped) => word.push(escaped),
+                    None => word.push(c),
+                }
+            }
+            (None, '\\') => word.extend(chars.next()),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, c) if c.is_whitespace() => break,
+            (_, c) => word.push(c),
+        }
+    }
+    quote.is_none().then_some(word)
+}
+
+/// Where a command leaves the shell it ran in. Codex starts each command in
+/// a new one, in the folder the call names.
+pub(crate) fn moves_to(input: &Value) -> Option<String> {
+    if input["cwd"].is_string() {
+        return None;
+    }
+    let command = command(input)?;
+    folder(&parts(&command)?.0)
 }
 
 fn is_check(part: &str) -> bool {
@@ -381,6 +419,12 @@ mod tests {
             ran("/bin/zsh -lc 'swift test'", true),
             one("swift test", Some(true))
         );
+        assert_eq!(
+            ran(r"zsh -lc 'cargo test -- '\''a b'\'''", false),
+            one("cargo test -- 'a b'", Some(false))
+        );
+        let words = json!({"command": ["bash", "-lc", "cargo test 2>&1"]});
+        assert_eq!(checks(&words, Some(false))[0].result.passed, Some(false));
         assert_eq!(
             ran("cargo clippy && cargo test", true),
             [
@@ -494,6 +538,8 @@ mod tests {
             "cat > run.sh <<'EOF'\ncargo test\nEOF",
             "echo \"open && cargo test",
             r"echo a\&\&cargo test",
+            r#"bash -lc "git commit -m \"x && cargo test y\"""#,
+            "bash -lc 'cargo test",
             "cargo test --help",
             "grep pytest a.py",
             "makes test",

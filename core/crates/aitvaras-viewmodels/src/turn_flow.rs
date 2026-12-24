@@ -233,7 +233,7 @@ fn stop_actions(
         Row::Marker(Marker::Stopped(_) | Marker::StoppedWithoutAnswer) => None,
         // A note from Aitvaras ends a turn only in a stopped or failed chat
         // (the agent didn't start, the app quit).
-        Row::Marker(Marker::Notice(_) | Marker::Instructed(_)) if stopped => None,
+        Row::Marker(Marker::Notice(_)) if stopped => None,
         _ => return Ok(None),
     };
     Ok(Some(StopActions {

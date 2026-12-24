@@ -1135,7 +1135,7 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
         },
         Marker::StoppedWithoutAnswer => ("Ended without an answer".into(), MarkerTone::Warning),
         Marker::Overlap(text) => (text.clone(), MarkerTone::Info),
-        Marker::Notice(text) | Marker::Instructed(text) => (text.clone(), MarkerTone::Warning),
+        Marker::Notice(text) => (text.clone(), MarkerTone::Warning),
     }
 }
 

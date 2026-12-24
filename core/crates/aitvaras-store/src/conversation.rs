@@ -126,7 +126,7 @@ pub fn last_turn_row(conn: &Connection, chat: ChatId) -> Result<u64, StoreError>
         if value["stopped"].get("usage_limit").is_some() {
             return Ok(seq);
         }
-        if value.get("notice").or(value.get("instructed")).is_none() {
+        if value.get("notice").is_none() {
             break;
         }
     }

@@ -2550,8 +2550,7 @@ fn notices(peer: &Peer, chat: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|json| {
             let row: serde_json::Value = serde_json::from_str(&json).ok()?;
-            let text = row["notice"].as_str().or(row["instructed"].as_str());
-            text.map(str::to_owned)
+            row["notice"].as_str().map(str::to_owned)
         })
         .collect()
 }

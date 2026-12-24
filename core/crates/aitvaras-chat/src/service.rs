@@ -1247,7 +1247,7 @@ impl ChatService {
                         .user_sent_with(input, text.clone(), attachments.clone());
                     None
                 }
-                Opening::Note => Some(Marker::Instructed(text.clone())),
+                Opening::Note => Some(Marker::Notice(text.clone())),
                 Opening::Autonomous(reason) => Some(Marker::Autonomous(reason)),
             };
             if let Some(marker) = &marker {

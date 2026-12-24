@@ -647,12 +647,9 @@ impl ChatService {
             .ok_or(ChatError::NotStopped)?;
         let row: Row = serde_json::from_str(&row.json).map_err(StoreError::from)?;
         match &row {
-            Row::Marker(
-                Marker::Stopped(_)
-                | Marker::StoppedWithoutAnswer
-                | Marker::Notice(_)
-                | Marker::Instructed(_),
-            ) => Ok(row),
+            Row::Marker(Marker::Stopped(_) | Marker::StoppedWithoutAnswer | Marker::Notice(_)) => {
+                Ok(row)
+            }
             _ => Err(ChatError::NotStopped),
         }
     }
