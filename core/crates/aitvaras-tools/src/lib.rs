@@ -12,6 +12,8 @@
 //!   nothing back.
 //! - [`upstream`]: the user's stdio servers, started by the gateway in the
 //!   project's folder with their secrets in the environment only.
+//! - [`oauth`]: the browser sign-in for the user's HTTP servers, once per
+//!   device, with its tokens in the OS secret store.
 //! - The session per connection lists the servers that are on in the
 //!   launch's project, namespaced `<server>__<tool>`, and runs every call
 //!   through [`aitvaras_policy::Engine`] with the tool's mark as its risk
@@ -30,10 +32,12 @@ pub mod glyphs;
 pub mod helper;
 pub mod launch;
 pub mod memory;
+pub mod oauth;
 pub mod outside;
 pub mod own;
 pub mod secrets;
 mod session;
+mod signed_in;
 pub mod socket;
 pub mod title;
 mod tool;
@@ -41,6 +45,7 @@ pub mod upstream;
 
 pub use gateway::{Gateway, GatewayError, GatewayServer, LaunchConnection};
 pub use launch::{CallReviewer, CallState, GatewayToken, LaunchContext, LaunchRegistration};
+pub use oauth::{Prompt, SignInError, SignInState};
 pub use own::AitvarasTool;
 pub use secrets::{McpSecrets, MemorySecrets, SecretWriteError};
 pub use upstream::Timeouts;

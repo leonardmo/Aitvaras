@@ -297,6 +297,25 @@ async fn approval_buttons_follow_the_policy_card() {
                 .is_some_and(|l| l.state == ChatState::Running)
         })
         .await;
+    // A tool whose name isn't a phrase brings its words, for the card.
+    agent.request("r2", "WebSearch");
+    let labels = |w: &common::chat::Transcript| -> Vec<Option<String>> {
+        w.rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                TranscriptItem::Approval { label, .. } => Some(label.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    mirror
+        .deliveries
+        .until(|| labels(&mirror.window()).len() == 2)
+        .await;
+    assert_eq!(
+        labels(&mirror.window()),
+        [None, Some("Search the web".to_owned())]
+    );
     core.shutdown().await;
 }
 
@@ -1529,8 +1548,87 @@ async fn a_block_shows_the_reviewers_reason_on_both_cards() {
     let card = cards.cards()[0].clone();
     assert_eq!(card.blocked.as_deref(), Some(reason.as_str()));
     assert!(!card.can_allow_for_project);
+    assert_eq!(card.unreviewed, None);
     // The transcript has this one with its buttons: not a second time (S1).
     assert_eq!(card.chat, None);
+    core.shutdown().await;
+}
+
+/// A call too long for the reviewer: a note instead of "stopped", still
+/// without "Always allow", and with the whole call to look at, its end
+/// included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_too_long_to_review_is_a_note_and_shown_whole() {
+    too_long_to_review(62_000).await;
+}
+
+/// Above 64 KiB a command is on the fixed list too (D30), so no reviewer
+/// is even started. The note is the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_past_the_fixed_limit_has_the_note_too() {
+    too_long_to_review(70_000).await;
+}
+
+async fn too_long_to_review(length: usize) {
+    use aitvaras_agents::{AgentEvent, RequestId, RequestKind};
+    use common::ApprovalsMirror;
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Import the data")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let cards = ApprovalsMirror::new();
+    let _t = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let _c = core.subscribe_approvals(cards.clone());
+    agent.emit(AgentEvent::Request {
+        id: RequestId("r1".into()),
+        call: Some("call-r1".into()),
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: serde_json::json!({
+                "command": format!("echo {}; ./last-part.sh", "x".repeat(length)),
+            }),
+        },
+    });
+    let waiting = |w: &common::chat::Transcript| {
+        w.rows.iter().find_map(|row| match &row.item {
+            TranscriptItem::Approval {
+                actionable: true,
+                blocked,
+                unreviewed,
+                can_allow_for_project,
+                detail,
+                ..
+            } => Some((
+                blocked.clone(),
+                unreviewed.clone(),
+                *can_allow_for_project,
+                detail.clone(),
+            )),
+            _ => None,
+        })
+    };
+    mirror
+        .deliveries
+        .until(|| waiting(&mirror.window()).is_some())
+        .await;
+    let (blocked, unreviewed, for_project, detail) = waiting(&mirror.window()).unwrap();
+    assert_eq!(blocked, None);
+    let note = aitvaras_model::TOO_LONG_TO_REVIEW;
+    assert_eq!(unreviewed.as_deref(), Some(note));
+    assert!(!for_project);
+    assert!(detail.contains("./last-part.sh"));
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    let card = cards.cards()[0].clone();
+    assert_eq!(card.blocked, None);
+    assert_eq!(card.unreviewed.as_deref(), Some(note));
+    assert!(!card.can_allow_for_project);
     core.shutdown().await;
 }
 

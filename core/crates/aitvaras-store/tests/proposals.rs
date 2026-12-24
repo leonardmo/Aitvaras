@@ -353,6 +353,33 @@ fn moving_cannot_lose_a_pending_proposal_or_server_review() {
     store
         .write_blocking(move |ctx| ctx.delete_mcp_server(server))
         .unwrap();
+    // Its keys and sign-in on this device go too, so it's still known.
+    assert_eq!(
+        store
+            .read(aitvaras_store::mcp::deleted_mcp_servers)
+            .unwrap(),
+        [server]
+    );
     assert!(freeze().is_ok());
     assert!(stage(&store, chat, "second", vec![theme()]).is_err());
+}
+
+/// An agent started this chat, so its proposal is refused, and the agent
+/// hears where the user can ask instead.
+#[test]
+fn a_chat_an_agent_started_cannot_propose() {
+    let (_dir, store, _) = fixture();
+    let chat = ChatId(Uuid::from_u128(99));
+    store
+        .write_blocking(move |ctx| {
+            let mut new = NewChat::by_user(chat, ProjectId::GENERAL, "codex", "Look it up.");
+            new.user_started = false;
+            chats::create(ctx, &new).map(|_| ())
+        })
+        .unwrap();
+    let refused = stage(&store, chat, "turn", changes()).unwrap_err();
+    assert!(
+        matches!(&refused, StoreError::Refused(why) if why.contains("ask for it in one of theirs")),
+        "{refused}"
+    );
 }

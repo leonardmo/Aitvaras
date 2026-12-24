@@ -298,6 +298,24 @@ pub fn list_mcp_servers(conn: &Connection) -> Result<Vec<McpServerRecord>, Store
     Ok(servers)
 }
 
+/// Servers that were deleted, here or on another device.
+pub fn deleted_mcp_servers(conn: &Connection) -> Result<Vec<Uuid>, StoreError> {
+    let mut gone: Vec<Uuid> = entities(conn, EntityKind::McpServer)?
+        .into_iter()
+        .filter(|(_, fields)| field_value(fields, field::DELETED) == Some(&Value::Bool(true)))
+        .map(|(id, _)| id)
+        .collect();
+    let mut local = conn.prepare("SELECT server FROM local_mcp_definition WHERE deleted = 1")?;
+    let mut rows = local.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: Vec<u8> = row.get(0)?;
+        gone.push(
+            Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("local server ID".into()))?,
+        );
+    }
+    Ok(gone)
+}
+
 pub fn get_mcp_server(conn: &Connection, id: Uuid) -> Result<Option<McpServerRecord>, StoreError> {
     Ok(list_mcp_servers(conn)?
         .into_iter()

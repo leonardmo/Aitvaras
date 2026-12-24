@@ -190,8 +190,9 @@ The server (or any peer) signs its CLIs in without anyone typing on it
 - **Secrets.** The one-time code, the callback and pasted codes are never
   stored or logged. The CLI keeps its tokens in its own store; Aitvaras
   never reads them.
-- **MCP OAuth** uses the same relay once the gateway has OAuth servers
-  (#157); until then it's only the extension point.
+- **MCP servers** sign in at the gateway of the device the user is at
+  ("Signing in to an MCP server", below). The relay for a peer without a
+  browser isn't connected to it yet (#157, #123).
 
 ## Background jobs
 
@@ -352,6 +353,44 @@ title generation, routine review, drafting a proposal, and the like.
     What each CLI drops is in [agent-capabilities.md](agent-capabilities.md).
   - A per-profile Sensitive setting also loads the CLI's own servers, with
     the same label.
+- **Signing in to an MCP server.** The gateway is the OAuth client, following
+  the MCP authorization specification: one sign-in per server and device,
+  used by every chat, agent and account there. No CLI ever sees a token.
+  - **Nothing opens by itself.** The user's tap starts a sign-in: the gateway
+    asks the server for its sign-in service, registers Aitvaras there
+    (dynamic client registration) and shows the page's host in large type.
+    A second tap opens the page in the browser.
+  - **The answer** comes to a listener on `127.0.0.1` with a port of its own,
+    open for ten minutes or until the sign-in ends. It takes one request
+    with the sign-in's exact `state`, for its own address (`Host`). Anything
+    else gets a 404 and changes nothing. PKCE (S256), the server's address as
+    the token's `resource`, and the service's name in the answer (`iss`) are
+    checked too.
+  - **Refused before anything is sent or shown:** a sign-in service whose
+    metadata doesn't match its name or the server, an address without HTTPS
+    or in a private network (unless the server itself is on this device), a
+    service without PKCE, and a sign-in page whose address already sets
+    fields such as `state` or `redirect_uri`.
+  - **Tokens** live only in the device's secret store, tied to the server's
+    exact address: a definition that names another address, or a server that
+    names another sign-in service, doesn't get them. They are renewed at the
+    gateway, one renewal at a time, and a renewal is saved even when the call
+    that needed it is stopped. A request with a token follows no
+    redirect. Tool results and errors that carry one back are withheld.
+    Removing a server or signing out forgets them here; while the secret
+    store is locked, signing out says that it can't, and a removed server's
+    tokens go once the store opens. The service isn't told, so its own page can
+    still list the sign-in.
+  - **When it runs out,** or the server wants more access than it granted,
+    the agent's call returns an error that says the user has to sign in, and
+    the server's state becomes "sign in again".
+  - **Not possible yet:** services that take only apps registered by hand or
+    named by a client ID document, servers on another device or on a private
+    address behind a name, and a server with its own `Authorization` header,
+    which keeps using that key.
+  - Code: `aitvaras-tools/src/oauth.rs` and `signed_in.rs` over `rmcp`'s
+    client. Its attack tests
+    are in `tests/oauth.rs` there.
 - **Across devices.** Server definitions replicate; secrets don't. A server
   runs on **every device** (each with its own secrets) or on **one device,
   shared** with the others over the mesh, like a local app's server on the

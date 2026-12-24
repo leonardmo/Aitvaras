@@ -7,8 +7,8 @@ import SwiftUI
 /// Draws one `MarkdownPart` at the height it measured.
 final class MarkdownPartView: NSView {
     let part: MarkdownPart
-    private let content: NSView
-    private let markerLabel: NSTextField?
+    let content: NSView
+    let markerLabel: NSTextField?
     private var bars: [NSView] = []
 
     override var isFlipped: Bool { true }
@@ -92,6 +92,9 @@ final class CodeBlockView: NSView {
         copyButton.controlSize = .small
         body = TranscriptRowView.label(MarkdownPart.codeText(code))
         note = cut ? TranscriptRowView.label(MarkdownPart.cutNote) : nil
+        // Not part of the code: a selection leaves them out.
+        header.isSelectable = false
+        note?.isSelectable = false
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = AitvarasTokens.Radius.lg
@@ -146,6 +149,8 @@ final class CodeBlockView: NSView {
 final class MathBlockView: NSView {
     private let imageView: NSImageView?
     private let source: NSTextField?
+    /// Behind a drawn formula: its place in a selection.
+    private let selected: FormulaField?
     private let rendered: MathImage?
 
     override var isFlipped: Bool { true }
@@ -157,12 +162,15 @@ final class MathBlockView: NSView {
             view.imageScaling = .scaleProportionallyDown
             imageView = view
             source = nil
+            selected = FormulaField(tex)
         } else {
             imageView = nil
             source = TranscriptRowView.label(MarkdownPart.mathSource(tex))
+            selected = nil
         }
         super.init(frame: .zero)
         if let imageView {
+            if let selected { addSubview(selected) }
             imageView.toolTip = tex
             addSubview(imageView)
         }
@@ -182,8 +190,27 @@ final class MathBlockView: NSView {
             imageView.frame = NSRect(
                 x: (bounds.width - size.width) / 2, y: AitvarasTokens.Space.xs,
                 width: size.width, height: size.height)
+            selected?.frame = imageView.frame
         }
         source?.frame = bounds
+    }
+}
+
+/// What a selection marks and copies of a drawn formula: no text of its
+/// own, a fill while selected.
+final class FormulaField: NSTextField {
+    convenience init(_ tex: String) {
+        self.init(labelWithAttributedString: MarkdownPart.formula(tex))
+        isSelectable = true
+        setAccessibilityElement(false)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let text = attributedStringValue
+        guard text.length > 0,
+              let color = text.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? NSColor else { return }
+        color.setFill()
+        bounds.fill()
     }
 }
 

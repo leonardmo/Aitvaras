@@ -210,8 +210,12 @@ pub(crate) enum Judged {
     /// contains it, so in Auto it runs without the reviewer, as an edit by
     /// Aitvaras's own tools does.
     InFolder,
-    /// Any other command, a native edit outside the folder, or a fetch:
-    /// in Auto the reviewer judges it.
+    /// Claude Code's web search, or a page at an ordinary public address
+    /// ([`crate::web::is_ordinary`]): in Auto it runs without the reviewer.
+    /// Ask still asks, as it leaves the device.
+    Web,
+    /// Any other command, a native edit outside the folder, or a page at
+    /// any other address: in Auto the reviewer judges it.
     Change,
     /// What the reviewer doesn't judge yet (other native and MCP tools,
     /// Codex's permission requests), and a change where no reviewer can
@@ -228,7 +232,7 @@ impl Judged {
     pub(crate) fn risk(self) -> Risk {
         match self {
             Judged::Read => Risk::Read,
-            Judged::InFolder | Judged::Change => Risk::ReversibleWrite,
+            Judged::InFolder | Judged::Web | Judged::Change => Risk::ReversibleWrite,
             Judged::Asks | Judged::Critical => Risk::Confirmable,
         }
     }
@@ -290,7 +294,14 @@ pub(crate) fn judge(
     }
     if !is_edit(kind, tool) {
         return match (kind, tool) {
-            (AgentKind::Claude, "WebFetch") => Judged::Change,
+            // The query goes to the agent's own provider, which has the
+            // whole chat already.
+            (AgentKind::Claude, "WebSearch") => Judged::Web,
+            (AgentKind::Claude, "WebFetch") => match input["url"].as_str() {
+                Some(url) if crate::web::is_ordinary(url) => Judged::Web,
+                Some(_) => Judged::Change,
+                None => Judged::Critical,
+            },
             _ => Judged::Asks,
         };
     }
@@ -469,6 +480,8 @@ pub(crate) struct AgentApproval {
     request: RequestId,
     summary: String,
     warnings: Vec<CommandWarning>,
+    /// A command too long to judge at all (D30), which always asks.
+    too_long: bool,
     gate: Arc<ApprovalGate>,
 }
 
@@ -489,6 +502,7 @@ impl AgentApproval {
             request,
             summary: summarize(tool, input),
             warnings,
+            too_long: is_command(kind, tool) && is_too_long(&input["command"]),
             gate,
         }
     }
@@ -505,7 +519,7 @@ impl AgentApproval {
         let scope = match judged {
             Judged::Read => Some("reads only"),
             Judged::InFolder => Some("in the chat's folder"),
-            Judged::Change | Judged::Asks | Judged::Critical => None,
+            Judged::Web | Judged::Change | Judged::Asks | Judged::Critical => None,
         };
         if let Some(scope) = scope {
             self.definition.description = format!("{} ({scope})", self.definition.description);
@@ -517,6 +531,19 @@ impl AgentApproval {
             self.definition.always_asks = true;
         }
         self
+    }
+}
+
+/// Whether a command is past what the fixed rules read.
+fn is_too_long(command: &Value) -> bool {
+    match command {
+        Value::String(command) => aitvaras_commands::is_too_long(command),
+        Value::Array(args) => args
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .is_some_and(|args| aitvaras_commands::is_too_long_args(&args)),
+        _ => false,
     }
 }
 
@@ -541,6 +568,11 @@ impl Tool for AgentApproval {
 
     fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
         self.warnings.clone()
+    }
+
+    fn unreviewed(&self) -> Option<String> {
+        self.too_long
+            .then(|| aitvaras_model::TOO_LONG_TO_REVIEW.to_owned())
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
@@ -787,8 +819,23 @@ mod tests {
         );
         assert_eq!(
             claude("WebFetch", json!({"url": "https://example.invalid"})),
+            Web
+        );
+        assert_eq!(claude("WebSearch", json!({"query": "rust"})), Web);
+        assert_eq!(
+            claude(
+                "WebFetch",
+                json!({"url": "https://example.invalid/?token=hunter"})
+            ),
             Change
         );
+        assert_eq!(
+            claude("WebFetch", json!({"url": "http://127.0.0.1/"})),
+            Change
+        );
+        for unread in [json!({}), json!({"url": ["https://example.invalid"]})] {
+            assert_eq!(claude("WebFetch", unread), Critical);
+        }
         // Tools the reviewer doesn't judge yet ask as before (#275).
         for (kind, tool) in [
             (AgentKind::Claude, "mcp__browser__navigate"),
@@ -826,7 +873,7 @@ mod tests {
         assert_eq!(Change.without_reviewer(true, &deletes), Asks);
         assert_eq!(Change.without_reviewer(true, &[]), Change);
         assert_eq!(Change.without_reviewer(false, &[]), Asks);
-        for judged in [Read, InFolder, Asks, Critical] {
+        for judged in [Read, InFolder, Web, Asks, Critical] {
             assert_eq!(judged.without_reviewer(true, &deletes), judged);
         }
     }
@@ -851,7 +898,7 @@ mod tests {
         assert_eq!(inside.definition().name, outside.definition().name);
         assert_ne!(inside.definition().hash(), outside.definition().hash());
         assert_eq!(outside.definition().risk, Risk::ReversibleWrite);
-        for judged in [Judged::Change, Judged::Asks] {
+        for judged in [Judged::Web, Judged::Change, Judged::Asks] {
             assert_eq!(
                 make(judged).definition().hash(),
                 definition(AgentKind::Claude, "Edit").hash(),
@@ -865,6 +912,30 @@ mod tests {
             definition(AgentKind::Claude, "Edit").hash(),
             "no grant covers a critical call"
         );
+    }
+
+    /// Past what the fixed rules read, a command says why it asks, as text
+    /// and as a list of arguments.
+    #[test]
+    fn a_command_too_long_to_judge_says_so() {
+        let note = |command: Value| {
+            AgentApproval::new(
+                AgentKind::Codex,
+                "shell",
+                &json!({ "command": command }),
+                Vec::new(),
+                aitvaras_testkit::FakeAgent::new(),
+                RequestId("r1".into()),
+                Arc::default(),
+            )
+            .unreviewed()
+        };
+        let long = "x".repeat(aitvaras_commands::MAX_COMMAND);
+        let expected = Some(aitvaras_model::TOO_LONG_TO_REVIEW.to_owned());
+        assert_eq!(note(json!(format!("echo {long}"))), expected);
+        assert_eq!(note(json!(["echo", long])), expected);
+        assert_eq!(note(json!(["echo", "x"])), None);
+        assert_eq!(note(json!(["echo", 3])), None);
     }
 
     #[tokio::test]

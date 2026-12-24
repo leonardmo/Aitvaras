@@ -118,6 +118,22 @@ issues from that app that are still wanted.
   pixel, and new content only raises a "Jump to latest (N new)" count. Only
   the user leaves or rejoins the bottom (trackpad, wheel, scroller,
   keyboard, or Jump to latest); a resize or an app-made scroll never does.
+  Reaching the end by scrolling moves nothing either: the chat stops there
+  without bouncing. Every step of the wheel moves the text by the same
+  distance, and a trackpad by exactly what it reports. Rows load ahead of
+  the reader by distance, not by count, since calls inside a panel take no
+  room.
+- **Selecting text** works like in one document: from any point of the
+  transcript to any other, across paragraphs, tables, code and messages, and
+  while an answer streams. Double-click takes a word, triple-click a
+  paragraph, ⇧-click extends, and dragging past an edge scrolls. The
+  selection stays with its text when rows change, scroll away or arrive.
+  Copying gives plain text: paragraphs a blank line apart, table cells
+  separated by tabs, list markers kept and formulas as LaTeX; buttons and
+  labels are left out.
+- **Calls read as plain words**, never as JSON: "Searched the web: tomatoes",
+  or a tool's inputs as "name: value". The full input is in the call's
+  details.
 
 ## Projects, sidebar and states
 
@@ -281,7 +297,8 @@ issues from that app that are still wanted.
     requests in Ask go through the ordinary approval card with Allow once,
     Always allow in this project, and Deny. The CLIs' own allow rules don't
     skip Aitvaras (D14).
-  - Auto runs reads and edits in the project at once. Other changes of the
+  - Auto runs reads, edits in the project, web searches and visits to
+    ordinary web pages at once. Other changes of the
     agent's own tools pass the reviewer (D33): what it allows runs, what it
     blocks becomes a card with its reason, offering Allow once and Deny
     (a verdict never creates a grant, and a grant doesn't skip the
@@ -297,7 +314,10 @@ issues from that app that are still wanted.
     (quick check, then taking a closer look) and the time so far, and the
     chat isn't waiting for the user: only a block's card makes it wait. A
     blocked card says "The reviewer stopped this" with the reason, above
-    the call. A gateway call's row comes from the CLI, so its review shows
+    the call. A call too long for the reviewer has a card with a quiet note
+    instead ("Too long to check automatically. Please look at it
+    yourself."): nothing was judged, so nothing was stopped. A waiting card
+    holds the whole call, so there is something to look at. A gateway call's row comes from the CLI, so its review shows
     above the composer instead: "Reviewing Save a memory, quick check" with
     the time so far.
   - Each request is judged on its own (`bridge::judge`). A command that
@@ -305,8 +325,11 @@ issues from that app that are still wanted.
     writing options, no substitutions or redirects except to `/dev/null`,
     git only in the project's own repository) is a read: it runs without a
     card in every mode and isn't logged as an effect. A native edit whose
-    files all lie in the chat's folder is an edit in the project. Any other
-    command, native edit or Claude Code's fetch is a change, which the
+    files all lie in the chat's folder is an edit in the project. Claude Code's
+    web search, and its fetch of an ordinary public address
+    (`web::is_ordinary`), run in Auto and ask in Ask. An address that looks
+    like it carries a secret or a lot of data, or that isn't a public
+    website, is a change like any other command or native edit, which the
     reviewer judges in Auto; the agent's own explanation in the call
     (`reason`, `description`) never reaches it. A command on D30's fixed
     list (`aitvaras_commands::always_asks`), `run_outside_sandbox` and

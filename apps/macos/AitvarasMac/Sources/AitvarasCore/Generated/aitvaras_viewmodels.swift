@@ -2718,6 +2718,212 @@ public func FfiConverterTypeMcpServersListener_lift(_ handle: UInt64) throws -> 
 
 
 
+/**
+ * Gets all of them, first at once and then on every change.
+ */
+public protocol McpSignInsListener: AnyObject, Sendable {
+    
+    func onSignIns(signIns: [McpSignIn]) 
+    
+}
+/**
+ * Gets all of them, first at once and then on every change.
+ */
+open class McpSignInsListenerImpl: McpSignInsListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_mcpsigninslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_mcpsigninslistener(handle, $0) }
+    }
+
+    
+
+    
+open func onSignIns(signIns: [McpSignIn])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_mcpsigninslistener_on_sign_ins(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeMcpSignIn.lower(signIns),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceMcpSignInsListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceMcpSignInsListener = UniffiVTableCallbackInterfaceMcpSignInsListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeMcpSignInsListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface McpSignInsListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeMcpSignInsListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface McpSignInsListener: handle missing in uniffiClone")
+            }
+        },
+        onSignIns: { (
+            uniffiHandle: UInt64,
+            signIns: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let signIns = signIns
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeMcpSignInsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onSignIns(
+                     signIns: try FfiConverterSequenceTypeMcpSignIn.lift(signIns)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceMcpSignInsListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceMcpSignInsListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitMcpSignInsListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mcpsigninslistener(UniffiCallbackInterfaceMcpSignInsListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpSignInsListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<McpSignInsListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = McpSignInsListener
+
+    public static func lift(_ handle: UInt64) throws -> McpSignInsListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return McpSignInsListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: McpSignInsListener) -> UInt64 {
+         if let rustImpl = value as? McpSignInsListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpSignInsListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: McpSignInsListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSignInsListener_lift(_ handle: UInt64) throws -> McpSignInsListener {
+    return try FfiConverterTypeMcpSignInsListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpSignInsListener_lower(_ value: McpSignInsListener) -> UInt64 {
+    return FfiConverterTypeMcpSignInsListener.lower(value)
+}
+
+
+
+
+
+
 public protocol MemoryListener: AnyObject, Sendable {
     
     func onPatches(patches: [MemoryPatch]) 
@@ -4233,6 +4439,11 @@ public struct ActivityEntry: Equatable, Hashable {
      * edit.
      */
     public var detail: String
+    /**
+     * The call in plain words, such as "Searched the web", where the
+     * tool's name isn't one.
+     */
+    public var label: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4259,7 +4470,11 @@ public struct ActivityEntry: Equatable, Hashable {
         /**
          * A few lines of what a recent or failed call returned, or of a small
          * edit.
-         */detail: String) {
+         */detail: String, 
+        /**
+         * The call in plain words, such as "Searched the web", where the
+         * tool's name isn't one.
+         */label: String? = nil) {
         self.seq = seq
         self.at = at
         self.kind = kind
@@ -4268,6 +4483,7 @@ public struct ActivityEntry: Equatable, Hashable {
         self.files = files
         self.state = state
         self.detail = detail
+        self.label = label
     }
 
     
@@ -4293,7 +4509,8 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
                 text: FfiConverterString.read(from: &buf), 
                 files: FfiConverterSequenceString.read(from: &buf), 
                 state: FfiConverterOptionTypeToolRowState.read(from: &buf), 
-                detail: FfiConverterString.read(from: &buf)
+                detail: FfiConverterString.read(from: &buf), 
+                label: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -4306,6 +4523,7 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.files, into: &buf)
         FfiConverterOptionTypeToolRowState.write(value.state, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
+        FfiConverterOptionString.write(value.label, into: &buf)
     }
 }
 
@@ -4960,6 +5178,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      * the policy asked for on its own.
      */
     public var blocked: String?
+    /**
+     * Why the Auto reviewer couldn't judge this call at all, such as one
+     * too long for it. A calm note for the user, not a warning.
+     */
+    public var unreviewed: String?
     public var createdMs: UInt64
     /**
      * The chat that has to show this card itself: one of its agent's calls
@@ -4991,7 +5214,11 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
-         */blocked: String? = nil, createdMs: UInt64, 
+         */blocked: String? = nil, 
+        /**
+         * Why the Auto reviewer couldn't judge this call at all, such as one
+         * too long for it. A calm note for the user, not a warning.
+         */unreviewed: String? = nil, createdMs: UInt64, 
         /**
          * The chat that has to show this card itself: one of its agent's calls
          * to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -5006,6 +5233,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.canAllowForProject = canAllowForProject
         self.conversation = conversation
         self.blocked = blocked
+        self.unreviewed = unreviewed
         self.createdMs = createdMs
         self.chat = chat
     }
@@ -5035,6 +5263,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
                 conversation: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
+                unreviewed: FfiConverterOptionString.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 chat: FfiConverterOptionString.read(from: &buf)
         )
@@ -5050,6 +5279,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
         FfiConverterBool.write(value.conversation, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
+        FfiConverterOptionString.write(value.unreviewed, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.chat, into: &buf)
     }
@@ -7700,6 +7930,84 @@ public func FfiConverterTypeMcpSettingInput_lift(_ buf: RustBuffer) throws -> Mc
 #endif
 @Sendable public func FfiConverterTypeMcpSettingInput_lower(_ value: McpSettingInput) -> RustBuffer {
     return FfiConverterTypeMcpSettingInput.lower(value)
+}
+
+
+public struct McpSignIn: Equatable, Hashable {
+    public var serverId: String
+    public var status: McpSignInStatus
+    /**
+     * Whose page opens, for `Waiting`.
+     */
+    public var host: String?
+    public var url: String?
+    /**
+     * Why it failed, in words for the user.
+     */
+    public var problem: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(serverId: String, status: McpSignInStatus, 
+        /**
+         * Whose page opens, for `Waiting`.
+         */host: String?, url: String?, 
+        /**
+         * Why it failed, in words for the user.
+         */problem: String?) {
+        self.serverId = serverId
+        self.status = status
+        self.host = host
+        self.url = url
+        self.problem = problem
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpSignIn: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpSignIn: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpSignIn {
+        return
+            try McpSignIn(
+                serverId: FfiConverterString.read(from: &buf), 
+                status: FfiConverterTypeMcpSignInStatus.read(from: &buf), 
+                host: FfiConverterOptionString.read(from: &buf), 
+                url: FfiConverterOptionString.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpSignIn, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.serverId, into: &buf)
+        FfiConverterTypeMcpSignInStatus.write(value.status, into: &buf)
+        FfiConverterOptionString.write(value.host, into: &buf)
+        FfiConverterOptionString.write(value.url, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSignIn_lift(_ buf: RustBuffer) throws -> McpSignIn {
+    return try FfiConverterTypeMcpSignIn.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpSignIn_lower(_ value: McpSignIn) -> RustBuffer {
+    return FfiConverterTypeMcpSignIn.lower(value)
 }
 
 
@@ -14440,6 +14748,102 @@ public func FfiConverterTypeMcpServersPatch_lift(_ buf: RustBuffer) throws -> Mc
 
 
 
+public enum McpSignInStatus: Equatable, Hashable {
+    
+    /**
+     * The server wants a sign-in, and this device never had one.
+     */
+    case needed
+    /**
+     * It had one that no longer works.
+     */
+    case again
+    /**
+     * The browser page is ready: show `host` large, open `url` on a tap.
+     */
+    case waiting
+    case failed
+    case signedIn
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension McpSignInStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpSignInStatus: FfiConverterRustBuffer {
+    typealias SwiftType = McpSignInStatus
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpSignInStatus {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .needed
+        
+        case 2: return .again
+        
+        case 3: return .waiting
+        
+        case 4: return .failed
+        
+        case 5: return .signedIn
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: McpSignInStatus, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .needed:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .again:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .waiting:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .signedIn:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSignInStatus_lift(_ buf: RustBuffer) throws -> McpSignInStatus {
+    return try FfiConverterTypeMcpSignInStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpSignInStatus_lower(_ value: McpSignInStatus) -> RustBuffer {
+    return FfiConverterTypeMcpSignInStatus.lower(value)
+}
+
+
+
+
 public enum MdBlockKind: Equatable, Hashable {
     
     case paragraph(spans: [MdSpan]
@@ -17657,7 +18061,11 @@ public enum TranscriptItem: Equatable, Hashable {
          * them, for the app's previewer; `summary` is cut and collapsed.
          * Empty where the chat's files aren't on this device: in a copy
          * of another device's chat and on a screen served elsewhere.
-         */files: [String] = []
+         */files: [String] = [], 
+        /**
+         * The call in plain words, such as "Searched the web", where the
+         * tool's name isn't one.
+         */label: String? = nil
     )
     case conversation(id: String, summary: String, detail: String, cancellable: Bool
     )
@@ -17689,7 +18097,14 @@ public enum TranscriptItem: Equatable, Hashable {
          */reviewing: ReviewingView?, 
         /**
          * Why the Auto reviewer stopped the call, on its card (D33).
-         */blocked: String?
+         */blocked: String?, 
+        /**
+         * Why it couldn't judge the call at all, such as one too long for
+         * it: a calm note, not a warning.
+         */unreviewed: String? = nil, 
+        /**
+         * As on a tool row: "Search the web".
+         */label: String? = nil
     )
     /**
      * A plan to approve before the agent implements it.
@@ -17737,7 +18152,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf)
+        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf)
@@ -17746,7 +18161,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf)
+        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 7: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -17782,7 +18197,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(commentary, into: &buf)
             
         
-        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files):
+        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files,label):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
@@ -17794,6 +18209,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionString.write(flagged, into: &buf)
             FfiConverterOptionTypeMemoryLineView.write(memory, into: &buf)
             FfiConverterSequenceString.write(files, into: &buf)
+            FfiConverterOptionString.write(label, into: &buf)
             
         
         case let .conversation(id,summary,detail,cancellable):
@@ -17810,7 +18226,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked,unreviewed,label):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
@@ -17823,6 +18239,8 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(actionable, into: &buf)
             FfiConverterOptionTypeReviewingView.write(reviewing, into: &buf)
             FfiConverterOptionString.write(blocked, into: &buf)
+            FfiConverterOptionString.write(unreviewed, into: &buf)
+            FfiConverterOptionString.write(label, into: &buf)
             
         
         case let .plan(request,plan,answered,actionable):
@@ -20046,6 +20464,31 @@ fileprivate struct FfiConverterSequenceTypeMcpSettingInput: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMcpSignIn: FfiConverterRustBuffer {
+    typealias SwiftType = [McpSignIn]
+
+    public static func write(_ value: [McpSignIn], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMcpSignIn.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [McpSignIn] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [McpSignIn]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMcpSignIn.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMdBlock: FfiConverterRustBuffer {
     typealias SwiftType = [MdBlock]
 
@@ -21104,6 +21547,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() != 31473) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_mcpsigninslistener_on_sign_ins() != 41363) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_memorylistener_on_patches() != 24705) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -21148,6 +21594,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitDevicesListener()
     uniffiCallbackInitGroupListener()
     uniffiCallbackInitMcpServersListener()
+    uniffiCallbackInitMcpSignInsListener()
     uniffiCallbackInitMemoryListener()
     uniffiCallbackInitMirrorsListener()
     uniffiCallbackInitPermissionsListener()

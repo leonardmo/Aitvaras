@@ -27,9 +27,11 @@ mod gateway;
 pub mod git;
 pub mod handover;
 mod launcher;
+pub mod plain;
 mod review;
 mod service;
 mod title;
+mod web;
 
 /// The Auto reviewer (D33), for launchers' [`Launcher::reviewer`].
 pub use aitvaras_review as reviewer;

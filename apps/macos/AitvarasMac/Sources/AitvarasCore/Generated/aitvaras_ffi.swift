@@ -900,6 +900,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func cancelLogin(login: String) async throws 
     
+    func cancelMcpSignIn(serverId: String) throws 
+    
     func cancelMessage(chatId: String, message: String) async throws 
     
     /**
@@ -1241,6 +1243,15 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func signInStates() async throws  -> [CliRow]
     
     /**
+     * Starts a browser sign-in for the user's tap. The page's host and
+     * address arrive through `subscribe_mcp_sign_ins`; open it only on
+     * another tap.
+     */
+    func signInToMcpServer(serverId: String) async throws 
+    
+    func signOutOfMcpServer(serverId: String) async throws 
+    
+    /**
      * Stages a copy of a file for the message being written. Refused,
      * with the limit in the message, when it can't go.
      */
@@ -1309,6 +1320,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Settings → MCP servers.
      */
     func subscribeMcpServers(listener: McpServersListener)  -> ScreenSubscription
+    
+    /**
+     * The browser sign-ins to MCP servers on this device.
+     */
+    func subscribeMcpSignIns(listener: McpSignInsListener)  -> ScreenSubscription
     
     /**
      * The Memory page (D20). Its filters change with `set_filter`.
@@ -1707,6 +1723,15 @@ open func cancelLogin(login: String)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+open func cancelMcpSignIn(serverId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_mcp_sign_in(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(serverId),uniffiCallStatus
+    )
+}
 }
     
 open func cancelMessage(chatId: String, message: String)async throws   {
@@ -3104,6 +3129,43 @@ open func signInStates()async throws  -> [CliRow]  {
 }
     
     /**
+     * Starts a browser sign-in for the user's tap. The page's host and
+     * address arrive through `subscribe_mcp_sign_ins`; open it only on
+     * another tap.
+     */
+open func signInToMcpServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_in_to_mcp_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func signOutOfMcpServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_out_of_mcp_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Stages a copy of a file for the message being written. Refused,
      * with the limit in the message, when it can't go.
      */
@@ -3338,6 +3400,19 @@ open func subscribeMcpServers(listener: McpServersListener) -> ScreenSubscriptio
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mcp_servers(
             self.uniffiCloneHandle(),
         FfiConverterTypeMcpServersListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The browser sign-ins to MCP servers on this device.
+     */
+open func subscribeMcpSignIns(listener: McpSignInsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mcp_sign_ins(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeMcpSignInsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -6914,6 +6989,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login() != 7982) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_mcp_sign_in() != 28475) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message() != 14730) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7148,6 +7226,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_states() != 21143) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_to_mcp_server() != 30949) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_out_of_mcp_server() != 23781) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment() != 42517) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7191,6 +7275,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() != 3252) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() != 38705) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_memories() != 36026) {

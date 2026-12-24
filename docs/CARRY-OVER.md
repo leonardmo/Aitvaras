@@ -177,7 +177,8 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [x] **Agents help set up Aitvaras** (#72, #233): read settings and draft
   settings, project and MCP setup changes as one card for the user to
   approve. New servers have a separate tool-permission review after their
-  connection check. OAuth and shared servers remain in #123.
+  connection check. Browser sign-in works at the gateway; its card and
+  shared servers remain in #123.
 - [x] **One home per setting, flat menus** (#16, done in #232): no hidden pickers inside
   tabs, no duplicate entry points (project settings had four), no overlapping
   pages ("cloud agents & privacy" vs. providers).
