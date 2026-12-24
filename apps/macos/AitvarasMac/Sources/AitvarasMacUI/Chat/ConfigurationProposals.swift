@@ -156,18 +156,13 @@ extension ConnectActions {
         _ server: ProposalServerView, of proposal: String, target: ChatTarget, settings: SettingsModel,
         step: ConnectStep, run: @escaping (@escaping () async throws -> Void) -> Void
     ) {
-        signIn = { run { try await settings.signIn(server.id) } }
+        // Through the card's own check: it notices when the server has no
+        // browser sign-in after all, and asks for a key.
+        let check = { run { try await target.review(proposal: proposal, server: server.id, picks: nil) } }
+        signIn = check
+        retry = check
         openPage = settings.openSignIn
         enterKeys = { keys in run { try await target.enterKeys(proposal: proposal, server: server, keys: keys) } }
-        retry = {
-            run {
-                if server.needsSignIn {
-                    try await settings.signIn(server.id)
-                } else {
-                    try await target.review(proposal: proposal, server: server.id, picks: nil)
-                }
-            }
-        }
         if case .open = step { cancel = { settings.cancelSignIn(server.id) } }
     }
 }

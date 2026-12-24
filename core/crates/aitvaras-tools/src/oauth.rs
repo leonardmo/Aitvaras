@@ -905,8 +905,14 @@ async fn prepare(
         )
         .await
         .map_err(|error| match error {
-            // Only an answer says that apps can't register there.
-            AuthError::RegistrationFailed(reason) if reason.starts_with("HTTP 4") => {
+            // Only a clear answer says that apps can't register there: a busy
+            // service (408, 429) takes them later.
+            AuthError::RegistrationFailed(reason)
+                if reason.starts_with("HTTP 4")
+                    && !["HTTP 408", "HTTP 429"]
+                        .iter()
+                        .any(|busy| reason.starts_with(busy)) =>
+            {
                 SignInError::Unsupported
             }
             _ => SignInError::Unreachable,

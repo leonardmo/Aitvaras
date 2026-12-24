@@ -180,6 +180,8 @@ pub struct Behaviour {
     pub no_metadata: bool,
     /// Its 401 doesn't say what it wants (no `WWW-Authenticate`).
     pub silent: bool,
+    /// What the service answers a new app instead of taking it.
+    pub register_status: Option<&'static str>,
     /// Tokens the MCP server takes.
     pub valid: Vec<String>,
     /// `expires_in` of new tokens.
@@ -220,6 +222,7 @@ impl Default for Behaviour {
             resource: None,
             no_metadata: false,
             silent: false,
+            register_status: None,
             valid: vec![],
             lifetime: 3600,
             refresh_refused: false,
@@ -332,6 +335,9 @@ fn sign_in_service(base: &str, shared: &Shared, request: &Request) -> Response {
             }),
             &b.metadata,
         )),
+        "/register" if b.register_status.is_some() => {
+            Response::empty(b.register_status.unwrap_or_default())
+        }
         "/register" => {
             let asked: Value = serde_json::from_str(&request.body).unwrap();
             let mut client = json!({

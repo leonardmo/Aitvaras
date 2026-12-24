@@ -1,4 +1,5 @@
 import AitvarasCore
+import AitvarasTokens
 import AppKit
 import Foundation
 import Observation
@@ -181,6 +182,11 @@ extension AppSession {
 
     func rename(_ project: String, to name: String) {
         perform { try await $0.renameProject(projectId: project, name: name) }
+    }
+
+    /// On every device; `nil` lets Aitvaras pick.
+    func setIcon(_ icon: AitvarasGlyph?, for project: String) {
+        perform { try await $0.setProjectGlyph(projectId: project, glyph: icon?.rawValue) }
     }
 
     func setInstructions(_ text: String, for project: String) {

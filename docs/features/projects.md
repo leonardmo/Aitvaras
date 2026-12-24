@@ -27,6 +27,11 @@ Decisions: D2, D11, D22.
   servers, linked projects and what is always allowed (agent setup and scopes
   come later). The composer and the sidebar link there. There are no separate
   editors.
+- **Every project has an icon** from the glyph set (`design/glyphs.json`), the
+  same on every device. Aitvaras picks one whose words fit the project's name,
+  without a model; where none fits, the agent that names the project's next
+  chat picks one in the same step. The user can choose another, or go back to
+  Aitvaras' pick with **Automatic**. The user's choice always wins.
 - **New Project…** opens the same page, empty. It needs a name and a folder on
   at least one device; this Mac's is preset to `~/Aitvaras/Projects/<name>` and
   created if missing. Nothing exists until **Create Project**, and leaving the

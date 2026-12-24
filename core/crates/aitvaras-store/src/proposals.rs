@@ -130,6 +130,25 @@ impl Transport {
         }
     }
 
+    /// The card shows the address as it will be reached: a reader of the raw
+    /// text could take a look-alike letter or a line break for another host.
+    fn show_real_address(&mut self) -> Result<(), StoreError> {
+        let Self::Http { url, .. } = self else {
+            return Ok(());
+        };
+        let refused = StoreError::Refused("Use a plain web address for the server.");
+        if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(refused);
+        }
+        match url::Url::parse(url) {
+            Ok(real) if real.username().is_empty() && real.password().is_none() => {
+                *url = real.into();
+                Ok(())
+            }
+            _ => Err(refused),
+        }
+    }
+
     /// Every text of it the card shows.
     fn shown(&self) -> impl Iterator<Item = &str> {
         let (target, args) = match self {
@@ -665,8 +684,9 @@ pub fn stage(
 }
 
 /// What a proposed server may contain: secrets only as fields the user fills
-/// in, and nothing that hides on the card.
-pub fn check_server(name: &str, transport: &Transport) -> Result<(), StoreError> {
+/// in, and nothing that hides on the card. Writes a web address the way it
+/// will be reached.
+pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreError> {
     if transport.fields().iter().any(|field| {
         if let Some(value) = &field.public_value
             && (credential_field(&field.name) || value.chars().any(char::is_control))
@@ -695,7 +715,7 @@ pub fn check_server(name: &str, transport: &Transport) -> Result<(), StoreError>
             "Use plain text without hidden characters for the server.",
         ));
     }
-    Ok(())
+    transport.show_real_address()
 }
 
 /// A card for each server the user asked to see from their project's own

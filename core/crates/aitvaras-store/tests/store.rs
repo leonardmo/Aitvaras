@@ -9,7 +9,7 @@ use aitvaras_model::{
 use aitvaras_store::activity::{self, search_terms};
 use aitvaras_store::approvals::{self, Decide};
 use aitvaras_store::ops::{self, has_grant, list_projects};
-use aitvaras_store::{Change, StoreError};
+use aitvaras_store::{Change, StoreError, replication};
 use common::{entry, open};
 
 fn card(ids: &dyn IdSource, summary: &str) -> ApprovalCard {
@@ -626,4 +626,58 @@ fn a_read_sees_one_moment() {
     assert!(failed.is_err());
     write("Third");
     assert_eq!(peer.store.read(list_projects).unwrap().len(), before + 2);
+}
+
+/// Two devices apart: an agent picks an icon on one after the user chose
+/// another on the other. Both end with the user's, and clearing it leaves
+/// the pick.
+#[test]
+fn a_projects_chosen_icon_beats_a_later_pick_on_another_device() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, phone) = (open(one.path(), 1), open(two.path(), 2));
+    let id = mac
+        .store
+        .write_blocking(|ctx| ctx.create_project("Site"))
+        .unwrap()
+        .id;
+    let sync = |from: &common::Peer, to: &common::Peer| {
+        let have = to.store.read(replication::version_vector).unwrap();
+        let (missing, more) = from
+            .store
+            .read(|c| replication::ops_missing(c, &have, 1_000))
+            .unwrap();
+        assert!(!more);
+        to.store
+            .write_blocking(move |ctx| {
+                for op in &missing {
+                    ops::apply_op(ctx.conn(), op)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    };
+    let glyphs = |peer: &common::Peer| {
+        let set = peer.store.read(|c| ops::project_glyphs(c, id)).unwrap();
+        (set.chosen, set.picked)
+    };
+    sync(&mac, &phone);
+    phone
+        .store
+        .write_blocking(move |ctx| ctx.set_project_glyph(id, "trip"))
+        .unwrap();
+    mac.clock.advance_ms(60_000);
+    mac.store
+        .write_blocking(move |ctx| ctx.pick_project_glyph(id, "code"))
+        .unwrap();
+    sync(&mac, &phone);
+    sync(&phone, &mac);
+    let both = (Some("trip".to_owned()), Some("code".to_owned()));
+    assert_eq!(glyphs(&mac), both);
+    assert_eq!(glyphs(&phone), both);
+
+    mac.store
+        .write_blocking(move |ctx| ctx.set_project_glyph(id, ""))
+        .unwrap();
+    sync(&mac, &phone);
+    assert_eq!(glyphs(&phone), (None, Some("code".to_owned())));
 }

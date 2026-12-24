@@ -1623,3 +1623,34 @@ async fn a_message_behind_a_deleted_one_goes_after_the_summary() {
     assert_eq!(wait_sent(&claude, sent + 2).await[sent + 1], "second");
     assert!(s.queue(chat).is_empty());
 }
+
+/// The old agent's naming run ends with its session: nothing could stop it
+/// later, when the chat is deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_ends_the_old_agents_naming_run() {
+    let (s, fake) = with_models().await;
+    fake.hold_reviews();
+    let (chat, _claude) = chat_with_history(&s, &fake, "Ok lets start").await;
+    let wait = std::time::Duration::from_secs(20);
+    let tick = std::time::Duration::from_millis(2);
+    tokio::time::timeout(wait, async {
+        while fake.name_prompts.lock().unwrap().is_empty() {
+            tokio::time::sleep(tick).await;
+        }
+    })
+    .await
+    .expect("the question");
+    let run = fake.runs.lock().unwrap()[0].clone();
+    assert!(!run.shut_down.load(Ordering::SeqCst));
+
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "next step").await.unwrap();
+    next_agent(&s, &fake, 2).await;
+    tokio::time::timeout(wait, async {
+        while !run.shut_down.load(Ordering::SeqCst) {
+            tokio::time::sleep(tick).await;
+        }
+    })
+    .await
+    .expect("the end of the run");
+}

@@ -1,3 +1,4 @@
+import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
@@ -31,9 +32,32 @@ struct GlyphIcon: View {
     }
 }
 
-/// The chat glyphs in a grid; picking one closes it.
+extension ProjectRow {
+    /// An older device's project says none.
+    var icon: AitvarasGlyph { AitvarasGlyph(rawValue: glyph) ?? .folder }
+}
+
+/// A project's icon: any of the set, or the one Aitvaras picks.
+struct ProjectIconPicker: View {
+    let project: ProjectRow
+    let pick: (AitvarasGlyph?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            GlyphPicker(selected: project.icon, glyphs: AitvarasGlyph.allCases.filter { $0 != .chat }) { pick($0) }
+            Button("Automatic") { pick(nil) }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+                .disabled(!project.glyphChosen)
+                .help("Aitvaras picks an icon that fits the project")
+        }
+    }
+}
+
+/// The glyphs in a grid; picking one closes it. Without a list of its own it
+/// is a chat's: no folder, which would look like a project.
 struct GlyphPicker: View {
     let selected: AitvarasGlyph?
+    var glyphs = AitvarasGlyph.allCases.filter { $0 != .folder }
     let pick: (AitvarasGlyph) -> Void
 
     private static let columns = Array(
@@ -41,7 +65,7 @@ struct GlyphPicker: View {
 
     var body: some View {
         LazyVGrid(columns: Self.columns, spacing: AitvarasTokens.Space.xs) {
-            ForEach(AitvarasGlyph.allCases, id: \.self) { glyph in
+            ForEach(glyphs, id: \.self) { glyph in
                 Button { pick(glyph) } label: {
                     Image(systemName: glyph.sfSymbol)
                         .font(.system(size: AitvarasTokens.Icon.glyph))
@@ -57,7 +81,6 @@ struct GlyphPicker: View {
                 .accessibilityAddTraits(glyph == selected ? .isSelected : [])
             }
         }
-        .padding(AitvarasTokens.Space.sm)
         .accessibilityLabel("Glyphs")
     }
 }

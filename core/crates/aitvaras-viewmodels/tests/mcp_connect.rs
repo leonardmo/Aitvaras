@@ -847,3 +847,65 @@ async fn an_offer_that_finds_no_room_stays() {
     assert!(s.core.answer_listed_servers(&chat, true).await.is_err());
     assert_eq!(s.offered().await, ["other"]);
 }
+
+/// A server for all devices, set up on another one: its key is asked for
+/// here, for the header it already has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_from_another_device_asks_for_its_key() {
+    let s = setup().await;
+    let header = |name: &str| aitvaras_model::Setting {
+        name: name.into(),
+        value: aitvaras_model::SettingValue::Secret,
+    };
+    for (name, headers, saved) in [
+        ("keyed", vec!["X-Api-Key"], Some("example-key")),
+        ("tokened", vec!["Authorization"], Some("Bearer example-key")),
+        ("several", vec!["X-Api-Key", "X-Team-Key"], None),
+    ] {
+        let definition = aitvaras_model::McpServerDefinition {
+            name: name.into(),
+            transport: aitvaras_model::McpTransport::Http {
+                url: UNREACHABLE.into(),
+                headers: headers.iter().map(|name| header(name)).collect(),
+            },
+            runs_locally_only: false,
+        };
+        let same = definition.clone();
+        let id = s
+            .core
+            .store()
+            .write(move |ctx| ctx.put_mcp_server(None, &definition, true))
+            .await
+            .unwrap();
+        let server = id.to_string();
+        let connected = s.core.connect_mcp_server(&server).await.unwrap();
+        assert_eq!(connected, McpConnection::NeedsKey, "{name}");
+        let entered = s.core.set_mcp_server_key(&server, "example-key".into());
+        assert_eq!(entered.await.is_ok(), saved.is_some(), "{name}");
+        let key = s.secrets.get(id, headers[0]);
+        assert_eq!(key.as_ref().map(|key| key.as_str()), saved);
+        let record = s.core.store().read(|c| mcp::get_mcp_server(c, id));
+        assert_eq!(record.unwrap().unwrap().definition, same, "{name}");
+    }
+}
+
+/// The first try didn't get as far as learning that there is no sign-in:
+/// trying again from the card does.
+#[tokio::test(flavor = "multi_thread")]
+async fn trying_again_finds_out_that_it_takes_a_key() {
+    let s = setup().await;
+    s.world
+        .change(|b| b.register_status = Some("503 Service Unavailable"));
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::Failed)
+        .await;
+    assert!(s.server().needs_sign_in && s.server().keys.is_empty());
+    s.world.change(|b| b.no_metadata = true);
+    let _ = s
+        .core
+        .review_proposal_server(&card, &s.server().id, None)
+        .await;
+    s.until_server("a key", |server| server.keys == ["Authorization"])
+        .await;
+}

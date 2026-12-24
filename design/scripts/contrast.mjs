@@ -49,10 +49,13 @@ function pairs(get, mode) {
   const backdropOpacity = get('color.backdropOpacity');
   // The sidebar is the sidebar tint over the backdrop stop over the desktop;
   // the desktop is unknown, so assume the content color beneath.
-  const sidebars = backdrops.flatMap((b) => get(`backdrop.${b}`).map((s, i) => [
+  const bare = backdrops.flatMap((b) => get(`backdrop.${b}`).map((s, i) => [
     `sidebar over ${b} backdrop stop ${i}`,
     [content, withAlpha(s.color, backdropOpacity), get('color.surface.sidebarTint')],
   ]));
+  // Its chats lie in their project's box.
+  const boxes = bare.map(([label, layers]) => [label.replace('sidebar', 'project box'), [...layers, get('color.surface.sidebarBox')]]);
+  const sidebars = [...bare, ...boxes];
   const list = [];
   for (const fg of ['primary', 'secondary']) {
     for (const bg of ['content', 'card', 'userBubble', 'code']) {

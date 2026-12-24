@@ -23,6 +23,7 @@ use aitvaras_tools::{CallState, LaunchConnection};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
@@ -33,7 +34,9 @@ use crate::bridge::{
 use crate::edit_audit::{self, EditAudit};
 use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
 use crate::launcher::{LaunchMode, Launched, Launcher};
-use crate::title::{EditLabel, LabelEdit, has_title_text, placeholder_title};
+use crate::title::{
+    EditLabel, LabelEdit, has_title_text, local_name, name_prompt, parse_name, placeholder_title,
+};
 
 mod automation;
 mod changes;
@@ -204,6 +207,9 @@ pub trait TurnContext: Send + Sync {
     fn facts(&self, folder: &std::path::Path) -> Option<String>;
 }
 
+/// How long the run that names a chat may take.
+const NAMING_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// One chat with its in-memory transcript and, while one runs, its agent.
 struct Session {
     chat: ChatId,
@@ -261,6 +267,15 @@ struct Session {
     /// Reviews of calls that ran in Full access (D33) running at once, so a
     /// burst of commands doesn't start a reviewer run for each together.
     flag_reviews: Arc<tokio::sync::Semaphore>,
+    /// Held while the chat gets the name its agent didn't give it.
+    naming: tokio::sync::Mutex<()>,
+    /// Ends that run: the chat was deleted, moved or got another agent, or
+    /// the app quits.
+    naming_ended: CancellationToken,
+    /// The agent was asked to name the chat. Asking again would start it
+    /// anew for the call's grant, so [`ChatService::name_if_pending`] does
+    /// the rest.
+    title_offered: std::sync::atomic::AtomicBool,
     /// The stored wake-ups the running CLI process set, which it fires
     /// itself. Cleared when another process starts: that one never fires
     /// them, so the core does.
@@ -1292,7 +1307,8 @@ impl ChatService {
         let mut turn_input = TurnInput::text(input, text);
         if opening == Opening::User
             && start.from_user
-            && (record.title_pending || turn_input.text.starts_with("/rename "))
+            && ((record.title_pending && !session.title_offered.load(Ordering::SeqCst))
+                || turn_input.text.starts_with("/rename "))
         {
             let rename = turn_input
                 .text
@@ -1318,10 +1334,18 @@ impl ChatService {
                     .await
                     .unwrap_or(false);
                 if offered {
+                    session.title_offered.store(true, Ordering::SeqCst);
                     if let Some(name) = rename {
                         turn_input.text = format!("Rename this chat: {name}");
                     }
-                    turn_input.facts = Some(aitvaras_tools::title::instructions());
+                    let project = record.project;
+                    let wanted = self
+                        .read(move |store| {
+                            store.read(|conn| aitvaras_tools::glyphs::wanted(conn, project))
+                        })
+                        .await
+                        .unwrap_or_default();
+                    turn_input.facts = Some(aitvaras_tools::title::instructions(wanted.as_deref()));
                 }
             }
         }
@@ -1535,8 +1559,9 @@ impl ChatService {
 
     /// Sets the chat's glyph to one of the design set.
     pub async fn set_glyph(self: &Arc<Self>, chat: ChatId, glyph: &str) -> Result<(), ChatError> {
-        if aitvaras_tools::title::glyph_name(glyph) != glyph {
-            return Err(ChatError::Invalid("That glyph isn't in the set.".into()));
+        use aitvaras_tools::glyphs;
+        if glyphs::known(glyph).is_none() || glyph == glyphs::FOLDER {
+            return Err(ChatError::Invalid("No chat can have that icon.".into()));
         }
         self.edit_label(chat, LabelEdit::Glyph(glyph.to_owned()))
             .await
@@ -1572,7 +1597,11 @@ impl ChatService {
         self.remove_archived_worktree(chat).await
     }
 
-    async fn edit_label(self: &Arc<Self>, chat: ChatId, edit: LabelEdit) -> Result<(), ChatError> {
+    pub(crate) async fn edit_label(
+        self: &Arc<Self>,
+        chat: ChatId,
+        edit: LabelEdit,
+    ) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
@@ -1583,7 +1612,7 @@ impl ChatService {
             project: Some(record.project),
             provenance: Provenance {
                 chat: Some(chat),
-                trigger: Trigger::User,
+                trigger: edit.trigger(),
                 ..Provenance::default()
             },
             mode: Mode::Auto,
@@ -1602,6 +1631,87 @@ impl ChatService {
             Ok(result) => Err(ChatError::Invalid(result.message_for_agent())),
             Err(error) => Err(ChatError::Invalid(error.to_string())),
         }
+    }
+
+    /// After a turn that left the chat without a name: asks the chat's own
+    /// agent once, in a run without tools, and falls back to the words used
+    /// most. It runs beside the chat, which stays usable; whoever names the
+    /// chat first wins.
+    fn name_if_pending(self: &Arc<Self>, session: &Arc<Session>) {
+        let (service, session) = (Arc::clone(self), Arc::clone(session));
+        self.runtime.spawn(async move {
+            let Ok(_naming) = session.naming.try_lock() else {
+                return;
+            };
+            let Ok(record) = service.record(session.chat).await else {
+                return;
+            };
+            if !record.title_pending {
+                return;
+            }
+            let (user, answer) = {
+                let state = session.state.lock().await;
+                let (mut user, mut answer) = (String::new(), String::new());
+                for row in state.transcript.rows() {
+                    let (side, text) = match row {
+                        // A command alone names nothing.
+                        Row::User { text, .. } if has_title_text(text) => (&mut user, text),
+                        Row::Assistant {
+                            text,
+                            commentary: false,
+                            ..
+                        } => (&mut answer, text),
+                        _ => continue,
+                    };
+                    side.push_str(text);
+                    side.push('\n');
+                }
+                (user, answer)
+            };
+            // Without a subject yet the next turn names it.
+            let Some(local) = local_name(&record.title, &user, &answer) else {
+                return;
+            };
+            let said = tokio::select! {
+                biased;
+                () = session.naming_ended.cancelled() => return,
+                said = service.ask_for_name(&session, &user, &answer) => said,
+            };
+            let name = said.unwrap_or(local);
+            if service
+                .record(session.chat)
+                .await
+                .is_ok_and(|record| record.title_pending)
+            {
+                let _ = service
+                    .edit_label(session.chat, LabelEdit::Name(name))
+                    .await;
+            }
+        });
+    }
+
+    async fn ask_for_name(
+        &self,
+        session: &Session,
+        user: &str,
+        answer: &str,
+    ) -> Option<crate::title::ChatName> {
+        use aitvaras_review::Model;
+        let launch = self.launcher.reviewer(&session.backend)?;
+        let project = session.project;
+        let wanted = self
+            .read(move |store| store.read(|conn| aitvaras_tools::glyphs::wanted(conn, project)))
+            .await
+            .unwrap_or_default();
+        let prompt = name_prompt(user, answer, wanted.as_deref());
+        let said = tokio::time::timeout(
+            NAMING_TIMEOUT,
+            aitvaras_review::agent::OneShot::new(launch).ask(prompt),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        parse_name(&said)
     }
 
     /// Sets the project's folder on this device. It must be an existing
@@ -1874,6 +1984,7 @@ impl ChatService {
             let session = lock(&self.sessions).remove(&chat);
             if let Some(session) = session {
                 session.flag_reviews.close();
+                session.naming_ended.cancel();
                 let _launching = session.launching.lock().await;
                 self.detach(&session).await;
             }
@@ -1914,6 +2025,7 @@ impl ChatService {
         let session = lock(&self.sessions).remove(&chat);
         if let Some(session) = session {
             session.flag_reviews.close();
+            session.naming_ended.cancel();
             let _launching = session.launching.lock().await;
             self.detach(&session).await;
         }
@@ -1949,6 +2061,7 @@ impl ChatService {
         for session in sessions {
             lock(&session.hook_token).take();
             session.flag_reviews.close();
+            session.naming_ended.cancel();
             let events = lock(&session.events).take();
             if let Some(events) = events {
                 events.abort();
@@ -2938,6 +3051,10 @@ impl ChatService {
                     }
                 }
                 self.store.announce(Change::Chat(chat));
+                // Not after Stop, which must not start another run.
+                if matches!(outcome, TurnOutcome::Completed) {
+                    self.name_if_pending(session);
+                }
                 // Kicks the queue, which waits while the compaction runs.
                 self.turn_ended(session, outcome, last_seq).await;
                 self.switch_turn_ended(session, outcome).await;
@@ -3700,6 +3817,9 @@ impl ChatService {
             last_reset: Mutex::new(None),
             wakeup_calls: Mutex::new(HashMap::new()),
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
+            naming: tokio::sync::Mutex::new(()),
+            naming_ended: CancellationToken::new(),
+            title_offered: std::sync::atomic::AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),
             caught_up: Mutex::new(None),
             catch_up_sent: Mutex::new(None),

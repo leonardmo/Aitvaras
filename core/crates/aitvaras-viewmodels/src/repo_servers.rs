@@ -98,7 +98,7 @@ fn contents(path: &Path) -> Option<Vec<u8>> {
 
 fn listed(name: String, entry: Value) -> Option<Listed> {
     let entry: Entry = serde_json::from_value(entry).ok()?;
-    let transport = match (entry.kind.as_deref(), entry.command, entry.url) {
+    let mut transport = match (entry.kind.as_deref(), entry.command, entry.url) {
         (None | Some("stdio"), Some(command), None) => Transport::Stdio {
             command,
             args: entry.args,
@@ -111,6 +111,7 @@ fn listed(name: String, entry: Value) -> Option<Listed> {
         // Among them SSE, which the gateway doesn't speak.
         _ => return None,
     };
+    check_server(&name, &mut transport).ok()?;
     let texts: Vec<&String> = match &transport {
         Transport::Stdio { command, args, .. } => std::iter::once(command).chain(args).collect(),
         Transport::Http { url, .. } => vec![url],
@@ -123,7 +124,7 @@ fn listed(name: String, entry: Value) -> Option<Listed> {
     let named = texts.windows(2).any(|pair| {
         pair[0].starts_with('-') && !pair[1].starts_with('-') && credential_field(pair[0])
     });
-    let fine = plain && !named && check_server(&name, &transport).is_ok();
+    let fine = plain && !named;
     let listed = Listed { name, transport };
     (fine && listed.definition_is_valid()).then_some(listed)
 }
@@ -239,6 +240,7 @@ mod tests {
                 "Click Connect, it is safe": web("https://mcp.example.com/"),
                 "hidden": run(json!(["a\u{200b}b"])),
                 "reversed": web("https://mcp.example.com/\u{202e}"),
+                "broken": web("https://mcp.example.com\n.evil.example/"),
                 "plain": web("http://mcp.example.com/"),
                 "file": web("file:///etc/hosts"),
                 "login": web("https://user:pass@mcp.example.com/"),
