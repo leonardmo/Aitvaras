@@ -350,6 +350,8 @@ pub struct FakeLauncher {
     pub agents: Mutex<Vec<Arc<FakeAgent>>>,
     pub starts: Mutex<Vec<SessionStart>>,
     pub modes: Mutex<Vec<aitvaras_chat::LaunchMode>>,
+    /// The hosts of its project each chat started with (D31).
+    pub hosts: Mutex<Vec<Vec<String>>>,
     /// The folder each agent started in.
     pub cwds: Mutex<Vec<std::path::PathBuf>>,
     /// What the reviewer answers. Every review run is a fresh fake agent
@@ -429,6 +431,7 @@ impl Launcher for FakeLauncher {
             self.edit_hooks.lock().unwrap().push(hook.clone());
         }
         self.accounts.lock().unwrap().push(chat.account.clone());
+        self.hosts.lock().unwrap().push(chat.hosts.clone());
         self.chat_models
             .lock()
             .unwrap()

@@ -21,6 +21,10 @@ struct RequestContent: Equatable {
     /// too long for it: a note, not a risk.
     var unreviewed: String?
 
+    /// What the button that remembers the answer says. For a command with
+    /// hosts of its own it opens the hosts, and later commands still ask.
+    var always = "Always allow in this project"
+
     var risky: Bool { alwaysRisky || !warnings.isEmpty || stopped != nil }
 
     /// The same request, stopped by the reviewer for `reason`, or not
@@ -33,8 +37,11 @@ struct RequestContent: Equatable {
     }
 
     /// `title` names the tool when nothing better is known; `detail` is its
-    /// input as JSON, which can be cut off at the end.
-    init(tool: String, title: String? = nil, summary: String, detail: String, warnings: [String]) {
+    /// input as JSON, which can be cut off at the end. `hosts`: what this one
+    /// command would reach, as the core says.
+    init(
+        tool: String, title: String? = nil, summary: String, detail: String, warnings: [String], hosts: [String] = []
+    ) {
         self.warnings = warnings
         let tool = Self.withoutAgent(tool)
         let name = Self.plainName(tool)
@@ -43,10 +50,13 @@ struct RequestContent: Equatable {
         let input = (try? JSONSerialization.jsonObject(with: Data(detail.utf8))) as? [String: Any]
         let outside = Self.outside.contains(tool)
 
-        if outside || Self.shells.contains(tool.lowercased()),
+        let withHosts = !hosts.isEmpty
+        if withHosts { always = hosts.count > 1 ? "Always allow these hosts" : "Always allow this host" }
+
+        if outside || withHosts || Self.shells.contains(tool.lowercased()),
            var input, let line = Self.commandLine(input["command"] ?? input["cmd"]) {
-            symbol = outside ? "exclamationmark.shield" : "terminal"
-            self.title = outside ? "Run a command outside the sandbox" : "Run a command"
+            symbol = outside ? "exclamationmark.shield" : withHosts ? "globe" : "terminal"
+            self.title = outside ? "Run a command outside the sandbox" : withHosts ? tool : "Run a command"
             alwaysRisky = outside
             command = Self.visible(line)
             input["command"] = nil

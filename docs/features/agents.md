@@ -129,6 +129,17 @@ Every agent process starts through one place (`ProcessSpec` in
   from its launch spec (`sandbox::may_leave_sandbox`: the Workspace preset
   inside the sandbox), which the gateway's launch context is built from.
   In Lockdown both adapters also decline the tool by name, before a card.
+- **One command with another host:** the gateway tool `run_with_hosts` (D31,
+  `aitvaras-tools/src/network.rs`) runs one `/bin/sh -c` command in the
+  project folder, in a sandbox of its own (`sandbox::for_command`) whose
+  proxy also lets the named hosts through. In Auto the reviewer judges it
+  (D33); in Ask it is a card, whose "Always allow this host" adds the host to
+  the project's list (a grant named `network.host.<host>`). A project's hosts
+  are read at launch, and a chat's agent starts again, resuming, with the
+  next message after they changed. Both CLIs hear of the tool when they start
+  (`HOSTS` in `launcher.rs`), because a refused `curl` only says "403". It
+  has the timeout and output limits of `run_outside_sandbox`, and its answer
+  lists the hosts the proxy refused.
 - **Escape tests** (`aitvaras-sandbox/tests/escape.rs` and, per adapter,
   `aitvaras-agents/tests/sandbox.rs`) try every way out found so far:
   writes outside the project (directly, through a symlink, through `..`),

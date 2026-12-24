@@ -14,6 +14,7 @@
 //! allow a Unix socket (on Linux only Landlock ABI 9 could limit those to
 //! one path). The gateway still wants the launch's token first.
 
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,7 +22,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::sync::Semaphore;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
+
+use crate::public::{is_ours, is_public, own_networks};
 
 /// The longest request head the proxy reads.
 const MAX_HEAD: usize = 8 * 1024;
@@ -44,6 +47,9 @@ pub const GATEWAY_HOST: &str = "gateway.aitvaras.invalid";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostList {
     entries: Vec<String>,
+    /// Exact names the user or an agent chose. Unlike the fixed entries
+    /// they are reached only at public addresses.
+    chosen: Vec<String>,
 }
 
 impl HostList {
@@ -66,8 +72,27 @@ impl HostList {
         }
     }
 
+    /// Adds one exact name that isn't from Aitvaras's own lists. A tunnel
+    /// to it opens only if none of its addresses is on this device or its
+    /// network.
+    pub fn add_chosen(&mut self, host: &str) {
+        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !host.is_empty() && !host.contains('*') && !self.chosen.contains(&host) {
+            self.chosen.push(host);
+        }
+    }
+
     pub fn entries(&self) -> &[String] {
         &self.entries
+    }
+
+    /// Whether it has hosts from [`HostList::add_chosen`].
+    pub fn has_chosen(&self) -> bool {
+        !self.chosen.is_empty()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.chosen.is_empty()
     }
 
     pub fn allows(&self, host: &str) -> bool {
@@ -79,13 +104,17 @@ impl HostList {
         {
             return false;
         }
+        self.is_fixed(&host) || self.chosen.contains(&host)
+    }
+
+    fn is_fixed(&self, host: &str) -> bool {
         self.entries
             .iter()
             .any(|entry| match entry.strip_prefix("*.") {
                 Some(suffix) => host
                     .strip_suffix(suffix)
                     .is_some_and(|rest| rest.ends_with('.') && rest.len() > 1),
-                None => &host == entry,
+                None => host == entry,
             })
     }
 }
@@ -152,7 +181,11 @@ struct Targets {
 
 async fn serve(listener: TcpListener, targets: Arc<Targets>, refused: Arc<Mutex<Vec<String>>>) {
     let limit = Arc::new(Semaphore::new(MAX_TUNNELS));
+    // They end with the proxy: a process that outlives its launch or its
+    // command keeps no tunnel.
+    let mut tunnels = JoinSet::new();
     loop {
+        while tunnels.try_join_next().is_some() {}
         let Ok((client, _)) = listener.accept().await else {
             continue;
         };
@@ -161,7 +194,7 @@ async fn serve(listener: TcpListener, targets: Arc<Targets>, refused: Arc<Mutex<
         };
         let targets = targets.clone();
         let refused = refused.clone();
-        tokio::spawn(async move {
+        tunnels.spawn(async move {
             let _ = tunnel(client, &targets, &refused).await;
             drop(permit);
         });
@@ -201,7 +234,7 @@ async fn tunnel(
         }
         let body = format!(
             "Blocked by Aitvaras's sandbox: {what} isn't reachable in this chat's mode. \
-             If the user should decide, ask to run the command outside the sandbox.\n"
+             If a command needs it, use Aitvaras's tool run_with_hosts where this chat has it.\n"
         );
         let reply = format!(
             "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
@@ -210,18 +243,17 @@ async fn tunnel(
         client.write_all(reply.as_bytes()).await?;
         return Ok(());
     };
-    let upstream =
-        match tokio::time::timeout(TIMEOUT, TcpStream::connect((host.as_str(), port))).await {
-            Ok(Ok(stream)) => stream,
-            _ => {
-                client
+    let upstream = match tokio::time::timeout(TIMEOUT, connect(&targets.hosts, &host, port)).await {
+        Ok(Ok(stream)) => stream,
+        _ => {
+            client
                 .write_all(
                     b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
                 )
                 .await?;
-                return Ok(());
-            }
-        };
+            return Ok(());
+        }
+    };
     client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await?;
@@ -231,6 +263,28 @@ async fn tunnel(
     }
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
+}
+
+/// Connects to a host the list allows: a chosen one only at public
+/// addresses.
+async fn connect(hosts: &HostList, host: &str, port: u16) -> std::io::Result<TcpStream> {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if hosts.is_fixed(&host) {
+        return TcpStream::connect((host.as_str(), port)).await;
+    }
+    let found = tokio::net::lookup_host((host.as_str(), port)).await?;
+    // Connects to what was checked, not to the name again.
+    TcpStream::connect(&public_only(found.collect(), &own_networks()?)?[..]).await
+}
+
+/// The addresses of a chosen name, if all of them are public. One private
+/// address among public ones is refused too.
+fn public_only(found: Vec<SocketAddr>, own: &[(IpAddr, u8)]) -> std::io::Result<Vec<SocketAddr>> {
+    let private = |address: &SocketAddr| !is_public(address.ip()) || is_ours(address.ip(), own);
+    if found.is_empty() || found.iter().any(private) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(found)
 }
 
 /// A tunnel to the MCP gateway's socket.
@@ -314,6 +368,86 @@ mod tests {
         assert!(!list.allows("github.com.evil.example"));
         assert!(!list.allows("github.com\0"));
         assert!(!list.allows(""));
+    }
+
+    #[test]
+    fn a_chosen_host_is_one_exact_name() {
+        let mut list = HostList::new(["github.com"]);
+        list.add_chosen("Files.Example.org.");
+        list.add_chosen("*.example.net");
+        assert!(list.allows("files.example.org"));
+        assert!(!list.allows("example.org"));
+        assert!(!list.allows("a.files.example.org"));
+        assert!(!list.allows("a.example.net"));
+        assert!(!list.is_fixed("files.example.org"));
+        assert!(list.is_fixed("github.com"));
+    }
+
+    /// Attack: a chosen name whose owner points it at this device or its
+    /// network, alone or next to a public address.
+    #[test]
+    fn a_chosen_host_never_leads_inside() {
+        let own = [("93.184.100.7".parse().unwrap(), 24)];
+        let check = |found: &[&str]| {
+            let found = found.iter().map(|a| a.parse().unwrap()).collect();
+            public_only(found, &own).is_ok()
+        };
+        assert!(check(&["93.184.215.14:443"]));
+        for private in [
+            "127.0.0.1:443",
+            "10.0.0.1:443",
+            "169.254.169.254:443",
+            "[::1]:443",
+            "[::ffff:127.0.0.1]:443",
+            "93.184.100.9:443",
+        ] {
+            assert!(!check(&[private]), "{private}");
+            assert!(!check(&["93.184.215.14:443", private]), "{private}");
+        }
+        assert!(!check(&[]));
+    }
+
+    /// The same with a real name: `localhost` resolves everywhere, and
+    /// something listens there.
+    #[tokio::test]
+    async fn a_chosen_name_of_this_device_opens_no_tunnel() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut chosen = HostList::default();
+        chosen.add_chosen("localhost");
+        let refused = connect(&chosen, "localhost", port).await.unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        // A name from Aitvaras's own list isn't checked.
+        let fixed = HostList::new(["localhost"]);
+        assert!(connect(&fixed, "LOCALHOST.", port).await.is_ok());
+
+        let mut hosts = HostList::default();
+        hosts.add_chosen("localhost");
+        let proxy = Proxy::start(hosts, None).unwrap();
+        let reply = ask(&proxy, "CONNECT localhost:443 HTTP/1.1\r\n\r\n").await;
+        assert!(reply.starts_with("HTTP/1.1 502"), "{reply}");
+    }
+
+    /// Attack: a process that outlives its command keeps its tunnel open.
+    #[tokio::test]
+    async fn a_tunnel_ends_with_its_proxy() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("gw.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let proxy = Proxy::start(HostList::default(), Some(socket)).unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", proxy.port()))
+            .await
+            .unwrap();
+        stream
+            .write_all(format!("CONNECT {GATEWAY_HOST}:443 HTTP/1.1\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let _upstream = listener.accept().await.unwrap();
+        let mut reply = [0u8; 39];
+        stream.read_exact(&mut reply).await.unwrap();
+        drop(proxy);
+        let end = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut reply)).await;
+        assert!(matches!(end, Ok(Ok(0) | Err(_))), "{end:?}");
     }
 
     #[test]

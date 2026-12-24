@@ -419,7 +419,10 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
     assert_eq!(lockdown["sandbox"]["enabled"], json!(false));
     assert_eq!(
         lockdown["permissions"]["deny"],
-        json!(["mcp__aitvaras__run_outside_sandbox"])
+        json!([
+            "mcp__aitvaras__run_outside_sandbox",
+            "mcp__aitvaras__run_with_hosts"
+        ])
     );
     assert!(lockdown["permissions"]["allow"].is_null());
     for policy in [

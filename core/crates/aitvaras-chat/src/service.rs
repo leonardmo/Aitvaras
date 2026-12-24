@@ -230,6 +230,9 @@ struct Session {
     /// The project instructions the running agent was started with. A turn
     /// after they changed starts it again, resuming.
     launched_instructions: Mutex<String>,
+    /// The hosts the user had allowed in the project when the running agent
+    /// started (D31). A turn after they changed starts it again, resuming.
+    launched_hosts: Mutex<Vec<String>>,
     /// The running agent's access to Aitvaras's tools; `None` without it.
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
@@ -2105,6 +2108,7 @@ impl ChatService {
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
             let model = Some(record.running_model());
             let instructions = self.project_instructions(session.project).await;
+            let hosts = self.project_hosts(session.project).await;
             // Removed while its agent stayed up between turns: that one
             // ends, and starting again below says why it can't.
             let usable = self.check_account(&session.backend).await.is_ok();
@@ -2112,6 +2116,7 @@ impl ChatService {
                 && (*lock(&session.launched) != Some(wanted)
                     || *lock(&session.launched_model) != model
                     || *lock(&session.launched_instructions) != instructions
+                    || *lock(&session.launched_hosts) != hosts
                     || !usable
                     || new_title_grant)
             {
@@ -2375,7 +2380,9 @@ impl ChatService {
             turn,
         });
         let instructions = self.project_instructions(session.project).await;
+        let hosts = self.project_hosts(session.project).await;
         let launch = ChatLaunch {
+            hosts: hosts.clone(),
             instructions: instructions.clone(),
             account: session.backend.account().map(str::to_owned),
             edit_hook: Some(self.edit_hook(session)),
@@ -2434,6 +2441,7 @@ impl ChatService {
         *lock(&session.launched) = Some(mode);
         *lock(&session.launched_model) = Some(record.running_model());
         *lock(&session.launched_instructions) = instructions;
+        *lock(&session.launched_hosts) = hosts;
         *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
@@ -2485,6 +2493,16 @@ impl ChatService {
             .await
             .map(|settings| settings.instructions)
             .unwrap_or_default()
+    }
+
+    /// The hosts the user always allows in this project (D31). Unreadable
+    /// counts as none: their commands ask again.
+    async fn project_hosts(&self, project: ProjectId) -> Vec<String> {
+        self.read(move |store| {
+            store.read(|conn| aitvaras_tools::network::project_hosts(conn, project))
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Where the project's chats run: its folder on this device, or for
@@ -3336,7 +3354,7 @@ impl ChatService {
                         session.chat,
                         session.project,
                         Some(folder.clone()),
-                        crate::review::gateway_call(call),
+                        crate::review::gateway_call(call, &folder),
                         Arc::new(|_| {}),
                     );
                     service.flag_if_blocked(
@@ -3363,7 +3381,7 @@ impl ChatService {
                     session.chat,
                     session.project,
                     Some(folder.clone()),
-                    crate::review::gateway_call(call),
+                    crate::review::gateway_call(call, &folder),
                     watch,
                 )) as Arc<dyn CallReview>)
             },
@@ -3799,6 +3817,7 @@ impl ChatService {
             launched: Mutex::new(None),
             launched_model: Mutex::new(None),
             launched_instructions: Mutex::default(),
+            launched_hosts: Mutex::default(),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),
             launch_root: Mutex::new(None),

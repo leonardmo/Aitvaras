@@ -172,6 +172,7 @@ name = "aitvaras-sandbox"
 version = "0.1.0"
 dependencies = [
  "aitvaras-sandbox",
+ "if-addrs",
  "landlock",
  "libc",
  "rustix",
@@ -243,7 +244,6 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "html5ever",
- "if-addrs",
  "reqwest",
  "rmcp",
  "rusqlite",

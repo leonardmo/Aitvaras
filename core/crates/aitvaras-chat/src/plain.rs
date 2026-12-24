@@ -2,7 +2,9 @@
 //! activity and cards"): "Searched the web" and the query, never the call's
 //! JSON.
 
-use aitvaras_model::{is_configuration_proposal_call, is_memory_call, is_open_page};
+use aitvaras_model::{
+    is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
+};
 use serde_json::Value;
 
 const MAX: usize = 200;
@@ -30,6 +32,15 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
         &["webfetch"],
         ["Read a web page", "Reading a web page", "Read a web page"],
         &["url"],
+    ),
+    (
+        &["run_with_hosts"],
+        [
+            "Run a command with other hosts",
+            "Running a command with other hosts",
+            "Ran a command with other hosts",
+        ],
+        &["command"],
     ),
     (
         &["toolsearch"],
@@ -66,6 +77,8 @@ fn words(
 )> {
     let tool = if is_open_page(tool) {
         "webfetch".to_owned()
+    } else if is_run_with_hosts(tool) {
+        "run_with_hosts".to_owned()
     } else {
         tool.to_ascii_lowercase()
     };

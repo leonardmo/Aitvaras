@@ -8352,6 +8352,13 @@ data class ApprovalCardView (
      */
     var `unreviewed`: kotlin.String? = null 
     , 
+    /**
+     * The hosts this one command would reach (`run_with_hosts`, D31);
+     * empty for every other card. From the policy's name for the call,
+     * never from its title, which a connected server chooses.
+     */
+    var `hosts`: List<kotlin.String> = listOf() 
+    , 
     var `createdMs`: kotlin.ULong
     , 
     /**
@@ -8386,6 +8393,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -8402,6 +8410,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.allocationSize(value.`conversation`) +
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
+            FfiConverterSequenceString.allocationSize(value.`hosts`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterOptionalString.allocationSize(value.`chat`)
     )
@@ -8417,6 +8426,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.write(value.`conversation`, buf)
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
+            FfiConverterSequenceString.write(value.`hosts`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterOptionalString.write(value.`chat`, buf)
     }

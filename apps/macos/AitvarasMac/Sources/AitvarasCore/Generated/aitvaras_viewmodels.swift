@@ -5183,6 +5183,12 @@ public struct ApprovalCardView: Equatable, Hashable {
      * too long for it. A calm note for the user, not a warning.
      */
     public var unreviewed: String?
+    /**
+     * The hosts this one command would reach (`run_with_hosts`, D31);
+     * empty for every other card. From the policy's name for the call,
+     * never from its title, which a connected server chooses.
+     */
+    public var hosts: [String]
     public var createdMs: UInt64
     /**
      * The chat that has to show this card itself: one of its agent's calls
@@ -5218,7 +5224,12 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Why the Auto reviewer couldn't judge this call at all, such as one
          * too long for it. A calm note for the user, not a warning.
-         */unreviewed: String? = nil, createdMs: UInt64, 
+         */unreviewed: String? = nil, 
+        /**
+         * The hosts this one command would reach (`run_with_hosts`, D31);
+         * empty for every other card. From the policy's name for the call,
+         * never from its title, which a connected server chooses.
+         */hosts: [String] = [], createdMs: UInt64, 
         /**
          * The chat that has to show this card itself: one of its agent's calls
          * to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -5234,6 +5245,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.conversation = conversation
         self.blocked = blocked
         self.unreviewed = unreviewed
+        self.hosts = hosts
         self.createdMs = createdMs
         self.chat = chat
     }
@@ -5264,6 +5276,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 conversation: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
                 unreviewed: FfiConverterOptionString.read(from: &buf), 
+                hosts: FfiConverterSequenceString.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 chat: FfiConverterOptionString.read(from: &buf)
         )
@@ -5280,6 +5293,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.conversation, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterOptionString.write(value.unreviewed, into: &buf)
+        FfiConverterSequenceString.write(value.hosts, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.chat, into: &buf)
     }

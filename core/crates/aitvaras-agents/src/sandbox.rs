@@ -538,6 +538,9 @@ pub struct Host {
     /// The project's own package caches, which must exist already. Agents
     /// never write the caches the user's own builds run from.
     pub caches: Option<PathBuf>,
+    /// Hosts the user allowed in the project (D31), reached by launches
+    /// that write in it, at public addresses only.
+    pub hosts: Vec<String>,
 }
 
 /// A launch's sandbox: the policy (its network is set when the proxy
@@ -595,9 +598,19 @@ pub fn may_leave_sandbox(spec: &LaunchSpec) -> bool {
 /// The sandbox for one launch, or `None` when it runs without one
 /// ([`leaves_sandbox`]).
 pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<SandboxSpec> {
-    if leaves_sandbox(spec) {
-        return None;
-    }
+    (!leaves_sandbox(spec)).then(|| build(Some(kind), spec, host))
+}
+
+/// The sandbox for a command Aitvaras runs for the launch by itself, with a
+/// proxy of its own (`run_with_hosts`, D31): the launch's project, but
+/// neither the CLI's home and login, nor the provider's hosts, nor the
+/// gateway. `None` for a launch that can't have one ([`may_leave_sandbox`]).
+pub fn for_command(spec: &LaunchSpec, host: &Host) -> Option<SandboxSpec> {
+    may_leave_sandbox(spec).then(|| build(None, spec, host))
+}
+
+/// `kind`: the CLI that runs in it; `None` for a plain command.
+fn build(kind: Option<AgentKind>, spec: &LaunchSpec, host: &Host) -> SandboxSpec {
     let preset = Preset::for_launch(spec);
     let mut policy = Policy::new();
     if preset == Preset::Workspace {
@@ -625,21 +638,31 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             }
         }
     }
-    for dir in cli_home(kind, spec, host.home.as_deref()) {
-        policy.write_dir(&dir);
-        if is_cli_home(kind, spec, host.home.as_deref(), &dir) {
-            // Every later launch loads them: read-only in container mode
-            // too (`Policy::locked`).
-            for (path, missing) in protected_in_cli_home(kind) {
-                policy.protect_locked(&dir.join(path), *missing);
-            }
-            for (path, missing) in written_outside(kind) {
-                policy.protect(&dir.join(path), *missing);
+    if let Some(kind) = kind {
+        for dir in cli_home(kind, spec, host.home.as_deref()) {
+            policy.write_dir(&dir);
+            if is_cli_home(kind, spec, host.home.as_deref(), &dir) {
+                // Every later launch loads them: read-only in container mode
+                // too (`Policy::locked`).
+                for (path, missing) in protected_in_cli_home(kind) {
+                    policy.protect_locked(&dir.join(path), *missing);
+                }
+                for (path, missing) in written_outside(kind) {
+                    policy.protect(&dir.join(path), *missing);
+                }
             }
         }
-    }
-    for dir in own_caches(kind, host.home.as_deref()) {
-        policy.write_real_dir(dir);
+        for dir in own_caches(kind, host.home.as_deref()) {
+            policy.write_real_dir(dir);
+        }
+    } else {
+        // No command that reaches another host reads a login.
+        if let Some(home) = &spec.profile.home {
+            policy.deny_read(home);
+        }
+        if let Some(home) = &host.home {
+            policy.deny_read(&home.join("Library/Keychains"));
+        }
     }
     if let Some(home) = &host.home {
         for denied in DENIED.iter().chain(USER_CLI) {
@@ -649,7 +672,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         // launch's own home is carved out of the accounts' folder.
         for &other in AgentKind::ALL {
             let dir = default_home(other, home);
-            if !is_cli_home(kind, spec, Some(home), &dir) {
+            if !kind.is_some_and(|kind| is_cli_home(kind, spec, Some(home), &dir)) {
                 policy.deny_read(&dir);
             }
         }
@@ -672,12 +695,17 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         .gateway
         .as_ref()
         .and_then(|g| g.socket())
-        .filter(|_| !spec.one_shot);
-    let mut hosts = HostList::new(provider_hosts(kind));
+        .filter(|_| !spec.one_shot && kind.is_some());
+    let mut hosts = kind.map_or_else(HostList::default, |kind| {
+        HostList::new(provider_hosts(kind))
+    });
     let mut env = Vec::new();
     if preset != Preset::Locked {
         for extra in MODE_HOSTS.iter().chain(REGISTRY_HOSTS) {
             hosts.add(extra);
+        }
+        for chosen in &host.hosts {
+            hosts.add_chosen(chosen);
         }
         if let Some(caches) = host.caches.as_deref().and_then(aitvaras_sandbox::real_path) {
             policy.write_dir(&caches);
@@ -690,12 +718,12 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                 .collect();
         }
     }
-    Some(SandboxSpec {
+    SandboxSpec {
         policy,
         hosts,
         env,
         gateway,
-    })
+    }
 }
 
 /// Opens a file the user attaches. It is judged by the file that was

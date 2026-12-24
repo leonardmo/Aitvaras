@@ -567,7 +567,7 @@ fn a_file_agents_may_not_read_never_becomes_an_attachment() {
             home: Some(home.clone()),
             deny: vec![state.clone()],
             read: vec![state.join("projects")],
-            caches: None,
+            ..Host::default()
         },
     );
     let refused = |path: &Path| match store.stage_file(path) {

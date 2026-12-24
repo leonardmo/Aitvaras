@@ -10,6 +10,7 @@ use std::sync::Arc;
 use aitvaras_agents::launch::{self, GATEWAY_SERVER, LaunchSpec, LaunchToken, McpOrigin};
 use aitvaras_agents::{AgentKind, McpServerInfo};
 use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_tools::network::Commands;
 use aitvaras_tools::{CallState, Gateway, LaunchConnection, LaunchContext};
 use tokio::sync::watch;
 
@@ -39,6 +40,8 @@ pub struct ChatLaunch {
     pub state: watch::Receiver<CallState>,
     /// The only input this launch may name, independent of later turns.
     pub title_input: Option<String>,
+    /// Hosts the user always allows in the project (D31).
+    pub hosts: Vec<String>,
     /// The Auto reviewer for the launch's calls (D33).
     pub reviewer: Option<aitvaras_tools::CallReviewer>,
     /// The chat's model and effort; empty: the CLI's default (#282).
@@ -73,13 +76,15 @@ impl ChatGateway {
     }
 
     /// A token and a socket for the launch `spec` describes, and the spec's
-    /// entry for them. `spec` must otherwise be final. The error says why
+    /// entry for them. `commands` is how the launch's `run_with_hosts` runs.
+    /// `spec` must otherwise be final. The error says why
     /// in words for the chat.
     pub fn open(
         &self,
         spec: &LaunchSpec,
         kind: AgentKind,
         launch: &ChatLaunch,
+        commands: Option<Commands>,
     ) -> Result<(launch::Gateway, LaunchConnection), String> {
         if !is_executable(&self.helper.program) {
             return Err("the aitvaras-mcp helper isn't installed".into());
@@ -91,6 +96,7 @@ impl ChatGateway {
             Some(launch.project),
             launch.state.clone(),
         )
+        .with_commands(commands)
         .with_title_input(launch.title_input.clone())
         .with_reviewer(launch.reviewer.clone());
         let connection = self
