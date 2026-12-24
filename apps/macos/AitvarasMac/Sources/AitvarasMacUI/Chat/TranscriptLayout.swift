@@ -302,6 +302,8 @@ struct TranscriptActions {
     /// Opens a file of this chat's on this Mac, such as the transcript a
     /// catch-up named; `nil` for a chat on another device (#282).
     var openFile: ((String) -> Void)?
+    /// Stops the turn that says nothing and goes on; `nil` in a copy.
+    var stopAndContinue: (@MainActor () async -> Void)?
     /// Lets the agent make a declined proposal once more; `nil` in a copy.
     var allowProposalAgain: ((_ id: String, _ revision: UInt32) -> Void)?
 }

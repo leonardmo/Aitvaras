@@ -42,6 +42,7 @@ function badgeHtml(kind, size = '') {
     case 'finished': return `<span class="${c} finished" aria-label="Finished, new"></span>`;
     // Dots that carry a glyph always use the regular size: a glyph needs room.
     case 'failed': return `<span class="badge failed" aria-label="Failed">${dotGlyph('exclamation')}</span>`;
+    case 'stuck': return `<span class="badge stuck" aria-label="Not responding">${dotGlyph('ellipsis')}</span>`;
     case 'stopped': return `<span class="badge stopped" aria-label="Stopped">${dotGlyph('pause')}</span>`;
     default: return '';
   }

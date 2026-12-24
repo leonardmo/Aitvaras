@@ -278,6 +278,7 @@ async fn chat_patches_as_json() {
                 queue_paused: true,
                 automation_paused: false,
                 stop: Some(StopActions {
+                    reason: "Usage limit reached".into(),
                     after_seq: 41,
                     can_retry: true,
                     usage_limit: Some(UsageLimitOptions {

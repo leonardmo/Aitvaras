@@ -114,6 +114,11 @@ pub struct ActivityEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub label: Option<String>,
+    /// How a recent call went, in a few words: "8 results", "120 lines", a
+    /// command's last line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub result: Option<String>,
 }
 
 /// One turn's panel, on the row that starts the turn.
@@ -171,6 +176,53 @@ pub struct TurnActivity {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = 0))]
     pub memories: u32,
+    /// The running turn doesn't get on. An older peer sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub stuck: Option<TurnStuck>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum StuckKind {
+    /// No sign of life for two minutes, and no command runs.
+    Silent,
+    Network,
+    Provider,
+}
+
+/// Why a running turn doesn't get on (chat.md, "Is it really working?").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct TurnStuck {
+    pub kind: StuckKind,
+    /// Unix ms.
+    pub since_ms: u64,
+    /// The sentence to show. Without one, the app counts from `since_ms`:
+    /// "No sign of life for 2:14", with "Stop and continue".
+    pub note: Option<String>,
+}
+
+impl TurnStuck {
+    pub(crate) fn new(stuck: &aitvaras_chat::Stuck, agent: aitvaras_agents::AgentKind) -> Self {
+        TurnStuck {
+            kind: stuck.kind.into(),
+            since_ms: stuck.since_ms,
+            note: stuck.kind.note(agent),
+        }
+    }
+}
+
+impl From<aitvaras_chat::StuckKind> for StuckKind {
+    fn from(kind: aitvaras_chat::StuckKind) -> Self {
+        match kind {
+            aitvaras_chat::StuckKind::Silent => StuckKind::Silent,
+            aitvaras_chat::StuckKind::Network => StuckKind::Network,
+            aitvaras_chat::StuckKind::Provider => StuckKind::Provider,
+        }
+    }
 }
 
 /// What grouping makes of one row.
@@ -192,6 +244,7 @@ struct Call {
     text: String,
     state: ToolRowState,
     detail: String,
+    result: Option<String>,
     /// The files a Read or an edit names.
     files: Vec<String>,
     /// The files an edit counts as changed.
@@ -260,6 +313,7 @@ pub(crate) struct Now<'a> {
     pub(crate) thinking: &'a str,
     /// Rows of requests the Auto reviewer judges: they don't need the user.
     pub(crate) reviewing: &'a [u64],
+    pub(crate) stuck: Option<&'a TurnStuck>,
     pub(crate) total: u64,
     /// The chat's files are on this device: a copy of another device's
     /// chat and a screen served to another device name no file there.
@@ -622,6 +676,7 @@ impl Turn<'_> {
                         state: None,
                         detail: String::new(),
                         label: None,
+                        result: None,
                     });
                 }
                 Brief::Call(call) => {
@@ -678,6 +733,7 @@ impl Turn<'_> {
                             String::new()
                         },
                         label: label(&call.name, call.state),
+                        result: call.result.clone().filter(|_| detailed.contains(seq)),
                     });
                 }
                 Brief::Plan(_) => {
@@ -748,7 +804,9 @@ impl Turn<'_> {
             {
                 narration = Some(text.to_owned());
             }
-            let text = now.thinking.trim();
+            // Codex writes each part as a bold heading.
+            let text = now.thinking.replace("**", "");
+            let text = text.trim();
             thinking = (!text.is_empty()).then(|| text.to_owned());
         }
         Some((
@@ -775,6 +833,9 @@ impl Turn<'_> {
                 commands,
                 alerts,
                 memories,
+                stuck: now
+                    .filter(|_| phase == TurnPhase::Working)
+                    .and_then(|now| now.stuck.cloned()),
             },
             Rows {
                 grouped,
@@ -906,7 +967,9 @@ fn brief(row: Row) -> Brief {
             };
             let files = call_files(&name, &input, state == ToolRowState::Succeeded);
             let changed = changed_paths(&input, false);
-            let (text, counted) = if kind == ActivityKind::Edit && !changed.is_empty() {
+            let (text, counted): (_, Vec<Counted>) = if kind == ActivityKind::Edit
+                && !changed.is_empty()
+            {
                 let edits = input["changes"].as_array().into_iter().flatten();
                 let counted = changed
                     .into_iter()
@@ -930,6 +993,9 @@ fn brief(row: Row) -> Brief {
                     .collect();
                 (one_line(&name, &input), counted)
             };
+            let result = (state == ToolRowState::Succeeded)
+                .then(|| result(kind, &output, &counted))
+                .flatten();
             let checks = match state {
                 _ if kind != ActivityKind::Terminal => Vec::new(),
                 ToolRowState::Succeeded => {
@@ -956,6 +1022,7 @@ fn brief(row: Row) -> Brief {
                 counted,
                 state,
                 detail,
+                result,
                 visible: !warnings.is_empty() || flagged.is_some() || memory,
                 alert,
                 checks,
@@ -1015,6 +1082,49 @@ fn kind(tool: &str) -> ActivityKind {
         "edit" | "multiedit" | "write" | "notebookedit" => ActivityKind::Edit,
         "webfetch" | "websearch" | "web_search" => ActivityKind::Web,
         _ => ActivityKind::Other,
+    }
+}
+
+/// What came of a call, if its output says so in a few words.
+fn result(kind: ActivityKind, output: &str, edits: &[Counted]) -> Option<String> {
+    let count = |number: usize, what: &str| match number {
+        0 => format!("no {what}s"),
+        1 => format!("1 {what}"),
+        _ => format!("{number} {what}s"),
+    };
+    let mut said = output.lines().map(str::trim).filter(|l| !l.is_empty());
+    match kind {
+        ActivityKind::Search => {
+            let first = said.next()?;
+            if first.starts_with("No ") {
+                return Some(count(0, "result"));
+            }
+            // Claude Code's Grep counts itself.
+            if let Some(found) = first.strip_prefix("Found ") {
+                return Some(found.chars().take(MAX_LINE).collect());
+            }
+            Some(count(1 + said.count(), "result"))
+        }
+        // Claude Code lists what it found as JSON.
+        ActivityKind::Web => {
+            let links = output.split_once("Links: [")?.1;
+            Some(count(
+                links.lines().next()?.matches("\"url\":").count(),
+                "result",
+            ))
+        }
+        ActivityKind::Read => (!output.is_empty()).then(|| count(output.lines().count(), "line")),
+        ActivityKind::Terminal => said.next_back().map(|l| l.chars().take(MAX_LINE).collect()),
+        ActivityKind::Edit => {
+            let (mut added, mut removed) = (0, 0);
+            for edit in edits {
+                let (more, fewer) = edit.lines?;
+                added += more;
+                removed += fewer;
+            }
+            (!edits.is_empty()).then(|| format!("+{added} \u{2212}{removed}"))
+        }
+        ActivityKind::Narration | ActivityKind::Other => None,
     }
 }
 
@@ -1161,6 +1271,7 @@ mod tests {
             streaming: "",
             thinking: "",
             reviewing: &[],
+            stuck: None,
             total,
             files_here: true,
         }
@@ -1205,6 +1316,81 @@ mod tests {
         );
         assert!(placed[&5].lead_in_panel);
         assert_eq!(panel.entries[2].detail, "one\ntwo");
+    }
+
+    /// Between actions the panel tells what the last ones brought.
+    #[test]
+    fn recent_calls_say_what_came_of_them() {
+        let call = |name: &str, input: Value, output: &str| {
+            let mut row = tool(name, "succeeded", "x");
+            row["input"] = input;
+            row["output"] = json!(output);
+            row
+        };
+        let result = |row: Value| {
+            let placed = place(&[user(), said("Go.", true), row], true);
+            placed[&1].activity.as_ref().unwrap().entries[1]
+                .result
+                .clone()
+        };
+        let web = "Web search results for query: \"tomatoes\"\n\nLinks: [{\"title\":\"A\",\"url\":\"https://a.example\"},{\"title\":\"B\",\"url\":\"https://b.example\"}]\n\nSee \"url\": there.";
+        let query = json!({ "query": "tomatoes" });
+        let edit = json!({ "file_path": "a.rs", "old_string": "a", "new_string": "b\nc" });
+        for (row, expected) in [
+            (call("WebSearch", query.clone(), web), Some("2 results")),
+            (call("web_search", query, ""), None),
+            (
+                call("Grep", json!({}), "Found 12 files\na.rs"),
+                Some("12 files"),
+            ),
+            (
+                call("Grep", json!({}), "a.rs:1:x\nb.rs:2:x\n"),
+                Some("2 results"),
+            ),
+            (
+                call("Glob", json!({}), "No files found"),
+                Some("no results"),
+            ),
+            (
+                call("Read", json!({ "file_path": "a.rs" }), "1\tone"),
+                Some("1 line"),
+            ),
+            (
+                call("Bash", json!({}), "a\n10 passed\n\n"),
+                Some("10 passed"),
+            ),
+            (call("Bash", json!({}), ""), None),
+            (call("Edit", edit, "ok"), Some("+2 \u{2212}1")),
+            (call("mcp__x__y", json!({}), "{}"), None),
+            (tool("Bash", "failed", "make"), None),
+            (tool("Bash", "running", "make"), None),
+        ] {
+            assert_eq!(result(row.clone()).as_deref(), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_reasoning_summary_reads_without_its_marks() {
+        let rows = stored(&[
+            user(),
+            tool("Read", "succeeded", "a"),
+            tool("Read", "succeeded", "b"),
+        ]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 3), 1);
+        let thinking = |text| {
+            let now = Now {
+                thinking: text,
+                ..now(true, 3)
+            };
+            let placed = turns.place(Some((1, 3)), &now);
+            placed[&1].activity.as_ref().unwrap().thinking.clone()
+        };
+        assert_eq!(
+            thinking("**Reading**\n**Checking**").as_deref(),
+            Some("Reading\nChecking")
+        );
+        assert_eq!(thinking("\n** **"), None);
     }
 
     /// Claude doesn't mark its progress sentences.

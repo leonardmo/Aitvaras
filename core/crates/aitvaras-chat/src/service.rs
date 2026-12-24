@@ -42,8 +42,10 @@ mod automation;
 mod changes;
 mod mail;
 mod overlap;
+mod pulse;
 mod worktrees;
 pub use overlap::Sibling;
+pub use pulse::{Stuck, StuckKind};
 
 pub use changes::{
     COMMIT_TOOL, Changes, DISCARD_TOOL, PULL_REQUEST_TOOL, PUSH_TOOL, ordered as ordered_files,
@@ -133,9 +135,8 @@ pub struct Live {
     pub added_context_bytes: u64,
     pub compact_queued: bool,
     pub compacting: bool,
-    /// When the agent last said anything (any event) in this process, or
-    /// the running turn started: a turn silent for long shows it (S4).
-    pub last_event_ms: Option<u64>,
+    /// The running turn doesn't get on.
+    pub stuck: Option<Stuck>,
 }
 
 /// A request the agent waits on.
@@ -219,6 +220,9 @@ struct Session {
     backend: Backend,
     state: tokio::sync::Mutex<SessionState>,
     live: Mutex<Live>,
+    pulse: Mutex<pulse::Pulse>,
+    /// A turn began: the event loop watches its pulse from now on.
+    began: tokio::sync::Notify,
     agent: Mutex<Option<Arc<dyn Agent>>>,
     /// The mode the running agent was started in. A turn after the user
     /// changed it starts the agent again (resuming its session), so a new
@@ -549,6 +553,7 @@ pub struct ChatService {
     /// app renews it ([`ChatService::hold_queued`]).
     edit_leases: Mutex<HashMap<(ChatId, uuid::Uuid), Instant>>,
     edit_lease_ms: std::sync::atomic::AtomicU64,
+    quiet_after_ms: AtomicU64,
     launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
     /// Every git command of this device goes through its locks.
@@ -600,6 +605,7 @@ impl ChatService {
             queue_holds: Mutex::new(HashSet::new()),
             edit_leases: Mutex::new(HashMap::new()),
             edit_lease_ms: std::sync::atomic::AtomicU64::new(flow::EDIT_LEASE.as_millis() as u64),
+            quiet_after_ms: AtomicU64::new(pulse::QUIET_AFTER.as_millis() as u64),
             launch_folders,
             context: std::sync::OnceLock::new(),
             git,
@@ -2540,20 +2546,26 @@ impl ChatService {
         let mut flush_at: Option<Instant> = None;
         let mut failure: Option<FailureKind> = None;
         loop {
-            let next = match flush_at {
-                Some(at) => tokio::select! {
-                    event = agent.next_event() => Some(event),
-                    () = tokio::time::sleep_until(at) => None,
-                },
-                None => Some(agent.next_event().await),
-            };
-            let Some(event) = next else {
-                self.flush_now(&session).await;
-                flush_at = None;
-                continue;
+            let look_at = lock(&session.pulse).next(self.quiet_after(), Instant::now());
+            let event = tokio::select! {
+                event = agent.next_event() => event,
+                () = until(flush_at) => {
+                    self.flush_now(&session).await;
+                    flush_at = None;
+                    continue;
+                }
+                () = until(look_at) => {
+                    self.check_pulse(&session, agent.as_ref());
+                    continue;
+                }
+                () = session.began.notified() => continue,
             };
             let Some(event) = event else { break };
-            lock(&session.live).last_event_ms = Some(self.store.now_ms());
+            lock(&session.pulse).event(&event, Instant::now());
+            self.check_pulse(&session, agent.as_ref());
+            if matches!(event, AgentEvent::Retrying { .. }) {
+                continue;
+            }
             if let AgentEvent::Exited { failure: f } = &event {
                 failure = *f;
             }
@@ -3610,6 +3622,7 @@ impl ChatService {
         state: &mut SessionState,
         status: Option<ChatStatus>,
     ) {
+        self.end_pulse(session);
         if state.edit_turn.is_none() && (state.unsaved_activity.is_some() || status.is_none()) {
             return;
         }
@@ -3653,7 +3666,8 @@ impl ChatService {
             return Err(error);
         }
         session.allow_tool_calls(&audit.input);
-        lock(&session.live).last_event_ms = Some(self.store.now_ms());
+        lock(&session.pulse).begin(Instant::now());
+        session.began.notify_one();
         lock(&session.overlaps).seen.clear();
         state.private_thinking = false;
         state.edit_turn = Some(audit);
@@ -3809,6 +3823,8 @@ impl ChatService {
                 unsaved_activity: None,
                 pending_context: None,
             }),
+            pulse: Mutex::default(),
+            began: tokio::sync::Notify::new(),
             live: Mutex::new(Live {
                 streaming_after: record.rows,
                 ..Live::default()
@@ -3930,6 +3946,14 @@ fn think(thinking: &mut String, text: &str) {
             start += 1;
         }
         thinking.drain(..start);
+    }
+}
+
+/// Never, without a time.
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

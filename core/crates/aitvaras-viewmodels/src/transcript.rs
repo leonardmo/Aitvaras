@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
-use aitvaras_chat::{ChatService, Live, plain};
+use aitvaras_chat::{ChatService, Live, parse_agent, plain};
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatStatus, StoredRow};
 use aitvaras_store::mirrors;
@@ -37,7 +37,7 @@ use crate::metrics::Metrics;
 use crate::proposals::ProposalLineView;
 use crate::streaming::StreamParser;
 use crate::subscription::Screen;
-use crate::turn_activity::{Now, Placement, TurnActivity, Turns, split_lead};
+use crate::turn_activity::{Now, Placement, StuckKind, TurnActivity, TurnStuck, Turns, split_lead};
 use crate::turn_flow::{self, QueuedMessage, StopActions};
 use crate::window::{self, Range, WindowPlan};
 
@@ -465,9 +465,8 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub sessions: Vec<BackendSessionView>,
-    /// A running turn that waits on nothing: when the agent last said
-    /// anything (Unix ms). Silent for long, the composer counts from it
-    /// (S4). Older peers send none.
+    /// Since when a running turn gives no sign of life (Unix ms), for older
+    /// apps; the panel has it in [`TurnActivity::stuck`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub quiet_since_ms: Option<u64>,
@@ -1097,7 +1096,7 @@ fn caught_up(count: u64, how: &aitvaras_agents::transcript::Handover) -> String 
     }
 }
 
-fn describe(marker: &Marker) -> (String, MarkerTone) {
+pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
     match marker {
         Marker::CaughtUp { count, how, .. } => (caught_up(*count, how), MarkerTone::Info),
         Marker::Autonomous(reason) => {
@@ -1125,7 +1124,7 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
                     FailureKind::SignedOut => "Signed out of the agent",
                     FailureKind::Offline => "Connection lost",
                     FailureKind::Provider => "The provider reported an error",
-                    FailureKind::Crashed => "The agent quit unexpectedly",
+                    FailureKind::Crashed => "Stopped unexpectedly",
                     FailureKind::Protocol => "The agent sent something unexpected",
                     FailureKind::ApiKey => "Signed in with an API key, not a subscription",
                 }
@@ -1312,7 +1311,14 @@ impl Screen for TranscriptScreen {
                 .filter(|request| request.reviewing.is_some())
                 .filter_map(|request| request.seq)
                 .collect();
+            let stuck = live
+                .stuck
+                .as_ref()
+                .filter(|_| status == ChatStatus::Running)
+                .zip(record.as_ref().and_then(|r| parse_agent(&r.agent).ok()))
+                .map(|(stuck, agent)| TurnStuck::new(stuck, agent));
             let now = Now {
+                stuck: stuck.as_ref(),
                 active: status.is_active(),
                 waiting: status == ChatStatus::NeedsYou,
                 streaming: if fresh_text { &live.streaming } else { "" },
@@ -1364,9 +1370,10 @@ impl Screen for TranscriptScreen {
                 reviewing: ToolReviewView::from_live(&live),
                 handover: None,
                 sessions: Vec::new(),
-                quiet_since_ms: (status == ChatStatus::Running && live.open_requests.is_empty())
-                    .then_some(live.last_event_ms)
-                    .flatten(),
+                quiet_since_ms: stuck
+                    .as_ref()
+                    .filter(|stuck| stuck.kind == StuckKind::Silent)
+                    .map(|stuck| stuck.since_ms),
             };
             let mut next_live = next_live;
             if let Some(record) = record.as_ref().filter(|_| !self.mirror) {

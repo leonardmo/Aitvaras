@@ -383,6 +383,7 @@ public final class TranscriptListController: NSObject {
         panel.detailsOpen = openDetails.contains(key)
         panel.resized = { [weak self] in self?.panelResized(key) }
         panel.toggleDetails = { [weak self] in self?.toggleDetails(key) }
+        panel.stopAndContinue = actions.stopAndContinue
         panels[key] = panel
     }
 

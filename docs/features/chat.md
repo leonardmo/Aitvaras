@@ -598,13 +598,34 @@ issues from that app that are still wanted.
   from other devices and chats running elsewhere have no file here: the
   core names no file for their tool rows and panels, so
   their paths stay text. Diffs stay in the Changes view.
+- **Thinking.** Aitvaras asks both CLIs for summaries of the model's thinking,
+  since neither sends any otherwise (Claude Code: `showThinkingSummaries`;
+  Codex: `model_reasoning_summary="auto"`, its models default to none). Claude
+  writes sentences, Codex short headings. The panel shows them while the agent
+  thinks, and the last calls with their results when none come: a model may
+  answer without thinking. Background jobs don't ask.
+- **Is it really working?** A running turn that doesn't get on says so in its
+  panel, in the sidebar and, when it lasts 2 minutes, in one notification.
+  - **Silence** under 2 minutes looks like work: no time, no hint. From then
+    on the animation stops, the panel turns orange and counts: "No sign of life
+    for 2:14". The only button is **Stop and continue**: it ends the turn and
+    its agent process, which may hang, and goes on in the same session.
+  - Anything the CLI sends is a sign of life, also what the chat doesn't show.
+    The next one turns the panel back to normal by itself.
+  - **Not silence:** a running command (from 10 seconds on, its running time
+    shows beside its name), a card that waits for the user, the Auto reviewer,
+    a compaction, and the time the device sleeps.
+  - **What the agent's CLI knows shows at once:** "No network. Waiting to
+    reconnect" and "Anthropic isn't responding, retrying" (or OpenAI). Both
+    CLIs report each retry (Claude Code as `api_retry`, Codex as an `error`
+    with `willRetry`) and go on by themselves, so there is no button. A retry
+    is no sign of life. An agent process that ends is "Stopped unexpectedly",
+    with Retry.
+  - **Aitvaras never stops a silent turn by itself.**
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
   Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details
   copies only the category). An agent process that ends without a word is
-  Connection lost, too.
-  - **A silent agent:** after 3 minutes without any output, and with no card
-    waiting, the turn shows "No output for 3:04", counting up, beside Stop. It
-    isn't stopped by itself: a long build says nothing either.
+  "Stopped unexpectedly".
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
   - **Retry** resends what the stopped turn started with: the user's

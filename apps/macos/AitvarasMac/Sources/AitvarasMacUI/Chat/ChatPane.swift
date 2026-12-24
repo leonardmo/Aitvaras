@@ -678,9 +678,6 @@ struct Composer: View {
             if let chat = session.openChat, let stop = live?.stop, !isWorking {
                 StopRow(session: session, chat: chat, stop: stop) { moving = $0 }
             }
-            if let quiet = live?.quietSinceMs, isWorking {
-                QuietTurnLine(since: quiet) { session.stopOpenChat() }
-            }
             if let reviews = live?.reviewing, !reviews.isEmpty {
                 ReviewStrip(reviews: reviews)
             }
@@ -1334,44 +1331,4 @@ private struct AgentDefaultKey: Equatable {
     let project: String?
     let place: Place
     let models: [ChatAgent: [ChatModel]]
-}
-
-/// A running turn the agent has said nothing in for a while (S4): how long,
-/// counting live, and Stop. Nothing for the first three minutes, and
-/// nothing while a card waits (the core sends no time then).
-struct QuietTurnLine: View {
-    /// When the agent last said anything (Unix ms).
-    let since: UInt64
-    let stop: () -> Void
-
-    /// Silence shorter than this is normal (a long build, a slow model).
-    static let threshold: TimeInterval = 180
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let quiet = context.date.timeIntervalSince1970 - Double(since) / 1000
-            if quiet >= Self.threshold {
-                HStack(spacing: AitvarasTokens.Space.sm) {
-                    Image(systemName: "clock")
-                    Text("No output for \(Self.duration(quiet))")
-                        .monospacedDigit()
-                    Spacer()
-                    Button("Stop", action: stop)
-                        .buttonStyle(.aitvaras(.secondary, size: .sm))
-                }
-                .font(.system(size: AitvarasTokens.Text.footnote))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .accessibilityElement(children: .combine)
-            }
-        }
-    }
-
-    /// "3:05", "1:02:09".
-    static func duration(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds)
-        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
-        return h > 0
-            ? String(format: "%d:%02d:%02d", h, m, s)
-            : String(format: "%d:%02d", m, s)
-    }
 }

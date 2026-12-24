@@ -22,8 +22,8 @@ use crate::capability::{CapabilityTable, Feature, Support};
 use crate::error::AgentError;
 use crate::event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
-    Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
-    ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
+    Question, QuestionOption, RateLimit, RequestId, RequestKind, RetryCause, Role, SetupReport,
+    StepStatus, ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
@@ -107,6 +107,12 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         "sandbox": { "enabled": false },
         "useAutoModeDuringPlan": false,
     });
+    if !spec.one_shot {
+        // Without it, thinking arrives as blocks with no text. The panel
+        // shows the summary (chat.md, "Thinking"). A version that doesn't
+        // know the setting ignores it.
+        settings["showThinkingSummaries"] = json!(true);
+    }
     let mut deny = Vec::new();
     if !spec.web {
         deny.push("WebSearch".to_owned());
@@ -637,6 +643,10 @@ impl Agent for ClaudeAdapter {
         self.link.next_event().await
     }
 
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        self.link.last_sign()
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -926,6 +936,16 @@ impl ClaudeProtocol {
                     commands: self.commands.clone(),
                     mcp_servers,
                 }));
+            }
+            // The status is null when no answer came at all.
+            Some("api_retry") if self.turn.is_some() || !self.pending.is_empty() => {
+                out.events.push(AgentEvent::Retrying {
+                    cause: if frame["error_status"].is_null() {
+                        RetryCause::Network
+                    } else {
+                        RetryCause::Provider
+                    },
+                });
             }
             Some("compact_boundary") => {
                 if let Some(turn) = &mut self.turn {
@@ -1454,6 +1474,10 @@ impl Protocol for ClaudeProtocol {
             }
             json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}})
         }))
+    }
+
+    fn is_sign(&self, frame: &Value) -> bool {
+        frame["type"] != "control_response" && frame["subtype"] != "api_retry"
     }
 
     fn on_frame(&mut self, frame: Value, out: &mut Out) {

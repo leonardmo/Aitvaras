@@ -259,6 +259,19 @@
         }
       ]
     },
+    "stuck": {
+      "$description": "A running turn that doesn't get on: nothing heard, no network, or the provider doesn't answer. Orange, between needs-you amber and failed red.",
+      "$value": [
+        {
+          "color": "#FFA25C",
+          "position": 0
+        },
+        {
+          "color": "#E8702A",
+          "position": 1
+        }
+      ]
+    },
     "gaugeHigh": {
       "$value": [
         {

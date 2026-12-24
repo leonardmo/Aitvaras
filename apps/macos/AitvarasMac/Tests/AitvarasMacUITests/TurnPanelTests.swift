@@ -71,7 +71,72 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertNil(model.live)
         XCTAssertEqual(model.bubbles.reduce(0) { $0 + $1.count }, 3)
         XCTAssertFalse(model.step())
-        XCTAssertEqual(model.title, "Stopped")
+        XCTAssertEqual(model.title(at: time), "Stopped")
+    }
+
+    // MARK: Is it really working?
+
+    private func stuck(_ kind: StuckKind, _ note: String? = nil) -> TurnActivity {
+        var turn = working([])
+        turn.stuck = TurnStuck(kind: kind, sinceMs: UInt64(time.timeIntervalSince1970 * 1000) - 134_000, note: note)
+        return turn
+    }
+
+    func testASilentAgentCountsUpUntilItSaysSomething() {
+        let model = model(working([]))
+        model.stopAndContinue = {}
+        XCTAssertEqual(model.title(at: time), "Working")
+        XCTAssertFalse(model.offersStop)
+        model.update(stuck(.silent))
+        XCTAssertEqual(model.title(at: time), "No sign of life for 2:14")
+        XCTAssertEqual(model.title(at: time.addingTimeInterval(1)), "No sign of life for 2:15")
+        XCTAssertEqual(model.dot, .stuck)
+        XCTAssertTrue(model.offersStop)
+        model.update(working([]))
+        XCTAssertEqual(model.title(at: time), "Working")
+        XCTAssertEqual(model.dot, .running)
+        XCTAssertFalse(model.offersStop)
+    }
+
+    func testTroubleTheCliHandlesHasItsReasonAndNoButton() {
+        let model = model(stuck(.network, "No network. Waiting to reconnect"))
+        model.stopAndContinue = {}
+        XCTAssertEqual(model.title(at: time), "No network. Waiting to reconnect")
+        XCTAssertFalse(model.offersStop)
+        // A turn that ended has no trouble left, whatever still says so.
+        var over = stuck(.silent)
+        over.phase = .stopped
+        model.update(over)
+        XCTAssertEqual(model.title(at: time), "Stopped")
+        XCTAssertFalse(model.offersStop)
+        // A copy of a chat can't stop it.
+        XCTAssertFalse(self.model(stuck(.silent)).offersStop)
+    }
+
+    func testALongCallShowsItsNameAndTime() {
+        var turn = working([call(1, .running)])
+        turn.startedMs = UInt64(time.timeIntervalSince1970 * 1000) - 7_000
+        let model = model(turn)
+        XCTAssertNil(model.runningCall(at: time.addingTimeInterval(9)))
+        let shown = model.runningCall(at: time.addingTimeInterval(75))
+        XCTAssertEqual(shown?.title, "Terminal: make")
+        XCTAssertEqual(shown?.time, "1:15")
+        model.update(working([call(1, .succeeded)]))
+        XCTAssertNil(model.runningCall(at: time.addingTimeInterval(75)))
+    }
+
+    func testWithoutThinkingTheStageTellsTheLastCalls() {
+        let calls = (1...6).map { GallerySample.call($0, .read, "Read", "\($0).rs", result: "\($0) lines") }
+        let model = model(working(calls + [call(7, .failed), call(8, .running)]))
+        XCTAssertEqual(model.recentCalls.map(\.seq), [4, 5, 6, 7])
+        XCTAssertEqual(model.recentCalls.map(\.outcome), ["4 lines", "5 lines", "6 lines", "failed"])
+        XCTAssertEqual(model.recentCalls.first?.title, "Read: 4.rs")
+    }
+
+    func testTheSidebarShowsAChatThatDoesNotGetOn() {
+        XCTAssertEqual(DotState(chat: .running, proposalWaits: false, stuck: true), .stuck)
+        XCTAssertEqual(DotState(chat: .needsYou, proposalWaits: false, stuck: true), .needsYou)
+        XCTAssertEqual(DotState(chat: .running, proposalWaits: true, stuck: true), .needsYou)
     }
 
     // MARK: Size and time
@@ -164,7 +229,7 @@ final class TurnPanelTests: XCTestCase {
     /// Finding 5: only a turn that needs the user says so.
     func testOnlyAWaitingTurnSaysItWaits() {
         for phase: TurnPhase in [.working, .waiting, .finished, .stopped, .failed] {
-            let title = model(GallerySample.activity(phase, entries: [], narration: nil)).title
+            let title = model(GallerySample.activity(phase, entries: [], narration: nil)).title(at: time)
             XCTAssertEqual(title == "Waiting for you", phase == .waiting, title)
         }
     }

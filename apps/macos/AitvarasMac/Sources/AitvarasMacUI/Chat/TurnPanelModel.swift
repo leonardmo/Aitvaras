@@ -47,6 +47,9 @@ final class TurnPanelModel {
     @ObservationIgnored var resized: () -> Void = {}
     /// Shows or hides the details; the list has the rows.
     @ObservationIgnored var toggleDetails: () -> Void = {}
+    /// Ends the silent turn and goes on; `nil` where the chat is a copy.
+    @ObservationIgnored var stopAndContinue: (@MainActor () async -> Void)?
+    let stopping = OneAtATime()
     /// The finished summary's height, by width.
     @ObservationIgnored private var summaryHeight: (width: CGFloat, height: CGFloat)?
     /// Fixed in tests and pictures.
@@ -192,7 +195,39 @@ final class TurnPanelModel {
 
     // MARK: What it says
 
-    var title: String {
+    /// Why the running turn doesn't get on (chat.md, "Is it really working?").
+    var stuck: TurnStuck? { activity.phase == .working ? activity.stuck : nil }
+
+    /// Only silence needs the user: the rest the CLI retries itself.
+    var offersStop: Bool { stuck?.kind == .silent && stopAndContinue != nil }
+
+    var dot: DotState { stuck == nil ? activity.phase.dot : .stuck }
+
+    /// "No sign of life for 2:14" counts, so it needs the time.
+    func title(at date: Date) -> String {
+        guard let stuck else { return title }
+        return stuck.note ?? "No sign of life for \(Self.minutes(date.timeIntervalSince1970 - Double(stuck.sinceMs) / 1000))"
+    }
+
+    /// The call that runs now and for how long, once that is worth telling.
+    func runningCall(at date: Date) -> (title: String, time: String)? {
+        guard activity.phase == .working,
+            let call = activity.entries.last(where: { $0.kind != .narration && $0.state == .running }),
+            let time = runningTime(of: call, at: date)
+        else { return nil }
+        return (call.title, time)
+    }
+
+    func runningTime(of call: ActivityEntry, at date: Date) -> String? {
+        guard call.state == .running, let started = activity.startedMs, let at = call.at else { return nil }
+        let seconds = date.timeIntervalSince1970 - Double(started) / 1000 - Double(at)
+        return seconds < Self.longCall ? nil : Self.minutes(seconds)
+    }
+
+    /// Seconds until a call shows how long it runs.
+    static let longCall = 10.0
+
+    private var title: String {
         switch activity.phase {
         case .working: "Working"
         case .waiting: "Waiting for you"
@@ -210,13 +245,19 @@ final class TurnPanelModel {
         return rest.prefix(1).uppercased() + rest.dropFirst()
     }
 
+    /// The last calls, oldest first, for the stage while the model tells
+    /// nothing of its thinking.
+    var recentCalls: [ActivityEntry] {
+        activity.entries.filter { $0.kind != .narration && $0.state != .running }.suffix(4)
+    }
+
     var doneSteps: Int { activity.steps.filter { $0.state == .done }.count }
 
     /// "2 of 5  1:04"
     func meta(at date: Date) -> String {
         var parts: [String] = []
         if !activity.steps.isEmpty { parts.append("\(doneSteps) of \(activity.steps.count)") }
-        if let elapsed = elapsed(at: date) { parts.append(elapsed) }
+        if stuck == nil, let elapsed = elapsed(at: date) { parts.append(elapsed) }
         return parts.joined(separator: "  ")
     }
 
@@ -307,4 +348,15 @@ extension ActivityEntry {
     /// "Searched the web", "Terminal", "Read".
     var plainName: String { label ?? (kind == .terminal ? "Terminal" : RequestContent.plainName(name)) }
     var title: String { text.isEmpty || text == name ? plainName : "\(plainName): \(text)" }
+
+    /// What came of it, in a few words.
+    var outcome: String? {
+        switch state {
+        case .failed: "failed"
+        case .denied: "denied"
+        case .notRun: "not run"
+        case .waitingForApproval: "waiting for you"
+        default: result
+        }
+    }
 }

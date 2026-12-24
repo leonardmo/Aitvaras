@@ -333,7 +333,7 @@ private struct ControlsSection: View {
 
 private struct StatesSection: View {
     private let chats: [(AitvarasGlyph, DotState)] = [
-        (.bug, .running), (.document, .needsYou), (.calendar, .finished),
+        (.bug, .running), (.search, .stuck), (.document, .needsYou), (.calendar, .finished),
         (.chart, .failed), (.terminal, .stopped), (.branch, .seen),
     ]
 

@@ -631,6 +631,7 @@ impl Transcript {
             | AgentEvent::Usage(_)
             | AgentEvent::ContextAdded { .. }
             | AgentEvent::RateLimit(_)
+            | AgentEvent::Retrying { .. }
             | AgentEvent::Exited { .. } => {}
         }
     }
