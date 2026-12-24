@@ -92,8 +92,15 @@ final class TranscriptSelection {
         return leavingAbove ? seq >= from.start.seq : seq <= from.end.seq
     }
 
-    /// Keeps the text of a row that leaves the window.
-    func keep(_ seq: UInt64, _ fields: [Field]) { kept[seq] = fields }
+    /// Rows kept for a ⇧ click that may never come.
+    static let mostKept = 2_000
+
+    /// Keeps the text of a row that leaves the window: all that is
+    /// selected, but not a whole chat for a plain click.
+    func keep(_ seq: UInt64, _ fields: [Field]) {
+        guard !isEmpty || kept.count < Self.mostKept else { return }
+        kept[seq] = fields
+    }
 
     /// Where a click left the caret, or the selection's start.
     var caret: Position? { (ends ?? origin)?.start }

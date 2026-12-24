@@ -10,7 +10,7 @@ final class TranscriptRowView: NSTableCellView {
 
     private let block = NSView()
     private var rowLayout = RowLayout(parts: [])
-    private var panelView: NSHostingView<TurnPanel>?
+    private weak var panelView: NSView?
     /// One view per part, in order.
     private(set) var partViews: [NSView] = []
     /// Keys of parts whose views can be kept when the row shows again
@@ -63,31 +63,23 @@ final class TranscriptRowView: NSTableCellView {
             addSubview(view)
             return view
         }
-        if let panel = layout.panel {
-            if let panelView {
-                if panelView.rootView.model !== panel { panelView.rootView = TurnPanel(model: panel) }
-            } else {
-                let view = NSHostingView(rootView: TurnPanel(model: panel))
-                view.sizingOptions = []
-                addSubview(view)
-                panelView = view
-            }
-        } else {
-            panelView?.removeFromSuperview()
-            panelView = nil
+        if panelView !== layout.panelView {
+            // It may be in the row below already.
+            if panelView?.superview === self { panelView?.removeFromSuperview() }
+            panelView = layout.panelView
         }
+        if let panelView, panelView.superview !== self { addSubview(panelView) }
         applyColors()
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        if let panelView, let panel = rowLayout.panel {
+        if let panelView, panelView.superview === self, let panel = rowLayout.panel {
             let column = RowLayout.column(in: bounds.width)
-            // Full height also while it closes: the shape inside shrinks.
             panelView.frame = NSRect(
-                x: column.x, y: bounds.height - rowLayout.rowPadding - panel.height,
-                width: column.width, height: panel.panelHeight)
+                x: column.x, y: bounds.height - rowLayout.rowPadding - panel.height(width: column.width),
+                width: column.width, height: panel.viewHeight(width: column.width))
         }
         let width = rowLayout.contentWidth(in: bounds.width)
         let frame = rowLayout.blockFrame(in: bounds.size)

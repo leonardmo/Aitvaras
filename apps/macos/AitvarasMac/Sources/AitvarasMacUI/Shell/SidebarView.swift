@@ -140,7 +140,7 @@ struct SidebarView: View {
     static func visible(_ chats: [PlacedChat], showAll: Bool, selected: SidebarSelection?) -> [PlacedChat] {
         if showAll { return chats }
         return chats.enumerated().filter { index, placed in
-            index < recentChats || placed.chat.state == .running || placed.chat.state == .needsYou
+            index < recentChats || placed.chat.state == .running || placed.chat.dot == .needsYou
                 || placed.selection == selected
         }.map(\.element)
     }
@@ -154,15 +154,15 @@ struct SidebarModel {
         let chats: [PlacedChat]
         var id: String { row.id }
 
-        private func count(_ state: ChatState) -> Int {
-            chats.count { !$0.chat.archived && $0.chat.state == state }
+        private func count(_ state: DotState) -> Int {
+            chats.count { !$0.chat.archived && $0.chat.dot == state }
         }
         var running: Int { count(.running) }
         var waiting: Int { count(.needsYou) }
 
         /// The state a folded box shows: the loudest one inside.
         var loudest: DotState {
-            let states = chats.filter { !$0.chat.archived }.map { DotState($0.chat.state) }
+            let states = chats.filter { !$0.chat.archived }.map { $0.chat.dot }
             return [DotState.needsYou, .failed, .running, .finished].first(where: states.contains) ?? .seen
         }
     }
@@ -485,7 +485,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 ChatRowLabel(placed: placed, marks: marks, now: model.now)
             }
             .buttonStyle(SidebarRowStyle(
-                selected: selected, needsYou: placed.chat.state == .needsYou, leading: ProjectBox.indent))
+                selected: selected, needsYou: placed.chat.dot == .needsYou, leading: ProjectBox.indent))
             .help(help(placed, marks))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { chatMenu(placed) }

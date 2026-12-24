@@ -12,13 +12,17 @@ struct ActivityPanelSection: View {
                 .buttonStyle(.aitvaras(.secondary, size: .sm))
             if let run {
                 TurnPanel(model: run)
-                    .frame(height: run.height)
+                    .frame(height: run.activity.phase.isActive ? run.height : nil)
                     .id(ObjectIdentifier(run))
                     .task(id: ObjectIdentifier(run)) { await play(run) }
             }
             ForEach(GallerySample.panels.indices, id: \.self) { index in
                 let panel = GallerySample.panels[index]
-                TurnPanel(model: panel).frame(height: panel.height)
+                if panel.activity.phase.isActive {
+                    TurnPanel(model: panel).frame(height: panel.height)
+                } else {
+                    TurnSummary(model: panel)
+                }
             }
         }
     }
@@ -60,7 +64,7 @@ extension GallerySample {
             (3, news(2, all + [running], "Running the sync test 20 times.")),
             (1.5, news(2, all + [half], "Running the sync test 20 times.")),
             (1.5, news(3, all + [passed], "Running the sync test 20 times.")),
-            (3, activity(.finished, steps: 4, entries: all + [passed], narration: "Finished: the test passes every time.")),
+            (3, summary(entries: all + [passed])),
         ]
     }
 
@@ -92,6 +96,20 @@ extension GallerySample {
             stoppedMs: phase == .working ? nil : start + 104_000, waitedMs: 0)
     }
 
+    /// A finished turn with every kind of fact.
+    static func summary(entries: [ActivityEntry]) -> TurnActivity {
+        var done = activity(
+            .finished, steps: 4, entries: entries,
+            narration: "Finished: The sync test waits for the merged event instead of a fixed 200 ms, "
+                + "and passed 20 times in a row. The same wait is still in two other tests.")
+        done.changes = [
+            FileChange(path: "sync_test.rs", added: 14, removed: 6), FileChange(path: "sync_events.rs", added: 3, removed: 0),
+        ]
+        done.checks = [CheckResult(command: "cargo test sync", passed: true)]
+        done.commands = 7
+        return done
+    }
+
     @MainActor static var panels: [TurnPanelModel] {
         let entries = [
             call(1, .narration, "", "Reading the failing sync test to see what it waits for."),
@@ -108,19 +126,29 @@ extension GallerySample {
             7, .terminal, "Bash", "cargo test sync", .running,
             detail: "running 20 tests\ntest merge_waits_for_event ... ok\ntest merge_times_out_cleanly ... ok")
         let saying = "Running the sync test 20 times to check the fix holds on slow runners."
-        let history = panel(activity(.working, entries: entries, narration: saying))
-        history.showsHistory = true
-        let done = activity(.finished, steps: 4, entries: entries, narration: "Finished: the test waits for the merged event.")
+        let details = panel(activity(.working, entries: entries, narration: saying))
+        details.detailsOpen = true
+        var rough = activity(.finished, steps: 2, entries: entries, narration: "Finished: The change is in, but one test still fails.")
+        rough.changes = (1...6).map { FileChange(path: "src/module_\($0)/very_long_file_name_\($0).rs", added: 10, removed: 2) }
+        rough.files = 6
+        rough.checks = [
+            CheckResult(command: "cargo clippy", passed: nil), CheckResult(command: "cargo test", passed: false),
+        ]
+        rough.alerts = ["rm -rf target: Deletes files"]
+        rough.commands = 1
+        rough.memories = 1
+        let stopped = activity(.stopped, steps: 4, entries: entries, narration: nil)
         return [
             panel(activity(.working, entries: entries + [running], narration: saying)),
             panel(activity(
                 .working, entries: entries, narration: saying,
                 thinking: "Twenty runs in a row should surface the old flake if it is still there.")),
-            history,
-            panel(done),
+            details,
+            panel(summary(entries: entries), open: false),
+            panel(rough, open: false),
+            panel(stopped, open: false),
             panel(activity(.working, entries: entries, narration: saying), open: false),
             panel(activity(.waiting, entries: entries, narration: saying), open: false),
-            panel(done, open: false),
         ]
     }
 }

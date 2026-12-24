@@ -31,6 +31,7 @@ struct CardsSection: View {
                 let (content, inputs) = GallerySample.cards[index]
                 AskCard(content: content, inputs: inputs)
             }
+            ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { "8 of 8" }
         }
     }
 }
@@ -69,8 +70,11 @@ extension GallerySample {
             2. Add a 5 s timeout with a clear message
             3. Run the test 20 times on CI
             """)
+        var first = request(
+            "Bash", #"{"command":"npm run build && npm test","description":"Build the site and run its tests"}"#)
+        first.0.count = { "1 of 8" }
         return [
-            request("Bash", #"{"command":"npm run build && npm test","description":"Build the site and run its tests"}"#),
+            first,
             request(
                 "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
                 ["Deletes files", "Rewrites git history"]),
@@ -101,6 +105,15 @@ extension GallerySample {
                 ]), CardInputs()),
         ]
     }
+
+    static let proposal = ProposalView(
+        id: "p", revision: 1, status: "pending", mayRepeat: false,
+        changes: [
+            ProposalChangeView(label: "Turn a chat into its own worktree", before: "Off", after: "On", warning: nil),
+            ProposalChangeView(
+                label: "Add the server “calendar”", before: "Not set up", after: "calendar.example.org",
+                warning: "It can read your calendar"),
+        ], fields: [], servers: [])
 
     static var quietRows: [TranscriptItem] {
         func tool(

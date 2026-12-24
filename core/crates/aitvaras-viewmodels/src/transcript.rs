@@ -34,6 +34,7 @@ use crate::chats::ChatState;
 use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, resolve_images};
 use crate::memory::{self, MemoryLineView};
 use crate::metrics::Metrics;
+use crate::proposals::ProposalLineView;
 use crate::streaming::StreamParser;
 use crate::subscription::Screen;
 use crate::turn_activity::{Now, Placement, TurnActivity, Turns, split_lead};
@@ -281,6 +282,11 @@ pub enum TranscriptItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ffi", uniffi(default))]
         label: Option<String>,
+        /// The configuration proposal this call made, with the user's
+        /// answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        proposal: Option<ProposalLineView>,
     },
     Conversation {
         id: String,
@@ -364,10 +370,18 @@ pub struct TranscriptRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub activity: Option<TurnActivity>,
+    /// Belongs to its turn's list of details, which a screen with the panel
+    /// below the work (`TurnActivity::below`) shows only when asked. Unlike
+    /// `grouped`, also set where the row must be found some other way:
+    /// calls with a warning, memory lines, answered cards, longer messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub details: bool,
 }
 
 impl TranscriptRow {
     fn placed(&mut self, placement: Option<&Placement>) {
+        self.details = placement.is_some_and(|place| place.details);
         self.grouped = placement.is_some_and(|place| place.grouped);
         self.activity = placement.and_then(|place| place.activity.clone());
     }
@@ -418,7 +432,8 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub worker: Option<crate::WorkerCard>,
-    /// Configuration cards wait independently of the running turn.
+    /// Configuration proposals that still need the user, oldest first.
+    /// They wait independently of the running turn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
     pub proposals: Vec<crate::proposals::ProposalView>,
@@ -721,6 +736,31 @@ impl Context<'_> {
         Markdown::parse_in(text, self.folder.as_deref())
     }
 
+    /// The proposal a call made, if this device has it.
+    fn proposal(
+        &self,
+        tool: &str,
+        input: &serde_json::Value,
+        output: &str,
+    ) -> Result<Option<ProposalLineView>, StoreError> {
+        if self.mirror || !aitvaras_model::is_configuration_proposal_call(tool, input) {
+            return Ok(None);
+        }
+        let Ok(id) = output.trim().parse() else {
+            return Ok(None);
+        };
+        Ok(aitvaras_store::proposals::get(self.conn, id)?
+            .filter(|proposal| {
+                proposal
+                    .provenance
+                    .chat
+                    .map(|chat| chat.to_string())
+                    .as_deref()
+                    == Some(&self.chat)
+            })
+            .map(Into::into))
+    }
+
     fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
         // Matched by row, not by request ID: a later CLI process can use an
         // ID again, and then only the newest row is the open request.
@@ -775,8 +815,11 @@ impl Context<'_> {
                     _ => None,
                 };
                 let state = ToolRowState::of(state, output);
+                let full = output;
                 let (output, output_cut) = if state == ToolRowState::NotRun {
                     (String::new(), false)
+                } else if let Some(steps) = crate::turn_activity::plan_lines(name, input) {
+                    tail(&steps, MAX_TOOL_OUTPUT)
                 } else {
                     tail(output, MAX_TOOL_OUTPUT)
                 };
@@ -800,6 +843,7 @@ impl Context<'_> {
                         Vec::new()
                     },
                     label: label(name, state),
+                    proposal: self.proposal(name, input, full)?,
                 }
             }
             Row::Conversation { message: m } => {
@@ -950,6 +994,7 @@ fn depends_on_context(row: &Row, item: &TranscriptItem) -> bool {
 /// or a picture that may still appear inside the chat's folder.
 fn may_change(row: &Row, item: &TranscriptItem, folder: Option<&std::path::Path>) -> bool {
     is_memory_line(item)
+        || is_proposal_line(item)
         || (depends_on_context(row, item) && (matches!(row, Row::Card { .. }) || folder.is_some()))
 }
 
@@ -959,6 +1004,17 @@ fn is_memory_line(item: &TranscriptItem) -> bool {
         item,
         TranscriptItem::Tool {
             memory: Some(_),
+            ..
+        }
+    )
+}
+
+/// A proposal's line shows the answer it got.
+fn is_proposal_line(item: &TranscriptItem) -> bool {
+    matches!(
+        item,
+        TranscriptItem::Tool {
+            proposal: Some(_),
             ..
         }
     )
@@ -1181,6 +1237,7 @@ impl TranscriptScreen {
                 seq: stored.seq,
                 item,
                 grouped: false,
+                details: false,
                 activity: None,
             };
             row.placed(context.placed.get(&stored.seq));
@@ -1199,6 +1256,8 @@ impl Screen for TranscriptScreen {
         change == Change::Chat(self.chat)
             || change == Change::Approvals
             || change == Change::Memories
+            // An approved proposal waits until its server is set up or deleted.
+            || change == Change::McpServers
     }
 
     fn update(
@@ -1247,16 +1306,23 @@ impl Screen for TranscriptScreen {
                 turns
             };
             let fresh_text = live.streaming_after == total;
+            let reviewing: Vec<u64> = live
+                .open_requests
+                .iter()
+                .filter(|request| request.reviewing.is_some())
+                .filter_map(|request| request.seq)
+                .collect();
             let now = Now {
                 active: status.is_active(),
                 waiting: status == ChatStatus::NeedsYou,
                 streaming: if fresh_text { &live.streaming } else { "" },
                 thinking: &live.thinking,
+                reviewing: &reviewing,
                 total,
                 files_here,
             };
             let placed = self.turns.place(range, &now);
-            let held_back = self.turns.holds_back(&now);
+            let streamed = self.turns.streamed(&now);
             let context = Context {
                 conn,
                 mirror: self.mirror,
@@ -1286,7 +1352,7 @@ impl Screen for TranscriptScreen {
                 proposals: if self.mirror {
                     Vec::new()
                 } else {
-                    aitvaras_store::proposals::list(conn, chat)?
+                    aitvaras_store::proposals::waiting(conn, chat)?
                         .into_iter()
                         .map(Into::into)
                         .collect()
@@ -1327,7 +1393,7 @@ impl Screen for TranscriptScreen {
                     next_live.sessions = sessions.clone();
                 }
             }
-            let stream = if !live.streaming.is_empty() && fresh_text && !held_back {
+            let stream = if !streamed.is_empty() {
                 if live.streaming_after != self.stream_after {
                     self.stream.restart();
                     self.stream_after = live.streaming_after;
@@ -1335,7 +1401,7 @@ impl Screen for TranscriptScreen {
                 let folder = context.folder.as_deref();
                 let step = self
                     .stream
-                    .update(&live.streaming, |blocks| resolve_images(blocks, folder));
+                    .update(streamed, |blocks| resolve_images(blocks, folder));
                 self.metrics.stream_parsed(step.parsed);
                 Some(StreamShown {
                     generation: self.stream.generation(),
@@ -1439,6 +1505,8 @@ impl Screen for TranscriptScreen {
                     let moved = rev != previous.rev || next_live.state != previous.live.state;
                     let refresh = if is_memory_line(item) {
                         memories_changed
+                    } else if is_proposal_line(item) {
+                        true
                     } else {
                         card || moved
                     };
@@ -1455,6 +1523,7 @@ impl Screen for TranscriptScreen {
                             seq: *seq,
                             item: fresh,
                             grouped: false,
+                            details: false,
                             activity: None,
                         };
                         row.placed(placed.get(seq));
