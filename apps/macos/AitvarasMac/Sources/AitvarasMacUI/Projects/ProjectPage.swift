@@ -133,6 +133,7 @@ private struct IconRow: View {
                         session.setIcon(icon, for: project.id)
                         choosing = false
                     }
+                    .pickerSurface()
                 }
         }
     }

@@ -43,13 +43,12 @@ struct ProjectIconPicker: View {
     let pick: (AitvarasGlyph?) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
             GlyphPicker(selected: project.icon, glyphs: AitvarasGlyph.allCases.filter { $0 != .chat }) { pick($0) }
             Button("Automatic") { pick(nil) }
                 .buttonStyle(.aitvaras(.secondary, size: .sm))
                 .disabled(!project.glyphChosen)
                 .help("Aitvaras picks an icon that fits the project")
-                .padding([.horizontal, .bottom], AitvarasTokens.Space.sm)
         }
     }
 }
@@ -82,7 +81,6 @@ struct GlyphPicker: View {
                 .accessibilityAddTraits(glyph == selected ? .isSelected : [])
             }
         }
-        .padding(AitvarasTokens.Space.sm)
         .accessibilityLabel("Glyphs")
     }
 }

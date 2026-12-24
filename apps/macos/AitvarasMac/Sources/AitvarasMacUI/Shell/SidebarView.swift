@@ -439,6 +439,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 actions.setIcon(row, icon)
                 choosingIcon = nil
             }
+            .pickerSurface()
         }
         .accessibilityValue(open ? "Expanded" : "Collapsed")
         .accessibilityAddTraits(.isHeader)
@@ -495,6 +496,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     actions.setGlyph(placed, glyph)
                     choosingGlyph = nil
                 }
+                .pickerSurface()
             }
         }
     }
