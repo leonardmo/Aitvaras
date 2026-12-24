@@ -4,16 +4,17 @@
 use std::sync::Arc;
 
 use aitvaras_chat::{agent_title, parse_agent};
-use aitvaras_model::Mode;
+use aitvaras_model::{Mode, ProjectId};
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::mirrors;
 use aitvaras_store::worktrees::{self, WorktreeRecord};
-use aitvaras_store::{Change, Store, StoreError, turns};
+use aitvaras_store::{Change, Store, StoreError, drafts, turns};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{Edit, keyed_diff};
 use crate::mirrors::MirroredChat;
 use crate::subscription::Screen;
+use crate::transcript::AttachmentView;
 
 /// One state per look (chat.md, "One color and one shape per state").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +102,52 @@ impl From<ChatMode> for Mode {
             ChatMode::Auto => Mode::Auto,
             ChatMode::FullAccess => Mode::FullAccess,
         }
+    }
+}
+
+/// Whose message field a draft is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum DraftPlace {
+    Chat {
+        id: String,
+    },
+    /// A chat not started yet; `None` is General.
+    NewChat {
+        project: Option<String>,
+    },
+}
+
+impl From<drafts::Place> for DraftPlace {
+    fn from(place: drafts::Place) -> Self {
+        match place {
+            drafts::Place::Chat(chat) => DraftPlace::Chat {
+                id: chat.to_string(),
+            },
+            drafts::Place::NewChat(project) => DraftPlace::NewChat {
+                project: (project != ProjectId::GENERAL).then(|| project.to_string()),
+            },
+        }
+    }
+}
+
+/// A message the user hasn't sent yet, on this device (chat.md, "Drafts").
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ChatDraft {
+    pub place: DraftPlace,
+    pub text: String,
+    /// Staged, ready to be sent.
+    pub attachments: Vec<AttachmentView>,
+}
+
+/// Without what was typed: it never belongs in a log.
+impl std::fmt::Debug for ChatDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatDraft")
+            .field("place", &self.place)
+            .field("attachments", &self.attachments.len())
+            .finish_non_exhaustive()
     }
 }
 

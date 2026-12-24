@@ -34,6 +34,9 @@ Notable changes per release. The format follows
 - Mac: a chat shows when its agent doesn't get on: no sign of life for two
   minutes, no network, or a provider that doesn't answer. **Stop and continue**
   restarts a silent agent where it was.
+- Mac: every chat keeps its own unsent message with its files, and so does a new
+  chat in each project, also when the app closes or updates. A pencil in the
+  sidebar marks chats with a draft. Drafts stay on the Mac.
 
 ### Changed
 

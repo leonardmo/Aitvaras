@@ -39,7 +39,7 @@ pub use gateway::{ChatGateway, ChatLaunch, Helper};
 pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launched, Launcher};
 pub use service::{
     BRANCH_PREFIX, BackendSession, COMMIT_TOOL, CONTINUE_TEXT, Changes, ChatError, ChatService,
-    DISCARD_TOOL, Disagreement, FLAGGED, HandoverAnswer, HandoverCard, HandoverState, Live,
+    DISCARD_TOOL, Disagreement, Draft, FLAGGED, HandoverAnswer, HandoverCard, HandoverState, Live,
     MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, QueueHold, Returned,
     Reviewing, RunningChat, Sent, Sibling, StartOptions, Stuck, StuckKind, ToolReview, TurnContext,
     WorktreeRemoval, backend_sessions, handover_state, model_state, ordered_files, parse_agent,

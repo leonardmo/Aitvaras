@@ -18,15 +18,16 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     AccessRow, ActivityListener, ActivitySearch, AgentPick, AgentSource, AgentsListener,
     AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
-    ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core, CoreConfig,
-    CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener,
-    FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput,
-    McpServersListener, McpSignInsListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
-    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
-    MoveStarted, NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
-    RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
-    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
+    CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
+    DevicesListener, DraftPlace, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
+    LoginRequest, McpServerInput, McpServersListener, McpSignInsListener, MemoryChangeRow,
+    MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot,
+    MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView, NewChatsRunOn,
+    NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
+    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
+    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -444,6 +445,26 @@ impl AitvarasCore {
     pub async fn discard_attachment(&self, id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.discard_attachment(&id).await })
+            .await
+    }
+
+    /// Every message not sent yet on this device: one per chat, wherever it
+    /// runs, and one per project for a new chat.
+    pub async fn drafts(&self) -> Result<Vec<ChatDraft>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.drafts().await }).await
+    }
+
+    /// Keeps the text and the staged attachments (their IDs) of a message
+    /// not sent yet; an empty one is removed. Stays on this device.
+    pub async fn save_draft(
+        &self,
+        place: DraftPlace,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.save_draft(place, text, attachments).await })
             .await
     }
 

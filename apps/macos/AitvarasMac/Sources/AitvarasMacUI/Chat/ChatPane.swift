@@ -104,25 +104,25 @@ struct ChatPane: View {
                 get: { dropping }, set: { dropping = $0 && takesFiles })
             ) { providers in
                 guard takesFiles else { return false }
-                Self.attach(providers, to: session)
+                Self.attach(providers, to: session.draft, in: session)
                 return true
             }
     }
 
     /// Files, or pictures without a file (dragged from some apps).
-    private static func attach(_ providers: [NSItemProvider], to session: AppSession) {
+    private static func attach(_ providers: [NSItemProvider], to draft: Draft, in session: AppSession) {
         for provider in providers {
             if provider.canLoadObject(ofClass: URL.self) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url, url.isFileURL else { return }
-                    Task { @MainActor in session.attach(files: [url]) }
+                    Task { @MainActor in session.attach(files: [url], to: draft) }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     guard let data,
                           let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
                     else { return }
-                    Task { @MainActor in session.attach(picture: png) }
+                    Task { @MainActor in session.attach(picture: png, to: draft) }
                 }
             }
         }
@@ -534,7 +534,6 @@ struct Composer: View {
     @State private var place: Place?
     /// The device the open chat is about to move to (the Move sheet).
     @State private var moving: Place?
-    @State private var sending = false
     @State private var requestingCompaction = false
     @State private var draftMode: ChatMode?
     /// A change into or out of Full access the core keeps until the turn
@@ -561,6 +560,10 @@ struct Composer: View {
     /// The edit of a queued message. Here, because the queue strip goes
     /// away with the last queued message.
     @State private var queueEdit = QueueEdit()
+
+    /// The open chat's own; a send or file on its way keeps the one it
+    /// started from.
+    private var draft: Draft { session.draft }
 
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
@@ -642,7 +645,7 @@ struct Composer: View {
             }
             .help(modeHelp(mode, minutes: minutes))
         }
-        .disabled(selectedMode == nil || sending || settingMode)
+        .disabled(selectedMode == nil || draft.sending || settingMode)
     }
 
     private func modeHelp(_ mode: ChatMode, minutes: Int?) -> String {
@@ -666,22 +669,22 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        let staged = session.staged
+        let staged = draft.staged
         let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
-        let text = !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return !sending && !settingMode && !isMoving && !adding && !modelRetired && (text || ready)
+        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired && (draft.hasText || ready)
     }
 
     /// The system's file picker; what's chosen is attached.
     private func pickFiles() {
+        let draft = draft
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = "Attach"
         panel.begin { response in
             guard response == .OK else { return }
-            session.attach(files: panel.urls)
+            session.attach(files: panel.urls, to: draft)
         }
     }
 
@@ -714,29 +717,31 @@ struct Composer: View {
                     CatchUpLine(handover: handover)
                 }
             }
-            if !session.staged.isEmpty {
+            if !draft.staged.isEmpty {
                 AttachmentTiles(
-                    tiles: session.staged.map(AttachmentTileModel.init),
+                    tiles: draft.staged.map(AttachmentTileModel.init),
                     open: { tile in UUID(uuidString: tile.id).map(session.preview(staged:)) },
                     remove: { tile in UUID(uuidString: tile.id).map(session.removeStaged) })
                     .padding(.top, AitvarasTokens.Space.xs)
                     .padding(.trailing, AitvarasTokens.Space.sm)
             }
             ComposerEditor(
-                text: Bindable(session).draft, focusRequest: focusRequest, submit: send,
+                text: Bindable(draft).text, focusRequest: focusRequest, submit: send,
                 pasteFiles: { urls in
-                    session.attach(files: urls)
+                    session.attach(files: urls, to: draft)
                     return true
                 },
                 pastePicture: { png in
-                    session.attach(picture: png)
+                    session.attach(picture: png, to: draft)
                     return true
                 },
                 fontSize: Appearance.shared.chatSize)
+                // A field per chat, so Undo never brings another chat's text.
+                .id(draft.place)
                 .frame(height: editorHeight)
                 .background(alignment: .top) { textMeasure }
                 .overlay(alignment: .topLeading) {
-                    if session.draft.isEmpty {
+                    if draft.text.isEmpty {
                         Text(isMoving ? "Moving to another device…" : isWorking ? "Queue a message for after this turn" : "Message")
                             .font(.system(size: Appearance.shared.chatSize))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
@@ -831,9 +836,9 @@ struct Composer: View {
             worktree = await session.suggestsWorktree(in: id)
         }
         .onChange(of: QueueEdit.Shown(chat: session.openChat?.id, queue: live?.queue.map(\.id) ?? [])) { _, shown in
-            session.keepTyped(queueEdit.changed(chat: shown.chat, queue: shown.queue))
+            session.keepTyped(queueEdit.changed(chat: shown.chat, queue: shown.queue), in: queueEdit.chat)
         }
-        .onDisappear { session.keepTyped(queueEdit.abandon()) }
+        .onDisappear { session.keepTyped(queueEdit.abandon(), in: queueEdit.chat) }
         .onChange(of: session.pendingMove, initial: true) {
             guard let destination = session.pendingMove, session.openChat != nil else { return }
             session.pendingMove = nil
@@ -853,7 +858,7 @@ struct Composer: View {
 
     /// The draft as the editor wraps it, to know how high it is.
     private var textMeasure: some View {
-        Text(session.draft.isEmpty || session.draft.hasSuffix("\n") ? session.draft + " " : session.draft)
+        Text(draft.text.isEmpty || draft.text.hasSuffix("\n") ? draft.text + " " : draft.text)
             .font(.system(size: Appearance.shared.chatSize))
             .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1112,7 +1117,7 @@ struct Composer: View {
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
                 }
-                .disabled(isMoving || sending || !isReachable(chat.place))
+                .disabled(isMoving || draft.sending || !isReachable(chat.place))
             }
         }
         .task(id: chat.place) { refreshModels(on: chat.place) }
@@ -1237,45 +1242,34 @@ struct Composer: View {
                 ForEach(session.blockedDevices.filter { .device($0.id) != chat.place }, content: blockedDevice(close))
             }
         }
-        .disabled((targets.isEmpty && session.blockedDevices.isEmpty) || isMoving || sending)
+        .disabled((targets.isEmpty && session.blockedDevices.isEmpty) || isMoving || draft.sending)
         .help(targets.isEmpty ? "Runs on \(session.name(of: chat.place))" : "Move to another device")
     }
 
     private func send() {
         guard canSend else { return }
-        let mode = selectedMode
-        let message = session.draft
-        let attachments = session.staged.compactMap(\.core?.id)
-        let startsChat = session.openChat == nil
-        sending = true
-        Task {
-            let sent: Bool
-            if session.openChat == nil {
-                // With no model named, another device applies its own
-                // project default, which an older one also understands.
-                let choice = newChoice
-                sent = await session.startChat(
-                    in: newChatProject, on: runOn, agent: choice.agent, text: message, mode: mode,
-                    worktree: offersWorktree && worktree == true, attachments: attachments,
-                    model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
-            } else {
-                sent = await session.send(message, attachments: attachments)
+        // Everything the send needs is read now: another chat may be open
+        // by the time it is through.
+        let draft = draft
+        let chat = session.openChat
+        let (mode, choice, project, place) = (selectedMode, newChoice, newChatProject, runOn)
+        let inWorktree = offersWorktree && worktree == true
+        let session = session
+        draft.send { message, attachments in
+            if let chat { return await session.send(message, attachments: attachments, to: chat) }
+            // With no model named, another device applies its own
+            // project default, which an older one also understands.
+            let started = await session.startChat(
+                from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
+                worktree: inWorktree, attachments: attachments,
+                model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
+            // The project remembers the choice now. One made meanwhile for
+            // another project's new chat stays.
+            if started, session.openChat != nil || newChatProject == project {
+                draftChoice = nil
+                agentPicked = false
             }
-            // A refused message stays in the field, with its files.
-            if sent {
-                if session.draft == message { session.draft = "" }
-                // The project remembers it now.
-                if startsChat { draftChoice = nil; agentPicked = false }
-                // The sent ones and the refused ones; any still being added stay.
-                session.staged.removeAll { item in
-                    switch item.state {
-                    case .staging: false
-                    case .refused: true
-                    case .ready(let view): attachments.contains(view.id)
-                    }
-                }
-            }
-            sending = false
+            return started
         }
     }
 }

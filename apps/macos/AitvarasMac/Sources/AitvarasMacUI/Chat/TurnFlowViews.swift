@@ -170,12 +170,13 @@ struct QueueStrip: View {
     private func save(_ message: QueuedMessage) {
         edit.saveSent()
         busy = true
+        let chat = edit.chat
         Task {
             if await session.turn(.saveQueued(id: message.id, text: edit.draft)) {
                 edit.finish(message.id)
             } else {
                 // The message or the editor is gone meanwhile: what was typed stays.
-                session.keepTyped(edit.saveFailed(message.id))
+                session.keepTyped(edit.saveFailed(message.id), in: chat)
             }
             busy = false
         }
@@ -202,7 +203,7 @@ final class QueueEdit {
     /// The message as it was when the edit began.
     @ObservationIgnored private var original = ""
     /// The chat it is in: the open chat can change under the editor.
-    @ObservationIgnored private var chat: String?
+    @ObservationIgnored private(set) var chat: String?
     /// A Save is on its way. Its answer decides what happens to the text.
     @ObservationIgnored private var saving = false
     /// What the composer showed last.

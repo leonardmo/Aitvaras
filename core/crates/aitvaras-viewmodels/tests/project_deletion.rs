@@ -4,7 +4,7 @@ mod common;
 
 use aitvaras_model::{ChatId, ProjectId, Risk, Trigger};
 use aitvaras_store::{activity, chats, memory, ops};
-use aitvaras_viewmodels::{CoreError, MemoryScopeInput, NewMemoryInput};
+use aitvaras_viewmodels::{CoreError, DraftPlace, MemoryScopeInput, NewMemoryInput};
 
 use common::open;
 
@@ -46,7 +46,24 @@ async fn project_deletion_lists_affected_memories_and_asks_once() {
         .await
         .unwrap();
 
+    // A message for a new chat there, not sent yet.
+    let place = DraftPlace::NewChat {
+        project: Some(project.id.clone()),
+    };
+    let file = h
+        .core
+        .stage_attachment_data("seeds.txt", b"seeds".to_vec())
+        .await
+        .unwrap();
+    let staged = std::path::PathBuf::from(file.path.unwrap());
+    h.core
+        .save_draft(place.clone(), "Order seeds".into(), vec![file.id])
+        .await
+        .unwrap();
+
     for approve in [false, true] {
+        assert_eq!(h.core.drafts().await.unwrap()[0].place, place);
+        assert!(staged.exists());
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let deletion = h
             .core
@@ -68,6 +85,21 @@ async fn project_deletion_lists_affected_memories_and_asks_once() {
         }
         assert_eq!(deletion.await.unwrap(), approve);
     }
+
+    assert!(h.core.drafts().await.unwrap().is_empty());
+    assert!(!staged.exists());
+    // A save that was on its way leaves nothing either.
+    let late = h
+        .core
+        .stage_attachment_data("late.txt", b"late".to_vec())
+        .await
+        .unwrap();
+    h.core
+        .save_draft(place, "Order seeds".into(), vec![late.id])
+        .await
+        .unwrap();
+    assert!(h.core.drafts().await.unwrap().is_empty());
+    assert!(!std::path::Path::new(&late.path.unwrap()).exists());
 
     let store = h.core.store();
     let id = project.id.parse().unwrap();

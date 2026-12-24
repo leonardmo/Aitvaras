@@ -20,8 +20,9 @@
 //! - **Limits** are checked when a file is staged, so the message says
 //!   which file and which limit before anything is sent.
 //! - **Cleanup:** deleting a chat deletes its folder; staged files that
-//!   were never sent are removed when discarded and at startup. Archived
-//!   chats keep theirs, as they keep their transcript.
+//!   were never sent are removed when discarded, and at startup unless a
+//!   draft has them. Archived chats keep theirs, as they keep their
+//!   transcript.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -201,19 +202,7 @@ impl Attachments {
     }
 
     pub fn sweep_outbox(&self, keep: impl Fn(Uuid) -> bool) {
-        let Ok(entries) = std::fs::read_dir(self.root.join("outbox")) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            if let Some(id) = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.parse::<Uuid>().ok())
-                && !keep(id)
-            {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
+        remove_unless(&self.root.join("outbox"), keep);
     }
 
     /// The fixed layout used by both the agent and a chat Move.
@@ -406,12 +395,24 @@ impl Attachments {
         }
     }
 
-    /// At startup: staged attachments of messages never sent, and the
+    /// A staged attachment as it was when it was added, for a draft that
+    /// is opened again.
+    pub fn restage(&self, id: Uuid) -> Result<AttachmentRef, AttachmentError> {
+        let path = self.staged(id)?;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .ok_or(AttachmentError::NotFound)?;
+        describe(id, &name, &path)
+    }
+
+    /// At startup: staged attachments no draft has (`drafted`), and the
     /// folders of chats that no longer exist here, are removed.
-    pub fn sweep(&self, exists: impl Fn(ChatId) -> bool) {
-        for folder in ["staged", "incoming", "cache"] {
+    pub fn sweep(&self, exists: impl Fn(ChatId) -> bool, drafted: impl Fn(Uuid) -> bool) {
+        for folder in ["incoming", "cache"] {
             let _ = std::fs::remove_dir_all(self.root.join(folder));
         }
+        remove_unless(&self.root.join("staged"), drafted);
         let Ok(entries) = std::fs::read_dir(&self.root) else {
             return;
         };
@@ -423,6 +424,23 @@ impl Attachments {
             if !exists(chat) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
+        }
+    }
+}
+
+/// Removes the folders in `dir` named by an ID that isn't kept.
+fn remove_unless(dir: &Path, keep: impl Fn(Uuid) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if let Some(id) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<Uuid>().ok())
+            && !keep(id)
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
         }
     }
 }

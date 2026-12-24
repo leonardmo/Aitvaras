@@ -132,24 +132,24 @@ final class AttachmentTests: XCTestCase {
         // Claims to be HEIC, but isn't a picture.
         let heic = files.appendingPathComponent("IMG_1.HEIC")
         try Data([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 1, 2, 3, 4]).write(to: heic)
-        session.attach(files: [note, heic, files.appendingPathComponent("missing.txt")])
-        XCTAssertEqual(session.staged.map(\.name), ["notes.txt", "IMG_1.HEIC", "missing.txt"])
+        session.attach(files: [note, heic, files.appendingPathComponent("missing.txt")], to: session.draft)
+        XCTAssertEqual(session.draft.staged.map(\.name), ["notes.txt", "IMG_1.HEIC", "missing.txt"])
 
         let deadline = ContinuousClock.now + .seconds(20)
-        while session.staged.contains(where: { $0.state == .staging }), ContinuousClock.now < deadline {
+        while session.draft.staged.contains(where: { $0.state == .staging }), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        if case .refused(let reason) = session.staged[0].state { XCTFail("refused: \(reason)") }
-        let ready = try XCTUnwrap(session.staged[0].core)
+        if case .refused(let reason) = session.draft.staged[0].state { XCTFail("refused: \(reason)") }
+        let ready = try XCTUnwrap(session.draft.staged[0].core)
         XCTAssertEqual(ready.name, "notes.txt")
         let copy = try XCTUnwrap(ready.path)
         XCTAssertNotEqual(copy, note.path, "it's a copy")
-        guard case .refused(let reason) = session.staged[1].state else { return XCTFail("broken HEIC") }
+        guard case .refused(let reason) = session.draft.staged[1].state else { return XCTFail("broken HEIC") }
         XCTAssertEqual(reason, "IMG_1.HEIC is a HEIC picture that can't be read.")
-        guard case .refused = session.staged[2].state else { return XCTFail("missing file") }
+        guard case .refused = session.draft.staged[2].state else { return XCTFail("missing file") }
 
-        session.removeStaged(session.staged[0].id)
-        XCTAssertEqual(session.staged.count, 2)
+        session.removeStaged(session.draft.staged[0].id)
+        XCTAssertEqual(session.draft.staged.count, 2)
         while FileManager.default.fileExists(atPath: copy), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }

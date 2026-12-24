@@ -1016,6 +1016,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func discardChanges(chatId: String, paths: [String]) async throws 
     
     /**
+     * Every message not sent yet on this device: one per chat, wherever it
+     * runs, and one per project for a new chat.
+     */
+    func drafts() async throws  -> [ChatDraft]
+    
+    /**
      * Changes the fields that are set in `input`.
      */
     func editMemory(memoryId: String, input: MemoryEditInput) async throws 
@@ -1161,6 +1167,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Starts a demo tool call; returns its invocation ID.
      */
     func runDemo(action: DemoAction, projectId: String?) throws  -> String
+    
+    /**
+     * Keeps the text and the staged attachments (their IDs) of a message
+     * not sent yet; an empty one is removed. Stays on this device.
+     */
+    func saveDraft(place: DraftPlace, text: String, attachments: [String]) async throws 
     
     func searchActivity(query: String, limit: UInt32) async throws  -> ActivitySearch
     
@@ -2216,6 +2228,26 @@ open func discardChanges(chatId: String, paths: [String])async throws   {
 }
     
     /**
+     * Every message not sent yet on this device: one per chat, wherever it
+     * runs, and one per project for a new chat.
+     */
+open func drafts()async throws  -> [ChatDraft]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_drafts(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeChatDraft.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Changes the fields that are set in `input`.
      */
 open func editMemory(memoryId: String, input: MemoryEditInput)async throws   {
@@ -2830,6 +2862,26 @@ open func runDemo(action: DemoAction, projectId: String?)throws  -> String  {
         FfiConverterOptionString.lower(projectId),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Keeps the text and the staged attachments (their IDs) of a message
+     * not sent yet; an empty one is removed. Stays on this device.
+     */
+open func saveDraft(place: DraftPlace, text: String, attachments: [String])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(
+                        self.uniffiCloneHandle(),FfiConverterTypeDraftPlace_lower(place),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
 open func searchActivity(query: String, limit: UInt32)async throws  -> ActivitySearch  {
@@ -6871,6 +6923,31 @@ fileprivate struct FfiConverterSequenceTypeAccessRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChatDraft: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatDraft]
+
+    public static func write(_ value: [ChatDraft], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatDraft.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatDraft] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatDraft]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatDraft.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeChatMatches: FfiConverterRustBuffer {
     typealias SwiftType = [ChatMatches]
 
@@ -7284,6 +7361,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() != 12080) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts() != 17094) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() != 41384) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7387,6 +7467,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() != 60587) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() != 8164) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() != 23544) {

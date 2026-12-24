@@ -5713,6 +5713,73 @@ public func FfiConverterTypeChangesView_lift(_ buf: RustBuffer) throws -> Change
 
 
 /**
+ * A message the user hasn't sent yet, on this device (chat.md, "Drafts").
+ */
+public struct ChatDraft: Equatable, Hashable {
+    public var place: DraftPlace
+    public var text: String
+    /**
+     * Staged, ready to be sent.
+     */
+    public var attachments: [AttachmentView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(place: DraftPlace, text: String, 
+        /**
+         * Staged, ready to be sent.
+         */attachments: [AttachmentView]) {
+        self.place = place
+        self.text = text
+        self.attachments = attachments
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatDraft: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatDraft: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatDraft {
+        return
+            try ChatDraft(
+                place: FfiConverterTypeDraftPlace.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                attachments: FfiConverterSequenceTypeAttachmentView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatDraft, into buf: inout [UInt8]) {
+        FfiConverterTypeDraftPlace.write(value.place, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterSequenceTypeAttachmentView.write(value.attachments, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatDraft_lift(_ buf: RustBuffer) throws -> ChatDraft {
+    return try FfiConverterTypeChatDraft.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatDraft_lower(_ value: ChatDraft) -> RustBuffer {
+    return FfiConverterTypeChatDraft.lower(value)
+}
+
+
+/**
  * A link to another chat and the device that owns it.
  */
 public struct ChatLink: Equatable, Hashable {
@@ -14376,6 +14443,84 @@ public func FfiConverterTypeDevicesPatch_lift(_ buf: RustBuffer) throws -> Devic
 #endif
 @Sendable public func FfiConverterTypeDevicesPatch_lower(_ value: DevicesPatch) -> RustBuffer {
     return FfiConverterTypeDevicesPatch.lower(value)
+}
+
+
+
+/**
+ * Whose message field a draft is in.
+ */
+
+public enum DraftPlace: Equatable, Hashable {
+    
+    case chat(id: String
+    )
+    /**
+     * A chat not started yet; `None` is General.
+     */
+    case newChat(project: String?
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DraftPlace: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDraftPlace: FfiConverterRustBuffer {
+    typealias SwiftType = DraftPlace
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DraftPlace {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .chat(id: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .newChat(project: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DraftPlace, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .chat(id):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(id, into: &buf)
+            
+        
+        case let .newChat(project):
+            writeInt(&buf, Int32(2))
+            FfiConverterOptionString.write(project, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDraftPlace_lift(_ buf: RustBuffer) throws -> DraftPlace {
+    return try FfiConverterTypeDraftPlace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDraftPlace_lower(_ value: DraftPlace) -> RustBuffer {
+    return FfiConverterTypeDraftPlace.lower(value)
 }
 
 

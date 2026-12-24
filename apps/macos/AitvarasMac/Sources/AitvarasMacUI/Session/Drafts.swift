@@ -1,0 +1,175 @@
+import AitvarasCore
+import Foundation
+import Observation
+
+/// The message being written in one chat, or for a new chat of one project
+/// (chat.md, "Drafts").
+@MainActor
+@Observable
+final class Draft {
+    @ObservationIgnored let place: DraftPlace
+    var text = "" { didSet { if text != oldValue { changed(self) } } }
+    /// Files on their way into the message.
+    var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
+    /// Send is on its way.
+    var sending = false
+    /// The chat's draft this one went into when its chat started.
+    @ObservationIgnored fileprivate var continued: Draft?
+    @ObservationIgnored fileprivate var changed: (Draft) -> Void = { _ in }
+
+    init(_ place: DraftPlace) { self.place = place }
+
+    /// Where something that began here belongs now: a file picked or dropped
+    /// while the chat started goes into the chat.
+    var current: Draft { continued?.current ?? self }
+
+    var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The files that can be sent.
+    var ready: [String] { staged.compactMap(\.core?.id) }
+
+    /// Puts `text` in front of what is written, so neither is lost.
+    func prepend(_ text: String) {
+        guard !text.isEmpty else { return }
+        self.text = self.text.isEmpty ? text : text + "\n" + self.text
+    }
+
+    /// Sends what is written now. Only when `work` got it through does it
+    /// leave this draft, whatever chat is open by then; a refused message
+    /// stays, with its files.
+    @discardableResult
+    func send(_ work: @escaping @MainActor (String, [String]) async -> Bool) -> Task<Void, Never> {
+        let (message, attachments) = (text, ready)
+        sending = true
+        return Task {
+            if await work(message, attachments) { sent(message, attachments: attachments) }
+            sending = false
+        }
+    }
+
+    /// What was typed or added meanwhile stays; refused files go.
+    func sent(_ message: String, attachments: [String]) {
+        if text == message { text = "" }
+        staged.removeAll { item in
+            switch item.state {
+            case .staging: false
+            case .refused: true
+            case .ready(let view): attachments.contains(view.id)
+            }
+        }
+    }
+}
+
+/// Every draft on this Mac. The core keeps them; they are saved shortly
+/// after each change, on leaving a chat and on quitting.
+@MainActor
+@Observable
+final class Drafts {
+    /// The chats with something unsent, for the sidebar's pencil. Changes
+    /// only when a chat gets or loses its draft, not on every key.
+    private(set) var chats: Set<String> = []
+    @ObservationIgnored private var all: [DraftPlace: Draft] = [:]
+    @ObservationIgnored private var unsaved: Set<DraftPlace> = []
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    /// The last read or write of the core. Each waits for the one before,
+    /// so an older text never lands on a newer one.
+    @ObservationIgnored private var last: Task<Void, Never>?
+    @ObservationIgnored var report: (Error) -> Void = { _ in }
+
+    typealias Save = @Sendable (DraftPlace, String, [String]) async throws -> Void
+    @ObservationIgnored private let save: Save
+
+    static let saveAfter = Duration.milliseconds(500)
+
+    init(save: @escaping Save) { self.save = save }
+
+    subscript(_ place: DraftPlace) -> Draft {
+        if let draft = all[place] { return draft }
+        let draft = Draft(place)
+        draft.changed = { [weak self] in self?.changed($0) }
+        all[place] = draft
+        return draft
+    }
+
+    /// The draft a file is in: it may have moved while the file was added.
+    func holding(_ file: UUID) -> Draft? {
+        all.values.first { $0.staged.contains { $0.id == file } }
+    }
+
+    /// What is still in `draft` goes on in `place`, whose field the user
+    /// sees now, and so does what is added to it later. Its own place
+    /// starts afresh.
+    func move(_ draft: Draft, to place: DraftPlace) {
+        let target = self[place]
+        guard target !== draft else { return }
+        target.prepend(draft.text)
+        target.staged = draft.staged + target.staged
+        draft.text = ""
+        draft.staged = []
+        draft.continued = target
+        all[draft.place] = nil
+    }
+
+    /// Reads what was unsent when the app closed. Saves wait for it.
+    func load(_ read: @escaping @Sendable () async throws -> [ChatDraft], then done: @escaping () -> Void) {
+        last = Task {
+            do {
+                for stored in try await read() {
+                    let draft = self[stored.place]
+                    // Something typed before this arrived stays as well.
+                    draft.prepend(stored.text)
+                    draft.staged = stored.attachments.map {
+                        StagedAttachment(name: $0.name, state: .ready($0))
+                    } + draft.staged
+                }
+            } catch {
+                report(error)
+            }
+            done()
+        }
+    }
+
+    private func changed(_ draft: Draft) {
+        if case .chat(let id) = draft.place {
+            let unsent = draft.hasText || !draft.ready.isEmpty
+            if unsent != chats.contains(id) {
+                if unsent { chats.insert(id) } else { chats.remove(id) }
+            }
+        }
+        unsaved.insert(draft.place)
+        guard timer == nil else { return }
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: Self.saveAfter)
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    /// Saves what changed now.
+    func flush() {
+        timer?.cancel()
+        timer = nil
+        guard !unsaved.isEmpty else { return }
+        let changed = unsaved.map { self[$0] }
+        unsaved = []
+        let before = last
+        last = Task {
+            await before?.value
+            for draft in changed {
+                do {
+                    try await save(draft.place, draft.text, draft.ready)
+                } catch {
+                    // Tried again with the next change, and on quitting.
+                    unsaved.insert(draft.place)
+                    report(error)
+                }
+            }
+        }
+    }
+
+    /// Returns once everything is saved.
+    func close() async {
+        flush()
+        await last?.value
+    }
+}

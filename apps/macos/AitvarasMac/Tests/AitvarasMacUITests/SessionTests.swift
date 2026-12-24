@@ -175,7 +175,7 @@ final class SessionTests: XCTestCase {
         }
         let live = try XCTUnwrap(session.openChat)
         try await until("the chat shows") { shows(live) }
-        session.draft = "Half a thought"
+        session.draft.text = "Half a thought"
         try await until("the message shows") { message() == "Half a thought" }
 
         session.select(.mirror(id))
@@ -399,12 +399,12 @@ final class SessionTests: XCTestCase {
     }
 
     func testSettingsOpenInTheMainWindowAndKeepTheDraft() {
-        session.draft = "Half a message"
+        session.draft.text = "Half a message"
         session.select(.settings)
         XCTAssertEqual(session.selection, .settings)
         XCTAssertNil(session.openChat)
         session.select(.newChat(project: nil))
-        XCTAssertEqual(session.draft, "Half a message")
+        XCTAssertEqual(session.draft.text, "Half a message")
     }
 
     func testActivityClearWaitsForSettingsApprovalAcrossTheBridge() async throws {
