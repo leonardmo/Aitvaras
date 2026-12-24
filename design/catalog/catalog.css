@@ -164,7 +164,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .folder-head { display: flex; align-items: center; gap: 6px; height: var(--layout-row-height); padding: 0 8px; border-radius: var(--radius-sm); font-weight: var(--font-weight-semibold); }
 .project-box { display: flex; flex-direction: column; gap: 2px; padding: var(--space-xs); border-radius: calc(var(--radius-sm) + var(--space-xs)); background: var(--color-surface-sidebar-box); }
 .active-count { display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-full); font-size: var(--text-caption); font-variant-numeric: tabular-nums; background: var(--color-fill-secondary); }
-.active-count.waits { color: var(--color-text-on-needs-you); background: linear-gradient(135deg, var(--gradient-needs-you)); }
+.active-count.waits { color: var(--palette-neutral-ink); background: linear-gradient(135deg, var(--gradient-needs-you)); }
 .folder-head .chev { color: var(--color-text-secondary); }
 .folder-head .agg { margin-left: auto; }
 .chat-row {

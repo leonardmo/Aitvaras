@@ -28,7 +28,7 @@ struct ActiveCount: View {
             Text("\(waiting + running)")
                 .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
                 .monospacedDigit()
-                .foregroundStyle(waiting > 0 ? AitvarasTokens.Color.Text.onNeedsYou : AitvarasTokens.Color.Text.secondary)
+                .foregroundStyle(waiting > 0 ? AitvarasTokens.Palette.Neutral.ink : AitvarasTokens.Color.Text.secondary)
                 .padding(.horizontal, AitvarasTokens.Space.xs)
                 .frame(minWidth: AitvarasTokens.Icon.frameSm, minHeight: AitvarasTokens.Icon.frameSm)
                 .background {
