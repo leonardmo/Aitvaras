@@ -8,15 +8,18 @@ import XCTest
 @MainActor
 final class DraftsTests: XCTestCase {
     private var directory: URL!
+    private var clis: StandInCLIs!
 
     override func setUp() async throws {
         _ = NSApplication.shared
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("aitvaras-drafts-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        clis = try StandInCLIs(in: directory)
     }
 
     override func tearDown() async throws {
+        clis.remove()
         try? FileManager.default.removeItem(at: directory)
     }
 
