@@ -2130,8 +2130,9 @@ async fn an_unanswered_request_finds_a_dead_connection_while_resting() {
         let to = l.server.local_id();
         l.phone.request(to, b"hi".to_vec(), within).await
     };
-    let slow = ask(Duration::ZERO).await;
-    assert_eq!(slow, Err(MeshError::Timeout));
+    l.on.store(false, Ordering::SeqCst);
+    assert_eq!(ask(MS(200)).await, Err(MeshError::Timeout));
+    l.on.store(true, Ordering::SeqCst);
     tokio::time::sleep(MS(1700)).await;
     assert_eq!(l.phone.open_connections(), 1, "it was only slow");
 
