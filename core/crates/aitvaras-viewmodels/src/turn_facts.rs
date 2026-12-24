@@ -232,22 +232,49 @@ pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<Check> {
         .collect()
 }
 
-/// Where `to` leads from `base`.
+/// Where `to` leads from `base`. `None` is the folder it all started in.
 pub(crate) fn within(base: Option<&str>, to: Option<String>) -> Option<String> {
-    match (base, to) {
-        (Some(base), Some(to)) if !to.starts_with(['/', '~', '$']) => Some(format!("{base}/{to}")),
-        (base, to) => to.or_else(|| base.map(str::to_owned)),
+    let Some(to) = to else {
+        return base.map(str::to_owned);
+    };
+    let base = base.filter(|_| !to.starts_with(['/', '~', '$']));
+    let mut path: Vec<&str> = Vec::new();
+    for part in base.unwrap_or_default().split('/').chain(to.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." if path.last().is_some_and(|last| *last != "..") => {
+                path.pop();
+            }
+            _ => path.push(part),
+        }
     }
+    let root = if base.unwrap_or(&to).starts_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    Some(format!("{root}{}", path.join("/"))).filter(|path| !path.is_empty())
 }
 
 /// Where the parts before a check went.
 fn folder(before: &[&str]) -> Option<String> {
-    let to = before
+    before
         .iter()
-        .rev()
-        .find_map(|part| part.strip_prefix("cd "))?;
-    let to = to.trim().trim_matches(['"', '\'']).trim_end_matches('/');
-    (!to.is_empty()).then(|| to.to_owned())
+        .filter_map(|part| part.strip_prefix("cd "))
+        .map(|to| to.trim().trim_matches(['"', '\'']).to_owned())
+        .fold(None, |at, to| within(at.as_deref(), Some(to)))
+}
+
+/// Whether all a command said is that a folder it goes to first isn't
+/// there, so nothing after it ran.
+pub(crate) fn went_nowhere(output: &str) -> bool {
+    let mut lines = output
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with("Exit code "));
+    lines
+        .next()
+        .is_some_and(|line| line.contains("cd: ") && line.to_lowercase().contains("no such file"))
+        && lines.next().is_none()
 }
 
 /// The commands in a line, and whether only `&&` joins them. The `&` of a
@@ -643,5 +670,39 @@ mod tests {
             None,
             "a rename alone"
         );
+    }
+
+    #[test]
+    fn folders_are_followed() {
+        let to = |base, to: &str| within(base, Some(to.into()));
+        assert_eq!(to(None, "web/").as_deref(), Some("web"));
+        assert_eq!(to(Some("web"), ".."), None);
+        assert_eq!(to(Some("web"), "../core").as_deref(), Some("core"));
+        assert_eq!(to(None, "../core").as_deref(), Some("../core"));
+        assert_eq!(to(Some("/a/b"), "../c").as_deref(), Some("/a/c"));
+        assert_eq!(to(Some("/a"), "..").as_deref(), Some("/"));
+        assert_eq!(to(Some("web"), "/b").as_deref(), Some("/b"));
+        assert_eq!(to(Some("web"), "~/b").as_deref(), Some("~/b"));
+        assert_eq!(within(Some("web"), None).as_deref(), Some("web"));
+
+        let moved = |command: &str| moves_to(&json!({ "command": command }));
+        assert_eq!(moved("cd a && cd b && make").as_deref(), Some("a/b"));
+        assert_eq!(moved("cd web && npm run build && cd .."), None);
+        let background = json!({"command": "cd web && make", "run_in_background": true});
+        assert_eq!(moves_to(&background), None);
+        let codex = json!({"command": "cd web && cargo test", "cwd": "/a"});
+        assert_eq!(
+            checks(&codex, Some(true))[0].folder.as_deref(),
+            Some("/a/web")
+        );
+
+        assert!(went_nowhere(
+            "Exit code 1\n(eval):cd:1: cd: no such file or directory: web"
+        ));
+        assert!(went_nowhere(
+            "bash: line 1: cd: web: No such file or directory\n"
+        ));
+        assert!(!went_nowhere("FAILED\ncd: web: No such file or directory"));
+        assert!(!went_nowhere("Exit code 1"));
     }
 }

@@ -931,6 +931,7 @@ fn brief(row: Row) -> Brief {
                 ToolRowState::Succeeded => {
                     turn_facts::checks(&input, (!turn_facts::runs_on(&output)).then_some(true))
                 }
+                ToolRowState::Failed if turn_facts::went_nowhere(&output) => Vec::new(),
                 ToolRowState::Failed => turn_facts::checks(&input, Some(false)),
                 // Not over, or it never ran.
                 _ => Vec::new(),
@@ -954,9 +955,10 @@ fn brief(row: Row) -> Brief {
                 visible: !warnings.is_empty() || flagged.is_some() || memory,
                 alert,
                 checks,
-                moved_to: (kind == ActivityKind::Terminal)
-                    .then(|| turn_facts::moves_to(&input))
-                    .flatten(),
+                moved_to: Some(())
+                    .filter(|()| kind == ActivityKind::Terminal)
+                    .filter(|()| !turn_facts::runs_on(&output))
+                    .and_then(|()| turn_facts::moves_to(&input)),
                 remembers: memory
                     && ["memory_save", "memory_update", "memory_trash"]
                         .iter()
@@ -1838,6 +1840,23 @@ mod tests {
             shown(&claude),
             [
                 ("cargo test in web".into(), Some(false)),
+                ("cargo test".into(), Some(true))
+            ]
+        );
+        let mut nowhere = tool("Bash", "failed", "cd web && cargo test");
+        nowhere["output"] = json!("Exit code 1\n(eval):cd:1: cd: no such file or directory: web");
+        let mut later = tool("Bash", "succeeded", "cd web && cargo test");
+        later["output"] = json!("Command was moved to the background (ID: b1)");
+        let first = || tool("Bash", "succeeded", "cd web && cargo test");
+        let again = || tool("Bash", "succeeded", "cargo test");
+        assert_eq!(
+            shown(&[user(), first(), nowhere, again()]),
+            [("cargo test".into(), Some(true))]
+        );
+        assert_eq!(
+            shown(&[user(), later, again()]),
+            [
+                ("cargo test in web".into(), None),
                 ("cargo test".into(), Some(true))
             ]
         );
