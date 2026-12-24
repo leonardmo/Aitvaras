@@ -325,7 +325,12 @@ impl Mirrorer {
     pub(crate) async fn pull_all(&self) {
         let _round = self.pulling.lock().await;
         let _ = self.prune().await;
+        let resting = self.mesh.resting().borrow().clone();
         for device in self.peers() {
+            // Its chats wait until it's in use again.
+            if resting.contains(&device) {
+                continue;
+            }
             // An offline or older device is tried again next round.
             let _ = tokio::time::timeout(PULL_DEADLINE, self.pull_from(device)).await;
         }

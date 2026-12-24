@@ -4267,6 +4267,107 @@ async fn a_resting_device_hears_only_what_a_chat_needs_and_catches_up_later() {
     .await;
 }
 
+/// The server's own rounds and hints pass a resting device by, whatever
+/// changes. That a device was removed it still hears at once (D9).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let mac = peer(&net, 3, false, None, window).await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let phone = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("phone")),
+        Vec::new(),
+        Intercept::Record(requests.clone()),
+    )
+    .await;
+    for other in [&mac, &phone] {
+        let link = server.mesh.open_pairing().encode();
+        other.core.pair(&link).await.unwrap();
+    }
+    approving::let_in(&mac.core, &phone.core).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &phone.core]).await;
+    let remote = phone.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    eventually("the phone has it", || chats.get(&chat).is_some()).await;
+    let _agent = server.launcher.latest().await;
+
+    phone.core.set_resting(true);
+    let count = || requests.lock().unwrap().len();
+    // What was on its way comes first.
+    let mut before = usize::MAX;
+    for _ in 0..20 {
+        if std::mem::replace(&mut before, count()) == count() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    requests.lock().unwrap().clear();
+    // Each of these starts a round of the server with its devices.
+    server.core.create_project("Garden").await.unwrap();
+    server.core.rename_chat(&chat, "New name").await.unwrap();
+    mac.core.create_project("Kitchen").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let sent: Vec<String> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| String::from_utf8_lossy(body).into_owned())
+        .collect();
+    assert!(sent.is_empty(), "{sent:#?}");
+
+    let gone = device(3).to_hex();
+    server.core.unpair(&gone).await.unwrap();
+    eventually("the phone knows that it's gone", || {
+        let standing = |c: &_| aitvaras_store::devices::standing(c, &gone);
+        phone.core.store().read(standing).unwrap() == aitvaras_store::devices::Standing::Removed
+    })
+    .await;
+}
+
+/// A chat that is deleted takes its notification with it, also while the
+/// phone rests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_hears_that_a_chat_is_deleted() {
+    let (server, phone, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = phone.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    agent.emit(aitvaras_agents::AgentEvent::TurnEnded {
+        inputs: Vec::new(),
+        outcome: aitvaras_agents::TurnOutcome::Completed,
+        without_answer: false,
+        fork_point: None,
+    });
+    let finished = aitvaras_viewmodels::ChatState::Finished;
+    eventually("the phone has it", || {
+        chats.get(&chat).is_some_and(|c| c.state == finished)
+    })
+    .await;
+    phone.core.set_resting(true);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let card = server.core.delete_chat(&chat).await.unwrap();
+    server.core.approve(&card, false).await.unwrap();
+    eventually("the chat to go", || chats.get(&chat).is_none()).await;
+}
+
 /// The device was away: asked to look, it has the news when that returns,
 /// without waiting for its own rare tries.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

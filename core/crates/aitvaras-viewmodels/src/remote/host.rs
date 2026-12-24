@@ -23,7 +23,7 @@ use tokio::task::JoinHandle;
 
 use crate::accounts::AgentPick;
 use crate::approvals::{ApprovalsListener, ApprovalsPatch};
-use crate::chats::{ChatMode, ChatState, ChatsListener, ChatsPatch};
+use crate::chats::{ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 use crate::core::Core;
 use crate::error::CoreError;
 use crate::logins::Logins;
@@ -93,9 +93,13 @@ struct Forward {
     conversations: bool,
     tx: mpsc::Sender<Batch>,
     overflow: Arc<AtomicBool>,
-    /// What each chat's row last said, for [`Forward::is_news`].
-    told: Mutex<HashMap<String, (ChatState, bool)>>,
+    /// The list as it was last sent on, for [`Forward::is_news`].
+    told: Mutex<Vec<Told>>,
 }
+
+/// What a chat's row says that can be news: its state, and whether it's
+/// unseen.
+type Told = (String, (ChatState, bool));
 
 /// One screen update on its way to another device.
 struct Batch {
@@ -109,29 +113,35 @@ impl Forward {
         self.push_as(patches, true);
     }
 
-    /// Whether a chat now waits, runs, ended or was seen. A new time, title
-    /// or place in the list isn't news.
+    /// Whether a chat now waits, runs, ended or was seen, or is new or
+    /// gone. A new time, title or place in the list isn't news.
     fn is_news(&self, patches: &[ChatsPatch]) -> bool {
+        let row = |chat: &ChatSummary| (chat.id.clone(), (chat.state, chat.unseen));
         let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let before: HashMap<_, _> = told.iter().cloned().collect();
         let mut news = false;
         for patch in patches {
-            let rows = match patch {
+            match patch {
                 ChatsPatch::Reset { chats } => {
                     news = true;
-                    told.clear();
-                    chats.as_slice()
+                    *told = chats.iter().map(row).collect();
                 }
-                ChatsPatch::Insert { chat, .. } | ChatsPatch::Update { chat, .. } => {
-                    std::slice::from_ref(chat)
+                ChatsPatch::Insert { index, chat } => {
+                    let at = (*index as usize).min(told.len());
+                    told.insert(at, row(chat));
                 }
-                ChatsPatch::Remove { .. } => &[],
-            };
-            for chat in rows {
-                let now = (chat.state, chat.unseen);
-                news |= told.insert(chat.id.clone(), now) != Some(now);
+                ChatsPatch::Update { index, chat } => match told.get_mut(*index as usize) {
+                    Some(old) => *old = row(chat),
+                    None => news = true,
+                },
+                ChatsPatch::Remove { index } if (*index as usize) < told.len() => {
+                    told.remove(*index as usize);
+                }
+                ChatsPatch::Remove { .. } => news = true,
             }
         }
-        news
+        // A chat that only moved was taken out and put in again.
+        news || before != told.iter().cloned().collect::<HashMap<_, _>>()
     }
 
     fn push_as<P: Serialize>(&self, patches: Vec<P>, news: bool) {

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, Mesh, MeshError};
 use aitvaras_peer::{Compatibility, PROTOCOL, PeerClient, Peers, ProtocolError};
-use aitvaras_store::{Change, Store};
+use aitvaras_store::{Change, Store, devices};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -131,6 +131,18 @@ pub struct RemoteClient {
     rests: watch::Sender<bool>,
     /// Counts up when every subscription should ask its device now.
     nudge: watch::Sender<u64>,
+}
+
+/// The devices that count and those that were removed, as this one knows
+/// them: what a resting device has to hear of at once.
+type Standings = (Vec<String>, Vec<String>);
+
+fn standings(conn: &rusqlite::Connection) -> Result<Standings, aitvaras_store::StoreError> {
+    let mut paired = devices::paired(conn)?;
+    let mut removed = devices::removed(conn)?;
+    paired.sort_unstable();
+    removed.sort_unstable();
+    Ok((paired, removed))
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -678,9 +690,34 @@ impl RemoteClient {
     }
 
     async fn background(self: Arc<Self>, mut changes: broadcast::Receiver<Change>) {
+        // What each device was last told of the others.
+        let mut told: HashMap<DeviceId, Standings> = HashMap::new();
         loop {
+            let store = self.store.clone();
+            let now = tokio::task::spawn_blocking(move || store.read(standings).ok()).await;
+            let now = now.unwrap_or_default();
             for device in self.paired() {
+                // A resting device syncs by itself, rarely and once it's in
+                // use again. It's only asked after it connected, and when a
+                // device was added or removed.
+                let link = self.link(&device);
+                let answered = matches!(link, Some(DeviceLink::Online | DeviceLink::UpdateNeeded));
+                if answered
+                    && now.is_some()
+                    && told.get(&device) == now.as_ref()
+                    && self.mesh.resting().borrow().contains(&device)
+                {
+                    continue;
+                }
                 self.check(device).await;
+                match (self.link(&device), &now) {
+                    (Some(DeviceLink::Online | DeviceLink::UpdateNeeded), Some(now)) => {
+                        told.insert(device, now.clone());
+                    }
+                    _ => {
+                        told.remove(&device);
+                    }
+                }
                 if self.link(&device) == Some(DeviceLink::Online) {
                     self.deliver_kept(device).await;
                 }
