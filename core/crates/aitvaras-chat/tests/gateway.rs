@@ -110,8 +110,19 @@ impl Launcher for ToolLauncher {
         })
     }
 
-    fn reviewer(&self, backend: &aitvaras_chat::Backend) -> Option<aitvaras_review::agent::Launch> {
-        self.reviews.reviewer(backend)
+    async fn models(
+        &self,
+        backend: &aitvaras_chat::Backend,
+    ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
+        self.reviews.models(backend).await
+    }
+
+    fn reviewer(
+        &self,
+        backend: &aitvaras_chat::Backend,
+        model: &str,
+    ) -> Option<aitvaras_review::agent::Launch> {
+        self.reviews.reviewer(backend, model)
     }
 }
 
@@ -837,6 +848,38 @@ async fn an_auto_change_through_the_gateway_waits_for_the_reviewer() {
             decided_by: DecidedBy::Reviewer
         }
     ));
+}
+
+/// A gateway call is reviewed on the model the chat's agent runs on (D33).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_review_runs_on_the_chats_model() {
+    let t = tools().await;
+    let reviews = &t.launcher.reviews;
+    reviews.says(common::Says::Allow);
+    *reviews.models.lock().unwrap() = ["big-1", "small-1"]
+        .map(|id| aitvaras_agents::ModelInfo {
+            id: id.into(),
+            aliases: Vec::new(),
+            name: id.into(),
+            description: String::new(),
+            efforts: Vec::new(),
+            default_effort: None,
+            default: id == "big-1",
+            more: false,
+        })
+        .to_vec();
+    t.s.service.refresh_models(CLAUDE, true).await.unwrap();
+    let chat = t.chat(Mode::Auto).await;
+    t.launcher.agent(0).end_turn();
+    t.s.finish_turn(chat, None).await;
+    t.s.service.set_model(chat, "small-1", "").await.unwrap();
+    t.s.service.send(chat, "Go on").await.unwrap();
+    t.ready(1).await;
+    reviews.review_models.lock().unwrap().clear();
+    let client = t.connect(1).await;
+    let said = start_call(&client, "aitvaras_draft").await.unwrap();
+    assert_eq!(text(&said), "published");
+    assert_eq!(*reviews.review_models.lock().unwrap(), ["small-1"]);
 }
 
 /// A block is the user's card with the reviewer's reason, and the chat

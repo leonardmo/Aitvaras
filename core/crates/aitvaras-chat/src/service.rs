@@ -228,8 +228,9 @@ struct Session {
     /// changed it starts the agent again (resuming its session), so a new
     /// mode and sandbox apply at the next turn (D14, D31).
     launched: Mutex<Option<LaunchMode>>,
-    /// The model and effort the running agent was started with. A turn
-    /// after they changed starts the agent again, resuming (#282).
+    /// The model and effort the agent was last started with. A turn after
+    /// they changed starts the agent again, resuming (#282). Kept when it
+    /// ends: naming the chat runs on them too.
     launched_model: Mutex<Option<(String, String)>>,
     /// The process began a new CLI session and took no message yet. The CLI
     /// may have named the session, but has no conversation to resume.
@@ -439,6 +440,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Session {
+    /// The model its agent runs on, for the reviewer and the naming run;
+    /// empty for the CLI's default.
+    fn model(&self) -> String {
+        lock(&self.launched_model)
+            .as_ref()
+            .map(|(model, _)| model.clone())
+            .unwrap_or_default()
+    }
+
     fn agent(&self) -> Option<Arc<dyn Agent>> {
         lock(&self.agent).clone()
     }
@@ -1711,7 +1721,7 @@ impl ChatService {
         answer: &str,
     ) -> Option<crate::title::ChatName> {
         use aitvaras_review::Model;
-        let launch = self.launcher.reviewer(&session.backend)?;
+        let launch = self.launcher.reviewer(&session.backend, &session.model())?;
         let project = session.project;
         let wanted = self
             .read(move |store| store.read(|conn| aitvaras_tools::glyphs::wanted(conn, project)))
@@ -2349,7 +2359,6 @@ impl ChatService {
         drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
         *lock(&session.launched) = None;
-        *lock(&session.launched_model) = None;
         if let Some(agent) = agent {
             agent.shutdown().await;
         }
@@ -2401,7 +2410,7 @@ impl ChatService {
             project: session.project,
             state,
             title_input,
-            reviewer: self.gateway_reviewer(session, &cwd),
+            reviewer: self.gateway_reviewer(session, &cwd, &record.running_model().0),
             model: record.running_model().0,
             effort: record.running_model().1,
         };
@@ -3238,25 +3247,27 @@ impl ChatService {
         let judged = session.judge(tool, input);
         let reviewed = judged == Judged::Change && reviews(mode, judged.risk(), false);
         let review = if reviewed {
-            self.launcher.reviewer(&session.backend).map(|launch| {
-                let folder = lock(&session.cwd).clone();
-                let reviewed_call = crate::review::review_call(
-                    session.kind,
-                    tool,
-                    input,
-                    folder.as_deref(),
-                    &warnings,
-                );
-                Arc::new(crate::review::ChatReview::new(
-                    launch,
-                    self.store.clone(),
-                    chat,
-                    session.project,
-                    folder,
-                    reviewed_call,
-                    self.review_watch(session, pending.invocation),
-                )) as Arc<dyn CallReview>
-            })
+            self.launcher
+                .reviewer(&session.backend, &session.model())
+                .map(|launch| {
+                    let folder = lock(&session.cwd).clone();
+                    let reviewed_call = crate::review::review_call(
+                        session.kind,
+                        tool,
+                        input,
+                        folder.as_deref(),
+                        &warnings,
+                    );
+                    Arc::new(crate::review::ChatReview::new(
+                        launch,
+                        self.store.clone(),
+                        chat,
+                        session.project,
+                        folder,
+                        reviewed_call,
+                        self.review_watch(session, pending.invocation),
+                    )) as Arc<dyn CallReview>
+                })
         } else {
             None
         };
@@ -3356,11 +3367,12 @@ impl ChatService {
         self: &Arc<Self>,
         session: &Arc<Session>,
         folder: &std::path::Path,
+        model: &str,
     ) -> Option<aitvaras_tools::CallReviewer> {
-        self.launcher.reviewer(&session.backend).as_ref()?;
+        self.launcher.reviewer(&session.backend, model).as_ref()?;
         let service = Arc::downgrade(self);
         let session = Arc::downgrade(session);
-        let folder = folder.to_path_buf();
+        let (folder, model) = (folder.to_path_buf(), model.to_owned());
         Some(aitvaras_tools::CallReviewer(Arc::new(
             move |definition, call| {
                 // Fails closed: a call the chat can no longer review is the
@@ -3368,7 +3380,7 @@ impl ChatService {
                 let (Some(service), Some(session)) = (service.upgrade(), session.upgrade()) else {
                     return Some(crate::review::Unreviewable::chat_ended());
                 };
-                let Some(launch) = service.launcher.reviewer(&session.backend) else {
+                let Some(launch) = service.launcher.reviewer(&session.backend, &model) else {
                     return Some(crate::review::Unreviewable::chat_ended());
                 };
                 if call.mode == Mode::FullAccess {
@@ -3432,7 +3444,7 @@ impl ChatService {
         if judged != Judged::Change && !critical {
             return;
         }
-        let Some(launch) = self.launcher.reviewer(&session.backend) else {
+        let Some(launch) = self.launcher.reviewer(&session.backend, &session.model()) else {
             return;
         };
         let folder = lock(&session.cwd).clone();
