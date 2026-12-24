@@ -976,6 +976,50 @@ mod tests {
         }
     }
 
+    /// The same from the reviewer's launch to the CLI's own arguments, for
+    /// the first account and a further one.
+    #[tokio::test]
+    async fn the_reviewers_cli_gets_the_chats_model() {
+        use aitvaras_review::Model;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, home] = ["bin", "home"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let claude = bin.join("claude");
+        std::fs::write(
+            &claude,
+            "#!/bin/sh\necho \"$@\" > \"$CLAUDE_CONFIG_DIR/got\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.clone());
+        launcher.parent_env = vec![
+            ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+        ];
+        for (backend, cli_home) in [
+            ("claude", home.join(launch::CLAUDE_HOME)),
+            (
+                "claude@a1",
+                launch::account_home(&home, AgentKind::Claude, "a1").unwrap(),
+            ),
+        ] {
+            let backend = Backend::parse(backend).unwrap();
+            let run = launcher.reviewer(&backend, "the-chats-model").unwrap();
+            // The script ends without a word, so there is no answer.
+            let asked = aitvaras_review::agent::OneShot::new(run);
+            assert!(asked.ask("Say yes.".to_owned()).await.is_err());
+            let got = std::fs::read_to_string(cli_home.join("got")).unwrap();
+            assert!(got.contains("--model the-chats-model"), "{got}");
+        }
+    }
+
     #[test]
     fn the_shell_files_dont_replace_what_the_launch_sets() {
         let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());

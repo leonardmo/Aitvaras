@@ -250,6 +250,8 @@ pub struct InstalledLogins {
     parent_env: Vec<(String, String)>,
     home: Option<PathBuf>,
     keep_first: bool,
+    /// [`CHECK_WITHIN`], shorter in a test.
+    check_within: Duration,
 }
 
 impl InstalledLogins {
@@ -258,6 +260,7 @@ impl InstalledLogins {
             parent_env: std::env::vars().collect(),
             home: std::env::var_os("HOME").map(PathBuf::from),
             keep_first: false,
+            check_within: CHECK_WITHIN,
         }
     }
 
@@ -267,6 +270,7 @@ impl InstalledLogins {
             parent_env,
             home,
             keep_first: false,
+            check_within: CHECK_WITHIN,
         }
     }
 
@@ -407,7 +411,7 @@ impl LoginRunner for InstalledLogins {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .output();
-        let output = match tokio::time::timeout(CHECK_WITHIN, output).await {
+        let output = match tokio::time::timeout(self.check_within, output).await {
             Ok(Ok(output)) => output,
             Ok(Err(error)) => {
                 return Checked::failed(&format!("{} didn't start: {error}", cli.title()));
@@ -1394,6 +1398,18 @@ mod tests {
             assert_eq!(check.state, SignInState::Unknown);
             assert!(check.problem.as_ref().unwrap().contains(says), "{check:?}");
         }
+    }
+
+    /// A CLI that hangs on its status command. The stand-in ends by itself.
+    #[tokio::test]
+    async fn a_cli_that_never_answers_ends_the_check_with_a_reason() {
+        let (dir, mut logins) = fake_clis(&[("codex", "", 0)]);
+        std::fs::write(dir.path().join("codex"), "#!/bin/sh\nexec /bin/sleep 5\n").unwrap();
+        logins.check_within = Duration::from_millis(200);
+        let check = logins.check(LoginCli::Codex, None).await;
+        assert_eq!(check.state, SignInState::Unknown);
+        let why = check.problem.unwrap();
+        assert!(why.contains("didn't answer"), "{why}");
     }
 
     /// Rows of an older device have no reason, and one without a problem
