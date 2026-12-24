@@ -714,6 +714,40 @@ async fn a_turn_sent_while_the_agent_starts_gets_its_own_calls() {
     assert_eq!(reads[0].turn, common::input(2).0.to_string());
 }
 
+/// A chat still without a name after its first turn isn't asked again: the
+/// grant would start its agent anew in every turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_first_turn_offers_the_title_tool() {
+    use aitvaras_agents::TurnOutcome;
+    use aitvaras_testkit::agent::turn_ended;
+
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    t.ready(0).await;
+    let agent = t.launcher.agent(0);
+    let offers = || {
+        let given = agent.catch_ups();
+        given
+            .iter()
+            .flatten()
+            .filter(|facts| facts.contains(launch::SET_CHAT_TITLE_TOOL))
+            .count()
+    };
+    assert_eq!(offers(), 1);
+    // A failed turn names nothing, so the chat stays unnamed.
+    agent.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+    t.s.finish_turn(chat, None).await;
+    assert!(t.s.chat(chat).title_pending);
+
+    t.s.service.send(chat, "go on").await.unwrap();
+    t.s.wait_until("the second message", |_| {
+        (t.launcher.launched() > 1 || agent.sent().len() == 2).then_some(())
+    })
+    .await;
+    assert_eq!(t.launcher.launched(), 1);
+    assert_eq!(offers(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_explicit_rename_uses_a_fresh_launch_and_its_own_input() {
     use aitvaras_agents::launch::SET_CHAT_TITLE_TOOL;
