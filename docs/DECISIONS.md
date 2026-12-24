@@ -1299,7 +1299,7 @@ Agents read any public web page through one read-only gateway tool,
   never has web tools. It doesn't cover
   commands: the sandbox does.
 - **Limits:** 30 seconds, 5 MB, text only. Pages that need scripts or a login
-  can't be read. A device in another network of the user's that is open to the
-  internet, by a public address and with a valid certificate, counts as a
-  public site.
+  can't be read. A device in another network or subnet of the user's counts
+  as a public site if it has a public address, a name and a valid
+  certificate, also when a router keeps the internet out.
 - Changing it is security-relevant (AGENTS.md).

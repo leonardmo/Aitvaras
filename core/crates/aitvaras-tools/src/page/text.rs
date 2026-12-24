@@ -244,6 +244,8 @@ impl Page {
             }
             "main" => {
                 self.lines(2);
+                // The next text drops them, which would move the start.
+                self.out.truncate(self.out.trim_end_matches(' ').len());
                 if start && self.main.is_none() {
                     self.main = Some((self.out.len(), None));
                 } else if !start && let Some((_, end @ None)) = &mut self.main {
@@ -457,8 +459,9 @@ mod tests {
     /// `<main>` in a `<pre>` after spaces, which the next line drops.
     #[test]
     fn odd_nesting_keeps_the_text() {
-        let words = "ä".repeat(300);
-        let page = read(&format!("<pre>a   <main>{words}</main>"));
-        assert!(page.text.contains(&words));
+        for words in ["ä".repeat(300), "word ".repeat(60)] {
+            let page = read(&format!("<pre>a   <main>{words}</main>"));
+            assert!(page.text.contains(words.trim()), "{}", page.text);
+        }
     }
 }

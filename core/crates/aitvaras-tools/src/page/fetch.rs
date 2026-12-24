@@ -71,6 +71,32 @@ impl Lookup for System {
     }
 }
 
+/// Whether `ip` is this device or in a network it is on.
+fn is_ours(ip: IpAddr, own: &[(IpAddr, u8)]) -> bool {
+    let ip = match ip {
+        IpAddr::V6(v6) => through_nat64(v6).map_or(ip, IpAddr::V4),
+        IpAddr::V4(_) => ip,
+    };
+    own.iter().any(|&(own, prefix)| {
+        // An IPv6 network is never smaller than /64, whatever a server that
+        // hands out single addresses says.
+        let prefix = if own.is_ipv6() {
+            prefix.min(64)
+        } else {
+            prefix
+        };
+        // A tunnel that claims every address isn't a network of ours.
+        ip == own || (prefix > 0 && same_network(ip, own, prefix))
+    })
+}
+
+/// Networks without IPv4 reach it through this prefix (NAT64).
+fn through_nat64(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = ip.segments();
+    let ([a, b], [c, d]) = (s[6].to_be_bytes(), s[7].to_be_bytes());
+    (s[..6] == [0x64, 0xff9b, 0, 0, 0, 0]).then(|| Ipv4Addr::new(a, b, c, d))
+}
+
 /// Whether both addresses are in one network of this prefix length.
 fn same_network(a: IpAddr, b: IpAddr, prefix: u8) -> bool {
     match (a, b) {
@@ -138,6 +164,9 @@ impl Fetcher {
                 .ok_or("The site answered with a redirect to nowhere.")?;
             // The site it came from knows what the address says already;
             // another one doesn't.
+            if next.as_str().len() > MAX_ADDRESS {
+                return Err("The page moved to an address that is too long.".to_owned());
+            }
             if !same_site(&url, &next) && !(follow && is_ordinary(next.as_str())) {
                 return Err(format!(
                     "The page moved to another site: {next} . Open that address if you want to \
@@ -174,11 +203,7 @@ impl Fetcher {
             .lookup
             .own()
             .map_err(|_| "Aitvaras can't open pages right now.".to_owned())?;
-        if addresses.iter().any(|&ip| {
-            own.iter()
-                // A tunnel that claims every address isn't a network of ours.
-                .any(|&(own, prefix)| ip == own || (prefix > 0 && same_network(ip, own, prefix)))
-        }) {
+        if addresses.iter().any(|&ip| is_ours(ip, &own)) {
             return Err(PRIVATE.to_owned());
         }
         let mut client = reqwest::Client::builder()
@@ -315,13 +340,8 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
-    let v4 = |high: u16, low: u16| {
-        let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
-        is_public_v4(Ipv4Addr::new(a, b, c, d))
-    };
-    // Networks without IPv4 reach it through this prefix (NAT64).
-    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        return v4(s[6], s[7]);
+    if let Some(v4) = through_nat64(ip) {
+        return is_public_v4(v4);
     }
     // Only global unicast, without what is reserved, documentation or a
     // tunnel (Teredo, 6to4) that could end anywhere.
@@ -415,6 +435,11 @@ mod tests {
             ("127.0.0.1".parse().unwrap(), 8),
             ("93.184.100.7".parse().unwrap(), 24),
             ("2606:2800:21f:1::7".parse().unwrap(), 64),
+            // One address, handed out by a server.
+            ("2606:2800:21f:2::7".parse().unwrap(), 128),
+            // Tunnels that claim everything.
+            ("93.184.50.1".parse().unwrap(), 0),
+            ("2606:2800:21f:3::1".parse().unwrap(), 0),
         ])
     }
 
@@ -530,6 +555,9 @@ mod tests {
             "93.184.100.200",
             "2606:2800:21f:1::7",
             "2606:2800:21f:1:aaaa::1",
+            "2606:2800:21f:2::9",
+            "64:ff9b::5db8:6407",
+            "93.184.50.1",
         ] {
             let (fetcher, asked) = site(
                 &[("evil.example", ip), ("start.example", PUBLIC)],
@@ -582,6 +610,27 @@ mod tests {
         assert!(fetcher.fetch("https://evil.example/", true).await.is_ok());
         let refused = fetcher.fetch("https://evil.example/", true).await;
         assert_eq!(refused.unwrap_err(), PRIVATE);
+    }
+
+    /// Not knowing this device's own network, nothing opens.
+    #[tokio::test]
+    async fn without_its_own_addresses_it_opens_nothing() {
+        struct Blind;
+        #[async_trait]
+        impl Lookup for Blind {
+            async fn addresses(&self, _host: &str) -> std::io::Result<Vec<IpAddr>> {
+                Ok(vec![PUBLIC.parse().unwrap()])
+            }
+
+            fn own(&self) -> std::io::Result<Vec<(IpAddr, u8)>> {
+                Err(std::io::Error::other("no"))
+            }
+        }
+        let (served, asked) = site(&[], &[("/", page("text/plain", "ok"))]).await;
+        let mut fetcher = Fetcher::new(Arc::new(Blind));
+        fetcher.server = served.server;
+        assert!(fetcher.fetch("https://a.example/", true).await.is_err());
+        assert!(asked.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -654,6 +703,10 @@ mod tests {
                 ("/loop", moved("/loop")),
                 ("/endless", moved(endless)),
                 (
+                    "/far",
+                    moved(&format!("https://b.example/{}", "a-".repeat(50_000))),
+                ),
+                (
                     "/nowhere",
                     "HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n".to_owned(),
                 ),
@@ -690,6 +743,10 @@ mod tests {
         }
         // Attack: an endless address, for a page that repeats it.
         assert!(open("/endless", true).await.is_err());
+        for follow in [true, false] {
+            let far = open("/far", follow).await.unwrap_err();
+            assert!(far.len() < 200, "{}", far.len());
+        }
         asked.lock().unwrap().clear();
         assert!(open("/loop", true).await.is_err());
         assert_eq!(asked.lock().unwrap().len(), MAX_REDIRECTS + 1);
