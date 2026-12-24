@@ -62,6 +62,28 @@ impl Change {
         Change::Usage,
         Change::Agents,
     ];
+
+    /// Whether it's about data the user's devices sync, so the others are to
+    /// hear of it. The rest stays on this device or reaches the others
+    /// another way (a chat's screen, a mirror).
+    pub fn is_synced(self) -> bool {
+        match self {
+            Change::Projects
+            | Change::Grants
+            | Change::McpServers
+            | Change::Devices
+            | Change::Memories
+            | Change::Settings => true,
+            // An operation leaving the quarantine announces its own kind.
+            Change::SyncClock
+            | Change::Approvals
+            | Change::Activity
+            | Change::Chats
+            | Change::Usage
+            | Change::Agents
+            | Change::Chat(_) => false,
+        }
+    }
 }
 
 /// Physical time for the store, shared so tests can drive it.

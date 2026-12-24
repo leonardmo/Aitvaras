@@ -916,3 +916,44 @@ pub(crate) fn device_from(bytes: &[u8]) -> Result<u128, StoreError> {
 pub(crate) fn uuid_from(bytes: &[u8]) -> Result<Uuid, StoreError> {
     Uuid::from_slice(bytes).map_err(|_| StoreError::Corrupt("id is not 16 bytes".into()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every operation is for the other devices too, so whatever it
+    /// announces has to start a round with them.
+    #[test]
+    fn every_operation_announces_a_synced_change() {
+        let marks = field::OF_DEVICES.into_iter().chain([
+            field::SETTING,
+            field::SETTING_PROJECT,
+            field::SETTING_VALUE,
+            field::LINK_ON,
+        ]);
+        let kinds = [
+            EntityKind::Project,
+            EntityKind::Grant,
+            EntityKind::McpServer,
+            EntityKind::McpServerProject,
+            EntityKind::ToolMark,
+            EntityKind::Memory,
+        ];
+        let any = kinds.into_iter().map(|kind| (kind, "name"));
+        for (kind, name) in any.chain(marks.map(|name| (EntityKind::ToolMark, name))) {
+            let op = Op {
+                id: Uuid::nil(),
+                ts: Timestamp {
+                    wall_ms: 0,
+                    counter: 0,
+                    device: DeviceId(0),
+                },
+                kind,
+                entity: Uuid::nil(),
+                field: name.to_owned(),
+                value: Value::Null,
+            };
+            assert!(op.change().is_synced(), "{kind:?} {name}");
+        }
+    }
+}
