@@ -11,6 +11,8 @@ Notable changes per release. The format follows
 
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
+- MCP servers: Aitvaras can sign in to a hosted server in the browser and keep
+  the sign-in in the device's secret store. The button for it follows.
 
 ### Changed
 

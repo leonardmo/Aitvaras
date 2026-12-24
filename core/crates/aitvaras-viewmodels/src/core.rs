@@ -54,6 +54,7 @@ use crate::logins::{
     SignInCli,
 };
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
+use crate::mcp_sign_in::McpSignInsListener;
 use crate::memory::{
     MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemoryScopeInput, MemoryScreen,
     MemorySubscription, NewMemoryInput,
@@ -2311,9 +2312,7 @@ impl Core {
     ) -> Result<(), CoreError> {
         let proposal = self.load_proposal(proposal).await?;
         let server = uuid::Uuid::parse_str(server).map_err(|_| CoreError::not_found("server"))?;
-        let gateway = self.gateway.clone().ok_or_else(|| CoreError::Invalid {
-            message: "The tool gateway is unavailable on this device.".into(),
-        })?;
+        let gateway = self.running_gateway()?;
         crate::proposals::review_server(self, gateway, proposal, server, picks).await
     }
 
@@ -2340,6 +2339,51 @@ impl Core {
             self.frame,
             self.metrics.clone(),
         )
+    }
+
+    /// The browser sign-ins to MCP servers on this device.
+    pub fn subscribe_mcp_sign_ins(&self, listener: Arc<dyn McpSignInsListener>) -> Subscription {
+        let Some(gateway) = &self.gateway else {
+            listener.on_sign_ins(Vec::new());
+            return Subscription::from_task(self.runtime.spawn(async {}));
+        };
+        let mut states = gateway.sign_ins();
+        Subscription::from_task(self.runtime.spawn(async move {
+            loop {
+                let views = crate::mcp_sign_in::views(&states.borrow_and_update());
+                listener.on_sign_ins(views);
+                if states.changed().await.is_err() {
+                    return;
+                }
+            }
+        }))
+    }
+
+    /// Starts a browser sign-in; the page's host and address arrive through
+    /// [`Core::subscribe_mcp_sign_ins`]. The app calls this for the user's
+    /// tap, and opens the page only on another one. No agent tool does.
+    pub async fn sign_in_to_mcp_server(&self, server: &str) -> Result<(), CoreError> {
+        let server = mcp_server_id(server)?;
+        crate::mcp_sign_in::run(self, self.running_gateway()?, server, false).await
+    }
+
+    /// Ends a sign-in the user no longer waits for.
+    pub fn cancel_mcp_sign_in(&self, server: &str) -> Result<(), CoreError> {
+        self.running_gateway()?
+            .cancel_sign_in(mcp_server_id(server)?);
+        Ok(())
+    }
+
+    /// Forgets the server's sign-in on this device.
+    pub async fn sign_out_of_mcp_server(&self, server: &str) -> Result<(), CoreError> {
+        let server = mcp_server_id(server)?;
+        crate::mcp_sign_in::run(self, self.running_gateway()?, server, true).await
+    }
+
+    fn running_gateway(&self) -> Result<Arc<Gateway>, CoreError> {
+        self.gateway.clone().ok_or_else(|| CoreError::Invalid {
+            message: "The tool gateway is unavailable on this device.".into(),
+        })
     }
 
     /// Adds a server the user entered. Agents don't call this: their

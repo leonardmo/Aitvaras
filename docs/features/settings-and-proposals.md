@@ -144,8 +144,9 @@ starts disabled. Its connection check lists the discovered tools and the
 user can confirm or tighten their marks before turning the server on.
 The app keeps the definition on this device until that review finishes.
 Servers assigned to this device keep their definition and project scope here.
-OAuth setup and forwarding a device's server to other devices are tracked
-in #123.
+Servers with a browser sign-in: [agents.md](agents.md#mcp-gateway),
+"Signing in to an MCP server". Forwarding a device's server to other devices
+is tracked in #123.
 
 ## Home and attention
 

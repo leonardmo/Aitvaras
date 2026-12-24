@@ -99,7 +99,11 @@ impl McpServerDefinition {
         names.sort();
         let before = names.len();
         names.dedup();
-        if names.len() != before || names.iter().any(|n| n.trim().is_empty()) {
+        if names.len() != before
+            || names.iter().any(|n| {
+                n.trim().is_empty() || n.contains([':', '=']) || n.contains(char::is_control)
+            })
+        {
             return Err(InvalidServer::SettingName);
         }
         Ok(())
