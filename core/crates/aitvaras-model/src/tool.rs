@@ -65,8 +65,17 @@ pub const MEMORY_TOOLS: &str = "aitvaras_memory_";
 /// The gateway's configuration proposal tool.
 pub const CONFIGURATION_PROPOSAL_TOOL: &str = "aitvaras_propose_configuration";
 
+/// The gateway's tool that reads a public web page.
+pub const OPEN_PAGE_TOOL: &str = "aitvaras_open_page";
+
 /// The tool that reads settings, projects and MCP servers.
 pub const READ_SETTINGS_TOOL: &str = "aitvaras_read_settings";
+
+/// Whether an agent's tool call opens a web page through the gateway, under
+/// whatever name the agent shows it.
+pub fn is_open_page(tool: &str) -> bool {
+    own_tool_name(tool) == OPEN_PAGE_TOOL
+}
 
 fn own_tool_name(name: &str) -> &str {
     let name = ["claude.", "codex."]
@@ -176,6 +185,21 @@ pub struct MemoryReceipt {
     pub approved: bool,
 }
 
+/// What the Auto reviewer has to do with one call of a change
+/// ([`Tool::screen`], D33).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Screening {
+    /// It judges the call; without a reviewer the policy's table decides.
+    Usual,
+    /// Nothing for it to judge: in Auto the call runs.
+    Ordinary,
+    /// It must judge the call; without a reviewer the user does.
+    Suspicious,
+    /// No answer could make this call right, so nobody is asked and it
+    /// doesn't run. The reason is for the agent.
+    Refused(String),
+}
+
 /// A callable tool. Tools never decide whether they may run; the policy
 /// does, before `run` is called.
 #[async_trait]
@@ -198,6 +222,12 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// except that such a card offers no project grant.
     fn unreviewed(&self) -> Option<String> {
         None
+    }
+
+    /// Whether this call needs the Auto reviewer, by fixed rules over its
+    /// input. It never makes a call run that the mode would ask about.
+    fn screen(&self, _input: &serde_json::Value) -> Screening {
+        Screening::Usual
     }
 
     /// A trusted gateway tool that only records a draft for the user to

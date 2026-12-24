@@ -1652,6 +1652,7 @@ impl ChatService {
         let wanted = LaunchMode {
             mode,
             user_started: record.user_started,
+            ..LaunchMode::default()
         };
         // A message held by the handover card was sent in the old mode and
         // runs in it: not at the card, not while its summary is written
@@ -1717,6 +1718,7 @@ impl ChatService {
         let wanted = LaunchMode {
             mode,
             user_started: record.user_started,
+            ..LaunchMode::default()
         };
         if !record.sandboxed() && wanted.sandboxed() {
             let _launching = session.launching.lock().await;
@@ -1983,6 +1985,7 @@ impl ChatService {
             let wanted = LaunchMode {
                 mode: record.mode,
                 user_started: record.user_started,
+                web: self.web_access().await,
             };
             // The grant belongs to one input and one launch, even though
             // the gateway's ordinary tools can carry over to another turn.
@@ -2245,6 +2248,7 @@ impl ChatService {
         let mode = LaunchMode {
             mode: record.mode,
             user_started: record.user_started,
+            web: self.web_access().await,
         };
         let turn = session
             .state
@@ -2350,6 +2354,15 @@ impl ChatService {
             "This {} account {gone}. Pick another agent to continue.",
             agent_title(backend.kind)
         )))
+    }
+
+    /// The user's "Web access" setting (D36). A change restarts the agent
+    /// at the next turn, as a new mode does. Off if it can't be read.
+    async fn web_access(&self) -> bool {
+        let id = aitvaras_model::settings::id::WEB_ACCESS;
+        self.read(move |store| store.read(|conn| aitvaras_store::settings::value(conn, id, None)))
+            .await
+            .is_ok_and(|on| on == true)
     }
 
     /// What the user tells agents in this project. Unreadable counts as
