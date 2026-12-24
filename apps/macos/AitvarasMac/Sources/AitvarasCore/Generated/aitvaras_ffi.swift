@@ -1150,6 +1150,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func restoreMemory(memoryId: String) async throws 
     
+    /**
+     * Asks the agents' CLIs again after a check that couldn't tell.
+     */
+    func retrySignInCheck() 
+    
     func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
     
     /**
@@ -2784,6 +2789,17 @@ open func restoreMemory(memoryId: String)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * Asks the agents' CLIs again after a check that couldn't tell.
+     */
+open func retrySignInCheck()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_sign_in_check(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
     
 open func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?)async throws   {
@@ -5109,6 +5125,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func renameChat(chatId: String, title: String) async throws 
     
+    /**
+     * Asks that device's CLIs again after a check that couldn't tell.
+     */
+    func retrySignInCheck() async throws 
+    
     func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
     
     func sendMessage(chatId: String, text: String) async throws 
@@ -5687,6 +5708,25 @@ open func renameChat(chatId: String, title: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(title)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Asks that device's CLIs again after a check that couldn't tell.
+     */
+open func retrySignInCheck()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_retry_sign_in_check(
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7340,6 +7380,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() != 6260) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check() != 60620) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server() != 11933) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7626,6 +7669,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat() != 30450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check() != 57522) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_review_proposal_server() != 23460) {

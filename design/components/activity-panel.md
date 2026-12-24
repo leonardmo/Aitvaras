@@ -129,6 +129,24 @@ Each kind shows at most four lines, the last one saying how many more there
 are. A finished turn has a light green tint (`color.state.finishedTint`), a
 stopped or failed one the neutral fill. The answer follows below.
 
+## When nothing happens
+
+`docs/features/chat.md`, "Is it really working?", says when. The panel and the
+pill then show, at the same size as before:
+
+- the reason as the title: "No sign of life for 2:14" (counting), "No network.
+  Waiting to reconnect" or "Anthropic isn't responding, retrying";
+- `gradient.stuck` (orange) as the wash, the tile and the active step's mark,
+  and **no animation at all**: what moves says that something happens;
+- no working time and no narration in the pill, so two clocks never compete;
+- **Stop and continue**, only for silence, beside the collapse or expand icon.
+
+It goes back to the working look at once with the agent's next sign of life.
+
+A call that runs for 10 seconds or more shows its running time: "running for
+0:55" in its live view, and its name and time in the pill in place of the
+narration.
+
 ## Live views
 
 The panel shows only what the CLI reports. A part a CLI doesn't report (steps, a
@@ -186,9 +204,11 @@ queues animations behind the agent:
 When no tool runs, the stage shows the model's thinking instead of an empty
 box: a soft wash of the running gradient (`color.workingWash` at 55%, drifting
 slowly), the running dot, **Thinking** with the time since the last action, and
-the model's reasoning summary lines as the provider streams them (Claude and
-Codex both offer reasoning summaries). Without a summary it shows only the
-heading and the timer. Live views are opaque and cover it; the summary
+the model's reasoning summary as the provider streams it. Without a summary the
+box is never empty: it lists the last four calls, each with what came of it
+("Grep: merged … 8 results", "failed"), or before the first call the plan's next
+step. The agent's newest sentence is right below, in the narration slot. The box
+has the same size either way. Live views are opaque and cover it; the summary
 takes the panel's place.
 
 ## Narration

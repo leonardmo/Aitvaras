@@ -79,6 +79,7 @@ impl Launcher for FakeLauncher {
     fn reviewer(
         &self,
         _backend: &aitvaras_chat::Backend,
+        _model: &str,
     ) -> Option<aitvaras_chat::reviewer::agent::Launch> {
         Some(Box::new(|| {
             Box::pin(async {

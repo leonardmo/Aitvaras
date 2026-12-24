@@ -808,6 +808,10 @@ impl ScreenHost {
                 self.logins.paste(&login, &from.to_hex(), &code).await?;
                 Reply::Done
             }
+            Action::RetrySignInCheck => {
+                core.retry_sign_in_check();
+                Reply::Done
+            }
             Action::CancelLogin { login } => {
                 self.logins.cancel(&login, &from.to_hex()).await?;
                 // Its card, if it still waits, goes too: cards never time

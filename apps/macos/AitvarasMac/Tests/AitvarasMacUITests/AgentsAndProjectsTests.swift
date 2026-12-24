@@ -52,7 +52,8 @@ final class AgentsAndProjectsTests: XCTestCase {
 
     private func account(_ id: String, _ agent: ChatAgent, models: [ChatModel] = []) -> AgentAccount {
         AgentAccount(
-            id: id, agent: agent, title: id, name: "", state: .signedIn, version: nil, models: models)
+            id: id, agent: agent, title: id, name: "", state: .signedIn, problem: nil, version: nil,
+            models: models)
     }
 
     private func model(_ id: String) -> ChatModel {
@@ -78,6 +79,21 @@ final class AgentsAndProjectsTests: XCTestCase {
         XCTAssertEqual(first.id, ChatAgent.codex.backend)
         session.removeAgent(first, on: .mac)
         try await until("no agent again") { session.needsAgent(for: nil) }
+    }
+
+    /// A check that can't tell ends with its reason, not in "Checking…", and
+    /// Try Again asks the CLI again.
+    func testACheckThatCantTellSaysWhyAndIsRetried() async throws {
+        let added = await session.addAgent(.claudeCode, name: "", on: .mac)
+        XCTAssertTrue(added)
+        let claude = { self.session.accounts(on: .mac)?.first }
+        try await until("the reason") { claude()?.problem != nil }
+        XCTAssertEqual(claude()?.state, .unknown)
+
+        try clis.answer("claude", #"echo '{"loggedIn":true,"authMethod":"claude.ai"}'"#)
+        session.checkSignIns(on: .mac)
+        try await until("the state") { claude()?.state == .signedIn }
+        XCTAssertNil(claude()?.problem)
     }
 
     func testASecondAccountNeedsANameAndCanBeRenamed() async throws {

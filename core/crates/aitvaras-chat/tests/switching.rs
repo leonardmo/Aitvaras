@@ -1654,3 +1654,34 @@ async fn a_switch_ends_the_old_agents_naming_run() {
     .await
     .expect("the end of the run");
 }
+
+/// Stop and continue on a silent summary asks for the summary again; the
+/// user's message still waits for it, alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_summary_is_asked_for_again() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.service
+        .set_quiet_after(std::time::Duration::from_millis(200));
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    s.wait_until("silence", |s| s.service.live(chat).stuck.map(|_| ()))
+        .await;
+    let before = fake.launched();
+    s.service.stop_and_continue(chat).await.unwrap();
+    s.wait_until("the second request", |_| {
+        (fake.launched() == before + 1 && !fake.latest().sent().is_empty()).then_some(())
+    })
+    .await;
+    assert!(
+        fake.latest().sent()[0].contains("structured handover"),
+        "{:?}",
+        fake.latest().sent()
+    );
+    let queue: Vec<String> = s.queue(chat).into_iter().map(|item| item.text).collect();
+    assert_eq!(queue, ["go on"]);
+}

@@ -4,7 +4,7 @@
 
 mod common;
 
-use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, ToolStatus};
+use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, RetryCause, ToolStatus};
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::{ImageSource, Markdown, MdBlockKind};
 use aitvaras_viewmodels::{
@@ -1632,14 +1632,14 @@ async fn too_long_to_review(length: usize) {
     core.shutdown().await;
 }
 
-/// S4: a running turn tells when the agent last said anything, so a
-/// silent one can show it; a turn that waits on the user sends no time.
+/// A turn that doesn't get on says so in its panel and in the chat list.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_running_turn_says_since_when_it_is_quiet_unless_it_waits_on_you() {
+async fn a_turn_in_trouble_shows_in_its_panel_and_the_list() {
+    use aitvaras_viewmodels::StuckKind;
     let c = open_chats().await;
     let core = &c.h.core;
     let chat = core
-        .start_chat(&general(), ChatAgent::ClaudeCode, "Run the tests")
+        .start_chat(&general(), ChatAgent::Codex, "Run the tests")
         .await
         .unwrap();
     let agent = c.launcher.latest().await;
@@ -1647,25 +1647,68 @@ async fn a_running_turn_says_since_when_it_is_quiet_unless_it_waits_on_you() {
     let _t = core
         .subscribe_transcript(&chat, TAIL, mirror.clone())
         .unwrap();
-    mirror
-        .deliveries
-        .until(|| {
-            mirror
-                .window()
-                .live
-                .is_some_and(|l| l.quiet_since_ms.is_some())
-        })
-        .await;
+    let list = ChatsMirror::new();
+    let _l = core.subscribe_chats(list.clone());
+    let stuck = || {
+        let window = mirror.window();
+        let mut panels = window.rows.iter().filter_map(|row| row.activity.as_ref());
+        panels.find_map(|panel| panel.stuck.clone())
+    };
+    let listed = || list.get(&chat).and_then(|chat| chat.stuck);
+    // The turn has begun once the agent has the message.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while agent.sent().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "never sent");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    agent.emit(AgentEvent::Retrying {
+        cause: RetryCause::Provider,
+    });
+    mirror.deliveries.until(|| stuck().is_some()).await;
+    list.deliveries.until(|| listed().is_some()).await;
+    let shown = stuck().unwrap();
+    assert_eq!(shown.kind, StuckKind::Provider);
+    assert_eq!(
+        shown.note.as_deref(),
+        Some("OpenAI isn't responding, retrying")
+    );
+    assert_eq!(listed(), Some(StuckKind::Provider));
 
+    // The next turn's agent isn't the one in trouble.
+    core.set_chat_agent(&chat, ChatAgent::ClaudeCode, "", "")
+        .await
+        .unwrap();
+    let switched = || {
+        list.get(&chat)
+            .is_some_and(|c| c.agent_title.contains("Claude"))
+    };
+    list.deliveries.until(switched).await;
+    agent.emit(AgentEvent::Retrying {
+        cause: RetryCause::Network,
+    });
+    let network = || stuck().is_some_and(|s| s.kind == StuckKind::Network);
+    mirror.deliveries.until(network).await;
+    agent.emit(AgentEvent::Retrying {
+        cause: RetryCause::Provider,
+    });
+    mirror.deliveries.until(|| !network()).await;
+    let note = stuck().unwrap().note.unwrap();
+    assert!(note.starts_with("OpenAI"), "{note}");
+
+    // A card waits for the user: that is no trouble.
     agent.request("r1", "Bash");
-    mirror
-        .deliveries
-        .until(|| {
-            mirror.window().live.is_some_and(|l| {
-                l.state == aitvaras_viewmodels::ChatState::NeedsYou && l.quiet_since_ms.is_none()
-            })
-        })
-        .await;
+    mirror.deliveries.until(|| stuck().is_none()).await;
+    list.deliveries.until(|| listed().is_none()).await;
+
+    // The process ends: the chat says so at once, with Retry.
+    agent.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    let stop = || mirror.window().live.and_then(|live| live.stop);
+    mirror.deliveries.until(|| stop().is_some()).await;
+    let stop = stop().unwrap();
+    assert_eq!(stop.reason, "Stopped unexpectedly");
+    assert!(stop.can_retry);
     core.shutdown().await;
 }
 

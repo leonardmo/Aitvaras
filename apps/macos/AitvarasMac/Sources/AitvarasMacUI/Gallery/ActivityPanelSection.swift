@@ -74,12 +74,12 @@ extension GallerySample {
 
     static func call(
         _ seq: UInt64, _ kind: ActivityKind, _ name: String, _ text: String, _ state: ToolRowState = .succeeded,
-        detail: String = ""
+        detail: String = "", result: String? = nil
     ) -> ActivityEntry {
         ActivityEntry(
             seq: seq, at: UInt32(seq * 7), kind: kind, name: name, text: text,
             files: kind == .read || kind == .edit ? [text] : [],
-            state: kind == .narration ? nil : state, detail: detail)
+            state: kind == .narration ? nil : state, detail: detail, result: result)
     }
 
     static func activity(
@@ -113,9 +113,9 @@ extension GallerySample {
     @MainActor static var panels: [TurnPanelModel] {
         let entries = [
             call(1, .narration, "", "Reading the failing sync test to see what it waits for."),
-            call(2, .read, "Read", "sync_test.rs"), call(3, .search, "Grep", "merged"),
+            call(2, .read, "Read", "sync_test.rs", result: "84 lines"), call(3, .search, "Grep", "merged", result: "8 results"),
             call(4, .narration, "", "Replacing the fixed wait with the merged event."),
-            call(5, .edit, "Edit", "sync_test.rs"), call(6, .terminal, "Bash", "cargo test merge", .failed, detail: "1 failed"),
+            call(5, .edit, "Edit", "sync_test.rs", result: "+14 −6"), call(6, .terminal, "Bash", "cargo test merge", .failed, detail: "1 failed"),
         ]
         func panel(_ activity: TurnActivity, open: Bool = true) -> TurnPanelModel {
             let model = TurnPanelModel(activity, clock: clock, automatic: false)
@@ -137,6 +137,13 @@ extension GallerySample {
         rough.alerts = ["rm -rf target: Deletes files"]
         rough.commands = 1
         rough.memories = 1
+        func stuck(_ kind: StuckKind, _ note: String? = nil, open: Bool = true) -> TurnPanelModel {
+            var turn = activity(.working, entries: entries, narration: saying)
+            turn.stuck = TurnStuck(kind: kind, sinceMs: start - 30_000, note: note)
+            let model = panel(turn, open: open)
+            model.stopAndContinue = {}
+            return model
+        }
         let stopped = activity(.stopped, steps: 4, entries: entries, narration: nil)
         return [
             panel(activity(.working, entries: entries + [running], narration: saying)),
@@ -149,6 +156,14 @@ extension GallerySample {
             panel(stopped, open: false),
             panel(activity(.working, entries: entries, narration: saying), open: false),
             panel(activity(.waiting, entries: entries, narration: saying), open: false),
+            // Nothing done yet: the plan's next step.
+            panel(activity(.working, steps: 0, entries: [], narration: nil)),
+            // A command that runs long is no silence.
+            panel(activity(.working, entries: entries + [running], narration: saying), open: false),
+            stuck(.silent),
+            stuck(.silent, open: false),
+            stuck(.network, "No network. Waiting to reconnect", open: false),
+            stuck(.provider, "Anthropic isn't responding, retrying", open: false),
         ]
     }
 }

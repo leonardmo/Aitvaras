@@ -39,6 +39,9 @@ class SignIns(private val session: Session, private val device: PairedDevice) {
         cards[request.login] = request.card
     }
 
+    /** Asks the device's CLIs again after a check that couldn't tell. */
+    fun checkAgain() = session.act { device.core.retrySignInCheck() }
+
     /**
      * Opens the sign-in page. When it sends the browser back to `localhost`,
      * this phone listens there first and passes the answer to the device.

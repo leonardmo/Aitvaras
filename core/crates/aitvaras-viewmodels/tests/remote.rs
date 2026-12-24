@@ -20,9 +20,9 @@ use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::{LoginRunner, SignOut};
 use aitvaras_viewmodels::{
-    AgentSource, ChatAgent, ChatMode, Core, CoreConfig, CoreError, DeviceDetails, DeviceLink,
-    DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage, MeshSetup,
-    SignInCli, SignInState, WindowRequest,
+    AgentSource, ChatAgent, ChatMode, Checked, Core, CoreConfig, CoreError, DeviceDetails,
+    DeviceLink, DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage,
+    MeshSetup, SignInCli, SignInState, WindowRequest,
 };
 use async_trait::async_trait;
 use common::chat::{ChatsMirror, FakeLauncher, TranscriptMirror, message};
@@ -104,11 +104,11 @@ impl LoginRunner for FakeRunner {
             scratch,
         })
     }
-    async fn check(&self, _cli: LoginCli, _account: Option<&str>) -> SignInState {
+    async fn check(&self, _cli: LoginCli, _account: Option<&str>) -> Checked {
         if self.done.exists() {
-            SignInState::SignedIn
+            SignInState::SignedIn.into()
         } else {
-            SignInState::SignedOut
+            SignInState::SignedOut.into()
         }
     }
 }
@@ -4044,6 +4044,9 @@ struct AccountRunner {
     signed_in: Mutex<Vec<Option<String>>>,
     signed_out: Mutex<Vec<Option<String>>>,
     stuck: std::sync::atomic::AtomicBool,
+    /// No account's sign-in can be checked.
+    broken: std::sync::atomic::AtomicBool,
+    checks: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait]
@@ -4079,14 +4082,85 @@ impl LoginRunner for AccountRunner {
             scratch,
         })
     }
-    async fn check(&self, _cli: LoginCli, account: Option<&str>) -> SignInState {
+    async fn check(&self, _cli: LoginCli, account: Option<&str>) -> Checked {
+        self.checks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Checked {
+                state: SignInState::Unknown,
+                problem: Some("Its folder is broken.".to_owned()),
+            };
+        }
         let account = account.map(str::to_owned);
         if self.signed_in.lock().unwrap().contains(&account) {
-            SignInState::SignedIn
+            SignInState::SignedIn.into()
         } else {
-            SignInState::SignedOut
+            SignInState::SignedOut.into()
         }
     }
+}
+
+/// A check that fails there shows its reason here, and asking again from
+/// here settles it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_sign_in_check_is_retried_from_another_device() {
+    let runner = Arc::new(AccountRunner::default());
+    runner
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (server, mac, _net) = pair(Some(runner.clone()), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let account = || {
+        let details = details.lock().unwrap();
+        details.as_ref().and_then(|d| d.accounts.first().cloned())
+    };
+    remote.add_agent(ChatAgent::ClaudeCode, "").await.unwrap();
+    wait_on(&mut rx, || account().is_some_and(|a| a.problem.is_some())).await;
+    let failed = account().unwrap();
+    assert_eq!(failed.state, SignInState::Unknown);
+    assert_eq!(failed.problem.as_deref(), Some("Its folder is broken."));
+
+    runner
+        .broken
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    remote.retry_sign_in_check().await.unwrap();
+    wait_on(&mut rx, || {
+        account().is_some_and(|a| a.state == SignInState::SignedOut)
+    })
+    .await;
+    assert_eq!(account().unwrap().problem, None);
+
+    // Neither without access (D35) nor once unpaired.
+    runner
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = || async {
+        let here = server.core.check_accounts(Duration::from_secs(10)).await;
+        here.unwrap()[0].problem.is_some()
+    };
+    assert!(failed().await);
+    let asked = runner.checks.load(std::sync::atomic::Ordering::SeqCst);
+    let mac_id = device(2).to_hex();
+    server
+        .core
+        .set_device_access(&mac_id, false, None)
+        .await
+        .unwrap();
+    assert!(remote.retry_sign_in_check().await.is_err());
+    server.core.unpair(&mac_id).await.unwrap();
+    assert!(remote.retry_sign_in_check().await.is_err());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        runner.checks.load(std::sync::atomic::Ordering::SeqCst),
+        asked,
+        "a refused device made the CLIs run"
+    );
 }
 
 /// Another device changes the server's accounts: the server's policy and

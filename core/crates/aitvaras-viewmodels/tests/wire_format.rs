@@ -293,6 +293,7 @@ async fn chat_patches_as_json() {
                 queue_paused: true,
                 automation_paused: false,
                 stop: Some(StopActions {
+                    reason: "Usage limit reached".into(),
                     after_seq: 41,
                     can_retry: true,
                     usage_limit: Some(UsageLimitOptions {
@@ -410,6 +411,9 @@ fn remote_messages_as_json() {
                 account: "codex@ab12".into(),
                 name: "Office".into(),
             },
+        },
+        AppMessage::Action {
+            action: Action::RetrySignInCheck,
         },
         AppMessage::Action {
             action: Action::SetAccess {
@@ -639,6 +643,7 @@ fn remote_messages_as_json() {
                 title: "Codex (Work)".into(),
                 name: "Work".into(),
                 state: SignInState::SignedIn,
+                problem: None,
                 version: Some("1.2.3".into()),
                 models: vec![],
             }],
@@ -655,6 +660,7 @@ fn remote_messages_as_json() {
                 cli: SignInCli::Codex,
                 title: "Codex".into(),
                 state: SignInState::SignedOut,
+                problem: None,
             }],
             logins: vec![LoginRow {
                 account: None,

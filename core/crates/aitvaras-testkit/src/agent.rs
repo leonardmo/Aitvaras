@@ -38,6 +38,10 @@ pub struct FakeAgent {
     /// An interrupt arrives too late: the turn completes anyway, so
     /// `interrupt` ends nothing (the test ends the turn).
     pub late_interrupt: AtomicBool,
+    /// `interrupt` never returns while the process lives.
+    pub hangs_interrupt: AtomicBool,
+    /// When the CLI last said something no event carries.
+    pub sign: Mutex<Option<tokio::time::Instant>>,
 }
 
 impl FakeAgent {
@@ -58,6 +62,8 @@ impl FakeAgent {
             shutdown_ms: std::sync::atomic::AtomicU64::new(0),
             no_ack: AtomicBool::new(false),
             late_interrupt: AtomicBool::new(false),
+            hangs_interrupt: AtomicBool::new(false),
+            sign: Mutex::new(None),
         })
     }
 
@@ -169,6 +175,10 @@ impl Agent for FakeAgent {
         Some(event)
     }
 
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        *self.sign.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         if self.ended.load(Ordering::SeqCst) {
             return Err(AgentError::InvalidState("exited"));
@@ -185,6 +195,12 @@ impl Agent for FakeAgent {
 
     async fn interrupt(&self) -> Result<(), AgentError> {
         self.interrupted.store(true, Ordering::SeqCst);
+        if self.hangs_interrupt.load(Ordering::SeqCst) {
+            while !self.shut_down.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            return Err(AgentError::InvalidState("exited"));
+        }
         if self.refuses_interrupt.load(Ordering::SeqCst) {
             return Err(AgentError::InvalidState("not reachable"));
         }

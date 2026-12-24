@@ -209,6 +209,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func checkSignIns() async throws {
+        switch self {
+        case .mac(let c): c.retrySignInCheck()
+        case .device(let r): try await r.retrySignInCheck()
+        }
+    }
+
     func cancelLogin(_ login: String) async throws {
         switch self {
         case .mac(let c): try await c.cancelLogin(login: login)

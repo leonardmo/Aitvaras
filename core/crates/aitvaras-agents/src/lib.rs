@@ -38,8 +38,8 @@ pub use capability::{CapabilityTable, Feature, Generic, Support};
 pub use error::AgentError;
 pub use event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
-    Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
-    ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
+    Question, QuestionOption, RateLimit, RequestId, RequestKind, RetryCause, Role, SetupReport,
+    StepStatus, ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 pub use input::{Attachment, CatchUp, MAX_INLINE_PDF, TurnInput};
 pub use launch::{McpOrigin, McpReach};

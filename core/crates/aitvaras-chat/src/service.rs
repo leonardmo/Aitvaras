@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -42,8 +42,10 @@ mod automation;
 mod changes;
 mod mail;
 mod overlap;
+mod pulse;
 mod worktrees;
 pub use overlap::Sibling;
+pub use pulse::{Stuck, StuckKind};
 
 pub use changes::{
     COMMIT_TOOL, Changes, DISCARD_TOOL, PULL_REQUEST_TOOL, PUSH_TOOL, ordered as ordered_files,
@@ -133,9 +135,8 @@ pub struct Live {
     pub added_context_bytes: u64,
     pub compact_queued: bool,
     pub compacting: bool,
-    /// When the agent last said anything (any event) in this process, or
-    /// the running turn started: a turn silent for long shows it (S4).
-    pub last_event_ms: Option<u64>,
+    /// The running turn doesn't get on.
+    pub stuck: Option<Stuck>,
 }
 
 /// A request the agent waits on.
@@ -219,14 +220,23 @@ struct Session {
     backend: Backend,
     state: tokio::sync::Mutex<SessionState>,
     live: Mutex<Live>,
+    pulse: Mutex<pulse::Pulse>,
+    /// A turn began: the event loop watches its pulse from now on.
+    began: tokio::sync::Notify,
     agent: Mutex<Option<Arc<dyn Agent>>>,
     /// The mode the running agent was started in. A turn after the user
     /// changed it starts the agent again (resuming its session), so a new
     /// mode and sandbox apply at the next turn (D14, D31).
     launched: Mutex<Option<LaunchMode>>,
-    /// The model and effort the running agent was started with. A turn
-    /// after they changed starts the agent again, resuming (#282).
+    /// The model and effort the agent was last started with. A turn after
+    /// they changed starts the agent again, resuming (#282). Kept when it
+    /// ends: naming the chat runs on them too.
     launched_model: Mutex<Option<(String, String)>>,
+    /// The process began a new CLI session and took no message yet. The CLI
+    /// may have named the session, but has no conversation to resume.
+    untouched: AtomicBool,
+    /// Stop and continue is at work.
+    stopping: AtomicBool,
     /// The project instructions the running agent was started with. A turn
     /// after they changed starts it again, resuming.
     launched_instructions: Mutex<String>,
@@ -278,7 +288,7 @@ struct Session {
     /// The agent was asked to name the chat. Asking again would start it
     /// anew for the call's grant, so [`ChatService::name_if_pending`] does
     /// the rest.
-    title_offered: std::sync::atomic::AtomicBool,
+    title_offered: AtomicBool,
     /// The stored wake-ups the running CLI process set, which it fires
     /// itself. Cleared when another process starts: that one never fires
     /// them, so the core does.
@@ -430,6 +440,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Session {
+    /// The model its agent runs on, for the reviewer and the naming run;
+    /// empty for the CLI's default.
+    fn model(&self) -> String {
+        lock(&self.launched_model)
+            .as_ref()
+            .map(|(model, _)| model.clone())
+            .unwrap_or_default()
+    }
+
     fn agent(&self) -> Option<Arc<dyn Agent>> {
         lock(&self.agent).clone()
     }
@@ -549,6 +568,7 @@ pub struct ChatService {
     /// app renews it ([`ChatService::hold_queued`]).
     edit_leases: Mutex<HashMap<(ChatId, uuid::Uuid), Instant>>,
     edit_lease_ms: std::sync::atomic::AtomicU64,
+    quiet_after_ms: AtomicU64,
     launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
     /// Every git command of this device goes through its locks.
@@ -600,6 +620,7 @@ impl ChatService {
             queue_holds: Mutex::new(HashSet::new()),
             edit_leases: Mutex::new(HashMap::new()),
             edit_lease_ms: std::sync::atomic::AtomicU64::new(flow::EDIT_LEASE.as_millis() as u64),
+            quiet_after_ms: AtomicU64::new(pulse::QUIET_AFTER.as_millis() as u64),
             launch_folders,
             context: std::sync::OnceLock::new(),
             git,
@@ -1700,7 +1721,7 @@ impl ChatService {
         answer: &str,
     ) -> Option<crate::title::ChatName> {
         use aitvaras_review::Model;
-        let launch = self.launcher.reviewer(&session.backend)?;
+        let launch = self.launcher.reviewer(&session.backend, &session.model())?;
         let project = session.project;
         let wanted = self
             .read(move |store| store.read(|conn| aitvaras_tools::glyphs::wanted(conn, project)))
@@ -2338,7 +2359,6 @@ impl ChatService {
         drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
         *lock(&session.launched) = None;
-        *lock(&session.launched_model) = None;
         if let Some(agent) = agent {
             agent.shutdown().await;
         }
@@ -2390,7 +2410,7 @@ impl ChatService {
             project: session.project,
             state,
             title_input,
-            reviewer: self.gateway_reviewer(session, &cwd),
+            reviewer: self.gateway_reviewer(session, &cwd, &record.running_model().0),
             model: record.running_model().0,
             effort: record.running_model().1,
         };
@@ -2440,6 +2460,9 @@ impl ChatService {
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
         *lock(&session.launched_model) = Some(record.running_model());
+        session
+            .untouched
+            .store(record.session.is_none(), Ordering::SeqCst);
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
         *lock(&session.cwd) = Some(launch_cwd.clone());
@@ -2540,20 +2563,29 @@ impl ChatService {
         let mut flush_at: Option<Instant> = None;
         let mut failure: Option<FailureKind> = None;
         loop {
-            let next = match flush_at {
-                Some(at) => tokio::select! {
-                    event = agent.next_event() => Some(event),
-                    () = tokio::time::sleep_until(at) => None,
-                },
-                None => Some(agent.next_event().await),
-            };
-            let Some(event) = next else {
-                self.flush_now(&session).await;
-                flush_at = None;
-                continue;
+            let look_at = lock(&session.pulse).next(self.quiet_after(), Instant::now());
+            let event = tokio::select! {
+                event = agent.next_event() => event,
+                () = until(flush_at) => {
+                    self.flush_now(&session).await;
+                    flush_at = None;
+                    continue;
+                }
+                () = until(look_at) => {
+                    self.check_pulse(&session, agent.as_ref());
+                    continue;
+                }
+                () = session.began.notified() => continue,
             };
             let Some(event) = event else { break };
-            lock(&session.live).last_event_ms = Some(self.store.now_ms());
+            lock(&session.pulse).event(&event, Instant::now());
+            self.check_pulse(&session, agent.as_ref());
+            if matches!(
+                event,
+                AgentEvent::Retrying { .. } | AgentEvent::Compacting { .. }
+            ) {
+                continue;
+            }
             if let AgentEvent::Exited { failure: f } = &event {
                 failure = *f;
             }
@@ -2690,6 +2722,7 @@ impl ChatService {
             ..
         } = &event
         {
+            session.untouched.store(false, Ordering::SeqCst);
             self.acknowledge(session, *input).await;
             self.catch_up_acknowledged(session, *input).await;
         }
@@ -3214,25 +3247,27 @@ impl ChatService {
         let judged = session.judge(tool, input);
         let reviewed = judged == Judged::Change && reviews(mode, judged.risk(), false);
         let review = if reviewed {
-            self.launcher.reviewer(&session.backend).map(|launch| {
-                let folder = lock(&session.cwd).clone();
-                let reviewed_call = crate::review::review_call(
-                    session.kind,
-                    tool,
-                    input,
-                    folder.as_deref(),
-                    &warnings,
-                );
-                Arc::new(crate::review::ChatReview::new(
-                    launch,
-                    self.store.clone(),
-                    chat,
-                    session.project,
-                    folder,
-                    reviewed_call,
-                    self.review_watch(session, pending.invocation),
-                )) as Arc<dyn CallReview>
-            })
+            self.launcher
+                .reviewer(&session.backend, &session.model())
+                .map(|launch| {
+                    let folder = lock(&session.cwd).clone();
+                    let reviewed_call = crate::review::review_call(
+                        session.kind,
+                        tool,
+                        input,
+                        folder.as_deref(),
+                        &warnings,
+                    );
+                    Arc::new(crate::review::ChatReview::new(
+                        launch,
+                        self.store.clone(),
+                        chat,
+                        session.project,
+                        folder,
+                        reviewed_call,
+                        self.review_watch(session, pending.invocation),
+                    )) as Arc<dyn CallReview>
+                })
         } else {
             None
         };
@@ -3332,11 +3367,12 @@ impl ChatService {
         self: &Arc<Self>,
         session: &Arc<Session>,
         folder: &std::path::Path,
+        model: &str,
     ) -> Option<aitvaras_tools::CallReviewer> {
-        self.launcher.reviewer(&session.backend).as_ref()?;
+        self.launcher.reviewer(&session.backend, model).as_ref()?;
         let service = Arc::downgrade(self);
         let session = Arc::downgrade(session);
-        let folder = folder.to_path_buf();
+        let (folder, model) = (folder.to_path_buf(), model.to_owned());
         Some(aitvaras_tools::CallReviewer(Arc::new(
             move |definition, call| {
                 // Fails closed: a call the chat can no longer review is the
@@ -3344,7 +3380,7 @@ impl ChatService {
                 let (Some(service), Some(session)) = (service.upgrade(), session.upgrade()) else {
                     return Some(crate::review::Unreviewable::chat_ended());
                 };
-                let Some(launch) = service.launcher.reviewer(&session.backend) else {
+                let Some(launch) = service.launcher.reviewer(&session.backend, &model) else {
                     return Some(crate::review::Unreviewable::chat_ended());
                 };
                 if call.mode == Mode::FullAccess {
@@ -3408,7 +3444,7 @@ impl ChatService {
         if judged != Judged::Change && !critical {
             return;
         }
-        let Some(launch) = self.launcher.reviewer(&session.backend) else {
+        let Some(launch) = self.launcher.reviewer(&session.backend, &session.model()) else {
             return;
         };
         let folder = lock(&session.cwd).clone();
@@ -3610,6 +3646,7 @@ impl ChatService {
         state: &mut SessionState,
         status: Option<ChatStatus>,
     ) {
+        self.end_pulse(session);
         if state.edit_turn.is_none() && (state.unsaved_activity.is_some() || status.is_none()) {
             return;
         }
@@ -3653,7 +3690,8 @@ impl ChatService {
             return Err(error);
         }
         session.allow_tool_calls(&audit.input);
-        lock(&session.live).last_event_ms = Some(self.store.now_ms());
+        lock(&session.pulse).begin(Instant::now());
+        session.began.notify_one();
         lock(&session.overlaps).seen.clear();
         state.private_thinking = false;
         state.edit_turn = Some(audit);
@@ -3809,6 +3847,8 @@ impl ChatService {
                 unsaved_activity: None,
                 pending_context: None,
             }),
+            pulse: Mutex::default(),
+            began: tokio::sync::Notify::new(),
             live: Mutex::new(Live {
                 streaming_after: record.rows,
                 ..Live::default()
@@ -3816,6 +3856,8 @@ impl ChatService {
             agent: Mutex::new(None),
             launched: Mutex::new(None),
             launched_model: Mutex::new(None),
+            untouched: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
             launched_instructions: Mutex::default(),
             launched_hosts: Mutex::default(),
             tools: Mutex::new(None),
@@ -3838,7 +3880,7 @@ impl ChatService {
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
             naming_ended: CancellationToken::new(),
-            title_offered: std::sync::atomic::AtomicBool::new(false),
+            title_offered: AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),
             caught_up: Mutex::new(None),
             catch_up_sent: Mutex::new(None),
@@ -3930,6 +3972,14 @@ fn think(thinking: &mut String, text: &str) {
             start += 1;
         }
         thinking.drain(..start);
+    }
+}
+
+/// Never, without a time.
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

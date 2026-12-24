@@ -83,6 +83,14 @@ expression: snapshot(&run)
       "origin": "user"
     },
     {
+      "event": "compacting",
+      "running": true
+    },
+    {
+      "event": "compacting",
+      "running": false
+    },
+    {
       "event": "setup",
       "mcp_servers": [],
       "model": "claude-haiku-5-5"

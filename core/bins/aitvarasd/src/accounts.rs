@@ -45,6 +45,9 @@ pub struct AccountHere {
     pub id: String,
     pub title: String,
     pub state: SignInState,
+    /// Why the check couldn't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// What the terminal shows next.
@@ -97,6 +100,7 @@ pub async fn list(core: &Core) -> ControlReply {
                     id: account.id,
                     title: account.title,
                     state: account.state,
+                    problem: account.problem,
                 })
                 .collect(),
         },
@@ -293,12 +297,16 @@ pub fn render(accounts: &[AccountHere]) -> String {
     accounts
         .iter()
         .map(|account| {
-            format!(
+            let line = format!(
                 "{}  {}  ({})",
                 account.title,
                 state(account.state),
                 account.id
-            )
+            );
+            match &account.problem {
+                Some(problem) => format!("{line}\n  {problem}"),
+                None => line,
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -374,6 +382,7 @@ mod tests {
             title: String::new(),
             name: name.into(),
             state: SignInState::SignedOut,
+            problem: None,
             version: None,
             models: Vec::new(),
         }

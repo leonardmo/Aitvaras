@@ -157,13 +157,13 @@ struct SidebarModel {
         private func count(_ state: DotState) -> Int {
             chats.count { !$0.chat.archived && $0.chat.dot == state }
         }
-        var running: Int { count(.running) }
+        var running: Int { count(.running) + count(.stuck) }
         var waiting: Int { count(.needsYou) }
 
         /// The state a folded box shows: the loudest one inside.
         var loudest: DotState {
             let states = chats.filter { !$0.chat.archived }.map { $0.chat.dot }
-            return [DotState.needsYou, .failed, .running, .finished].first(where: states.contains) ?? .seen
+            return [DotState.needsYou, .failed, .stuck, .running, .finished].first(where: states.contains) ?? .seen
         }
     }
 

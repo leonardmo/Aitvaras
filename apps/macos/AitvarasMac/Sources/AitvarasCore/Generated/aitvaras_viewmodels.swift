@@ -4444,6 +4444,11 @@ public struct ActivityEntry: Equatable, Hashable {
      * tool's name isn't one.
      */
     public var label: String?
+    /**
+     * How a recent call went, in a few words: "8 results", "120 lines", a
+     * command's last line.
+     */
+    public var result: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4474,7 +4479,11 @@ public struct ActivityEntry: Equatable, Hashable {
         /**
          * The call in plain words, such as "Searched the web", where the
          * tool's name isn't one.
-         */label: String? = nil) {
+         */label: String? = nil, 
+        /**
+         * How a recent call went, in a few words: "8 results", "120 lines", a
+         * command's last line.
+         */result: String? = nil) {
         self.seq = seq
         self.at = at
         self.kind = kind
@@ -4484,6 +4493,7 @@ public struct ActivityEntry: Equatable, Hashable {
         self.state = state
         self.detail = detail
         self.label = label
+        self.result = result
     }
 
     
@@ -4510,7 +4520,8 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
                 files: FfiConverterSequenceString.read(from: &buf), 
                 state: FfiConverterOptionTypeToolRowState.read(from: &buf), 
                 detail: FfiConverterString.read(from: &buf), 
-                label: FfiConverterOptionString.read(from: &buf)
+                label: FfiConverterOptionString.read(from: &buf), 
+                result: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -4524,6 +4535,7 @@ public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
         FfiConverterOptionTypeToolRowState.write(value.state, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
         FfiConverterOptionString.write(value.label, into: &buf)
+        FfiConverterOptionString.write(value.result, into: &buf)
     }
 }
 
@@ -4918,6 +4930,10 @@ public struct AgentAccount: Equatable, Hashable {
     public var name: String
     public var state: SignInState
     /**
+     * Why the last check couldn't tell ([`CliRow::problem`]).
+     */
+    public var problem: String?
+    /**
      * The CLI's version, once read.
      */
     public var version: String?
@@ -4936,6 +4952,9 @@ public struct AgentAccount: Equatable, Hashable {
          * The user's name for it; empty when they gave none.
          */name: String, state: SignInState, 
         /**
+         * Why the last check couldn't tell ([`CliRow::problem`]).
+         */problem: String?, 
+        /**
          * The CLI's version, once read.
          */version: String?, 
         /**
@@ -4946,6 +4965,7 @@ public struct AgentAccount: Equatable, Hashable {
         self.title = title
         self.name = name
         self.state = state
+        self.problem = problem
         self.version = version
         self.models = models
     }
@@ -4971,6 +4991,7 @@ public struct FfiConverterTypeAgentAccount: FfiConverterRustBuffer {
                 title: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 state: FfiConverterTypeSignInState.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf), 
                 version: FfiConverterOptionString.read(from: &buf), 
                 models: FfiConverterSequenceTypeChatModel.read(from: &buf)
         )
@@ -4982,6 +5003,7 @@ public struct FfiConverterTypeAgentAccount: FfiConverterRustBuffer {
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterTypeSignInState.write(value.state, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
         FfiConverterOptionString.write(value.version, into: &buf)
         FfiConverterSequenceTypeChatModel.write(value.models, into: &buf)
     }
@@ -6074,6 +6096,11 @@ public struct ChatSummary: Equatable, Hashable {
      * turn does. An older peer sends none.
      */
     public var proposalWaits: Bool
+    /**
+     * The running turn doesn't get on (chat.md, "Is it really working?").
+     * An older peer sends none.
+     */
+    public var stuck: StuckKind?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6124,7 +6151,11 @@ public struct ChatSummary: Equatable, Hashable {
         /**
          * A configuration proposal waits for the user, whatever the chat's
          * turn does. An older peer sends none.
-         */proposalWaits: Bool = false) {
+         */proposalWaits: Bool = false, 
+        /**
+         * The running turn doesn't get on (chat.md, "Is it really working?").
+         * An older peer sends none.
+         */stuck: StuckKind? = nil) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -6147,6 +6178,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.fullAccessEndsMs = fullAccessEndsMs
         self.pendingMode = pendingMode
         self.proposalWaits = proposalWaits
+        self.stuck = stuck
     }
 
     
@@ -6186,7 +6218,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 effort: FfiConverterString.read(from: &buf), 
                 fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
                 pendingMode: FfiConverterOptionTypeChatMode.read(from: &buf), 
-                proposalWaits: FfiConverterBool.read(from: &buf)
+                proposalWaits: FfiConverterBool.read(from: &buf), 
+                stuck: FfiConverterOptionTypeStuckKind.read(from: &buf)
         )
     }
 
@@ -6213,6 +6246,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.pendingMode, into: &buf)
         FfiConverterBool.write(value.proposalWaits, into: &buf)
+        FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
     }
 }
 
@@ -6368,13 +6402,25 @@ public struct CliRow: Equatable, Hashable {
     public var cli: SignInCli
     public var title: String
     public var state: SignInState
+    /**
+     * Why the last check couldn't tell, in words for the user; the state is
+     * [`SignInState::Unknown`] then. Not a state of its own: an older device
+     * can't read one it doesn't know.
+     */
+    public var problem: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(cli: SignInCli, title: String, state: SignInState) {
+    public init(cli: SignInCli, title: String, state: SignInState, 
+        /**
+         * Why the last check couldn't tell, in words for the user; the state is
+         * [`SignInState::Unknown`] then. Not a state of its own: an older device
+         * can't read one it doesn't know.
+         */problem: String?) {
         self.cli = cli
         self.title = title
         self.state = state
+        self.problem = problem
     }
 
     
@@ -6395,7 +6441,8 @@ public struct FfiConverterTypeCliRow: FfiConverterRustBuffer {
             try CliRow(
                 cli: FfiConverterTypeSignInCli.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
-                state: FfiConverterTypeSignInState.read(from: &buf)
+                state: FfiConverterTypeSignInState.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -6403,6 +6450,7 @@ public struct FfiConverterTypeCliRow: FfiConverterRustBuffer {
         FfiConverterTypeSignInCli.write(value.cli, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterTypeSignInState.write(value.state, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
     }
 }
 
@@ -11272,6 +11320,10 @@ public struct StopActions: Equatable, Hashable {
      * Set when the stop was a usage limit.
      */
     public var usageLimit: UsageLimitOptions?
+    /**
+     * Why it stopped, such as "Stopped by you". Empty from an older peer.
+     */
+    public var reason: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11284,10 +11336,14 @@ public struct StopActions: Equatable, Hashable {
          */canRetry: Bool, 
         /**
          * Set when the stop was a usage limit.
-         */usageLimit: UsageLimitOptions?) {
+         */usageLimit: UsageLimitOptions?, 
+        /**
+         * Why it stopped, such as "Stopped by you". Empty from an older peer.
+         */reason: String = "") {
         self.afterSeq = afterSeq
         self.canRetry = canRetry
         self.usageLimit = usageLimit
+        self.reason = reason
     }
 
     
@@ -11308,7 +11364,8 @@ public struct FfiConverterTypeStopActions: FfiConverterRustBuffer {
             try StopActions(
                 afterSeq: FfiConverterUInt64.read(from: &buf), 
                 canRetry: FfiConverterBool.read(from: &buf), 
-                usageLimit: FfiConverterOptionTypeUsageLimitOptions.read(from: &buf)
+                usageLimit: FfiConverterOptionTypeUsageLimitOptions.read(from: &buf), 
+                reason: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -11316,6 +11373,7 @@ public struct FfiConverterTypeStopActions: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.afterSeq, into: &buf)
         FfiConverterBool.write(value.canRetry, into: &buf)
         FfiConverterOptionTypeUsageLimitOptions.write(value.usageLimit, into: &buf)
+        FfiConverterString.write(value.reason, into: &buf)
     }
 }
 
@@ -11645,9 +11703,8 @@ public struct TranscriptLive: Equatable, Hashable {
      */
     public var sessions: [BackendSessionView]
     /**
-     * A running turn that waits on nothing: when the agent last said
-     * anything (Unix ms). Silent for long, the composer counts from it
-     * (S4). Older peers send none.
+     * Since when a running turn gives no sign of life (Unix ms), for older
+     * apps; the panel has it in [`TurnActivity::stuck`].
      */
     public var quietSinceMs: UInt64?
 
@@ -11687,9 +11744,8 @@ public struct TranscriptLive: Equatable, Hashable {
          * menu's dot.
          */sessions: [BackendSessionView] = [], 
         /**
-         * A running turn that waits on nothing: when the agent last said
-         * anything (Unix ms). Silent for long, the composer counts from it
-         * (S4). Older peers send none.
+         * Since when a running turn gives no sign of life (Unix ms), for older
+         * apps; the panel has it in [`TurnActivity::stuck`].
          */quietSinceMs: UInt64? = nil) {
         self.state = state
         self.context = context
@@ -11937,6 +11993,10 @@ public struct TurnActivity: Equatable, Hashable {
      * Memories it saved, changed or moved to the trash.
      */
     public var memories: UInt32
+    /**
+     * The running turn doesn't get on. An older peer sends none.
+     */
+    public var stuck: TurnStuck?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11988,7 +12048,10 @@ public struct TurnActivity: Equatable, Hashable {
          */alerts: [String] = [], 
         /**
          * Memories it saved, changed or moved to the trash.
-         */memories: UInt32 = UInt32(0)) {
+         */memories: UInt32 = UInt32(0), 
+        /**
+         * The running turn doesn't get on. An older peer sends none.
+         */stuck: TurnStuck? = nil) {
         self.phase = phase
         self.panel = panel
         self.steps = steps
@@ -12007,6 +12070,7 @@ public struct TurnActivity: Equatable, Hashable {
         self.commands = commands
         self.alerts = alerts
         self.memories = memories
+        self.stuck = stuck
     }
 
     
@@ -12042,7 +12106,8 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
                 checks: FfiConverterSequenceTypeCheckResult.read(from: &buf), 
                 commands: FfiConverterUInt32.read(from: &buf), 
                 alerts: FfiConverterSequenceString.read(from: &buf), 
-                memories: FfiConverterUInt32.read(from: &buf)
+                memories: FfiConverterUInt32.read(from: &buf), 
+                stuck: FfiConverterOptionTypeTurnStuck.read(from: &buf)
         )
     }
 
@@ -12065,6 +12130,7 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.commands, into: &buf)
         FfiConverterSequenceString.write(value.alerts, into: &buf)
         FfiConverterUInt32.write(value.memories, into: &buf)
+        FfiConverterOptionTypeTurnStuck.write(value.stuck, into: &buf)
     }
 }
 
@@ -12081,6 +12147,81 @@ public func FfiConverterTypeTurnActivity_lift(_ buf: RustBuffer) throws -> TurnA
 #endif
 @Sendable public func FfiConverterTypeTurnActivity_lower(_ value: TurnActivity) -> RustBuffer {
     return FfiConverterTypeTurnActivity.lower(value)
+}
+
+
+/**
+ * Why a running turn doesn't get on (chat.md, "Is it really working?").
+ */
+public struct TurnStuck: Equatable, Hashable {
+    public var kind: StuckKind
+    /**
+     * Unix ms.
+     */
+    public var sinceMs: UInt64
+    /**
+     * The sentence to show. Without one, the app counts from `since_ms`:
+     * "No sign of life for 2:14", with "Stop and continue".
+     */
+    public var note: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: StuckKind, 
+        /**
+         * Unix ms.
+         */sinceMs: UInt64, 
+        /**
+         * The sentence to show. Without one, the app counts from `since_ms`:
+         * "No sign of life for 2:14", with "Stop and continue".
+         */note: String?) {
+        self.kind = kind
+        self.sinceMs = sinceMs
+        self.note = note
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TurnStuck: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTurnStuck: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TurnStuck {
+        return
+            try TurnStuck(
+                kind: FfiConverterTypeStuckKind.read(from: &buf), 
+                sinceMs: FfiConverterUInt64.read(from: &buf), 
+                note: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TurnStuck, into buf: inout [UInt8]) {
+        FfiConverterTypeStuckKind.write(value.kind, into: &buf)
+        FfiConverterUInt64.write(value.sinceMs, into: &buf)
+        FfiConverterOptionString.write(value.note, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTurnStuck_lift(_ buf: RustBuffer) throws -> TurnStuck {
+    return try FfiConverterTypeTurnStuck.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTurnStuck_lower(_ value: TurnStuck) -> RustBuffer {
+    return FfiConverterTypeTurnStuck.lower(value)
 }
 
 
@@ -18189,7 +18330,7 @@ public enum SignInState: Equatable, Hashable {
      */
     case apiKey
     /**
-     * Not checked yet, or the check didn't answer.
+     * Not checked yet, or the check failed: the row's `problem` says which.
      */
     case unknown
 
@@ -18435,6 +18576,82 @@ public func FfiConverterTypeStreamChange_lift(_ buf: RustBuffer) throws -> Strea
 #endif
 @Sendable public func FfiConverterTypeStreamChange_lower(_ value: StreamChange) -> RustBuffer {
     return FfiConverterTypeStreamChange.lower(value)
+}
+
+
+
+
+public enum StuckKind: Equatable, Hashable {
+    
+    /**
+     * No sign of life for two minutes, and no command runs.
+     */
+    case silent
+    case network
+    case provider
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension StuckKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStuckKind: FfiConverterRustBuffer {
+    typealias SwiftType = StuckKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StuckKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .silent
+        
+        case 2: return .network
+        
+        case 3: return .provider
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: StuckKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .silent:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .network:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .provider:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStuckKind_lift(_ buf: RustBuffer) throws -> StuckKind {
+    return try FfiConverterTypeStuckKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeStuckKind_lower(_ value: StuckKind) -> RustBuffer {
+    return FfiConverterTypeStuckKind.lower(value)
 }
 
 
@@ -19089,6 +19306,11 @@ public enum TurnAction: Equatable, Hashable {
     
     case resume
     /**
+     * Ends a turn that gives no sign of life, with its process, and goes
+     * on in the same session.
+     */
+    case stopAndContinue
+    /**
      * Sends exactly "Continue where you stopped." to the same session.
      */
     case `continue`(afterSeq: UInt64
@@ -19160,37 +19382,39 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         
         case 1: return .resume
         
-        case 2: return .`continue`(afterSeq: try FfiConverterUInt64.read(from: &buf)
+        case 2: return .stopAndContinue
+        
+        case 3: return .`continue`(afterSeq: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 3: return .retry(afterSeq: try FfiConverterUInt64.read(from: &buf)
+        case 4: return .retry(afterSeq: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 4: return .continueWith(afterSeq: try FfiConverterUInt64.read(from: &buf), agent: try FfiConverterTypeChatAgent.read(from: &buf)
+        case 5: return .continueWith(afterSeq: try FfiConverterUInt64.read(from: &buf), agent: try FfiConverterTypeChatAgent.read(from: &buf)
         )
         
-        case 5: return .autoContinue(on: try FfiConverterBool.read(from: &buf)
+        case 6: return .autoContinue(on: try FfiConverterBool.read(from: &buf)
         )
         
-        case 6: return .keepAwake(on: try FfiConverterBool.read(from: &buf)
+        case 7: return .keepAwake(on: try FfiConverterBool.read(from: &buf)
         )
         
-        case 7: return .holdQueued(id: try FfiConverterString.read(from: &buf)
+        case 8: return .holdQueued(id: try FfiConverterString.read(from: &buf)
         )
         
-        case 8: return .releaseQueued(id: try FfiConverterString.read(from: &buf)
+        case 9: return .releaseQueued(id: try FfiConverterString.read(from: &buf)
         )
         
-        case 9: return .saveQueued(id: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 10: return .saveQueued(id: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
         )
         
-        case 10: return .handover(choice: try FfiConverterTypeHandoverChoice.read(from: &buf)
+        case 11: return .handover(choice: try FfiConverterTypeHandoverChoice.read(from: &buf)
         )
         
-        case 11: return .deleteQueued(id: try FfiConverterString.read(from: &buf)
+        case 12: return .deleteQueued(id: try FfiConverterString.read(from: &buf)
         )
         
-        case 12: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
+        case 13: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -19205,60 +19429,64 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
         
         
-        case let .`continue`(afterSeq):
+        case .stopAndContinue:
             writeInt(&buf, Int32(2))
-            FfiConverterUInt64.write(afterSeq, into: &buf)
-            
         
-        case let .retry(afterSeq):
+        
+        case let .`continue`(afterSeq):
             writeInt(&buf, Int32(3))
             FfiConverterUInt64.write(afterSeq, into: &buf)
             
         
-        case let .continueWith(afterSeq,agent):
+        case let .retry(afterSeq):
             writeInt(&buf, Int32(4))
+            FfiConverterUInt64.write(afterSeq, into: &buf)
+            
+        
+        case let .continueWith(afterSeq,agent):
+            writeInt(&buf, Int32(5))
             FfiConverterUInt64.write(afterSeq, into: &buf)
             FfiConverterTypeChatAgent.write(agent, into: &buf)
             
         
         case let .autoContinue(on):
-            writeInt(&buf, Int32(5))
-            FfiConverterBool.write(on, into: &buf)
-            
-        
-        case let .keepAwake(on):
             writeInt(&buf, Int32(6))
             FfiConverterBool.write(on, into: &buf)
             
         
-        case let .holdQueued(id):
+        case let .keepAwake(on):
             writeInt(&buf, Int32(7))
-            FfiConverterString.write(id, into: &buf)
+            FfiConverterBool.write(on, into: &buf)
             
         
-        case let .releaseQueued(id):
+        case let .holdQueued(id):
             writeInt(&buf, Int32(8))
             FfiConverterString.write(id, into: &buf)
             
         
-        case let .saveQueued(id,text):
+        case let .releaseQueued(id):
             writeInt(&buf, Int32(9))
+            FfiConverterString.write(id, into: &buf)
+            
+        
+        case let .saveQueued(id,text):
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(id, into: &buf)
             FfiConverterString.write(text, into: &buf)
             
         
         case let .handover(choice):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterTypeHandoverChoice.write(choice, into: &buf)
             
         
         case let .deleteQueued(id):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterString.write(id, into: &buf)
             
         
         case let .sendQueuedNow(id):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
             FfiConverterString.write(id, into: &buf)
             
         }
@@ -20235,6 +20463,30 @@ fileprivate struct FfiConverterOptionTypeTurnActivity: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeTurnStuck: FfiConverterRustBuffer {
+    typealias SwiftType = TurnStuck?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTurnStuck.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTurnStuck.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuffer {
     typealias SwiftType = UsageLimitOptions?
 
@@ -20467,6 +20719,30 @@ fileprivate struct FfiConverterOptionTypeProjectStorage: FfiConverterRustBuffer 
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeProjectStorage.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeStuckKind: FfiConverterRustBuffer {
+    typealias SwiftType = StuckKind?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeStuckKind.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeStuckKind.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
