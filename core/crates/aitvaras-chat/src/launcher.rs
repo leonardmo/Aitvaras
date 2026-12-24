@@ -609,11 +609,7 @@ impl CliLauncher {
             first_in_path(shell, &self.child_path(program)),
         ));
         add_unset(&mut env, shell);
-        Some(Commands {
-            sandbox,
-            env,
-            web: spec.web,
-        })
+        Some(Commands { sandbox, env })
     }
 
     async fn start(
@@ -1226,7 +1222,6 @@ mod tests {
         names.sort_unstable();
         assert_eq!(names, ["HOME", "JAVA_HOME", "PATH"]);
         assert!(commands.sandbox.hosts.allows("files.example.org"));
-        assert_eq!(commands.web, spec.web);
     }
 
     /// A sandboxed chat's CLI gets the user's shell's `PATH` first and its

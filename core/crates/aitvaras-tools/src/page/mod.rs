@@ -16,11 +16,10 @@ mod text;
 use std::fmt;
 use std::sync::Arc;
 
-use aitvaras_model::settings::id::WEB_ACCESS;
 use aitvaras_model::{
     Mode, OPEN_PAGE_TOOL, Risk, Screening, Tool, ToolDefinition, ToolError, ToolOutput,
 };
-use aitvaras_store::{Store, settings};
+use aitvaras_store::Store;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
@@ -58,11 +57,7 @@ impl fmt::Debug for PageTool {
 impl PageTool {
     fn open_page(&self, launch: &LaunchContext) -> Option<OpenPage> {
         launch.chat?;
-        // A setting that can't be read counts as off.
-        let on = self
-            .store
-            .read(|conn| settings::value(conn, WEB_ACCESS, None));
-        if !matches!(on, Ok(Value::Bool(true))) {
+        if !crate::network::web_access(&self.store) {
             return None;
         }
         Some(OpenPage {

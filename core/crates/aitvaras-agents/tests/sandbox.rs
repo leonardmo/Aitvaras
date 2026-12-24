@@ -2030,6 +2030,9 @@ async fn a_host_opened_for_one_command_is_that_commands_only() {
     for &kind in AgentKind::ALL {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
+        let keychains = home.path.join("Library/Keychains");
+        std::fs::create_dir_all(&keychains).expect("keychains");
+        std::fs::write(keychains.join("test.keychain-db"), "k").expect("keychain");
         let host = home.host(&layout);
         let spec = spec(&layout, PermissionPolicy::Auto);
         let launch = sandbox::for_launch(kind, &spec, &host).expect("sandboxed");
@@ -2079,6 +2082,7 @@ async fn a_host_opened_for_one_command_is_that_commands_only() {
             ".aitvaras/codex/auth.json",
             ".claude/.credentials.json",
             ".ssh/id_ed25519",
+            "Library/Keychains/test.keychain-db",
         ] {
             let out = own(&args(&["read", &path(&home.path.join(login))]));
             assert!(out.starts_with("BLOCKED"), "{kind:?}: {login}: {out}");

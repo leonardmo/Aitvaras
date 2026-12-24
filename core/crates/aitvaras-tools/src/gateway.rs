@@ -457,6 +457,13 @@ impl Inner {
             .map_err(|_| StoreError::Closed)?
     }
 
+    /// Whether web access (D36) is on now.
+    pub(crate) async fn web_access(&self) -> bool {
+        self.read(|store| Ok(crate::network::web_access(store)))
+            .await
+            .unwrap_or(false)
+    }
+
     async fn servers_in(&self, project: Option<ProjectId>) -> Vec<McpServerRecord> {
         let Some(project) = project else {
             return Vec::new();

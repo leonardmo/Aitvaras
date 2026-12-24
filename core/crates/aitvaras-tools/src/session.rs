@@ -162,8 +162,10 @@ impl Session {
                 "This chat can't open other hosts for a command.",
             )]);
         };
+        // Read at each call: switched off, it holds at once.
+        let web = self.gateway.web_access().await;
         let mode = context.state.borrow().mode;
-        let tool = match RunWithHosts::new(commands, &context.cwd, mode, arguments) {
+        let tool = match RunWithHosts::new(commands, &context.cwd, mode, web, arguments) {
             Ok(tool) => Arc::new(tool),
             Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
         };

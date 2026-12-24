@@ -605,8 +605,8 @@ command comes with something they can judge.
     - **Never without a card,** by fixed rules, whatever the reviewer
       would say: what D30 flags as running a download or sending data (a
       substitution or variable as the host counts as that), an address that
-      looks like it carries data (`address.rs`) or whose query the shell
-      fills in, and D30's fixed list.
+      looks like it carries data (`address.rs`) or whose query the shell or
+      curl (`--url-query`) fills in, and D30's fixed list.
     - **In Ask, and in Full access inside the sandbox, every call is a
       card:** Allow once, Always allow this host, or Deny. Always allow adds
       the host to the project's list, which every launch in the project
@@ -621,7 +621,9 @@ command comes with something they can judge.
     - **Not covered:** files. What a running command reads from the project,
       another command can write meanwhile, so an approved upload of a file
       sends what is in it then. A process an ended command left behind has
-      no network, unless a later proxy happens to get the same port. On
+      no network, unless a later proxy happens to get the same port. The
+      user's own public address, as the internet sees their router, counts
+      as public: the device can't know it. On
       macOS such a command's `curl` gets the system's certificate
       authorities as a file, because the service it would ask isn't
       reachable from the sandbox.
