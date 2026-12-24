@@ -685,6 +685,9 @@ fn brief(row: Row) -> Brief {
 }
 
 fn kind(tool: &str) -> ActivityKind {
+    if aitvaras_model::is_open_page(tool) {
+        return ActivityKind::Web;
+    }
     match tool.to_ascii_lowercase().as_str() {
         "bash" | "shell" | "bashoutput" | "killshell" => ActivityKind::Terminal,
         "read" | "notebookread" => ActivityKind::Read,

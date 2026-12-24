@@ -211,7 +211,7 @@ pub(crate) enum Judged {
     /// Aitvaras's own tools does.
     InFolder,
     /// Claude Code's web search, or a page at an ordinary public address
-    /// ([`crate::web::is_ordinary`]): in Auto it runs without the reviewer.
+    /// ([`aitvaras_tools::address::is_ordinary`]): in Auto it runs without the reviewer.
     /// Ask still asks, as it leaves the device.
     Web,
     /// Any other command, a native edit outside the folder, or a page at
@@ -298,7 +298,7 @@ pub(crate) fn judge(
             // whole chat already.
             (AgentKind::Claude, "WebSearch") => Judged::Web,
             (AgentKind::Claude, "WebFetch") => match input["url"].as_str() {
-                Some(url) if crate::web::is_ordinary(url) => Judged::Web,
+                Some(url) if aitvaras_tools::address::is_ordinary(url) => Judged::Web,
                 Some(_) => Judged::Change,
                 None => Judged::Critical,
             },
