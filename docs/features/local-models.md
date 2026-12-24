@@ -1,7 +1,7 @@
 # Local models
 
-Decisions: D4, D7, D12, D14, D15, D17, D19, D31, D32, D33. Nothing here is
-built yet. The comparison behind it and the Goose trial are in
+Decisions: D4, D7, D12, D14, D15, D17, D19, D31, D32, D33, D36. Of this,
+only page reading is built. The comparison behind it and the Goose trial are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 
 A chat with a local model has the same features as one with Claude Code or
@@ -55,7 +55,7 @@ What the CLIs' providers bring, and what takes its place:
 | From the provider | Today | For local models |
 |---|---|---|
 | **Web search** | Anthropic's and OpenAI's servers | `web_search` in the gateway (below) |
-| **Reading a web page** | the gateway's page reading (#502), Codex also its provider's | the same gateway tool |
+| **Reading a web page** | `aitvaras_open_page` in the gateway (D36), Codex also its provider's | the same gateway tool |
 | **Prompt-injection checks** on what comes back | partly on the provider's side | nothing: rules in the gateway |
 | **Model list, context size, updates** | the CLI reports them | model access |
 | **Prompt caching** | on the provider's side | the engine's cache, if the prompt's start never changes |
@@ -210,8 +210,8 @@ facts more often. The app offers them for work that fits and doesn't hide it.
 
 ## Web access
 
-- **Page reading** is the gateway's own tool for every agent (#502). Local
-  models use the same one.
+- **Page reading** is the gateway's `aitvaras_open_page`, for every agent (D36).
+  Local models use the same one.
 - **`web_search`** is a gateway tool that asks the service the user set up:
   - their own SearXNG address (free, but search engines block it at times);
   - a search service with their own key, for example Brave, Exa or Tavily;
