@@ -3,7 +3,7 @@
 mod common;
 
 use aitvaras_model::settings::id;
-use aitvaras_model::{ChatId, ProjectId, Provenance, Trigger};
+use aitvaras_model::{ChatId, McpTransport, ProjectId, Provenance, SettingValue, Trigger};
 use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::proposals::{self, ChangeRequest, Decision, Scope, Status, Transport};
 use aitvaras_store::{Store, StoreError, mcp, ops, settings};
@@ -185,17 +185,17 @@ fn rejects_user_only_settings_and_repeated_rejected_proposals() {
 fn a_failed_secret_write_rolls_back_the_whole_approval() {
     let (_dir, store, chat) = fixture();
     let mut changes = changes();
-    let Some(ChangeRequest::AddMcpServer {
-        transport: Transport::Http { headers, .. },
-        ..
-    }) = changes.last_mut()
-    else {
-        panic!("HTTP server");
+    let Some(ChangeRequest::AddMcpServer { transport, .. }) = changes.last_mut() else {
+        panic!("a server");
     };
-    headers.push(proposals::Field {
-        name: "Authorization".into(),
-        public_value: None,
-    });
+    *transport = Transport::Stdio {
+        command: "example-server".into(),
+        args: vec![],
+        environment: vec![proposals::Field {
+            name: "EXAMPLE_KEY".into(),
+            public_value: None,
+        }],
+    };
     let id = stage(&store, chat, "first", changes).unwrap();
     let result = store.write_blocking(move |ctx| {
         proposals::decide(ctx, id, 1, true, &|_, _, _| {
@@ -258,7 +258,7 @@ fn the_approved_server_waits_for_a_tool_review_and_keeps_its_device_scope() {
                 ctx,
                 id,
                 server,
-                Some(BTreeMap::from([(
+                Ok(BTreeMap::from([(
                     "inspect".into(),
                     StoredMark {
                         risk: Risk::ReversibleWrite,
@@ -382,4 +382,92 @@ fn a_chat_an_agent_started_cannot_propose() {
         matches!(&refused, StoreError::Refused(why) if why.contains("ask for it in one of theirs")),
         "{refused}"
     );
+}
+
+/// A hosted server is tried without a key first. One is added only when the
+/// server turns out to have no browser sign-in, over HTTPS, and only the
+/// header's name is kept here.
+#[test]
+fn a_hosted_servers_key_comes_later_or_never() {
+    let hosted = |url: &str| ChangeRequest::AddMcpServer {
+        name: "example".into(),
+        transport: Transport::Http {
+            url: url.into(),
+            headers: vec![proposals::Field {
+                name: "X-Example-Key".into(),
+                public_value: None,
+            }],
+        },
+        tool_marks: Default::default(),
+        runs_on: proposals::RunsOn::EveryDevice,
+        scope: Scope::AllProjects,
+    };
+    let (_dir, store, chat) = fixture();
+    // The card may name a key only where it could be sent safely.
+    assert!(stage(&store, chat, "first", vec![hosted("http://192.0.2.1/mcp")]).is_err());
+    let id = stage(
+        &store,
+        chat,
+        "first",
+        vec![hosted("https://mcp.example.org/")],
+    )
+    .unwrap();
+    assert_eq!(decide(&store, id, 1, true).unwrap(), Decision::Approved);
+    let review = || {
+        let proposal = store
+            .read(|conn| proposals::get(conn, id))
+            .unwrap()
+            .unwrap();
+        proposal.servers[0].clone()
+    };
+    let server = review().id;
+    let headers = || {
+        let record = store.read(|conn| mcp::get_mcp_server(conn, server));
+        let McpTransport::Http { headers, .. } = record.unwrap().unwrap().definition.transport
+        else {
+            panic!("hosted");
+        };
+        headers
+    };
+    assert!(headers().is_empty());
+    assert_eq!(review().keys, ["X-Example-Key"]);
+    let add = || {
+        store.write_blocking(move |ctx| {
+            proposals::add_keys(ctx, id, server, &|_, _, fields| {
+                assert_eq!(fields[0].name, "X-Example-Key");
+                Ok(())
+            })
+        })
+    };
+    let failed = |asks| {
+        store
+            .write_blocking(move |ctx| proposals::checked(ctx, id, server, Err(asks)))
+            .unwrap();
+    };
+    assert!(add().is_err(), "not checked yet");
+    failed(Some(proposals::Asks::SignIn));
+    assert!(add().is_err(), "it has a browser sign-in");
+    store
+        .write_blocking(move |ctx| proposals::ask_for_key(ctx, id, server))
+        .unwrap();
+    // A key that couldn't be saved changes nothing.
+    let lost = store.write_blocking(move |ctx| {
+        proposals::add_keys(ctx, id, server, &|_, _, _| {
+            Err(StoreError::Refused("locked"))
+        })
+    });
+    assert!(lost.is_err() && headers().is_empty());
+    assert_eq!(review().asks, Some(proposals::Asks::Key));
+
+    add().unwrap();
+    assert_eq!(headers()[0].value, SettingValue::Secret);
+    assert_eq!(review().asks, None);
+    let waits = store
+        .read(|conn| proposals::waiting_for(conn, server))
+        .unwrap();
+    assert_eq!(waits.unwrap().id, id);
+    // A wrong key: it can be entered again, still as one header.
+    failed(Some(proposals::Asks::Key));
+    add().unwrap();
+    assert_eq!(headers().len(), 1);
 }

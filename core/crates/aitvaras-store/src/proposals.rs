@@ -107,6 +107,22 @@ pub struct Field {
 }
 
 impl Transport {
+    /// Takes the secret headers out of a hosted server's definition: it is
+    /// tried without a key first. Returns their names.
+    fn take_keys(&mut self) -> Vec<String> {
+        let Self::Http { headers, .. } = self else {
+            return Vec::new();
+        };
+        let (public, secret): (Vec<_>, Vec<_>) = std::mem::take(headers)
+            .into_iter()
+            .partition(|field| field.public_value.is_some());
+        *headers = public;
+        if secret.is_empty() {
+            return vec!["Authorization".into()];
+        }
+        secret.into_iter().map(|field| field.name).collect()
+    }
+
     pub fn fields(&self) -> &[Field] {
         match self {
             Self::Stdio { environment, .. } => environment,
@@ -154,6 +170,18 @@ pub struct Diff {
     /// Retains identity even when a replacement has the same display text.
     snapshot: Value,
     applicable: bool,
+    /// Set for a hosted server: one card with its name, address and scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<Connect>,
+}
+
+/// What the card of a hosted server shows before the user connects it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connect {
+    pub name: String,
+    pub address: String,
+    pub scope: String,
+    pub location: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +211,25 @@ pub struct ServerReview {
     pub id: Uuid,
     pub name: String,
     pub check: ServerCheck,
+    /// Hosted: turned on as soon as it connects. A command isn't: the user
+    /// reviews its tools first.
+    #[serde(default)]
+    pub hosted: bool,
+    /// Header names for a key, should the server have no browser sign-in.
+    #[serde(default)]
+    pub keys: Vec<String>,
+    /// What it waits for from the user.
+    #[serde(default)]
+    pub asks: Option<Asks>,
+    /// What it was turned on with.
+    #[serde(default)]
+    pub tools: BTreeMap<String, StoredMark>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Asks {
+    SignIn,
+    Key,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +298,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 display(&old)
             };
             Diff {
+                connect: None,
                 label: format!("{}: {target}", def.name),
                 before,
                 after,
@@ -268,6 +316,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .into_iter()
                 .find(|p| p.name.eq_ignore_ascii_case(name));
             Diff {
+                connect: None,
                 label: "Project".into(),
                 before: existing.as_ref().map_or(absent, |p| p.name.clone()),
                 after: name.clone(),
@@ -282,6 +331,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .iter()
                 .any(|other| other.id != *project && other.name.eq_ignore_ascii_case(name));
             Diff {
+                connect: None,
                 label: "Project name".into(),
                 before: existing
                     .as_ref()
@@ -301,6 +351,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                     .map_or("Project unavailable".to_owned(), |p| p.name.clone())
             };
             Diff {
+                connect: None,
                 label: format!("Chats in {} can read", name(&from)),
                 before: if linked { name(&to) } else { absent },
                 after: format!("Files of {}", name(&to)),
@@ -321,6 +372,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
         ChangeRequest::StartChat { project, message } => {
             let target = ops::get_project(conn, *project)?;
             Diff {
+                connect: None,
                 label: format!(
                     "New chat · {}",
                     target.as_ref().map_or("Project unavailable", |p| &p.name)
@@ -335,6 +387,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
         ChangeRequest::RemoveMcpServer { server } => {
             let record = mcp::get_mcp_server(conn, *server)?;
             Diff {
+                connect: None,
                 label: "MCP server".into(),
                 before: record
                     .as_ref()
@@ -366,6 +419,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .as_ref()
                 .map_or("Project unavailable", |project| &project.name);
             Diff {
+                connect: None,
                 label: format!("{name} in {project_name}"),
                 before: display(&json!(was_enabled)),
                 after: display(&json!(enabled)),
@@ -388,6 +442,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .as_ref()
                 .map_or("Server unavailable", |record| &record.definition.name);
             Diff {
+                connect: None,
                 label: format!("{name}: {tool}"),
                 before: mark
                     .as_ref()
@@ -469,7 +524,21 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 }
                 Transport::Http { .. } => None,
             };
+            let connect = match transport {
+                Transport::Http { url, .. } => Some(Connect {
+                    name: name.clone(),
+                    address: url.clone(),
+                    scope: scope_text.clone(),
+                    location: match runs_on {
+                        RunsOn::ThisDevice => "this device",
+                        RunsOn::EveryDevice => "all your devices",
+                    }
+                    .into(),
+                }),
+                Transport::Stdio { .. } => None,
+            };
             Diff {
+                connect,
                 label: format!("MCP server {name}"),
                 before: existing
                     .as_ref()
@@ -483,7 +552,9 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                         &marks
                     }
                 ),
-                warning: if tool_marks.values().any(|risk| *risk != Risk::Confirmable) {
+                warning: if matches!(transport, Transport::Stdio { .. })
+                    && tool_marks.values().any(|risk| *risk != Risk::Confirmable)
+                {
                     Some(
                         format!(
                             "{} Proposed permissions may let tools run without asking.",
@@ -859,13 +930,22 @@ pub fn decide(
                     "One of the proposal's targets is unavailable.",
                 ));
             }
-            for request in &proposal.requests {
-                if let Some(server) = apply(
+            for request in &mut proposal.requests {
+                let (hosted, keys) = match request {
+                    ChangeRequest::AddMcpServer { transport, .. } => (
+                        matches!(transport, Transport::Http { .. }),
+                        transport.take_keys(),
+                    ),
+                    _ => (false, Vec::new()),
+                };
+                if let Some(mut server) = apply(
                     ctx,
                     request,
                     proposal.provenance.device.as_deref(),
                     save_credentials,
                 )? {
+                    server.hosted = hosted;
+                    server.keys = keys;
                     proposal.servers.push(server);
                 }
             }
@@ -965,6 +1045,10 @@ fn apply(
                 id: server,
                 name: name.clone(),
                 check: ServerCheck::Waiting,
+                hosted: false,
+                keys: Vec::new(),
+                asks: None,
+                tools: BTreeMap::new(),
             }));
         }
     }
@@ -1057,7 +1141,7 @@ pub fn checked(
     ctx: &mut WriteCtx<'_>,
     proposal_id: Uuid,
     server_id: Uuid,
-    result: Option<BTreeMap<String, StoredMark>>,
+    result: Result<BTreeMap<String, StoredMark>, Option<Asks>>,
 ) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
     let server = proposal
@@ -1066,7 +1150,10 @@ pub fn checked(
         .find(|server| server.id == server_id)
         .ok_or(StoreError::NotFound("proposal server"))?;
     if matches!(server.check, ServerCheck::Waiting | ServerCheck::Failed) {
-        server.check = result.map_or(ServerCheck::Failed, ServerCheck::Ready);
+        (server.check, server.asks) = match result {
+            Ok(tools) => (ServerCheck::Ready(tools), None),
+            Err(asks) => (ServerCheck::Failed, asks),
+        };
         save(ctx, &proposal)?;
     }
     Ok(())
@@ -1140,8 +1227,112 @@ pub fn activate(
         }
     }
     ctx.activate_mcp_definition(&stored, matches!(scope, Scope::AllProjects))?;
+    review.tools = tools
+        .iter()
+        .map(|(name, mark)| {
+            let mut mark = mark.clone();
+            mark.risk = picks.get(name).copied().unwrap_or(mark.risk);
+            (name.clone(), mark)
+        })
+        .collect();
     review.check = ServerCheck::Enabled;
     save(ctx, &proposal)
+}
+
+/// The server turned out to have no browser sign-in: its card asks for a
+/// key instead.
+pub fn ask_for_key(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let server = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id && server.hosted)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if server.check == ServerCheck::Failed && server.asks == Some(Asks::SignIn) {
+        server.asks = Some(Asks::Key);
+        save(ctx, &proposal)?;
+    }
+    Ok(())
+}
+
+/// Adds the user's key to a hosted server that has no browser sign-in. The
+/// value goes to `save`, never into the proposal.
+pub fn add_keys(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+    save_credentials: &SaveCredentials<'_>,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let target = server_for_check(ctx.conn(), &proposal, server_id)?;
+    let review = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if review.check != ServerCheck::Failed || review.asks != Some(Asks::Key) {
+        return Err(StoreError::Refused("This server doesn't ask for a key."));
+    }
+    let fields: Vec<_> = review
+        .keys
+        .iter()
+        .map(|name| Field {
+            name: name.clone(),
+            public_value: None,
+        })
+        .collect();
+    let transport = proposal
+        .requests
+        .iter_mut()
+        .find_map(|request| match request {
+            ChangeRequest::AddMcpServer {
+                name,
+                transport: transport @ Transport::Http { .. },
+                ..
+            } if *name == review.name => Some(transport),
+            _ => None,
+        })
+        .ok_or(StoreError::NotFound("proposed server definition"))?;
+    transport.take_keys();
+    if let Transport::Http { headers, .. } = transport {
+        headers.extend(fields.iter().cloned());
+    }
+    let definition = transport.definition(&review.name);
+    if definition.is_unencrypted() {
+        return Err(StoreError::Refused(
+            "A server with credentials needs HTTPS.",
+        ));
+    }
+    definition
+        .validate()
+        .map_err(|error| StoreError::Invalid(error.to_string()))?;
+    ctx.redefine_reserved(target.record.id, &definition)?;
+    save_credentials(server_id, &review.name, &fields)?;
+    review.check = ServerCheck::Waiting;
+    review.asks = None;
+    save(ctx, &proposal)
+}
+
+/// The approved proposal whose server still waits to be turned on.
+pub fn waiting_for(conn: &Connection, server: Uuid) -> Result<Option<Proposal>, StoreError> {
+    let text: Option<String> = conn
+        .query_row(
+            "SELECT proposal FROM proposals WHERE instr(proposal, ?1) > 0 ORDER BY rowid DESC",
+            [server.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(text) = text else { return Ok(None) };
+    let proposal: Proposal = serde_json::from_str(&text)?;
+    Ok(proposal
+        .servers
+        .iter()
+        .any(|review| review.id == server && review.check != ServerCheck::Enabled)
+        .then_some(proposal))
 }
 
 /// Characters that show nothing or change the order of text, so that what

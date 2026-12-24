@@ -1,0 +1,477 @@
+//! Connecting a hosted MCP server from its card (#123): one Connect, the
+//! browser sign-in if the server wants one, and the agent carries on.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aitvaras_model::{ChatId, Provenance, Risk, Trigger};
+use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::proposals::{self, ChangeRequest, Field, RunsOn, Scope, Transport};
+use aitvaras_store::{Store, mcp};
+use aitvaras_testkit::tracker::World;
+use aitvaras_testkit::{FakeAgent, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::proposals::{
+    ProposalCredential, ProposalServerView, ProposalView, StoredMcpSecrets,
+};
+use aitvaras_viewmodels::{
+    AgentSource, ChatAgent, Core, CoreConfig, GatewayHelper, McpConnection, McpServerInput,
+    McpServerKind, mcp_servers::ToolMarkKind,
+};
+use aitvaras_viewmodels::{McpSignIn, McpSignInStatus};
+use common::chat::FakeLauncher;
+use url::Url;
+
+struct Setup {
+    core: Arc<Core>,
+    launcher: Arc<FakeLauncher>,
+    world: World,
+    chat: ChatId,
+    dir: tempfile::TempDir,
+}
+
+/// A chat whose first turn still runs.
+async fn setup() -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = Arc::new(FakeLauncher::default());
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.home = Some(dir.path().to_path_buf());
+    config.agents = AgentSource::Custom {
+        launcher: launcher.clone(),
+        input_ids: SequentialIds::new(),
+    };
+    config.gateway_helper = Some(GatewayHelper {
+        program: "/nonexistent/aitvaras-mcp".into(),
+        args: vec![],
+    });
+    config.mcp_secrets = Some(Arc::new(StoredMcpSecrets(Arc::new(
+        aitvaras_mesh::MemorySecretStore::new(),
+    ))));
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let project = core.create_project("Website").await.unwrap().id;
+    let folder = dir.path().join("website");
+    std::fs::create_dir(&folder).unwrap();
+    core.set_project_folder(&project, Some(folder.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Connect the tracker.")
+        .await
+        .unwrap();
+    Setup {
+        core,
+        launcher,
+        world: World::start().await,
+        chat: chat.parse().unwrap(),
+        dir,
+    }
+}
+
+/// Waits for a state in the store.
+async fn until(store: &Store, what: &str, test: impl Fn() -> bool) {
+    let mut changes = store.subscribe();
+    let wait = async {
+        while !test() {
+            let _ = tokio::time::timeout(Duration::from_millis(50), changes.recv()).await;
+        }
+    };
+    let in_time = tokio::time::timeout(Duration::from_secs(20), wait).await;
+    if in_time.is_err() {
+        let log = store.read(|c| aitvaras_store::activity::range(c, 1, 100));
+        panic!("never: {what}\n{:#?}", log.unwrap());
+    }
+}
+
+impl Setup {
+    async fn propose(&self, headers: &[&str], marks: &[(&str, Risk)]) -> String {
+        let change = ChangeRequest::AddMcpServer {
+            name: "tracker".into(),
+            transport: Transport::Http {
+                url: self.world.url(),
+                headers: headers
+                    .iter()
+                    .map(|name| Field {
+                        name: (*name).into(),
+                        public_value: None,
+                    })
+                    .collect(),
+            },
+            scope: Scope::AllProjects,
+            runs_on: RunsOn::ThisDevice,
+            tool_marks: marks.iter().map(|(n, r)| ((*n).into(), *r)).collect(),
+        };
+        let chat = self.chat;
+        let store = self.core.store();
+        let project = store
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .project;
+        let provenance = Provenance {
+            chat: Some(chat),
+            input: Some("turn".into()),
+            trigger: Trigger::Agent,
+            device: Some(store.device_hex()),
+            ..Provenance::default()
+        };
+        store
+            .write(move |ctx| proposals::stage(ctx, chat, project, provenance, vec![change]))
+            .await
+            .unwrap()
+            .to_string()
+    }
+
+    fn card(&self) -> ProposalView {
+        let chat = self.chat;
+        let cards = self.core.store().read(|c| proposals::list(c, chat));
+        cards.unwrap().remove(0).into()
+    }
+
+    fn server(&self) -> ProposalServerView {
+        self.card().servers.remove(0)
+    }
+
+    async fn connect(&self, card: &str) {
+        self.core
+            .decide_proposal(card, 1, true, vec![])
+            .await
+            .unwrap();
+    }
+
+    async fn until_server(&self, what: &str, test: impl Fn(&ProposalServerView) -> bool) {
+        until(self.core.store(), what, || test(&self.server())).await;
+    }
+
+    /// The page the card opens on the user's tap.
+    async fn page(&self) -> String {
+        self.sign_in(|sign_in| sign_in.url.is_some())
+            .await
+            .url
+            .unwrap()
+    }
+
+    async fn sign_in(&self, test: impl Fn(&McpSignIn) -> bool) -> McpSignIn {
+        let (sender, mut states) = tokio::sync::watch::channel(vec![]);
+        let _sub = self.core.subscribe_mcp_sign_ins(Arc::new(Latest(sender)));
+        let found = states.wait_for(|all| all.iter().any(&test));
+        let found = tokio::time::timeout(Duration::from_secs(20), found).await;
+        found
+            .unwrap()
+            .unwrap()
+            .iter()
+            .find(|s| test(s))
+            .unwrap()
+            .clone()
+    }
+
+    async fn agent(&self) -> Arc<FakeAgent> {
+        self.launcher.latest().await
+    }
+
+    async fn first_turn_ends(&self) {
+        self.agent().await.end_turn();
+        let chat = self.chat;
+        until(self.core.store(), "idle", || {
+            let record = self.core.store().read(|c| chats::get(c, chat));
+            record.unwrap().unwrap().status == ChatStatus::Idle
+        })
+        .await;
+    }
+
+    async fn told(&self) -> String {
+        let agent = self.agent().await;
+        until(self.core.store(), "the agent hears of it", || {
+            agent.sent().len() > 1
+        })
+        .await;
+        agent.sent()[1].clone()
+    }
+}
+
+struct Latest(tokio::sync::watch::Sender<Vec<McpSignIn>>);
+
+impl aitvaras_viewmodels::McpSignInsListener for Latest {
+    fn on_sign_ins(&self, sign_ins: Vec<McpSignIn>) {
+        self.0.send_replace(sign_ins);
+    }
+}
+
+async fn come_back(callback: &Url) {
+    let port = callback.port().unwrap();
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let request = format!(
+        "GET {}?{} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n",
+        callback.path(),
+        callback.query().unwrap(),
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut stream, request.as_bytes())
+        .await
+        .unwrap();
+    // A browser waits for the page.
+    let mut page = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut page)
+        .await
+        .unwrap();
+    assert!(page.contains("200 OK"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_connect_a_sign_in_and_the_agent_carries_on() {
+    let s = setup().await;
+    let card = s.propose(&[], &[]).await;
+    let view = s.card();
+    let connect = view.changes[0].connect.clone().unwrap();
+    assert_eq!(
+        (
+            connect.name.as_str(),
+            connect.address.clone(),
+            connect.scope.as_str()
+        ),
+        ("tracker", s.world.url(), "All projects")
+    );
+    assert!(view.fields.is_empty());
+    // Nothing is asked of the server before the user's Connect.
+    assert!(s.world.mcp.all().is_empty());
+
+    s.connect(&card).await;
+    let page = s.page().await;
+    s.until_server("sign-in asked", |server| server.needs_sign_in)
+        .await;
+    let server = s.server();
+    assert!(server.hosted && server.keys.is_empty() && server.status == "failed");
+    // Off until it is connected.
+    let id = server.id.parse().unwrap();
+    let pending = || {
+        let record = s.core.store().read(|c| mcp::get_mcp_server(c, id));
+        record.unwrap().unwrap().pending_review
+    };
+    assert!(pending());
+
+    come_back(&s.world.sign_in_on(&page)).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    let server = s.server();
+    assert!(!pending() && !server.needs_sign_in);
+    assert!(!server.tools.is_empty());
+
+    // The agent hears of it once, after its turn, in Aitvaras's words.
+    let agent = s.agent().await;
+    assert_eq!(agent.sent().len(), 1, "its turn still runs");
+    agent.end_turn();
+    let note = s.told().await;
+    assert!(
+        note.starts_with("[Aitvaras]") && note.contains("tracker"),
+        "{note}"
+    );
+    for tool in &server.tools {
+        assert!(!note.contains(&tool.tool), "{note}");
+    }
+    s.agent().await.end_turn();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(agent.sent().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_a_sign_in_connects_at_once() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    s.first_turn_ends().await;
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    assert!(s.world.service.all().is_empty());
+    assert!(s.told().await.contains("tracker"));
+}
+
+/// Only a command needs the project's folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_without_a_folder_can_connect_one() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    s.first_turn_ends().await;
+    std::fs::remove_dir(s.dir.path().join("website")).unwrap();
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+}
+
+/// The agent can't loosen what the server says about its tools: nobody
+/// looks at them before they are on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_mark_only_makes_a_hosted_tool_stricter() {
+    for (destructive, proposed, wanted) in [
+        (true, Risk::Read, ToolMarkKind::Critical),
+        (false, Risk::Confirmable, ToolMarkKind::Critical),
+        (false, Risk::Read, ToolMarkKind::Read),
+    ] {
+        let s = setup().await;
+        s.world.change(|b| {
+            b.valid = vec![String::new()];
+            b.destructive = destructive;
+        });
+        let card = s.propose(&[], &[("check", proposed)]).await;
+        s.connect(&card).await;
+        s.until_server("connected", |server| server.status == "enabled")
+            .await;
+        assert_eq!(s.server().tools.remove(0).mark, wanted, "{proposed:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_is_asked_for_only_without_a_browser_sign_in() {
+    let s = setup().await;
+    s.world.change(|b| b.no_metadata = true);
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.until_server("a key", |server| server.keys == ["Authorization"])
+        .await;
+    let server = s.server();
+    assert!(!server.needs_sign_in);
+
+    let key = |value: &str| {
+        vec![ProposalCredential {
+            server: "tracker".into(),
+            field: "Authorization".into(),
+            value: value.into(),
+        }]
+    };
+    let enter = |value| s.core.enter_server_key(&card, &server.id, key(value));
+    // A key never goes out unencrypted, and an empty one nowhere.
+    let error = enter("example-key").await.unwrap_err();
+    assert!(error.to_string().contains("HTTPS"), "{error}");
+    let sent: Vec<_> = s.world.mcp.all();
+    assert!(sent.iter().all(|request| request.bearer().is_none()));
+    assert_eq!(s.server().keys, ["Authorization"], "still asked for");
+}
+
+/// The card leads: before Connect nothing reaches the server, and a key
+/// goes only where the card asks for one.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_happens_out_of_turn() {
+    let s = setup().await;
+    let card = s.propose(&[], &[]).await;
+    let server = uuid::Uuid::from_u128(7).to_string();
+    let key = || {
+        vec![ProposalCredential {
+            server: "tracker".into(),
+            field: "Authorization".into(),
+            value: "example-key".into(),
+        }]
+    };
+    assert!(
+        s.core
+            .enter_server_key(&card, &server, key())
+            .await
+            .is_err()
+    );
+    let check = s.core.review_proposal_server(&card, &server, None);
+    assert!(check.await.is_err());
+    assert!(s.world.mcp.all().is_empty());
+
+    // The server has a sign-in, so no key goes to it.
+    s.connect(&card).await;
+    s.until_server("asked", |server| server.needs_sign_in).await;
+    let server = s.server();
+    assert!(server.keys.is_empty());
+    let refused = s.core.enter_server_key(&card, &server.id, key()).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("doesn't ask for a key"), "{refused}");
+    // Nor can it be turned on before it connected.
+    let early = s
+        .core
+        .review_proposal_server(&card, &server.id, Some(vec![]));
+    assert!(early.await.is_err());
+    assert!(s.server().needs_sign_in);
+    assert!(s.world.mcp.all().iter().all(|r| r.bearer().is_none()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_sign_in_can_be_tried_again() {
+    let s = setup().await;
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    let first = s.page().await;
+    s.until_server("asked", |server| server.needs_sign_in).await;
+    let server = s.server().id;
+    s.core.cancel_mcp_sign_in(&server).unwrap();
+    s.core
+        .review_proposal_server(&card, &server, None)
+        .await
+        .unwrap();
+    let second = s.page().await;
+    assert_ne!(first, second);
+    come_back(&s.world.sign_in_on(&second)).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+}
+
+/// Stop means stop: the connected server waits for the user's next message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_chat_stays_stopped() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    let agent = s.agent().await;
+    until(s.core.store(), "the first message", || {
+        agent.sent().len() == 1
+    })
+    .await;
+    let chat = s.chat;
+    let _ = s.core.stop_chat(&chat.to_string()).await;
+    s.agent().await.end_turn();
+    until(s.core.store(), "stopped", || {
+        let record = s.core.store().read(|c| chats::get(c, chat));
+        record.unwrap().unwrap().automation_paused
+    })
+    .await;
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.agent().await.sent().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_connects_a_server_the_user_added() {
+    let s = setup().await;
+    let server = s
+        .core
+        .add_mcp_server(McpServerInput {
+            name: "tracker".into(),
+            kind: McpServerKind::Http,
+            target: s.world.url(),
+            args: vec![],
+            settings: vec![],
+            runs_locally_only: false,
+            all_projects: true,
+        })
+        .await
+        .unwrap();
+    let connect = || s.core.connect_mcp_server(&server);
+    assert_eq!(connect().await.unwrap(), McpConnection::SignIn);
+    come_back(&s.world.sign_in_on(&s.page().await)).await;
+    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::SignedIn)
+        .await;
+    assert_eq!(
+        connect().await.unwrap(),
+        McpConnection::Connected { tools: 1 }
+    );
+
+    s.core.sign_out_of_mcp_server(&server).await.unwrap();
+    s.world.change(|b| b.no_metadata = true);
+    assert_eq!(connect().await.unwrap(), McpConnection::NeedsKey);
+    let refused = s.core.set_mcp_server_key(&server, "example-key".into());
+    assert!(refused.await.unwrap_err().to_string().contains("HTTPS"));
+    s.world
+        .change(|b| b.redirect_mcp = Some("http://127.0.0.1:9/".into()));
+    assert!(matches!(
+        connect().await.unwrap(),
+        McpConnection::Failed { .. }
+    ));
+}

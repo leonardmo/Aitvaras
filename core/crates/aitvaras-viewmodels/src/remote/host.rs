@@ -669,6 +669,14 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::EnterServerKey {
+                proposal,
+                server,
+                keys,
+            } => {
+                core.enter_server_key(&proposal, &server, keys).await?;
+                Reply::Done
+            }
             Action::DecideWorker { creator, id, edit } => {
                 core.worker_decision(&creator, &id, edit, Some(from))
                     .await?;

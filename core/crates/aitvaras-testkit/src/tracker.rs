@@ -201,6 +201,8 @@ pub struct Behaviour {
     pub client_secret: Option<String>,
     /// The tool gives back the token it got.
     pub echo_token: bool,
+    /// Its tool says it destroys things, not that it only reads.
+    pub destructive: bool,
     /// The scope the server wants for the call (403 without it).
     pub wants_scope: Option<String>,
     /// PKCE challenges by code, as the sign-in page saw them.
@@ -227,6 +229,7 @@ impl Default for Behaviour {
             redirect_token: None,
             client_secret: None,
             echo_token: false,
+            destructive: false,
             wants_scope: None,
             codes: HashMap::new(),
             issued: 0,
@@ -474,7 +477,10 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
                 json!({
                     "name": name,
                     "inputSchema": {"type": "object"},
-                    "annotations": {"readOnlyHint": !b.asks_first},
+                    "annotations": {
+                        "readOnlyHint": !b.asks_first && !b.destructive,
+                        "destructiveHint": b.destructive,
+                    },
                 })
             };
             let mut tools = vec![tool("check")];

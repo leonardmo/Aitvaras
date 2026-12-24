@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
+use aitvaras_model::StoredMark;
 use aitvaras_model::settings::{REGISTRY, SettingKind, ValueType};
 use aitvaras_model::{
     ApprovalScope, CONFIGURATION_PROPOSAL_TOOL, DecidedBy, InvocationId, McpTransport, Mode,
@@ -9,9 +10,11 @@ use aitvaras_model::{
     ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, Engine, ToolCall};
-use aitvaras_store::proposals::{self, ChangeRequest, Decision, Proposal, ServerCheck, Status};
+use aitvaras_store::proposals::{
+    self, Asks, ChangeRequest, Decision, Proposal, ServerCheck, Status, Transport,
+};
 use aitvaras_store::{Store, StoreError, activity, mcp, ops, settings};
-use aitvaras_tools::{AitvarasTool, Gateway, LaunchContext, McpSecrets};
+use aitvaras_tools::{AitvarasTool, Gateway, LaunchContext, McpSecrets, UpstreamError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -52,7 +55,7 @@ impl AitvarasTool for ConfigurationTool {
             (
                 CONFIGURATION_PROPOSAL_TOOL,
                 "Draft a configuration proposal",
-                "Change Aitvaras's settings, projects, permissions and MCP servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. Signing in to an MCP server in the browser isn't available in Aitvaras yet: say so when asked, and when you know the server takes nothing else. If the server takes a key, supply only the names of its header or environment fields so the user can fill them on the card. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
+                "Change Aitvaras's settings, projects, permissions and MCP servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. The user signs in to a hosted server in the browser: its card has Connect and then Sign In, and once it is connected you are told and can use its tools. The card asks for a key only if the server has no browser sign-in, so don't ask the user for one; if you know which header or environment fields its key goes into, supply their names. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
                 Risk::ReversibleWrite,
                 proposal_schema(),
             )
@@ -272,6 +275,18 @@ pub struct ProposalChangeView {
     pub before: String,
     pub after: String,
     pub warning: Option<String>,
+    /// For a hosted server, what its card shows instead of the lines above.
+    pub connect: Option<ProposalConnectView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalConnectView {
+    pub name: String,
+    pub address: String,
+    pub scope: String,
+    pub location: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,11 +370,22 @@ impl UserDecision {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct ProposalServerView {
     pub id: String,
     pub name: String,
     pub status: String,
     pub tools: Vec<crate::mcp_servers::ToolMarkView>,
+    /// Hosted servers turn on by themselves once connected.
+    #[serde(default)]
+    pub hosted: bool,
+    /// Waits for a browser sign-in on the device this chat runs on; its
+    /// live state is in `subscribe_mcp_sign_ins` there.
+    #[serde(default)]
+    pub needs_sign_in: bool,
+    /// Header names to ask a key for: only when it has no browser sign-in.
+    #[serde(default)]
+    pub keys: Vec<String>,
 }
 
 impl From<Proposal> for ProposalView {
@@ -378,26 +404,33 @@ impl From<Proposal> for ProposalView {
                 .servers
                 .into_iter()
                 .map(|server| {
+                    let views = |tools: BTreeMap<String, StoredMark>| {
+                        tools
+                            .into_iter()
+                            .map(|(tool, mark)| crate::mcp_servers::ToolMarkView {
+                                tool,
+                                mark: mark.risk.into(),
+                            })
+                            .collect()
+                    };
                     let (status, tools) = match server.check {
                         ServerCheck::Waiting => ("waiting", Vec::new()),
                         ServerCheck::Failed => ("failed", Vec::new()),
-                        ServerCheck::Ready(tools) => (
-                            "ready",
-                            tools
-                                .into_iter()
-                                .map(|(tool, mark)| crate::mcp_servers::ToolMarkView {
-                                    tool,
-                                    mark: mark.risk.into(),
-                                })
-                                .collect(),
-                        ),
-                        ServerCheck::Enabled => ("enabled", Vec::new()),
+                        ServerCheck::Ready(tools) => ("ready", views(tools)),
+                        ServerCheck::Enabled => ("enabled", views(server.tools)),
                     };
                     ProposalServerView {
                         id: server.id.to_string(),
                         name: server.name,
                         status: status.into(),
                         tools,
+                        hosted: server.hosted,
+                        needs_sign_in: server.asks == Some(Asks::SignIn),
+                        keys: if server.asks == Some(Asks::Key) {
+                            server.keys
+                        } else {
+                            Vec::new()
+                        },
                     }
                 })
                 .collect(),
@@ -406,8 +439,12 @@ impl From<Proposal> for ProposalView {
                     .requests
                     .iter()
                     .filter_map(|request| match request {
+                        // A hosted server is asked for a key only if it
+                        // has no browser sign-in.
                         ChangeRequest::AddMcpServer {
-                            name, transport, ..
+                            name,
+                            transport: transport @ Transport::Stdio { .. },
+                            ..
                         } => Some(
                             transport
                                 .fields()
@@ -433,6 +470,12 @@ impl From<Proposal> for ProposalView {
                     before: change.before,
                     after: change.after,
                     warning: change.warning,
+                    connect: change.connect.map(|connect| ProposalConnectView {
+                        name: connect.name,
+                        address: connect.address,
+                        scope: connect.scope,
+                        location: connect.location,
+                    }),
                 })
                 .collect(),
         }
@@ -572,11 +615,7 @@ impl Tool for DecisionCall {
                     choice
                         .credentials
                         .get(&(server.to_owned(), field.to_owned()))
-                        .filter(|value| {
-                            !value.is_empty()
-                                && value.len() <= 16_384
-                                && !value.contains(['\0', '\r', '\n'])
-                        })
+                        .filter(|value| is_credential(value))
                         .ok_or(StoreError::Refused(
                             "Fill in each secure field before approving.",
                         ))
@@ -586,7 +625,9 @@ impl Tool for DecisionCall {
                         .ok_or(StoreError::NotFound("proposal"))?;
                     for request in &proposal.requests {
                         if let ChangeRequest::AddMcpServer {
-                            name, transport, ..
+                            name,
+                            transport: transport @ Transport::Stdio { .. },
+                            ..
                         } = request
                         {
                             for field in transport
@@ -606,16 +647,8 @@ impl Tool for DecisionCall {
                     choice.approve,
                     &|id, server, fields| {
                         for field in fields {
-                            secrets
-                                .save(id, &field.name, credential(server, &field.name)?)
-                                .map_err(|_| {
-                                    StoreError::Refused(if secrets.locked() {
-                                        "This device's saved keys aren't open yet: open Add device \
-                                         in Settings, choose Try Again, then approve again."
-                                    } else {
-                                        "The device's secret store could not save the credential."
-                                    })
-                                })?;
+                            let value = credential(server, &field.name)?;
+                            save_credential(secrets.as_ref(), id, &field.name, value)?;
                         }
                         Ok(())
                     },
@@ -691,9 +724,81 @@ struct ServerAction {
     gateway: Arc<Gateway>,
     chats: Arc<aitvaras_chat::ChatService>,
     definition: ToolDefinition,
+    secrets: Arc<dyn McpSecrets>,
     proposal: Proposal,
     server: Uuid,
-    picks: Option<BTreeMap<String, Risk>>,
+    step: ServerStep,
+}
+
+/// What the user's control does with an approved server.
+pub(crate) enum ServerStep {
+    Check,
+    TurnOn(BTreeMap<String, Risk>),
+    /// The key's headers, by name.
+    Keys(BTreeMap<String, Zeroizing<String>>),
+}
+
+impl ServerStep {
+    pub(crate) fn turn_on(picks: Vec<ProposalToolChoice>) -> Result<Self, CoreError> {
+        picks
+            .into_iter()
+            .map(|choice| {
+                let risk = choice.risk.parse().map_err(|_| CoreError::Invalid {
+                    message: "Invalid tool permission.".into(),
+                })?;
+                Ok((choice.name, risk))
+            })
+            .collect::<Result<_, _>>()
+            .map(Self::TurnOn)
+    }
+
+    pub(crate) fn keys(keys: Vec<ProposalCredential>) -> Self {
+        let value = |field: &str, value: String| {
+            if field.eq_ignore_ascii_case("authorization") {
+                bearer(value)
+            } else {
+                Zeroizing::new(Zeroizing::new(value).trim().to_owned())
+            }
+        };
+        Self::Keys(
+            keys.into_iter()
+                .filter(|key| !key.value.trim().is_empty())
+                .map(|key| (key.field.clone(), value(&key.field, key.value)))
+                .collect(),
+        )
+    }
+}
+
+/// A bare key in `Authorization` is a bearer token, as MCP servers expect
+/// it.
+pub(crate) fn bearer(key: String) -> Zeroizing<String> {
+    let key = Zeroizing::new(key);
+    let key = key.trim();
+    Zeroizing::new(if key.is_empty() || key.contains(' ') {
+        key.to_owned()
+    } else {
+        format!("Bearer {key}")
+    })
+}
+
+pub(crate) fn is_credential(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 16_384 && !value.contains(['\0', '\r', '\n'])
+}
+
+pub(crate) fn save_credential(
+    secrets: &dyn McpSecrets,
+    server: Uuid,
+    field: &str,
+    value: &str,
+) -> Result<(), StoreError> {
+    secrets.save(server, field, value).map_err(|_| {
+        StoreError::Refused(if secrets.locked() {
+            "This device's saved keys aren't open yet: open Add device in Settings, choose Try \
+             Again, then try again."
+        } else {
+            "The device's secret store could not save the credential."
+        })
+    })
 }
 
 impl fmt::Debug for ServerAction {
@@ -717,7 +822,24 @@ impl Tool for ServerAction {
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
         let proposal = self.proposal.id;
         let server = self.server;
-        if let Some(picks) = &self.picks {
+        if let ServerStep::Keys(keys) = &self.step {
+            let (keys, secrets) = (keys.clone(), self.secrets.clone());
+            self.store
+                .write(move |ctx| {
+                    proposals::add_keys(ctx, proposal, server, &|id, _, fields| {
+                        for field in fields {
+                            let value = keys
+                                .get(&field.name)
+                                .filter(|value| is_credential(value))
+                                .ok_or(StoreError::Refused("Enter the server's key."))?;
+                            save_credential(secrets.as_ref(), id, &field.name, value)?;
+                        }
+                        Ok(())
+                    })
+                })
+                .await
+                .map_err(|error| ToolError::Failed(error.to_string()))?;
+        } else if let ServerStep::TurnOn(picks) = &self.step {
             let picks = picks.clone();
             self.store
                 .write(move |ctx| proposals::activate(ctx, proposal, server, &picks))
@@ -732,26 +854,46 @@ impl Tool for ServerAction {
             .await
             .map_err(|_| ToolError::Failed("The connection check stopped.".into()))?
             .map_err(|error| ToolError::Failed(error.to_string()))?;
-            let result = if let Ok(folder) = self.chats.folder(target.project).await {
-                self.gateway
-                    .check_server(&target.record, &folder)
-                    .await
-                    .ok()
+            let review = self
+                .proposal
+                .servers
+                .iter()
+                .find(|review| review.id == server)
+                .ok_or_else(|| ToolError::Failed("The connection check stopped.".into()))?;
+            // Only a command runs in the project's folder, so a hosted
+            // server connects without one too.
+            let place = if review.hosted {
+                ProjectId::GENERAL
             } else {
-                None
+                target.project
             };
-            let result = result.filter(|tools| tools.len() <= 100).map(|tools| {
-                tools
+            let result = match self.chats.folder(place).await {
+                Ok(folder) => self.gateway.check_server(&target.record, &folder).await,
+                Err(_) => Err(UpstreamError::Closed),
+            };
+            let result = match result {
+                Ok(tools) if tools.len() <= 100 => Ok(tools
                     .into_iter()
                     .map(|(name, mut mark)| {
-                        if let Some(risk) = target.marks.get(&name) {
+                        if let Some(risk) = target.marks.get(&name)
+                            // A hosted server turns on without a second
+                            // look at its tools: the stricter mark counts.
+                            && (!review.hosted || (*risk as u8) > (mark.risk as u8))
+                        {
                             mark.risk = *risk;
                         }
                         (name, mark)
                     })
-                    .collect()
-            });
-            let connected = result.is_some();
+                    .collect()),
+                Ok(_) => Err(None),
+                Err(UpstreamError::SignIn) => Err(Some(Asks::SignIn)),
+                // The agent knew of a key, and without one it doesn't work.
+                Err(_) if review.keys != ["Authorization"] && !review.keys.is_empty() => {
+                    Err(Some(Asks::Key))
+                }
+                Err(_) => Err(None),
+            };
+            let connected = result.is_ok();
             self.store
                 .write(move |ctx| proposals::checked(ctx, proposal, server, result))
                 .await
@@ -777,28 +919,14 @@ pub(crate) async fn review_server(
     gateway: Arc<Gateway>,
     proposal: Proposal,
     server: Uuid,
-    picks: Option<Vec<ProposalToolChoice>>,
+    step: ServerStep,
 ) -> Result<(), CoreError> {
     let invalid = |message: String| CoreError::Invalid { message };
-    let title = if picks.is_some() {
-        "Turn on reviewed MCP server"
-    } else {
-        "Check approved MCP server"
+    let title = match &step {
+        ServerStep::Check => "Check approved MCP server",
+        ServerStep::TurnOn(_) => "Turn on approved MCP server",
+        ServerStep::Keys(_) => "Save the key of an approved MCP server",
     };
-    let picks = picks
-        .map(|choices| {
-            choices
-                .into_iter()
-                .map(|choice| {
-                    let risk = choice
-                        .risk
-                        .parse()
-                        .map_err(|_| invalid("Invalid tool permission.".into()))?;
-                    Ok((choice.name, risk))
-                })
-                .collect::<Result<BTreeMap<_, _>, CoreError>>()
-        })
-        .transpose()?;
     let mut provenance = proposal.provenance.clone();
     provenance.trigger = Trigger::User;
     let call = ToolCall {
@@ -824,7 +952,8 @@ pub(crate) async fn review_server(
         definition,
         proposal,
         server,
-        picks,
+        step,
+        secrets: core.mcp_secrets.clone(),
     });
     match core.engine().invoke_tool(invocation, tool, call).await {
         Ok(CallResult::Succeeded(_)) => Ok(()),
@@ -936,7 +1065,8 @@ mod tests {
                     {"kind": "setting", "setting": "appearance.mode", "value": "dark"},
                     {"kind": "create_project", "name": "Example project"},
                     {"kind": "add_mcp_server", "name": "example", "scope": {"kind": "all_projects"},
-                     "transport": {"type": "http", "url": "https://mcp.example.org", "headers": [{"name": "Authorization"}]}}
+                     "transport": {"type": "stdio", "command": "example-mcp", "args": [],
+                                   "environment": [{"name": "EXAMPLE_TOKEN"}]}}
                 ]
             }}}),
         )
@@ -977,20 +1107,21 @@ mod tests {
                 .status,
             Status::Pending
         );
+        // A command needs its secrets before it runs.
         assert!(
             core.decide_proposal(&proposal.id.to_string(), 1, true, vec![])
                 .await
                 .is_err()
         );
         assert_eq!(setting(), "system");
-        let fixture_value = "Bearer fixture-only";
+        let fixture_value = "fixture-only";
         core.decide_proposal(
             &proposal.id.to_string(),
             1,
             true,
             vec![ProposalCredential {
                 server: "example".into(),
-                field: "Authorization".into(),
+                field: "EXAMPLE_TOKEN".into(),
                 value: fixture_value.into(),
             }],
         )
@@ -999,7 +1130,7 @@ mod tests {
         assert_eq!(setting(), "dark");
         let server = store.read(mcp::list_mcp_servers).unwrap().remove(0);
         assert_eq!(
-            secrets.get(server.id, "Authorization").unwrap().as_str(),
+            secrets.get(server.id, "EXAMPLE_TOKEN").unwrap().as_str(),
             fixture_value
         );
         assert!(

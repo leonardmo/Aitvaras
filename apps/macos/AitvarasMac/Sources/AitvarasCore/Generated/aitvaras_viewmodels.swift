@@ -9863,14 +9863,22 @@ public struct ProposalChangeView: Equatable, Hashable {
     public var before: String
     public var after: String
     public var warning: String?
+    /**
+     * For a hosted server, what its card shows instead of the lines above.
+     */
+    public var connect: ProposalConnectView?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(label: String, before: String, after: String, warning: String?) {
+    public init(label: String, before: String, after: String, warning: String?, 
+        /**
+         * For a hosted server, what its card shows instead of the lines above.
+         */connect: ProposalConnectView?) {
         self.label = label
         self.before = before
         self.after = after
         self.warning = warning
+        self.connect = connect
     }
 
     
@@ -9892,7 +9900,8 @@ public struct FfiConverterTypeProposalChangeView: FfiConverterRustBuffer {
                 label: FfiConverterString.read(from: &buf), 
                 before: FfiConverterString.read(from: &buf), 
                 after: FfiConverterString.read(from: &buf), 
-                warning: FfiConverterOptionString.read(from: &buf)
+                warning: FfiConverterOptionString.read(from: &buf), 
+                connect: FfiConverterOptionTypeProposalConnectView.read(from: &buf)
         )
     }
 
@@ -9901,6 +9910,7 @@ public struct FfiConverterTypeProposalChangeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.before, into: &buf)
         FfiConverterString.write(value.after, into: &buf)
         FfiConverterOptionString.write(value.warning, into: &buf)
+        FfiConverterOptionTypeProposalConnectView.write(value.connect, into: &buf)
     }
 }
 
@@ -9917,6 +9927,68 @@ public func FfiConverterTypeProposalChangeView_lift(_ buf: RustBuffer) throws ->
 #endif
 @Sendable public func FfiConverterTypeProposalChangeView_lower(_ value: ProposalChangeView) -> RustBuffer {
     return FfiConverterTypeProposalChangeView.lower(value)
+}
+
+
+public struct ProposalConnectView: Equatable, Hashable {
+    public var name: String
+    public var address: String
+    public var scope: String
+    public var location: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, address: String, scope: String, location: String) {
+        self.name = name
+        self.address = address
+        self.scope = scope
+        self.location = location
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalConnectView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalConnectView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalConnectView {
+        return
+            try ProposalConnectView(
+                name: FfiConverterString.read(from: &buf), 
+                address: FfiConverterString.read(from: &buf), 
+                scope: FfiConverterString.read(from: &buf), 
+                location: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalConnectView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.address, into: &buf)
+        FfiConverterString.write(value.scope, into: &buf)
+        FfiConverterString.write(value.location, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalConnectView_lift(_ buf: RustBuffer) throws -> ProposalConnectView {
+    return try FfiConverterTypeProposalConnectView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalConnectView_lower(_ value: ProposalConnectView) -> RustBuffer {
+    return FfiConverterTypeProposalConnectView.lower(value)
 }
 
 
@@ -10037,14 +10109,40 @@ public struct ProposalServerView: Equatable, Hashable {
     public var name: String
     public var status: String
     public var tools: [ToolMarkView]
+    /**
+     * Hosted servers turn on by themselves once connected.
+     */
+    public var hosted: Bool
+    /**
+     * Waits for a browser sign-in on the device this chat runs on; its
+     * live state is in `subscribe_mcp_sign_ins` there.
+     */
+    public var needsSignIn: Bool
+    /**
+     * Header names to ask a key for: only when it has no browser sign-in.
+     */
+    public var keys: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, status: String, tools: [ToolMarkView]) {
+    public init(id: String, name: String, status: String, tools: [ToolMarkView], 
+        /**
+         * Hosted servers turn on by themselves once connected.
+         */hosted: Bool, 
+        /**
+         * Waits for a browser sign-in on the device this chat runs on; its
+         * live state is in `subscribe_mcp_sign_ins` there.
+         */needsSignIn: Bool, 
+        /**
+         * Header names to ask a key for: only when it has no browser sign-in.
+         */keys: [String]) {
         self.id = id
         self.name = name
         self.status = status
         self.tools = tools
+        self.hosted = hosted
+        self.needsSignIn = needsSignIn
+        self.keys = keys
     }
 
     
@@ -10066,7 +10164,10 @@ public struct FfiConverterTypeProposalServerView: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 status: FfiConverterString.read(from: &buf), 
-                tools: FfiConverterSequenceTypeToolMarkView.read(from: &buf)
+                tools: FfiConverterSequenceTypeToolMarkView.read(from: &buf), 
+                hosted: FfiConverterBool.read(from: &buf), 
+                needsSignIn: FfiConverterBool.read(from: &buf), 
+                keys: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -10075,6 +10176,9 @@ public struct FfiConverterTypeProposalServerView: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterString.write(value.status, into: &buf)
         FfiConverterSequenceTypeToolMarkView.write(value.tools, into: &buf)
+        FfiConverterBool.write(value.hosted, into: &buf)
+        FfiConverterBool.write(value.needsSignIn, into: &buf)
+        FfiConverterSequenceString.write(value.keys, into: &buf)
     }
 }
 
@@ -14555,6 +14659,101 @@ public func FfiConverterTypeMarkerTone_lift(_ buf: RustBuffer) throws -> MarkerT
 #endif
 @Sendable public func FfiConverterTypeMarkerTone_lower(_ value: MarkerTone) -> RustBuffer {
     return FfiConverterTypeMarkerTone.lower(value)
+}
+
+
+
+/**
+ * What came of trying a server from Settings.
+ */
+
+public enum McpConnection: Equatable, Hashable {
+    
+    case connected(tools: UInt32
+    )
+    /**
+     * Its page is ready to open: see `subscribe_mcp_sign_ins`.
+     */
+    case signIn
+    /**
+     * It has no browser sign-in, so it takes a key.
+     */
+    case needsKey
+    case failed(problem: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension McpConnection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
+    typealias SwiftType = McpConnection
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpConnection {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .connected(tools: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 2: return .signIn
+        
+        case 3: return .needsKey
+        
+        case 4: return .failed(problem: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: McpConnection, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .connected(tools):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt32.write(tools, into: &buf)
+            
+        
+        case .signIn:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .needsKey:
+            writeInt(&buf, Int32(3))
+        
+        
+        case let .failed(problem):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(problem, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpConnection_lift(_ buf: RustBuffer) throws -> McpConnection {
+    return try FfiConverterTypeMcpConnection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpConnection_lower(_ value: McpConnection) -> RustBuffer {
+    return FfiConverterTypeMcpConnection.lower(value)
 }
 
 
@@ -19449,6 +19648,30 @@ fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeNetworkView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeProposalConnectView: FfiConverterRustBuffer {
+    typealias SwiftType = ProposalConnectView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProposalConnectView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProposalConnectView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

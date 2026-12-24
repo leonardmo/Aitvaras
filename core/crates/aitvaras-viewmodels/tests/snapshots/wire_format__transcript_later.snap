@@ -220,11 +220,29 @@ expression: later
               "label": "Light or dark",
               "before": "system",
               "after": "dark",
-              "warning": null
+              "warning": null,
+              "connect": {
+                "name": "tracker",
+                "address": "https://mcp.example.com/mcp",
+                "scope": "This project",
+                "location": "this device"
+              }
             }
           ],
           "fields": [],
-          "servers": []
+          "servers": [
+            {
+              "id": "00000000-0000-0000-0000-00000000000b",
+              "name": "tracker",
+              "status": "unchecked",
+              "tools": [],
+              "hosted": true,
+              "needsSignIn": false,
+              "keys": [
+                "Authorization"
+              ]
+            }
+          ]
         }
       ],
       "queuePaused": false,

@@ -48,6 +48,7 @@ pub use oauth::{Prompt, SignInError, SignInState};
 pub use own::AitvarasTool;
 pub use secrets::{McpSecrets, MemorySecrets, SecretWriteError};
 pub use upstream::Timeouts;
+pub use upstream::UpstreamError;
 
 /// The tool that searches the current tools by name and description.
 pub const FIND_TOOLS: &str = "find_tools";

@@ -51,8 +51,15 @@ struct ChatPane: View {
                 }
                 let proposals = chat.transcript.state.live.proposals
                 if !proposals.isEmpty {
-                    ConfigurationProposals(proposals: proposals, target: chat.target)
+                    ConfigurationProposals(
+                        proposals: proposals, target: chat.target, settings: session.settings,
+                        device: session.name(of: chat.place))
                         .id(ObjectIdentifier(chat))
+                }
+                if chat.place == .mac, let project = summary?.projectId {
+                    ForEach(session.settings.endedSignIns(in: project), id: \.id) { server in
+                        SignInAgainCard(server: server, settings: session.settings)
+                    }
                 }
                 // Cards the policy asks for on this chat's gateway calls
                 // (run_outside_sandbox and other Aitvaras tools). Shown

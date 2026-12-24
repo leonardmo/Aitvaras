@@ -11,8 +11,10 @@ Notable changes per release. The format follows
 
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
-- MCP servers: Aitvaras can sign in to a hosted server in the browser and keep
-  the sign-in in the device's secret store. The button for it follows.
+- Connect a hosted MCP server from one card in the chat, or with Add Server in
+  Settings: sign in in the browser, see its tools, and the agent carries on. A
+  key is asked for only if the server has no browser sign-in, and a sign-in
+  that ended shows a card with Sign In Again.
 
 ### Changed
 

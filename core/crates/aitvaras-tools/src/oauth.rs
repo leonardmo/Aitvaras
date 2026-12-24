@@ -664,8 +664,10 @@ impl SignIns {
         self: &Arc<Self>,
         record: &McpServerRecord,
     ) -> Result<Prompt, SignInError> {
-        let account = self.account(record).ok_or(SignInError::Unsupported)?;
-        let McpTransport::Http { url, .. } = &record.definition.transport else {
+        let (Some(account), McpTransport::Http { url, .. }) =
+            (self.account(record), &record.definition.transport)
+        else {
+            self.set(record.id, SignInState::Failed(SignInError::Unsupported));
             return Err(SignInError::Unsupported);
         };
         // Before the user signs in for nothing.
