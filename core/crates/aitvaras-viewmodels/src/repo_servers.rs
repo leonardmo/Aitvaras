@@ -262,10 +262,10 @@ fn plain_args(args: &[String], env: &BTreeMap<String, Value>) -> bool {
 fn plain(text: &str) -> bool {
     let (address, version) = split_version(text);
     match address.split_once("://") {
-        Some((scheme, _)) => {
+        Some(_) => {
             // `http://name:1234@5` isn't a version.
             let versioned = !version || address.matches('/').count() > 2;
-            matches!(scheme, "http" | "https" | "git+https") && versioned && plain_address(address)
+            versioned && plain_address(address.strip_prefix("git+").unwrap_or(address))
         }
         // An image's `name:1.2`; `name:1234` could be a login.
         None => match address.split_once(':') {
@@ -309,7 +309,10 @@ fn plain_path(path: &str) -> bool {
 
 /// `https://host:port/path`: no login, query or fragment.
 fn plain_address(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
         return false;
     };
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -478,6 +481,9 @@ mod tests {
             json!(["--github-pat", "hunter2"]),
             json!(["--pin", "1234"]),
             json!(["--anything", "hunter2"]),
+            json!(["--token-hunter2"]),
+            json!(["--0a1b2c3d4e5f6a7b8c9d"]),
+            json!(["db://db.example.com/x"]),
             json!(["--headers", "X-Example:hunter2"]),
             json!(["dbPw/hunter2"]),
             json!(["--connect", "scott/hunter2@db.example.com:1521/app"]),
@@ -522,6 +528,7 @@ mod tests {
             "https://mcp.example.com/x=hunter2/mcp",
             "https://mcp.example.com\\token\\hunter2",
             "https://token-hunter2.example.com/mcp",
+            "https:/mcp.example.com/?apiKey=hunter2&n=http://x.example/",
         ] {
             let entry = json!({"a": {"type": "http", "url": url}});
             assert!(names(entry).is_empty(), "{url}");
@@ -543,7 +550,8 @@ mod tests {
                 "broken": web("https://mcp.example.com\n.evil.example/"),
                 "plain": web("http://mcp.example.com/"),
                 "file": web("file:///etc/hosts"),
-                "lookalike": run(json!(["--registry=https://registry.ex\u{430}mple.com"])),
+                "lookalike": run(json!(["--url=https://registry.ex\u{430}mple.com"])),
+                "lookalike-host": web("https://ex\u{430}mple.com/"),
                 "unsafe": {"type": "http", "url": "http://localhost:3000/mcp", "headers": {"X-Api-Key": "abc"}},
                 "setting": {"type": "http", "url": "https://mcp.example.com/", "headers": {"X-Example-Readonly": "true"}},
                 "sse": {"type": "sse", "url": "https://mcp.example.com/"},
