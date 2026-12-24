@@ -1005,6 +1005,9 @@ fn kind(tool: &str) -> ActivityKind {
     if aitvaras_model::is_open_page(tool) {
         return ActivityKind::Web;
     }
+    if aitvaras_model::is_run_with_hosts(tool) {
+        return ActivityKind::Terminal;
+    }
     match tool.to_ascii_lowercase().as_str() {
         "bash" | "shell" | "bashoutput" | "killshell" => ActivityKind::Terminal,
         "read" | "notebookread" => ActivityKind::Read,

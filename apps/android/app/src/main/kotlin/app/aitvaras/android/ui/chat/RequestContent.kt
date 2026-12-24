@@ -28,6 +28,11 @@ data class RequestContent(
     val stopped: String? = null,
     /** Why the reviewer couldn't judge this call at all, such as one too long for it: a note, not a risk. */
     val unreviewed: String? = null,
+    /**
+     * What the button that remembers the answer says. For a command with
+     * hosts of its own it opens the hosts, and later commands still ask.
+     */
+    val always: String = "Always allow in this project",
 ) {
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 
@@ -45,17 +50,22 @@ data class RequestContent(
 
         /**
          * [title] names the tool when nothing better is known; [detail] is
-         * its input as JSON, which can be cut off at the end.
+         * its input as JSON, which can be cut off at the end. [hosts]: what
+         * this one command would reach, as the core says.
          */
-        fun of(tool: String, summary: String, detail: String, warnings: List<String>, blocked: String? = null, title: String? = null): RequestContent {
+        fun of(
+            tool: String, summary: String, detail: String, warnings: List<String>, blocked: String? = null, title: String? = null,
+            hosts: List<String> = emptyList(),
+        ): RequestContent {
             val plain = withoutAgent(tool)
             val name = plainName(plain)
             val outside = plain in outsideTools
+            val withHosts = hosts.isNotEmpty()
             val lower = plain.lowercase()
             val input = parse(detail)
             val stopped = blocked?.let(::visible)?.takeIf { it.isNotEmpty() }
 
-            val line = if (outside || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
+            val line = if (outside || withHosts || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
             if (input != null && line != null) {
                 val rest = input.toMutableMap()
                 rest.remove("command")
@@ -70,10 +80,15 @@ data class RequestContent(
                     }
                 }
                 return RequestContent(
-                    symbol = if (outside) R.drawable.sym_gpp_maybe else R.drawable.sym_terminal,
-                    title = if (outside) OUTSIDE_TITLE else "Run a command",
+                    symbol = if (outside) R.drawable.sym_gpp_maybe else if (withHosts) R.drawable.sym_language else R.drawable.sym_terminal,
+                    title = if (outside) OUTSIDE_TITLE else if (withHosts) plain else "Run a command",
                     reason = reason, command = visible(line), detail = lines(rest), warnings = warnings,
                     alwaysRisky = outside, stopped = stopped,
+                    always = when (hosts.size) {
+                        0 -> "Always allow in this project"
+                        1 -> "Always allow this host"
+                        else -> "Always allow these hosts"
+                    },
                 )
             }
 

@@ -112,6 +112,7 @@ async fn each_stage_is_a_fresh_run_that_is_shut_down() {
             command: "rm -rf ~".into(),
             cwd: None,
             warnings: vec![CommandWarning::DeletesFiles],
+            hosts: vec![],
         },
     };
     let review = Reviewer::new(model).review(&input, &|_| {}).await;

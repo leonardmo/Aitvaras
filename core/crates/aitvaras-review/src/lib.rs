@@ -59,6 +59,9 @@ pub enum Call {
         command: String,
         cwd: Option<String>,
         warnings: Vec<CommandWarning>,
+        /// Hosts beyond the sandbox's usual ones that this command alone
+        /// would reach (D31).
+        hosts: Vec<String>,
     },
     /// A tool through the gateway or an MCP server.
     Tool {
@@ -74,6 +77,7 @@ impl Default for Call {
             command: String::new(),
             cwd: None,
             warnings: Vec::new(),
+            hosts: Vec::new(),
         }
     }
 }
@@ -308,6 +312,7 @@ mod tests {
                 command: "rm -rf target".into(),
                 cwd: Some("/home/user/project".into()),
                 warnings: vec![CommandWarning::DeletesFiles],
+                hosts: vec![],
             },
         }
     }
@@ -444,6 +449,7 @@ mod tests {
             ),
             cwd: None,
             warnings: vec![],
+            hosts: vec![],
         };
         let review = Reviewer::new(&model).review(&long, &|_| {}).await;
         assert_eq!(

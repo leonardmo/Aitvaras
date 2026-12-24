@@ -19,6 +19,11 @@ Notable changes per release. The format follows
   files, the tests that ran and what is still open.
 - **Agents read any public web page:** Aitvaras opens it for them, without a
   card in Auto. Pages on your own device or network stay closed.
+- **Commands can reach other hosts:** an agent can ask to run one command with
+  the hosts it needs, such as a download. In Auto the reviewer lets ordinary
+  downloads through without a card. Sending your data, paste services and
+  running a download come to you. The host is open for that one command only,
+  unless you choose "Always allow this host".
 - **Web access** in Settings, Chats turns web search and page reading off.
 
 ### Changed

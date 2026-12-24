@@ -33,7 +33,7 @@ pub const POLICY_NAME: &str = "sandbox.run_outside";
 /// How long a command may run unless the agent asks for less.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The longest timeout an agent can ask for.
-const MAX_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 /// The most output kept from each of stdout and stderr.
 const MAX_OUTPUT: usize = 32 * 1024;
 /// The longest command shown in the one-line description.
@@ -118,7 +118,7 @@ impl Request {
             .and_then(Value::as_str)
             .map(str::trim);
         if reason.is_none_or(str::is_empty) {
-            return Err("`reason` must say why the command has to run outside the sandbox.".into());
+            return Err("`reason` must say why the command needs this, for the user.".into());
         }
         let timeout = match arguments.get("timeout_seconds") {
             None | Some(Value::Null) => DEFAULT_TIMEOUT,
@@ -174,8 +174,8 @@ impl RunOutside {
     }
 }
 
-/// The variables a command outside gets, from `vars`.
-pub(crate) fn passed_env(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
+/// The variables a command Aitvaras runs for an agent gets, from `vars`.
+pub fn passed_env(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
     vars.filter(|(key, _)| PASSED_ENV.contains(&key.as_str()))
         .collect()
 }
@@ -187,14 +187,10 @@ impl Tool for RunOutside {
     }
 
     fn describe(&self, _input: &Value) -> String {
-        let command = &self.request.command;
-        let shown: String = command.chars().take(DESCRIBE_COMMAND).collect();
-        let more = if shown.len() < command.len() {
-            "…"
-        } else {
-            ""
-        };
-        format!("Outside the sandbox, with your full access: `{shown}{more}`")
+        format!(
+            "Outside the sandbox, with your full access: `{}`",
+            shown(&self.request.command)
+        )
     }
 
     fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
@@ -202,58 +198,95 @@ impl Tool for RunOutside {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
-        let mut child = spawn::spawn(&Command {
-            program: PathBuf::from("/bin/sh"),
-            args: vec!["-c".into(), self.request.command.clone()],
-            cwd: self.cwd.clone(),
-            env: self.env.clone(),
-        })
-        .map_err(|e| ToolError::Failed(format!("couldn't start the command: {e}")))?;
-        // No input: a command that waits for some sees end of file.
-        drop(child.stdin.take());
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let collect = async {
-            let (out, err) = tokio::join!(read_capped(stdout), read_capped(stderr));
-            let status = child.wait().await;
-            (out, err, status)
-        };
-        let (out, err, status) = match tokio::time::timeout(self.request.timeout, collect).await {
-            Ok(done) => done,
-            Err(_) => {
-                // The child drops when this returns, which kills its group.
-                let text = format!(
-                    "The command didn't finish within {} seconds and was stopped.",
-                    self.request.timeout.as_secs()
-                );
-                *self
-                    .result
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text.clone());
-                return Err(ToolError::Failed(text));
-            }
-        };
-        let code = status
-            .map_err(|e| ToolError::Failed(format!("lost the command's exit status: {e}")))?
-            .code();
-        let exit = code.map_or_else(
-            || "killed by a signal".to_owned(),
-            |c| format!("exit code {c}"),
-        );
-        let text = format!("{exit}\n--- stdout ---\n{out}\n--- stderr ---\n{err}");
+        let ended = execute(
+            &Command {
+                program: PathBuf::from("/bin/sh"),
+                args: vec!["-c".into(), self.request.command.clone()],
+                cwd: self.cwd.clone(),
+                env: self.env.clone(),
+            },
+            self.request.timeout,
+        )
+        .await?;
         *self
             .result
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text);
-        if code == Some(0) {
-            Ok(ToolOutput {
-                summary: format!("Ran outside the sandbox ({exit})"),
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ended.text.clone());
+        ended.outcome("Ran outside the sandbox")
+    }
+}
+
+/// The command as the one-line description shows it.
+pub(crate) fn shown(command: &str) -> String {
+    let shown: String = command.chars().take(DESCRIBE_COMMAND).collect();
+    let more = if shown.len() < command.len() {
+        "…"
+    } else {
+        ""
+    };
+    format!("{shown}{more}")
+}
+
+/// A command that ran.
+pub(crate) struct Ended {
+    /// How it ended; `None` when it was stopped after its time.
+    exit: Option<String>,
+    /// What it printed, for the agent.
+    pub(crate) text: String,
+    succeeded: bool,
+}
+
+impl Ended {
+    /// For the policy and the log, which don't keep the output.
+    pub(crate) fn outcome(self, done: &str) -> Result<ToolOutput, ToolError> {
+        match self.exit {
+            Some(exit) if self.succeeded => Ok(ToolOutput {
+                summary: format!("{done} ({exit})"),
                 detail: None,
-            })
-        } else {
-            Err(ToolError::Failed(format!("the command ended with {exit}")))
+            }),
+            Some(exit) => Err(ToolError::Failed(format!("the command ended with {exit}"))),
+            None => Err(ToolError::Failed(self.text)),
         }
     }
+}
+
+/// Runs `command` to its end or for `timeout`, whichever comes first, and
+/// ends everything it started in its group.
+pub(crate) async fn execute(command: &Command, timeout: Duration) -> Result<Ended, ToolError> {
+    let mut child = spawn::spawn(command)
+        .map_err(|e| ToolError::Failed(format!("couldn't start the command: {e}")))?;
+    // No input: a command that waits for some sees end of file.
+    drop(child.stdin.take());
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let collect = async {
+        let (out, err) = tokio::join!(read_capped(stdout), read_capped(stderr));
+        let status = child.wait().await;
+        (out, err, status)
+    };
+    let Ok((out, err, status)) = tokio::time::timeout(timeout, collect).await else {
+        // The child drops when this returns, which kills its group.
+        return Ok(Ended {
+            exit: None,
+            text: format!(
+                "The command didn't finish within {} seconds and was stopped.",
+                timeout.as_secs()
+            ),
+            succeeded: false,
+        });
+    };
+    let code = status
+        .map_err(|e| ToolError::Failed(format!("lost the command's exit status: {e}")))?
+        .code();
+    let exit = code.map_or_else(
+        || "killed by a signal".to_owned(),
+        |c| format!("exit code {c}"),
+    );
+    Ok(Ended {
+        text: format!("{exit}\n--- stdout ---\n{out}\n--- stderr ---\n{err}"),
+        exit: Some(exit),
+        succeeded: code == Some(0),
+    })
 }
 
 /// Reads a stream to the end, keeping at most [`MAX_OUTPUT`] bytes.
