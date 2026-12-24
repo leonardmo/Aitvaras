@@ -10,8 +10,8 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
 | Claude Code | `claude` stream-json + control protocol (permissions, MCP, plan, questions) | peers with the CLI |
 | Codex | `codex app-server` | peers with the CLI |
 | GitHub Copilot | Copilot CLI over ACP | peers with the CLI |
-| opencode (local coding) | `opencode serve` HTTP API, local models only | peers with the CLI and a local model server |
-| Other agents | ACP | peers with the CLI |
+| Goose (local coding, [local-models.md](local-models.md)) | ACP, ships with Aitvaras | Mac and server peers with a local model |
+| opencode and other harnesses | ACP | peers with the harness |
 
 - **Each agent declares a capability table**, with one entry per feature:
   attachments, native resume, native fork, native compaction, plan mode,
@@ -69,7 +69,7 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
   pending wake-ups last) and resume their native session on the next Send.
 - **The built-in agent** handles assistant work, voice, background jobs and
   devices without CLI agents. It is not a coding harness: local coding goes
-  through opencode, sandboxed to the project folders and loopback-only.
+  through Goose or another ACP harness ([local-models.md](local-models.md)).
 - **The sandbox** is Aitvaras's own, the same for every agent and provider
   (D31). See "Sandbox" below.
 
@@ -212,10 +212,10 @@ title generation, routine review, drafting a proposal, and the like.
 
 - Per task (chat, voice, triage, titles, extraction, consolidation, planning,
   embeddings), the user chooses a provider + model with a local fallback.
-- **Local model sources:** the built-in MLX engine on the Mac, plus Ollama, LM
-  Studio and llama.cpp servers on loopback. On Android, LiteRT or llama.cpp.
+- **Local model sources:** the user's own Ollama, LM Studio and llama.cpp
+  servers, later a llama.cpp server Aitvaras installs. On Android, LiteRT or llama.cpp.
   Paired devices offer theirs over the mesh (`inference`, D7), usable by the
-  built-in agent and opencode; they count as local.
+  built-in agent and the local harnesses; they count as local.
   - Each source reports its models and status.
   - Nothing is downloaded or bundled without the user asking.
 - **The router enforces scopes:** a task that touches local-only data never

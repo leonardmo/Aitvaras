@@ -354,29 +354,32 @@ format (UUIDv7) and ownership and version fields from the start.
 - Aitvaras knows a list of agents:
   - **The built-in agent:** a small agent loop in the core that works with any
     model.
-  - **External agents:** Claude Code, Codex, GitHub Copilot, opencode for local
+  - **External agents:** Claude Code, Codex, GitHub Copilot, Goose for local
     coding, others.
 - **For each job the user picks the backend:** chat, voice, mail triage,
   memory consolidation, scheduled work. If the chosen backend isn't available
   (offline, iOS, local-only mode), the built-in agent takes over.
 - **The built-in agent is not a coding harness.** It's for assistant work,
   voice, background jobs, devices without CLI agents, and local-only mode.
-  Local coding uses an open-source harness (opencode) as an external agent,
-  sandboxed to the project folders. Building a second coding harness stays
-  rejected.
+  Building a second coding harness stays rejected.
+- **Local coding uses an open-source harness** as an external agent, through
+  one ACP adapter with a small launch profile per harness. Goose is the tested
+  default, because it starts in Aitvaras's sandbox (D31) and asks before every
+  call; opencode comes second. The user can add any other ACP harness. It is
+  labelled untested, since ACP doesn't make a harness ask, and has the same
+  modes and abilities: limits would make it useless.
 - **External agents run over their most complete native interface:**
   - Claude Code: stream-json plus its control protocol.
   - Codex: `app-server`.
-  - Copilot: ACP.
-  - opencode: its HTTP API.
-  ACP is the fallback for agents with nothing better.
+  - Copilot, Goose, opencode and any other harness: ACP.
 - **Every chat feature has a generic version that works with every agent.** A
   native version is only an upgrade. When it fails, Aitvaras falls back to the
   generic version with a quiet note in the chat.
 - **Each agent declares what it supports in one capability table.** There are
   no scattered per-provider checks.
 
-→ [features/agents.md](features/agents.md)
+→ [features/agents.md](features/agents.md),
+[features/local-models.md](features/local-models.md)
 
 ### D13: Logins and keys 🔍
 - External agents use the user's own subscription logins through their
@@ -951,8 +954,13 @@ consolidation, titles…), the user picks a preferred model, local or cloud,
 with a local fallback.
 - The router respects scopes: anything touching local-only data uses a local
   model.
-- Every device uses its best local engine: MLX on Mac, LiteRT or llama.cpp on
-  Android, Ollama or llama.cpp on the server.
+- **Engines:** Aitvaras first connects to model servers the user already runs
+  (Ollama, LM Studio, llama.cpp, any OpenAI-compatible address). The one it
+  installs itself later is llama.cpp's server, the same on Mac and Linux; MLX
+  on the Mac only if its speed justifies a second engine. Android uses LiteRT
+  or llama.cpp.
+- A harness reaches its model only through an address the core gives its
+  launch ([features/local-models.md](features/local-models.md)).
 - Background work is throttled so it stays quiet, and it yields to anything
   the user is waiting for.
 
@@ -1190,6 +1198,8 @@ background process, or a job that runs on a schedule or a trigger.
     to the system installer; store builds update through the store.
   - **iOS:** App Store or TestFlight only.
   - **Windows/Linux desktop:** decided in M4.
+- **A harness that ships with Aitvaras** (Goose, D12) is pinned to a version we
+  tested and updates only with Aitvaras.
 - **Mixed versions** follow D9.
 - **Version numbers:** one Semantic Versioning number per release, the
   same for every platform, taken from the tag (`vX.Y.Z`). Below 1.0.0 a

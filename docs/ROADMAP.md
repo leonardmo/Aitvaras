@@ -58,8 +58,10 @@ Order decided as it starts:
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
   delegation cards, the waiting count, share sheet and overlay
   entry ([features/dispatcher.md](features/dispatcher.md)).
-- **Local models:** model router, built-in agent, MLX on the Mac; the
-  `inference` capability.
+- **Local models** ([features/local-models.md](features/local-models.md)): the
+  user's own model servers, Goose for coding chats, web search, the local-only
+  switch; then llama.cpp installed by Aitvaras, the `inference` capability
+  and the built-in agent.
 - **Local-only projects** ([features/projects.md](features/projects.md), "Linked
   projects"; linking itself came right after 0.1.0, #225).
 - **Copilot and opencode.**
