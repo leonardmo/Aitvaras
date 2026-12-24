@@ -131,15 +131,72 @@ fn listed(name: String, entry: Value) -> Option<Listed> {
     listed.definition_is_valid().then_some(listed)
 }
 
-/// Words in the name of something secret. Harmless texts with one of them
-/// ("keyboard") are refused too.
-const SECRET_WORDS: [&str; 16] = [
+/// Flags whose value may be shown and stored. A list of the bad ones would
+/// never be complete, so a server with any other flag and value is left out.
+const VALUE_FLAGS: [&str; 34] = [
+    "-m",
+    "--base-url",
+    "--config",
+    "--config-file",
+    "--dir",
+    "--directory",
+    "--endpoint",
+    "--file",
+    "--folder",
+    "--format",
+    "--from",
+    "--host",
+    "--language",
+    "--log-level",
+    "--mode",
+    "--module",
+    "--name",
+    "--network",
+    "--output",
+    "--package",
+    "--path",
+    "--port",
+    "--project",
+    "--python",
+    "--region",
+    "--root",
+    "--server",
+    "--timeout",
+    "--transport",
+    "--url",
+    "--version",
+    "--with",
+    "--workdir",
+    "--workspace",
+];
+/// Flags without a value: what follows them stands on its own.
+const SWITCHES: [&str; 17] = [
+    "-i",
+    "-q",
+    "-y",
+    "--",
+    "--debug",
+    "--headless",
+    "--init",
+    "--interactive",
+    "--isolated",
+    "--no-cache",
+    "--offline",
+    "--quiet",
+    "--read-only",
+    "--readonly",
+    "--rm",
+    "--stdio",
+    "--yes",
+];
+/// Parts of a name that mean something secret. Harmless texts with one of
+/// them ("keyboard") are refused too.
+const SECRET_PARTS: [&str; 14] = [
     "key",
     "token",
     "secret",
     "pass",
     "pwd",
-    "passwd",
     "auth",
     "cred",
     "login",
@@ -147,74 +204,122 @@ const SECRET_WORDS: [&str; 16] = [
     "cookie",
     "jwt",
     "dsn",
-    "session",
     "signature",
     "private",
 ];
+/// The same, too short to look for inside other words.
+const SECRET_WORDS: [&str; 5] = ["pw", "pat", "pin", "psk", "otp"];
 
-/// A card and the database show addresses and arguments in full, so a server
-/// is offered only if all of them are plain. A secret has no fixed look: this
-/// asks for a harmless shape instead of searching for bad ones. It leaves out
-/// scripts, JSON, variables, header lines and letters that look like others.
-fn plain(text: &str) -> bool {
+fn names_a_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    // `user:password@host`, with or without a scheme.
-    let login = text
-        .rsplit_once('@')
-        .is_some_and(|(before, _)| before.contains(':'));
-    text.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_./:@=,+~".contains(c))
-        && !SECRET_WORDS.iter().any(|word| lower.contains(word))
-        && !login
-        && !text.split(['/', ',', '=', '@', ':']).any(generated)
+    // `dbPw` is two words.
+    let mut words = String::new();
+    for c in text.chars() {
+        if c.is_ascii_uppercase() {
+            words.push(' ');
+        }
+        words.push(c.to_ascii_lowercase());
+    }
+    let word = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| SECRET_WORDS.contains(&word))
+    };
+    SECRET_PARTS.iter().any(|part| lower.contains(part)) || word(&lower) || word(&words)
 }
 
+/// A card and the database hold the arguments in full, so a server is offered
+/// only if each one is a known flag or a plain value.
 fn plain_args(args: &[String], env: &BTreeMap<String, Value>) -> bool {
-    let mut before = "";
-    args.iter().all(|arg| {
-        let flag = std::mem::replace(&mut before, arg);
-        // `docker run -e NAME` passes on a variable the file sets. Only the
-        // name is in the argument.
-        (matches!(flag, "-e" | "--env") && env.contains_key(arg) && !arg.contains('='))
-            || (plain(arg) && !sets_something_unknown(arg))
-    }) && !args
-        .windows(2)
-        .any(|pair| matches!(pair[0].as_str(), "-e" | "--env") && !env.contains_key(&pair[1]))
+    let mut args = args.iter().map(String::as_str).peekable();
+    while let Some(arg) = args.next() {
+        let fine = if matches!(arg, "-e" | "--env") {
+            // `docker run -e NAME` passes on a variable the file sets. Only
+            // the name is in the argument.
+            args.next()
+                .is_some_and(|name| env.contains_key(name) && !name.contains('='))
+        } else if let Some((flag, value)) = arg.split_once('=').filter(|_| arg.starts_with('-')) {
+            VALUE_FLAGS.contains(&flag) && plain(value)
+        } else if arg.starts_with("--") && args.peek().is_none_or(|next| next.starts_with('-')) {
+            // Alone it can only be a switch.
+            arg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !names_a_secret(arg)
+                && !generated(arg)
+        } else if arg.starts_with('-') {
+            SWITCHES.contains(&arg) || VALUE_FLAGS.contains(&arg)
+        } else {
+            plain(arg)
+        };
+        if !fine {
+            return false;
+        }
+    }
+    true
 }
 
-/// Arguments that often carry a login, a header or a variable, and
-/// `NAME=value` without a flag. A pinned version (`name==1.2`) is fine.
-fn sets_something_unknown(arg: &str) -> bool {
-    let (name, value) = arg.split_once('=').unwrap_or((arg, ""));
-    if let Some(name) = name.strip_prefix("--") {
-        let refused = ["header", "user", "username", "pat", "pw", "env-file"];
-        refused.contains(&name.to_ascii_lowercase().as_str()) || name == "env" && arg != "--env"
-    } else if name.starts_with('-') {
-        // `-p`, `-u`, `-t`, `-H`, `-k`, also with the value attached.
-        arg != "-e"
-            && name
-                .to_ascii_lowercase()
-                .contains(['h', 'p', 'u', 't', 'k', 'e'])
-    } else {
-        let version = value.strip_prefix('=').is_some_and(|version| {
-            version.starts_with(|c: char| c.is_ascii_digit())
-                && version.chars().all(|c| c.is_ascii_digit() || c == '.')
-        });
-        arg.contains('=') && !version
+/// A path, a word, a package or image with its version, or a web address.
+/// Anything else, such as a script, JSON, a variable, a header line, a login
+/// or letters that look like others, could hold a secret or mislead.
+fn plain(text: &str) -> bool {
+    let (address, version) = split_version(text);
+    match address.split_once("://") {
+        Some((scheme, _)) => {
+            // `http://name:1234@5` isn't a version.
+            let versioned = !version || address.matches('/').count() > 2;
+            matches!(scheme, "http" | "https" | "git+https") && versioned && plain_address(address)
+        }
+        // An image's `name:1.2`; `name:1234` could be a login.
+        None => match address.split_once(':') {
+            Some((name, tag)) => {
+                !version
+                    && plain_path(name)
+                    && (tag == "latest" || (tag.contains('.') && is_version(tag)))
+            }
+            // `@example/server@1.2`, but not `name/1234@5`.
+            None => match address.strip_prefix('@') {
+                Some(package) => plain_path(package),
+                None => !(version && address.contains('/')) && plain_path(address),
+            },
+        },
     }
 }
 
-/// The host can have a port and digits; the path has to be plain. No login,
-/// query or fragment.
+/// Without `@1.2` or `==1.2` at the end, and whether there was one.
+fn split_version(text: &str) -> (&str, bool) {
+    text.rsplit_once("==")
+        .or_else(|| text.rsplit_once('@'))
+        .filter(|(name, version)| !name.is_empty() && is_version(version))
+        .map_or((text, false), |(name, _)| (name, true))
+}
+
+/// Not four numbers, as in a host's address.
+fn is_version(text: &str) -> bool {
+    let numbers = text.strip_prefix('v').unwrap_or(text);
+    text == "latest"
+        || (numbers.starts_with(|c: char| c.is_ascii_digit())
+            && numbers.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && numbers.matches('.').count() < 3)
+}
+
+fn plain_path(path: &str) -> bool {
+    path.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./+~".contains(c))
+        && !names_a_secret(path)
+        && !path.split('/').any(generated)
+}
+
+/// `https://host:port/path`: no login, query or fragment.
 fn plain_address(url: &str) -> bool {
     let Some((_, rest)) = url.split_once("://") else {
         return false;
     };
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    !host.contains(['@', '?', '#', '$'])
-        && !host.split(['.', ':']).any(generated)
-        && plain(path)
-        && !path.contains(['=', '@'])
+    let (host, port) = host.split_once(':').unwrap_or((host, ""));
+    host.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        && port.chars().all(|c| c.is_ascii_digit())
+        && !names_a_secret(host)
+        && !host.split('.').any(generated)
+        && plain_path(path)
 }
 
 /// Whether a part looks like a generated key: a long run of letters with
@@ -242,10 +347,10 @@ fn generated(part: &str) -> bool {
 /// it, so it only ever reaches the secret store. Telling secrets from other
 /// values by their names would miss some.
 fn fields(values: BTreeMap<String, Value>) -> Vec<Field> {
-    let field = |(name, value)| Field {
+    let field = |(name, value): (String, Value)| Field {
+        // An empty one that isn't a secret needs no value from the user.
+        public_value: (value == "" && !names_a_secret(&name)).then(String::new),
         name,
-        // Nothing to enter, and nothing to hide.
-        public_value: (value == "").then(String::new),
     };
     values.into_iter().map(field).collect()
 }
@@ -272,9 +377,9 @@ mod tests {
     fn commands_and_web_servers_are_listed() {
         let found = listed(json!({
             "files": {"command": "example-mcp", "args": ["--root", "."],
-                      "env": {"REGION": "eu", "PGPASSWORD": "abc", "N": 3, "EXTRA": ""}},
+                      "env": {"REGION": "eu", "PGPASSWORD": "", "EXAMPLE_API_KEY": "", "N": 3, "EXTRA": ""}},
             "tracker": {"type": "http", "url": "https://mcp.example.com/mcp",
-                        "headers": {"Authorization": "Bearer abc", "X-Api-Key": "abc"}},
+                        "headers": {"Authorization": "Bearer abc", "X-Api-Key": ""}},
         }));
         let Transport::Stdio {
             command,
@@ -289,7 +394,7 @@ mod tests {
         for (fields, names) in [
             (
                 &environment[..],
-                &["EXTRA", "N", "PGPASSWORD", "REGION"][..],
+                &["EXAMPLE_API_KEY", "EXTRA", "N", "PGPASSWORD", "REGION"][..],
             ),
             (found[1].transport.fields(), &["Authorization", "X-Api-Key"]),
         ] {
@@ -306,6 +411,18 @@ mod tests {
             json!(["-y", "@example/server-files@2025.11.25", "."]),
             json!(["example-mcp-server-v2", "--read-only", "--port=8080"]),
             json!(["example-mcp-server==1.2.3"]),
+            json!([
+                "--from",
+                "git+https://git.example.com/example/repo@v1",
+                "example-mcp"
+            ]),
+            json!([
+                "-m",
+                "example_mcp",
+                "--root",
+                "~/Documents",
+                "--allow-writes"
+            ]),
             json!([
                 "/srv/2025-website-2026",
                 "--url",
@@ -356,6 +473,22 @@ mod tests {
             json!(["ex_0a1b2c3d4e5f6a7b8c9d"]),
             json!(["${EXAMPLE}"]),
             json!(["$EXAMPLE"]),
+            json!(["--db-pw", "hunter2"]),
+            json!(["--dbPw=hunter2"]),
+            json!(["--github-pat", "hunter2"]),
+            json!(["--pin", "1234"]),
+            json!(["--anything", "hunter2"]),
+            json!(["--headers", "X-Example:hunter2"]),
+            json!(["dbPw/hunter2"]),
+            json!(["--connect", "scott/hunter2@db.example.com:1521/app"]),
+            json!(["scott/hunter2@localhost:1521/app"]),
+            json!(["scott/1234@5"]),
+            json!(["1234@10.0.0.1"]),
+            json!(["http://admin:1234@5"]),
+            json!(["http://admin:1234@10.0.0.1/"]),
+            json!(["person@example.org:hunter2"]),
+            json!(["admin:hunter2"]),
+            json!(["admin:1234"]),
             json!(["-c", "example-mcp --password hunter2"]),
             json!(["--config", "{\"dbPassword\":\"hunter2\"}"]),
             json!(["--pwd", "hunter2"]),
@@ -387,6 +520,8 @@ mod tests {
             "https://0a1b2c3d4e5f6a7b8c9d.example.com/mcp",
             "https://mcp.example.com/token/hunter2",
             "https://mcp.example.com/x=hunter2/mcp",
+            "https://mcp.example.com\\token\\hunter2",
+            "https://token-hunter2.example.com/mcp",
         ] {
             let entry = json!({"a": {"type": "http", "url": url}});
             assert!(names(entry).is_empty(), "{url}");

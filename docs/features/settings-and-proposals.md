@@ -220,13 +220,16 @@ them: Review or Not Now, remembered per project folder on this device.
   sets for a header or an environment variable. A command's card asks for each
   variable (empty ones aside), whatever its name. A web server is tried without
   its key first, as always; one with any other header is left out.
-- **Only plain addresses and arguments,** because the card shows them in full.
-  Left out are servers with spaces, quotes, `${…}` or letters outside ASCII in
-  them, a word such as `key`, `token` or `password` anywhere, a login, a query,
-  parts that look generated, `NAME=value`, and short flags that often take a
-  login or a header (`-p`, `-u`, `-t`, `-H`). `-e NAME` is fine for a variable the
-  file sets. Limit: a short password under a name that doesn't say so can't be
-  told from other text. Plain HTTP with headers and SSE are left out too.
+- **Only plain addresses and arguments,** because the card and the database hold
+  them in full. A server is offered only if each argument is a known flag, a
+  switch, or a plain value: a path, a word, a package or image with its version,
+  a web address without login, query or fragment, or `-e NAME` for a variable the
+  file sets. A flag Aitvaras doesn't know may not have a value
+  (`VALUE_FLAGS` in `repo_servers.rs`). Words such as `key` or `password` and parts
+  that look generated leave the server out, as do SSE and plain HTTP with
+  headers. So some harmless servers aren't offered; an agent can still propose
+  them. Limit: a short password that stands alone or under a harmless name
+  can't be told from other text.
 - **Names** have up to 24 lowercase letters, digits, `-` and `_`, as everywhere.
   Others, such as `GitHub`, and ones already in use are left out.
 - **Review needs room for all of them** (ten open cards per chat); until then the
