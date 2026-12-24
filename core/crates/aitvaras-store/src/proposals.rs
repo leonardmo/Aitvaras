@@ -620,7 +620,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
     })
 }
 
-fn credential_field(name: &str) -> bool {
+pub fn credential_field(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.split(['_', '-']).any(|word| {
         matches!(
@@ -723,7 +723,8 @@ pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreEr
 
 /// A card for each server the user asked to see from their project's own
 /// list. Approving one works like any other proposal. Returns how many there
-/// are: a server this chat already turned down gets none.
+/// are: a server this chat already turned down gets none. If none is left,
+/// it's refused, and the offer stays.
 pub fn stage_listed(
     ctx: &mut WriteCtx<'_>,
     chat: ChatId,
@@ -738,6 +739,7 @@ pub fn stage_listed(
         ));
     }
     let mut staged = 0;
+    let mut refused = None;
     for server in servers {
         let provenance = Provenance {
             chat: Some(chat),
@@ -748,11 +750,14 @@ pub fn stage_listed(
         };
         match stage_from(ctx, chat, project, provenance, vec![server]) {
             Ok(_) => staged += 1,
-            Err(StoreError::Refused(_)) => {}
+            Err(error @ StoreError::Refused(_)) => refused = Some(error),
             Err(error) => return Err(error),
         }
     }
-    Ok(staged)
+    match refused {
+        Some(error) if staged == 0 => Err(error),
+        _ => Ok(staged),
+    }
 }
 
 /// Whether the user already answered the offer for this folder's list.

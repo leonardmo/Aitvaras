@@ -7,7 +7,9 @@ use std::io::Read as _;
 use std::path::Path;
 
 use aitvaras_model::ProjectId;
-use aitvaras_store::proposals::{ChangeRequest, Field, RunsOn, Scope, Transport, check_server};
+use aitvaras_store::proposals::{
+    ChangeRequest, Field, RunsOn, Scope, Transport, check_server, credential_field,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -98,10 +100,7 @@ fn listed(name: String, entry: Value) -> Option<Listed> {
     let entry: Entry = serde_json::from_value(entry).ok()?;
     let mut transport = match (entry.kind.as_deref(), entry.command, entry.url) {
         (None | Some("stdio"), Some(command), None) => {
-            if !std::iter::once(&command)
-                .chain(&entry.args)
-                .all(|text| harmless(text))
-            {
+            if !plain(&command) || !plain_args(&entry.args, &entry.env) {
                 return None;
             }
             Transport::Stdio {
@@ -111,9 +110,12 @@ fn listed(name: String, entry: Value) -> Option<Listed> {
             }
         }
         (Some("http" | "streamable-http"), None, Some(url)) => {
-            // Every value the file sets is a secret here, and those need
-            // HTTPS.
-            if !bare(&url) || !(entry.headers.is_empty() || url.starts_with("https://")) {
+            // Credentials need HTTPS. Any other header would be missing
+            // without a word, since its value isn't taken either.
+            let headers = entry.headers.is_empty()
+                || (url.starts_with("https://")
+                    && entry.headers.keys().all(|name| credential_field(name)));
+            if !headers || !plain_address(&url) {
                 return None;
             }
             Transport::Http {
@@ -129,64 +131,123 @@ fn listed(name: String, entry: Value) -> Option<Listed> {
     listed.definition_is_valid().then_some(listed)
 }
 
-/// An address without a place for a secret: no login, query or variable, and
-/// no part that looks like a key.
-fn bare(url: &str) -> bool {
-    !url.contains(['@', '?', '#', '$']) && !url.split('/').any(random)
-}
+/// Words in the name of something secret. Harmless texts with one of them
+/// ("keyboard") are refused too.
+const SECRET_WORDS: [&str; 16] = [
+    "key",
+    "token",
+    "secret",
+    "pass",
+    "pwd",
+    "passwd",
+    "auth",
+    "cred",
+    "login",
+    "bearer",
+    "cookie",
+    "jwt",
+    "dsn",
+    "session",
+    "signature",
+    "private",
+];
 
-/// Whether a card and the database may hold this part of a command. A secret
-/// has no fixed look, so everything that may carry one is refused, along with
-/// what the user can't judge by reading: variables, which Aitvaras doesn't
-/// fill in, and letters that look like others.
-fn harmless(text: &str) -> bool {
+/// A card and the database show addresses and arguments in full, so a server
+/// is offered only if all of them are plain. A secret has no fixed look: this
+/// asks for a harmless shape instead of searching for bad ones. It leaves out
+/// scripts, JSON, variables, header lines and letters that look like others.
+fn plain(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    let (flag, value) = lower.split_once('=').unwrap_or((&lower, ""));
-    let names_a_secret = if flag.starts_with('-') {
-        ["key", "token", "secret", "pass", "auth", "cred", "header", "cookie", "env"]
-            .iter()
-            .any(|word| flag.contains(word))
-            // Short forms for a header, a password, a login or a variable.
-            || (!flag.starts_with("--") && flag.contains(['h', 'p', 'u', 'e', 'k']))
-            || flag == "--pat"
-            || flag == "--user"
+    // `user:password@host`, with or without a scheme.
+    let login = text
+        .rsplit_once('@')
+        .is_some_and(|(before, _)| before.contains(':'));
+    text.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./:@=,+~".contains(c))
+        && !SECRET_WORDS.iter().any(|word| lower.contains(word))
+        && !login
+        && !text.split(['/', ',', '=', '@', ':']).any(generated)
+}
+
+fn plain_args(args: &[String], env: &BTreeMap<String, Value>) -> bool {
+    let mut before = "";
+    args.iter().all(|arg| {
+        let flag = std::mem::replace(&mut before, arg);
+        // `docker run -e NAME` passes on a variable the file sets. Only the
+        // name is in the argument.
+        (matches!(flag, "-e" | "--env") && env.contains_key(arg) && !arg.contains('='))
+            || (plain(arg) && !sets_something_unknown(arg))
+    }) && !args
+        .windows(2)
+        .any(|pair| matches!(pair[0].as_str(), "-e" | "--env") && !env.contains_key(&pair[1]))
+}
+
+/// Arguments that often carry a login, a header or a variable, and
+/// `NAME=value` without a flag. A pinned version (`name==1.2`) is fine.
+fn sets_something_unknown(arg: &str) -> bool {
+    let (name, value) = arg.split_once('=').unwrap_or((arg, ""));
+    if let Some(name) = name.strip_prefix("--") {
+        let refused = ["header", "user", "username", "pat", "pw", "env-file"];
+        refused.contains(&name.to_ascii_lowercase().as_str()) || name == "env" && arg != "--env"
+    } else if name.starts_with('-') {
+        // `-p`, `-u`, `-t`, `-H`, `-k`, also with the value attached.
+        arg != "-e"
+            && name
+                .to_ascii_lowercase()
+                .contains(['h', 'p', 'u', 't', 'k', 'e'])
     } else {
-        // `NAME=value`, as `docker -e` takes it.
-        lower.contains('=')
+        let version = value.strip_prefix('=').is_some_and(|version| {
+            version.starts_with(|c: char| c.is_ascii_digit())
+                && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+        });
+        arg.contains('=') && !version
+    }
+}
+
+/// The host can have a port and digits; the path has to be plain. No login,
+/// query or fragment.
+fn plain_address(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
     };
-    text.is_ascii()
-        && !names_a_secret
-        && !lower.contains("bearer")
-        && !text.contains(['$', '?'])
-        && !text.contains(": ")
-        && !value.contains('=')
-        && !login(text)
-        && !text.split(['/', '=', ':', ',', '@', ' ']).any(random)
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    !host.contains(['@', '?', '#', '$'])
+        && !host.split(['.', ':']).any(generated)
+        && plain(path)
+        && !path.contains(['=', '@'])
 }
 
-/// `https://user:password@…`
-fn login(text: &str) -> bool {
-    text.split_once("://").is_some_and(|(_, rest)| {
-        let host = rest.split(['/', '#']).next();
-        host.is_some_and(|host| host.contains('@'))
-    })
-}
-
-/// Long and with digits in between, as generated keys are.
-fn random(part: &str) -> bool {
-    let digits = part.chars().filter(char::is_ascii_digit).count();
-    part.len() >= 16 && digits >= 2
+/// Whether a part looks like a generated key: a long run of letters with
+/// digits or changing case, or several short mixed ones, as in a UUID.
+fn generated(part: &str) -> bool {
+    let mixed = |run: &str| {
+        let has = |test: fn(&char) -> bool| run.chars().any(|c| test(&c));
+        let letters = has(char::is_ascii_alphabetic);
+        (letters && has(char::is_ascii_digit), {
+            // Not the first letter: "Documents" is a word.
+            let rest = run.get(1..).unwrap_or("");
+            has(char::is_ascii_lowercase) && rest.chars().any(|c| c.is_ascii_uppercase())
+        })
+    };
+    let runs: Vec<&str> = part.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    let long = runs.iter().any(|run| {
+        let (digits, cases) = mixed(run);
+        let number = run.chars().all(|c| c.is_ascii_digit());
+        run.len() >= 12 && (digits || cases || number)
+    });
+    long || runs.iter().filter(|run| mixed(run).0).count() >= 3
 }
 
 /// The names only. What the file sets for them stays there: the user enters
 /// it, so it only ever reaches the secret store. Telling secrets from other
 /// values by their names would miss some.
 fn fields(values: BTreeMap<String, Value>) -> Vec<Field> {
-    let field = |name| Field {
+    let field = |(name, value)| Field {
         name,
-        public_value: None,
+        // Nothing to enter, and nothing to hide.
+        public_value: (value == "").then(String::new),
     };
-    values.into_keys().map(field).collect()
+    values.into_iter().map(field).collect()
 }
 
 #[cfg(test)]
@@ -211,9 +272,9 @@ mod tests {
     fn commands_and_web_servers_are_listed() {
         let found = listed(json!({
             "files": {"command": "example-mcp", "args": ["--root", "."],
-                      "env": {"REGION": "eu", "PGPASSWORD": "abc", "N": 3}},
+                      "env": {"REGION": "eu", "PGPASSWORD": "abc", "N": 3, "EXTRA": ""}},
             "tracker": {"type": "http", "url": "https://mcp.example.com/mcp",
-                        "headers": {"Authorization": "Bearer abc", "X-Region": "eu"}},
+                        "headers": {"Authorization": "Bearer abc", "X-Api-Key": "abc"}},
         }));
         let Transport::Stdio {
             command,
@@ -226,21 +287,52 @@ mod tests {
         assert_eq!((command.as_str(), args.len()), ("example-mcp", 2));
         // No value is taken from the file, whatever its name.
         for (fields, names) in [
-            (&environment[..], &["N", "PGPASSWORD", "REGION"][..]),
-            (found[1].transport.fields(), &["Authorization", "X-Region"]),
+            (
+                &environment[..],
+                &["EXTRA", "N", "PGPASSWORD", "REGION"][..],
+            ),
+            (found[1].transport.fields(), &["Authorization", "X-Api-Key"]),
         ] {
-            assert!(fields.iter().all(|f| f.public_value.is_none()));
+            assert!(
+                fields
+                    .iter()
+                    .all(|f| f.public_value.is_none() == (f.name != "EXTRA"))
+            );
             let found: Vec<_> = fields.iter().map(|f| f.name.as_str()).collect();
             assert_eq!(found, names);
         }
         // Ordinary commands and addresses pass.
-        let ordinary = json!({
-            "a": {"command": "npx", "args": ["-y", "@example/server-files@2025.11.25", "."]},
-            "b": {"command": "uvx", "args": ["example-mcp-server-v2", "--read-only", "--port=8080"]},
-            "c": {"type": "http", "url": "http://localhost:3000/mcp"},
-            "d": {"type": "http", "url": "https://mcp.example.com/v1/projects/website"},
-        });
-        assert_eq!(names(ordinary), ["a", "b", "c", "d"]);
+        for args in [
+            json!(["-y", "@example/server-files@2025.11.25", "."]),
+            json!(["example-mcp-server-v2", "--read-only", "--port=8080"]),
+            json!(["example-mcp-server==1.2.3"]),
+            json!([
+                "/srv/2025-website-2026",
+                "--url",
+                "http://localhost:3000/v1"
+            ]),
+            json!([
+                "run",
+                "-i",
+                "--rm",
+                "-e",
+                "EXAMPLE_TOKEN",
+                "example/mcp:1.2"
+            ]),
+        ] {
+            let env = json!({"EXAMPLE_TOKEN": "abc"});
+            let entry = json!({"a": {"command": "example-mcp", "args": args, "env": env}});
+            assert_eq!(names(entry), ["a"], "{args}");
+        }
+        for url in [
+            "http://localhost:3000/mcp",
+            "http://192.168.1.10:8080/mcp",
+            "https://mcp.example.com:8443/mcp",
+            "https://mcp2.eu1.example.com/v1/projects/website",
+        ] {
+            let entry = json!({"a": {"type": "http", "url": url}});
+            assert_eq!(names(entry), ["a"], "{url}");
+        }
     }
 
     /// The database keeps a proposal, also a rejected one.
@@ -264,16 +356,37 @@ mod tests {
             json!(["ex_0a1b2c3d4e5f6a7b8c9d"]),
             json!(["${EXAMPLE}"]),
             json!(["$EXAMPLE"]),
+            json!(["-c", "example-mcp --password hunter2"]),
+            json!(["--config", "{\"dbPassword\":\"hunter2\"}"]),
+            json!(["--pwd", "hunter2"]),
+            json!(["--pw=hunter2"]),
+            json!(["--login", "admin:hunter2"]),
+            json!(["--jwt", "hunter2"]),
+            json!(["-t", "hunter2"]),
+            json!(["--env", "hunter2"]),
+            json!(["-e", "hunter2"]),
+            json!(["--env=hunter2"]),
+            json!(["root:hunter2@tcp(localhost:3306)/app"]),
+            json!(["root:hunter2@localhost/app"]),
+            json!(["db://user:pa/ss@db.example.com/x"]),
+            json!(["AbcdEfghIjklMnopQrst"]),
+            json!(["0a1b2c3d-1a2b-3c4d-5e6f-7a8b9c0d1e2f"]),
+            json!(["AB12C-DE34F-GH56I"]),
         ] {
             let entry = json!({"a": {"command": "example-mcp", "args": args}});
             assert!(names(entry).is_empty(), "{args}");
         }
+        let command = json!({"a": {"command": "/opt/token/hunter2"}});
+        assert!(names(command).is_empty());
         for url in [
             "https://user:abc@mcp.example.com/",
             "https://mcp.example.com/?exampleApiKey=abc",
             "https://mcp.example.com/?abc",
             "https://mcp.example.com/#abc",
             "https://mcp.example.com/s/0a1b2c3d4e5f6a7b8c9d/mcp",
+            "https://0a1b2c3d4e5f6a7b8c9d.example.com/mcp",
+            "https://mcp.example.com/token/hunter2",
+            "https://mcp.example.com/x=hunter2/mcp",
         ] {
             let entry = json!({"a": {"type": "http", "url": url}});
             assert!(names(entry).is_empty(), "{url}");
@@ -296,7 +409,8 @@ mod tests {
                 "plain": web("http://mcp.example.com/"),
                 "file": web("file:///etc/hosts"),
                 "lookalike": run(json!(["--registry=https://registry.ex\u{430}mple.com"])),
-                "unsafe": {"type": "http", "url": "http://localhost:3000/mcp", "headers": {"X-Region": "eu"}},
+                "unsafe": {"type": "http", "url": "http://localhost:3000/mcp", "headers": {"X-Api-Key": "abc"}},
+                "setting": {"type": "http", "url": "https://mcp.example.com/", "headers": {"X-Example-Readonly": "true"}},
                 "sse": {"type": "sse", "url": "https://mcp.example.com/"},
                 "both": {"command": "x", "url": "https://mcp.example.com/"},
                 "empty": {"command": " "},

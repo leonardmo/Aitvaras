@@ -895,6 +895,16 @@ async fn an_offer_that_finds_no_room_stays() {
     assert_eq!(s.offered().await, ["one", "two"]);
     let reject = s.core.decide_proposal(&cards[0], 1, false, vec![]);
     reject.await.unwrap();
+    let set = |status| {
+        let chat = s.chat;
+        s.core
+            .store()
+            .write(move |ctx| chats::set_status(ctx, chat, status, None))
+    };
+    set(chats::ChatStatus::Moving).await.unwrap();
+    assert!(s.core.answer_listed_servers(&chat, true).await.is_err());
+    set(chats::ChatStatus::Idle).await.unwrap();
+    assert_eq!(s.offered().await, ["one", "two"], "a chat on the move");
     assert_eq!(s.answer(true).await, 2);
 }
 
