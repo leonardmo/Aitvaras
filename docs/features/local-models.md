@@ -85,9 +85,12 @@ facts more often. The app offers them for work that fits and doesn't hide it.
     still applies.
   - It can't power the Aitvaras chat, which needs tool lockdown
     ([agents.md](agents.md)).
-  - It may have a cloud login of its own, so it counts as cloud (D4, D20),
-    except while it runs in the sandbox with only the model address and that
-    model is local.
+  - It may have a cloud login of its own, so it counts as cloud and never gets
+    sensitive memories (D4, D20). In local-only mode it runs only on a local
+    model, and in a sandbox that reaches nothing but the model address
+    and the gateway, so without Full access outside the sandbox.
+  - It has one home inside the sandbox and another outside, so what a
+    sandboxed chat writes there never loads in a Full access chat.
 - **The built-in agent** (D12) comes after coding chats work: background jobs,
   the Aitvaras chat, voice, the phone. It has no file or shell tools. Until
   then a background job asks the local model once, without a harness, and the
@@ -98,20 +101,22 @@ facts more often. The app offers them for work that fits and doesn't hide it.
 - It starts in `approve` mode, so Goose asks before every call and Aitvaras's
   policy answers. Ask, Auto and Full access are Aitvaras's, never Goose's
   own `auto` modes.
+- **Each chat has its own Goose home,** in Aitvaras's folder (`GOOSE_PATH_ROOT`),
+  never the user's own Goose or `~/.agents`. So two chats that start
+  together can't change each other's settings.
+- **Its `config` and `.agents` folders are read-only as a whole** in the sandbox,
+  like what the CLIs load (D31, "What runs later stays read-only"), and
+  Aitvaras writes them new before each launch. They hold settings, saved
+  permissions, plugins, skills and instructions, and a sandboxed turn could
+  otherwise plant something for a later Full access turn.
 - **Goose must not remember permissions.** A tool saved under "always allow"
-  in its `permission.yaml` runs without asking, in later chats too. The
-  adapter only ever answers "allow once" or "reject once", and Aitvaras writes
-  that file empty before each launch.
-- **Goose's settings, saved permissions and plugin folders in its home are
-  read-only** in the sandbox, like the CLIs' (D31, "What runs later stays
-  read-only"). Otherwise a sandboxed chat could plant something that runs in
-  a later Full access chat without one.
+  in its `permission.yaml` runs without asking, in later sessions too. The
+  adapter only ever answers "allow once" or "reject once".
 - **No plugin runs, from a project or from Goose's home.** Goose starts their MCP
-  servers and hooks without asking. Before each launch Aitvaras empties the
-  plugin folder in Goose's home and turns every plugin of the project off in
-  Goose's settings, under the path as opened and the resolved one: Goose
-  compares the text, and a symlink got past a single entry. The sandbox also denies
-  reading the project's folder.
+  servers and hooks without asking. The home has none, and Aitvaras turns
+  every plugin of the project off in Goose's settings, under the path as
+  opened and the resolved one: Goose compares the text, and a symlink got past
+  a single entry. On the Mac the sandbox also denies reading that folder.
 - Cards and warnings use the full command from the call's input, never its
   title, which Goose shortens. Goose marks every call as `other`, so the
   profile knows which tools are commands, edits and reads. A tool it doesn't
@@ -149,12 +154,15 @@ facts more often. The app offers them for work that fits and doesn't hide it.
   and tools, and whether they run.
 - **A model counts as cloud unless it is known to be local.** Local-only mode and
   sensitive memories (D20) go by this. Local is:
-  - a model on a paired device;
-  - a server on this device's loopback, unless it says the model runs
-    elsewhere. Ollama's cloud models are recognized by what Ollama reports
-    and by both forms of their name (`:cloud` and `-cloud`);
-  - a server in the user's own network, only after they confirm that it is
-    their own machine.
+  - a model that Ollama, llama.cpp or LM Studio on this device's loopback
+    reports as running there. Ollama's cloud models are recognized by what
+    it reports and by both forms of their name (`:cloud` and `-cloud`);
+  - a model on another server, on loopback or in the user's own network, only after
+    the user confirms that it runs on their own machine and isn't passed on.
+    Only the user can confirm it (D16). It holds for that server, not
+    for whatever answers at its address in another network;
+  - a model on a paired device that is local there by these rules. That device
+    decides and passes the answer on.
 
   A public address is always cloud, whatever it calls itself.
 - **The context size is read, never assumed.** A model with less than 32k
@@ -199,4 +207,5 @@ facts more often. The app offers them for work that fits and doesn't hide it.
   the internet. The switch says so, and that a search sends its words to the
   search service. Web access has its own off switch.
 - **Open:** a local chat knows sensitive memories (D20) and could put one into a
-  search. To be decided before `web_search` is built.
+  search or the address of a page. To be decided before local models get
+  either tool.

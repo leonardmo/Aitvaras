@@ -706,8 +706,8 @@ command comes with something they can judge.
   skills, memory file, rules, workflows, output styles, hook scripts and
   `loop.md` (Claude Code), and its config, `AGENTS.md`,
   `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
-  `.env` and `environments.toml` (Codex; #363), and its config, saved
-  permissions, plugins and hooks (Goose), in every account's home.
+  `.env` and `environments.toml` (Codex; #363), and its whole `config` and
+  `.agents` folders (Goose), in every account's home.
   The skills folders stay
   read-only as a whole (#184), although the CLIs write part of them by
   themselves (Claude Code syncs the account's skills into
@@ -961,9 +961,10 @@ consolidation, titles…), the user picks a preferred model, local or cloud,
 with a local fallback.
 - The router respects scopes: anything touching local-only data uses a local
   model.
-- **Cloud unless known to be local:** a server on the device itself, on a
-  paired device, or one in the user's network they confirmed as their own is
-  local, unless it passes the model on to a cloud. Everything else is cloud.
+- **Cloud unless known to be local.** Local is a model that a known kind of
+  server on the device reports as its own, or one the user confirmed runs on
+  their own machine. A paired device passes on its own answer. Everything else
+  is cloud.
 - **Engines:** Aitvaras first connects to model servers the user already runs
   (Ollama, LM Studio, llama.cpp, any OpenAI-compatible address). The one it
   installs itself later is llama.cpp's server, the same on Mac and Linux; MLX
