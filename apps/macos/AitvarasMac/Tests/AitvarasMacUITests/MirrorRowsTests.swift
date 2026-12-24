@@ -61,7 +61,7 @@ final class MirrorRowsTests: XCTestCase {
             "Copy from Laptop, which doesn't allow this Mac")
         XCTAssertEqual(RowMarks(device: "Laptop", reach: .offline).help(title: "a"), "On Laptop, offline")
         XCTAssertFalse(RowMarks(device: "Laptop", reach: .current).away)
-        XCTAssertEqual(RowMarks().help(title: "a"), "a")
+        XCTAssertEqual(RowMarks(draft: true).help(title: "a"), "a")
 
         // Its waiting cards are gone, and back with the permission.
         // Also when the device goes offline before it gives it back.

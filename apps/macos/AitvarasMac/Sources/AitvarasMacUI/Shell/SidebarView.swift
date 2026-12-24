@@ -128,11 +128,16 @@ struct SidebarView: View {
     }
 
     private func marks(_ placed: PlacedChat) -> RowMarks {
+        let draft = session.drafts.chats.contains(placed.chat.id)
         if let mirror = placed.mirror {
-            return RowMarks(device: session.ownerName(of: mirror), copy: true, reach: session.reach(owner: mirror.owner))
+            return RowMarks(
+                device: session.ownerName(of: mirror), copy: true, reach: session.reach(owner: mirror.owner),
+                draft: draft)
         }
-        guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else { return RowMarks() }
-        return RowMarks(device: device.name, reach: device.reach)
+        guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else {
+            return RowMarks(draft: draft)
+        }
+        return RowMarks(device: device.name, reach: device.reach, draft: draft)
     }
 
     /// The five most recent, plus running or waiting ones and the selected

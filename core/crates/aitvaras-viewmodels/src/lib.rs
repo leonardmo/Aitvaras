@@ -81,8 +81,8 @@ pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
 };
 pub use chats::{
-    ChatAgent, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree, ChatsListener,
-    ChatsPatch, MirrorsListener, MirrorsPatch,
+    ChatAgent, ChatDraft, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree,
+    ChatsListener, ChatsPatch, DraftPlace, MirrorsListener, MirrorsPatch,
 };
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;

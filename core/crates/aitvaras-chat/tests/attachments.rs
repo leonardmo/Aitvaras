@@ -682,10 +682,7 @@ async fn deleting_a_chat_deletes_its_attachments_and_a_restart_sweeps_the_rest()
     } = s;
     drop(service);
     let s = reopen(store, ids, inputs, dir, launcher.clone()).await;
-    assert!(
-        !root.join("staged").exists(),
-        "drafts don't survive a restart"
-    );
+    assert_eq!(count(&root.join("staged")), 0, "no draft has it");
     assert!(!orphan.exists());
     assert_eq!(count(&kept), 1, "a chat that's still here keeps its own");
     assert!(
@@ -693,6 +690,79 @@ async fn deleting_a_chat_deletes_its_attachments_and_a_restart_sweeps_the_rest()
         "only what Aitvaras made is removed"
     );
     drop(s);
+}
+
+/// chat.md, "Drafts": a message not sent yet survives a restart with its
+/// attachments, and goes with its chat.
+#[tokio::test]
+async fn drafts_keep_their_attachments_across_a_restart_and_go_with_their_chat() {
+    use aitvaras_store::drafts::Place;
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "Hi", options(vec![]))
+        .await
+        .unwrap();
+    accepted_user_row(&s, chat).await;
+    launcher.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    let mut files = Vec::new();
+    for name in ["a.txt", "b.txt", "lost.txt", "loose.txt"] {
+        files.push(
+            s.service
+                .stage_attachment_data(name.into(), name.as_bytes().to_vec())
+                .await
+                .unwrap(),
+        );
+    }
+    let staged = s.dir.path().join("attachments/staged");
+    s.service
+        .save_draft(
+            Place::Chat(chat),
+            "Half a thought".into(),
+            vec![files[0].id, files[2].id],
+        )
+        .await
+        .unwrap();
+    s.service
+        .save_draft(
+            Place::NewChat(ProjectId::GENERAL),
+            String::new(),
+            vec![files[1].id],
+        )
+        .await
+        .unwrap();
+    // One whose file went missing is left out; the rest stays.
+    std::fs::remove_dir_all(staged.join(files[2].id.to_string())).unwrap();
+
+    let s = s.restart(launcher).await;
+    assert!(!staged.join(files[3].id.to_string()).exists());
+    let drafts = s.service.drafts().await.unwrap();
+    let of = |place| drafts.iter().find(|draft| draft.place == place).unwrap();
+    assert_eq!(drafts.len(), 2);
+    assert_eq!(of(Place::Chat(chat)).text, "Half a thought");
+    assert_eq!(of(Place::Chat(chat)).attachments, [files[0].clone()]);
+    assert_eq!(
+        of(Place::NewChat(ProjectId::GENERAL)).attachments,
+        [files[1].clone()]
+    );
+
+    // Archived chats keep theirs.
+    s.service.set_archived(chat, true).await.unwrap();
+    assert_eq!(s.service.drafts().await.unwrap().len(), 2);
+
+    s.service.delete(chat).await.unwrap();
+    assert!(!staged.join(files[0].id.to_string()).exists());
+    assert!(staged.join(files[1].id.to_string()).exists());
+    // A save that was on its way brings nothing back.
+    s.service
+        .save_draft(Place::Chat(chat), "Late".into(), vec![])
+        .await
+        .unwrap();
+    let left = s.service.drafts().await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].place, Place::NewChat(ProjectId::GENERAL));
 }
 
 #[tokio::test]

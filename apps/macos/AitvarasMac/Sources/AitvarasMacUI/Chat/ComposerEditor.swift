@@ -45,6 +45,7 @@ struct ComposerEditor: NSViewRepresentable {
         view.unregisterDraggedTypes()
         view.registerForDraggedTypes([.string])
         view.string = text
+        view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
         scroll.documentView = view
         return scroll
     }
@@ -70,7 +71,12 @@ struct ComposerEditor: NSViewRepresentable {
         var parent: ComposerEditor
         var focusRequest = -1
 
+        /// The field's own, not the window's: Undo stays within this text.
+        private let undo = UndoManager()
+
         init(_ parent: ComposerEditor) { self.parent = parent }
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }

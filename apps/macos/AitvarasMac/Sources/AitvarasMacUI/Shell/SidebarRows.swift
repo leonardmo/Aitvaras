@@ -96,10 +96,13 @@ struct RowMarks: Equatable {
     var offline = false
     /// That device is online but doesn't let this Mac in (D35).
     var notAllowed = false
+    /// Something written here waits to be sent.
+    var draft = false
 
-    init(device: String? = nil, copy: Bool = false, reach: DeviceReach = .current) {
+    init(device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, draft: Bool = false) {
         self.device = device
         self.copy = copy
+        self.draft = draft
         offline = reach == .offline
         notAllowed = reach == .notAllowed
     }
@@ -133,6 +136,9 @@ struct ChatRowLabel: View {
                     value: chat.title)
             Spacer(minLength: 0)
             Group {
+                if marks.draft {
+                    mark("pencil", "Has an unsent draft")
+                }
                 if chat.state == .moving {
                     mark("arrow.left.arrow.right", "Moving to another device")
                 }

@@ -382,6 +382,7 @@ impl WriteCtx<'_> {
             return Err(StoreError::Refused("General can't be deleted"));
         }
         self.local_op(EntityKind::Project, id.0, field::DELETED, Value::Bool(true))?;
+        crate::drafts::forget(self, crate::drafts::Place::NewChat(id))?;
         crate::memory::trash_project(self, id)
     }
 

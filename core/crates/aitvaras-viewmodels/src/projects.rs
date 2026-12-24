@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use aitvaras_model::{MirrorSetting, Project, ProjectId, RunsOn, StorageMode};
-use aitvaras_store::{Change, Store, StoreError, chats, ops};
+use aitvaras_store::{Change, Store, StoreError, chats, drafts, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::chats::ChatMode;
@@ -336,6 +336,7 @@ impl ProjectDeletion {
 #[derive(Debug)]
 struct DeleteProject {
     store: Store,
+    chats: Arc<aitvaras_chat::ChatService>,
     preview: Arc<ProjectDeletion>,
     definition: aitvaras_model::ToolDefinition,
 }
@@ -355,7 +356,8 @@ impl aitvaras_model::Tool for DeleteProject {
         _: serde_json::Value,
     ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
         let preview = Arc::clone(&self.preview);
-        self.store
+        let drafted = self
+            .store
             .write(move |ctx| {
                 let current = ProjectDeletion::load(ctx.conn(), preview.project)?;
                 if current != *preview {
@@ -363,7 +365,10 @@ impl aitvaras_model::Tool for DeleteProject {
                         "The project or its memory list changed. Reopen Delete Project to check the new count.",
                     ));
                 }
-                ctx.delete_project(preview.project)
+                let place = drafts::Place::NewChat(preview.project);
+                let drafted = drafts::forget(ctx, place)?;
+                ctx.delete_project(preview.project)?;
+                Ok(drafted)
             })
             .await
             .map_err(|error| {
@@ -374,6 +379,7 @@ impl aitvaras_model::Tool for DeleteProject {
                 };
                 aitvaras_model::ToolError::Failed(message.into())
             })?;
+        self.chats.discard_attachments(drafted).await;
         Ok(aitvaras_model::ToolOutput {
             summary: self.preview.summary(),
             detail: None,
@@ -411,6 +417,7 @@ impl crate::Core {
         let invocation = InvocationId::new(store.ids().as_ref());
         let tool = Arc::new(DeleteProject {
             store,
+            chats: self.chats().clone(),
             preview,
             definition: ToolDefinition {
                 name: "project.delete".into(),

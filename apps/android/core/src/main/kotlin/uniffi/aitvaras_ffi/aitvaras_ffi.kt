@@ -47,6 +47,7 @@ import uniffi.aitvaras_viewmodels.ApprovalsListener
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChangesView
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatDraft
 import uniffi.aitvaras_viewmodels.ChatMatches
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
@@ -58,6 +59,7 @@ import uniffi.aitvaras_viewmodels.DemoAction
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
+import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAccessRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivityListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivitySearch
@@ -67,6 +69,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeApprovalsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAttachmentView
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChangesView
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatAgent
+import uniffi.aitvaras_viewmodels.FfiConverterTypeChatDraft
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatMatches
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatMode
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatModel
@@ -78,6 +81,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeDemoAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceKeyStore
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDevicesListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeFolderListing
 import uniffi.aitvaras_viewmodels.FfiConverterTypeGroupListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeHandoverChoice
@@ -177,6 +181,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferApprovalsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferAttachmentView
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChangesView
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatAgent
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatDraft
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatMatches
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatMode
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatModel
@@ -188,6 +193,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDemoAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceKeyStore
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDevicesListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPlace
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFolderListing
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferGroupListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferHandoverChoice
@@ -1131,6 +1137,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key(
@@ -1198,6 +1206,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity(
     ): Int
@@ -1564,6 +1574,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_drafts(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`input`: RustBufferMemoryEditInput.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
@@ -1632,6 +1644,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_run_demo(`ptr`: Long,`action`: RustBufferDemoAction.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(`ptr`: Long,`place`: RustBufferDraftPlace.ByValue,`text`: RustBuffer.ByValue,`attachments`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_search_activity(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_search_chats(`ptr`: Long,`request`: RustBufferChatSearch.ByValue,
@@ -2170,6 +2184,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() and 0xFFFF) != 12080) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts() and 0xFFFF) != 17094) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() and 0xFFFF) != 41384) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2270,6 +2287,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() and 0xFFFF) != 60587) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() and 0xFFFF) != 8164) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() and 0xFFFF) != 23544) {
@@ -3639,6 +3659,12 @@ public interface AitvarasCoreInterface {
     suspend fun `discardChanges`(`chatId`: kotlin.String, `paths`: List<kotlin.String>)
     
     /**
+     * Every message not sent yet on this device: one per chat, wherever it
+     * runs, and one per project for a new chat.
+     */
+    suspend fun `drafts`(): List<ChatDraft>
+    
+    /**
      * Changes the fields that are set in `input`.
      */
     suspend fun `editMemory`(`memoryId`: kotlin.String, `input`: MemoryEditInput)
@@ -3778,6 +3804,12 @@ public interface AitvarasCoreInterface {
      * Starts a demo tool call; returns its invocation ID.
      */
     fun `runDemo`(`action`: DemoAction, `projectId`: kotlin.String?): kotlin.String
+    
+    /**
+     * Keeps the text and the staged attachments (their IDs) of a message
+     * not sent yet; an empty one is removed. Stays on this device.
+     */
+    suspend fun `saveDraft`(`place`: DraftPlace, `text`: kotlin.String, `attachments`: List<kotlin.String>)
     
     suspend fun `searchActivity`(`query`: kotlin.String, `limit`: kotlin.UInt): ActivitySearch
     
@@ -5145,6 +5177,31 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Every message not sent yet on this device: one per chat, wherever it
+     * runs, and one per project for a new chat.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `drafts`() : List<ChatDraft> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_drafts(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeChatDraft.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Changes the fields that are set in `input`.
      */
     @Throws(CoreException::class)
@@ -5971,6 +6028,35 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     )
     }
     
+
+    
+    /**
+     * Keeps the text and the staged attachments (their IDs) of a message
+     * not sent yet; an empty one is removed. Stays on this device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `saveDraft`(`place`: DraftPlace, `text`: kotlin.String, `attachments`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(
+                uniffiHandle,
+                
+        FfiConverterTypeDraftPlace.lower(`place`),
+        FfiConverterString.lower(`text`),
+        FfiConverterSequenceString.lower(`attachments`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
 
     
     @Throws(CoreException::class)
@@ -11989,6 +12075,34 @@ public object FfiConverterSequenceTypeAccessRow: FfiConverterRustBuffer<List<Acc
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeChatDraft: FfiConverterRustBuffer<List<ChatDraft>> {
+    override fun read(buf: ByteBuffer): List<ChatDraft> {
+        val len = buf.getInt()
+        return List<ChatDraft>(len) {
+            FfiConverterTypeChatDraft.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatDraft>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatDraft.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatDraft>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatDraft.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeChatMatches: FfiConverterRustBuffer<List<ChatMatches>> {
     override fun read(buf: ByteBuffer): List<ChatMatches> {
         val len = buf.getInt()
@@ -12311,6 +12425,8 @@ public object FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer<
 
 
 
+
+
 object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<CoreException> {
     override fun lift(error_buf: RustBuffer.ByValue): CoreException =
         uniffi.aitvaras_viewmodels.CoreException.ErrorHandler.lift(
@@ -12321,6 +12437,8 @@ object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Core
             }
         )
 }
+
+
 
 
 

@@ -26,7 +26,8 @@ enum GallerySample {
                 project("recipes", "Recipes app", "food", [chat("c10", "Import recipes", "food", .needsYou)]),
                 project("travel", "Travel 2027", "trip", []),
             ],
-            selection: .chat("c1"), waiting: 1, now: now)
+            selection: .chat("c1"), waiting: 1,
+            marks: { RowMarks(draft: $0.chat.id == "c5") }, now: now)
     }
 
     private static func project(_ id: String, _ name: String, _ glyph: String, _ chats: [PlacedChat]) -> SidebarModel.Project {
