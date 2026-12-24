@@ -795,12 +795,14 @@ impl QuicMesh {
         }
         // A device that's offline fails at once, unless it connected in
         // since: `connection` checks for that first.
-        timeout(deadline, async {
+        let mut asked = None;
+        let answer = timeout(deadline, async {
             let Link {
                 conn,
                 check,
                 requests,
             } = inner.connection(to).await?;
+            asked = Some(conn.clone());
             let _open = requests.begin();
             let (mut send, mut recv) =
                 conn.open_bi().await.map_err(|e| connection_error(to, &e))?;
@@ -828,8 +830,17 @@ impl QuicMesh {
                 })?;
             Ok((reply, check))
         })
-        .await
-        .map_err(|_| MeshError::Timeout)?
+        .await;
+        answer.unwrap_or_else(|_| {
+            // Slow, or gone without a word: a device that crashed can't say
+            // so, and while this one rests nothing else would find out. The
+            // next request then gets a new connection.
+            if let Some(conn) = asked {
+                let within = inner.pace.within;
+                tokio::spawn(async move { ask(&conn, within).await });
+            }
+            Err(MeshError::Timeout)
+        })
     }
 
     #[doc(hidden)]

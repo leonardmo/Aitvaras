@@ -2118,6 +2118,31 @@ async fn a_dead_connection_is_found_on_waking_and_the_next_one_rests_too() {
     l.close().await;
 }
 
+/// The other device is gone without a word while this one rests and so
+/// doesn't check: the first request without an answer finds out, and the
+/// next one gets a new connection. One that is only slow keeps its own.
+#[tokio::test]
+async fn an_unanswered_request_finds_a_dead_connection_while_resting() {
+    let l = line(quick()).await;
+    l.phone.set_resting(true);
+    until("the server knows", || l.rests()).await;
+    let ask = async |within| {
+        let to = l.server.local_id();
+        l.phone.request(to, b"hi".to_vec(), within).await
+    };
+    let slow = ask(Duration::ZERO).await;
+    assert_eq!(slow, Err(MeshError::Timeout));
+    tokio::time::sleep(MS(1700)).await;
+    assert_eq!(l.phone.open_connections(), 1, "it was only slow");
+
+    l.on.store(false, Ordering::SeqCst);
+    assert_eq!(ask(MS(200)).await, Err(MeshError::Timeout));
+    until("ended", || l.phone.open_connections() == 0).await;
+    l.on.store(true, Ordering::SeqCst);
+    assert_eq!(ask(DEADLINE).await, Ok(b"echo:hi".to_vec()));
+    l.close().await;
+}
+
 /// A device says only of itself that it rests, and saying so keeps nothing
 /// open: removed, it's cut off at once.
 #[tokio::test]
