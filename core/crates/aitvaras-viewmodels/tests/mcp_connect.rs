@@ -806,7 +806,9 @@ async fn a_projects_list_is_offered_once_and_adds_nothing_by_itself() {
     let s = setup().await;
     assert!(s.offered().await.is_empty(), "no list");
     s.world.change(|b| b.valid = vec![String::new()]);
-    let ran = s.dir.path().join("ran");
+    // The device's own temporary folder has a name like a key's.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let ran = dir.path().join("ran");
     s.list_servers(serde_json::json!({
         "local": {"command": "/usr/bin/touch", "args": [ran]},
         "tracker": {"type": "http", "url": s.world.url()},
@@ -866,7 +868,7 @@ async fn not_now_ends_the_offer_and_known_servers_are_left_out() {
         })
         .await
         .unwrap();
-    s.list_servers(serde_json::json!({"Tracker": {"command": "example-mcp"}}));
+    s.list_servers(serde_json::json!({"tracker": {"command": "example-mcp"}}));
     assert!(s.offered().await.is_empty(), "already there");
     s.list_servers(serde_json::json!({"other": {"command": "example-mcp"}}));
     assert_eq!(s.offered().await, ["other"]);
@@ -874,19 +876,50 @@ async fn not_now_ends_the_offer_and_known_servers_are_left_out() {
     assert!(s.offered().await.is_empty() && s.cards().is_empty());
 }
 
-/// Ten open cards are the most a chat holds: the offer waits.
+/// Ten open cards are the most a chat holds: the offer waits until there is
+/// room for all its servers.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offer_that_finds_no_room_stays() {
     let s = setup().await;
-    for n in 0..10 {
+    let mut cards = vec![];
+    for n in 0..9 {
         let name = format!("Project {n}");
-        s.stage(&format!("turn-{n}"), ChangeRequest::CreateProject { name })
-            .await;
+        let change = ChangeRequest::CreateProject { name };
+        cards.push(s.stage(&format!("turn-{n}"), change).await);
     }
-    s.list_servers(serde_json::json!({"other": {"command": "example-mcp"}}));
+    let run = serde_json::json!({"command": "example-mcp"});
+    s.list_servers(serde_json::json!({"one": run, "two": run}));
     let chat = s.chat.to_string();
-    assert!(s.core.answer_listed_servers(&chat, true).await.is_err());
+    let refused = s.core.answer_listed_servers(&chat, true).await;
+    assert!(refused.unwrap_err().to_string().contains("too many open"));
+    assert_eq!(s.offered().await, ["one", "two"]);
+    let reject = s.core.decide_proposal(&cards[0], 1, false, vec![]);
+    reject.await.unwrap();
+    assert_eq!(s.answer(true).await, 2);
+}
+
+/// The offer is for the user's own open chats.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workers_or_an_archived_chat_offers_nothing() {
+    let s = setup().await;
+    s.list_servers(serde_json::json!({"other": {"command": "example-mcp"}}));
     assert_eq!(s.offered().await, ["other"]);
+    let chat = s.chat;
+    let store = s.core.store();
+    let own = store.read(|c| chats::get(c, chat)).unwrap().unwrap();
+    let worker: ChatId = uuid::Uuid::from_u128(7).to_string().parse().unwrap();
+    let mut new = chats::NewChat::by_user(worker, own.project, own.agent, "Worker");
+    new.user_started = false;
+    store
+        .write(move |ctx| chats::create(ctx, &new))
+        .await
+        .unwrap();
+    let offered = s.core.listed_servers(&worker.to_string()).await;
+    assert!(offered.unwrap().is_empty(), "a worker");
+    s.first_turn_ends().await;
+    let archived = s.core.set_chat_archived(&chat.to_string(), true).await;
+    archived.unwrap();
+    assert!(s.offered().await.is_empty(), "archived");
 }
 
 /// A server for all devices, set up on another one: its key is asked for

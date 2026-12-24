@@ -281,13 +281,8 @@ impl Core {
                 if !review {
                     return Ok(0);
                 }
-                match proposals::stage_listed(ctx, chat, project, device, requests)? {
-                    // The offer stays for later.
-                    0 => Err(StoreError::Refused(
-                        "This chat has too many open cards. Answer those first.",
-                    )),
-                    staged => Ok(staged),
-                }
+                // Without room for all, the offer stays for later.
+                proposals::stage_listed(ctx, chat, project, device, requests)
             })
             .await?;
         Ok(staged as u32)

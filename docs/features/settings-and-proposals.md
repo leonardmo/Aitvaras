@@ -216,8 +216,17 @@ them: Review or Not Now, remembered per project folder on this device.
   and turns on only after a look at its tools.
 - **Read narrowly:** only a regular file in the project's folder, at most 64 KB
   and 10 servers. A link, a pipe or broken JSON is no offer.
-- **Left out:** servers with hidden characters or a secret in the address or the
-  arguments, ones that need variables (`${…}`), SSE, and names already in use.
-- **Secrets stay in the file.** A value with a credential's name, a variable or a
-  login becomes a secure field for the user to fill in.
+- **No values from the file.** A card and the database never hold what the file
+  sets for a header or an environment variable: each becomes a secure field for
+  the user to fill in, whatever its name.
+- **Left out when in doubt,** because the card shows addresses and arguments in
+  full: an address with a login, a query or a fragment; an argument that names a
+  key, token, password, login, header or variable, or sets `NAME=value`; long
+  parts with digits, as generated keys have; `${…}`; letters outside ASCII in a
+  command; plain HTTP with headers; and SSE. Limit: a secret that looks like an
+  ordinary word can't be told apart.
+- **Names** have up to 24 lowercase letters, digits, `-` and `_`, as everywhere.
+  Others, such as `GitHub`, and ones already in use are left out.
+- **Review needs room for all of them** (ten open cards per chat); until then the
+  offer stays.
 - Chats on other devices don't offer it yet.

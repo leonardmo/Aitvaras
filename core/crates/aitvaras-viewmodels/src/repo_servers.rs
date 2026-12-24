@@ -7,9 +7,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use aitvaras_model::ProjectId;
-use aitvaras_store::proposals::{
-    ChangeRequest, Field, RunsOn, Scope, Transport, check_server, credential_field,
-};
+use aitvaras_store::proposals::{ChangeRequest, Field, RunsOn, Scope, Transport, check_server};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -99,75 +97,96 @@ fn contents(path: &Path) -> Option<Vec<u8>> {
 fn listed(name: String, entry: Value) -> Option<Listed> {
     let entry: Entry = serde_json::from_value(entry).ok()?;
     let mut transport = match (entry.kind.as_deref(), entry.command, entry.url) {
-        (None | Some("stdio"), Some(command), None) => Transport::Stdio {
-            command,
-            args: entry.args,
-            environment: fields(entry.env),
-        },
-        (Some("http" | "streamable-http"), None, Some(url)) => Transport::Http {
-            url,
-            headers: fields(entry.headers),
-        },
+        (None | Some("stdio"), Some(command), None) => {
+            if !std::iter::once(&command)
+                .chain(&entry.args)
+                .all(|text| harmless(text))
+            {
+                return None;
+            }
+            Transport::Stdio {
+                command,
+                args: entry.args,
+                environment: fields(entry.env),
+            }
+        }
+        (Some("http" | "streamable-http"), None, Some(url)) => {
+            // Every value the file sets is a secret here, and those need
+            // HTTPS.
+            if !bare(&url) || !(entry.headers.is_empty() || url.starts_with("https://")) {
+                return None;
+            }
+            Transport::Http {
+                url,
+                headers: fields(entry.headers),
+            }
+        }
         // Among them SSE, which the gateway doesn't speak.
         _ => return None,
     };
     check_server(&name, &mut transport).ok()?;
-    let texts: Vec<&String> = match &transport {
-        Transport::Stdio { command, args, .. } => std::iter::once(command).chain(args).collect(),
-        Transport::Http { url, .. } => vec![url],
-    };
-    // Aitvaras fills in no variables, and a card must show what really runs.
-    let plain = !texts
-        .iter()
-        .any(|text| text.contains("${") || carries_secret(text));
-    // `--token abc`, in two parts.
-    let named = texts.windows(2).any(|pair| {
-        pair[0].starts_with('-') && !pair[1].starts_with('-') && credential_field(pair[0])
-    });
-    let fine = plain && !named;
     let listed = Listed { name, transport };
-    (fine && listed.definition_is_valid()).then_some(listed)
+    listed.definition_is_valid().then_some(listed)
 }
 
-/// A login in an address (`https://user:password@…`), or a value that belongs
-/// to a credential's name (`--api-key=…`, `?token=…`). Such a server isn't
-/// offered: a card and the database would hold the secret.
-fn carries_secret(text: &str) -> bool {
-    let login = text.split_once("://").is_some_and(|(_, rest)| {
-        rest.split(['/', '?', '#'])
-            .next()
-            .is_some_and(|host| host.contains('@'))
-    });
-    login
-        || text.split(['?', '&', '#', ' ']).any(|part| {
-            part.split_once('=')
-                .is_some_and(|(name, value)| !value.is_empty() && credential_field(name))
-        })
+/// An address without a place for a secret: no login, query or variable, and
+/// no part that looks like a key.
+fn bare(url: &str) -> bool {
+    !url.contains(['@', '?', '#', '$']) && !url.split('/').any(random)
 }
 
-/// A plain value is shown on the card with the command it changes. One that
-/// names a variable or belongs to a credential stays in the file: the user
-/// enters it, so it only ever reaches the secret store.
+/// Whether a card and the database may hold this part of a command. A secret
+/// has no fixed look, so everything that may carry one is refused, along with
+/// what the user can't judge by reading: variables, which Aitvaras doesn't
+/// fill in, and letters that look like others.
+fn harmless(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let (flag, value) = lower.split_once('=').unwrap_or((&lower, ""));
+    let names_a_secret = if flag.starts_with('-') {
+        ["key", "token", "secret", "pass", "auth", "cred", "header", "cookie", "env"]
+            .iter()
+            .any(|word| flag.contains(word))
+            // Short forms for a header, a password, a login or a variable.
+            || (!flag.starts_with("--") && flag.contains(['h', 'p', 'u', 'e', 'k']))
+            || flag == "--pat"
+            || flag == "--user"
+    } else {
+        // `NAME=value`, as `docker -e` takes it.
+        lower.contains('=')
+    };
+    text.is_ascii()
+        && !names_a_secret
+        && !lower.contains("bearer")
+        && !text.contains(['$', '?'])
+        && !text.contains(": ")
+        && !value.contains('=')
+        && !login(text)
+        && !text.split(['/', '=', ':', ',', '@', ' ']).any(random)
+}
+
+/// `https://user:password@…`
+fn login(text: &str) -> bool {
+    text.split_once("://").is_some_and(|(_, rest)| {
+        let host = rest.split(['/', '#']).next();
+        host.is_some_and(|host| host.contains('@'))
+    })
+}
+
+/// Long and with digits in between, as generated keys are.
+fn random(part: &str) -> bool {
+    let digits = part.chars().filter(char::is_ascii_digit).count();
+    part.len() >= 16 && digits >= 2
+}
+
+/// The names only. What the file sets for them stays there: the user enters
+/// it, so it only ever reaches the secret store. Telling secrets from other
+/// values by their names would miss some.
 fn fields(values: BTreeMap<String, Value>) -> Vec<Field> {
-    values
-        .into_iter()
-        .map(|(name, value)| {
-            let plain = match value {
-                Value::String(text) => Some(text),
-                Value::Number(number) => Some(number.to_string()),
-                Value::Bool(on) => Some(on.to_string()),
-                _ => None,
-            };
-            let public_value = plain.filter(|value| {
-                !credential_field(&name)
-                    && !value.contains("${")
-                    && !carries_secret(value)
-                    && value.len() <= 200
-                    && !value.chars().any(char::is_control)
-            });
-            Field { name, public_value }
-        })
-        .collect()
+    let field = |name| Field {
+        name,
+        public_value: None,
+    };
+    values.into_keys().map(field).collect()
 }
 
 #[cfg(test)]
@@ -192,8 +211,7 @@ mod tests {
     fn commands_and_web_servers_are_listed() {
         let found = listed(json!({
             "files": {"command": "example-mcp", "args": ["--root", "."],
-                      "env": {"REGION": "eu", "EXAMPLE_TOKEN": "abc", "HOME_DIR": "${HOME}",
-                              "DATABASE": "db://user:pass@db.example.com/x"}},
+                      "env": {"REGION": "eu", "PGPASSWORD": "abc", "N": 3}},
             "tracker": {"type": "http", "url": "https://mcp.example.com/mcp",
                         "headers": {"Authorization": "Bearer abc", "X-Region": "eu"}},
         }));
@@ -206,26 +224,60 @@ mod tests {
             panic!("{found:?}");
         };
         assert_eq!((command.as_str(), args.len()), ("example-mcp", 2));
-        let public = |fields: &[Field]| -> Vec<(String, Option<String>)> {
-            let pair = |f: &Field| (f.name.clone(), f.public_value.clone());
-            fields.iter().map(pair).collect()
-        };
-        assert_eq!(
-            public(environment),
-            [
-                ("DATABASE".into(), None),
-                ("EXAMPLE_TOKEN".into(), None),
-                ("HOME_DIR".into(), None),
-                ("REGION".into(), Some("eu".into())),
-            ]
-        );
-        assert_eq!(
-            public(found[1].transport.fields()),
-            [
-                ("Authorization".into(), None),
-                ("X-Region".into(), Some("eu".into())),
-            ]
-        );
+        // No value is taken from the file, whatever its name.
+        for (fields, names) in [
+            (&environment[..], &["N", "PGPASSWORD", "REGION"][..]),
+            (found[1].transport.fields(), &["Authorization", "X-Region"]),
+        ] {
+            assert!(fields.iter().all(|f| f.public_value.is_none()));
+            let found: Vec<_> = fields.iter().map(|f| f.name.as_str()).collect();
+            assert_eq!(found, names);
+        }
+        // Ordinary commands and addresses pass.
+        let ordinary = json!({
+            "a": {"command": "npx", "args": ["-y", "@example/server-files@2025.11.25", "."]},
+            "b": {"command": "uvx", "args": ["example-mcp-server-v2", "--read-only", "--port=8080"]},
+            "c": {"type": "http", "url": "http://localhost:3000/mcp"},
+            "d": {"type": "http", "url": "https://mcp.example.com/v1/projects/website"},
+        });
+        assert_eq!(names(ordinary), ["a", "b", "c", "d"]);
+    }
+
+    /// The database keeps a proposal, also a rejected one.
+    #[test]
+    fn a_server_with_a_secret_in_plain_sight_is_left_out() {
+        for args in [
+            json!(["--header", "X: abc"]),
+            json!(["-H", "abc"]),
+            json!(["X-Example: abc"]),
+            json!(["Bearer abc"]),
+            json!(["--apiKey", "abc"]),
+            json!(["--accessToken=abc"]),
+            json!(["--token", "-abc"]),
+            json!(["--api-key=abc"]),
+            json!(["-pabc"]),
+            json!(["-u", "user:abc"]),
+            json!(["-e", "ANY=abc"]),
+            json!(["ANY=abc"]),
+            json!(["--url=https://mcp.example.com/?a=b"]),
+            json!(["db://user:abc@db.example.com/x"]),
+            json!(["ex_0a1b2c3d4e5f6a7b8c9d"]),
+            json!(["${EXAMPLE}"]),
+            json!(["$EXAMPLE"]),
+        ] {
+            let entry = json!({"a": {"command": "example-mcp", "args": args}});
+            assert!(names(entry).is_empty(), "{args}");
+        }
+        for url in [
+            "https://user:abc@mcp.example.com/",
+            "https://mcp.example.com/?exampleApiKey=abc",
+            "https://mcp.example.com/?abc",
+            "https://mcp.example.com/#abc",
+            "https://mcp.example.com/s/0a1b2c3d4e5f6a7b8c9d/mcp",
+        ] {
+            let entry = json!({"a": {"type": "http", "url": url}});
+            assert!(names(entry).is_empty(), "{url}");
+        }
     }
 
     /// The file comes with the repository: anybody may have written it.
@@ -243,11 +295,8 @@ mod tests {
                 "broken": web("https://mcp.example.com\n.evil.example/"),
                 "plain": web("http://mcp.example.com/"),
                 "file": web("file:///etc/hosts"),
-                "login": web("https://user:pass@mcp.example.com/"),
-                "query": web("https://mcp.example.com/?token=abc"),
-                "flag": run(json!(["--api-key=abc"])),
-                "two-parts": run(json!(["--token", "abc"])),
-                "variable": run(json!(["${HOME}/x"])),
+                "lookalike": run(json!(["--registry=https://registry.ex\u{430}mple.com"])),
+                "unsafe": {"type": "http", "url": "http://localhost:3000/mcp", "headers": {"X-Region": "eu"}},
                 "sse": {"type": "sse", "url": "https://mcp.example.com/"},
                 "both": {"command": "x", "url": "https://mcp.example.com/"},
                 "empty": {"command": " "},

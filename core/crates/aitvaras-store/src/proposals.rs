@@ -620,7 +620,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
     })
 }
 
-pub fn credential_field(name: &str) -> bool {
+fn credential_field(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.split(['_', '-']).any(|word| {
         matches!(
@@ -731,6 +731,12 @@ pub fn stage_listed(
     device: String,
     servers: Vec<ChangeRequest>,
 ) -> Result<usize, StoreError> {
+    // All of them or none: the offer comes only once.
+    if unresolved(ctx.conn(), chat)? + servers.len() > MAX_UNRESOLVED {
+        return Err(StoreError::Refused(
+            "This chat has too many open cards. Answer those first.",
+        ));
+    }
     let mut staged = 0;
     for server in servers {
         let provenance = Provenance {
@@ -932,12 +938,7 @@ fn stage_from(
         }
     }
     drop(prior);
-    let pending: u32 = ctx.conn().query_row(
-        &format!("SELECT count(*) FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED})"),
-        [chat.as_bytes().as_slice()],
-        |row| row.get(0),
-    )?;
-    if pending >= 10 {
+    if unresolved(ctx.conn(), chat)? >= MAX_UNRESOLVED {
         return Err(StoreError::Refused(
             "This chat already has ten pending proposals.",
         ));
@@ -1044,6 +1045,18 @@ fn require_stable_chat(conn: &Connection, proposal: &Proposal) -> Result<(), Sto
         return Err(StoreError::Refused("The proposal's chat is moving."));
     }
     Ok(())
+}
+
+/// Most open proposals a chat holds.
+const MAX_UNRESOLVED: usize = 10;
+
+fn unresolved(conn: &Connection, chat: ChatId) -> Result<usize, StoreError> {
+    let count: i64 = conn.query_row(
+        &format!("SELECT count(*) FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED})"),
+        [chat.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
 pub fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
