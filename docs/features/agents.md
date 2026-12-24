@@ -215,7 +215,8 @@ title generation, routine review, drafting a proposal, and the like.
 - **Local model sources:** the user's own Ollama, LM Studio and llama.cpp
   servers, later a llama.cpp server Aitvaras installs. On Android, LiteRT or llama.cpp.
   Paired devices offer theirs over the mesh (`inference`, D7), usable by the
-  built-in agent and the local harnesses; they count as local.
+  built-in agent and the local harnesses; whether one counts as local is D15's
+  rule, applied by the device that has it.
   - Each source reports its models and status.
   - Nothing is downloaded or bundled without the user asking.
 - **The router enforces scopes:** a task that touches local-only data never

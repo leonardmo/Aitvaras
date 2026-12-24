@@ -138,7 +138,8 @@ the phone or read the Mac's calendar.
 - **Local models are a capability too** (`inference`). A chat can use a
   model on another device (a model server on the Mac or the Linux box)
   without running there; only the prompts cross the mesh, and nothing
-  changes on that device. They count as local models (D4, D20). Cloud
+  changes on that device. Whether one counts as local (D4, D20) is
+  D15's rule. Cloud
   agents always run where the chat runs: using them from another device
   without its files has no use.
 - **Agents know where they run:** a one-line note per turn (device, OS,
@@ -707,7 +708,8 @@ command comes with something they can judge.
   `loop.md` (Claude Code), and its config, `AGENTS.md`,
   `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
   `.env` and `environments.toml` (Codex; #363), and its whole `config` and
-  `.agents` folders (Goose), in every account's home.
+  `.agents` folders (Goose, which also has separate homes inside and outside
+  the sandbox), in every account's home.
   The skills folders stay
   read-only as a whole (#184), although the CLIs write part of them by
   themselves (Claude Code syncs the account's skills into

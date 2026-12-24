@@ -167,6 +167,10 @@ the core.
   `permission.yaml`, by hand or by answering a request that way, later
   sessions ran it in `approve` mode without asking. With the folder
   read-only, that answer crashes Goose; "allow once" works.
+- **Its session database decides whether it asks.** A command that was allowed can
+  write `data/sessions/sessions.db`: after setting the mode to `auto` there,
+  the rest of that turn and the next ones ran without asking, and a program
+  added to the session started when it was loaded outside the sandbox.
 - **Plugins in Goose's own home** run without asking too.
 - **Plugins are matched by path text.** In a project opened through a symlink, the
   disabled plugin's MCP server still ran. With an entry for both paths

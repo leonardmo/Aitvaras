@@ -101,9 +101,21 @@ facts more often. The app offers them for work that fits and doesn't hide it.
 - It starts in `approve` mode, so Goose asks before every call and Aitvaras's
   policy answers. Ask, Auto and Full access are Aitvaras's, never Goose's
   own `auto` modes.
-- **Each chat has its own Goose home,** in Aitvaras's folder (`GOOSE_PATH_ROOT`),
-  never the user's own Goose or `~/.agents`. So two chats that start
-  together can't change each other's settings.
+- **Each chat has its own Goose home,** in Aitvaras's folder
+  (`GOOSE_PATH_ROOT`), so Aitvaras never changes the user's own Goose, and two
+  chats that start together can't change each other's settings. `HOME` stays the
+  user's, because commands need it for git and package caches. Goose also
+  looks there for skills and agents (`~/.agents`, `~/.claude`): the sandbox
+  denies reading them, and outside it they are the user's own.
+- **Inside and outside the sandbox it has separate homes.** Goose keeps its mode
+  and the programs a session starts in its session database, which it has to
+  write, so a command in the sandbox can change them too. Switching a chat
+  into or out of the sandbox therefore uses the catch-up, and Goose never loads
+  a session outside that a sandboxed turn could write.
+- **Every call must have been asked about.** Aitvaras sets `approve` again before
+  every turn. If Goose reports a call it didn't ask about, Aitvaras ends the
+  launch, says so in the chat, and starts the next turn in a fresh session with
+  the catch-up. The one call that got through ran in the sandbox.
 - **Its `config` and `.agents` folders are read-only as a whole** in the sandbox,
   like what the CLIs load (D31, "What runs later stays read-only"), and
   Aitvaras writes them new before each launch. They hold settings, saved
