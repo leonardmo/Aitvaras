@@ -20,9 +20,6 @@ Notable changes per release. The format follows
   the agent does, and commands and in-between messages are in its details.
 - Mac: what needs you, configuration proposals included, is right below that
   panel, with "1 of 3" when several wait.
-
-### Changed
-
 - **Auto asks less:** Claude Code's web searches and visits to ordinary web
   pages run without a card or a review. An address that looks like it carries
   a secret or a lot of data, or that isn't a public website, still goes to the

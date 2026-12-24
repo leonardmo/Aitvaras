@@ -818,6 +818,8 @@ impl Context<'_> {
                 let full = output;
                 let (output, output_cut) = if state == ToolRowState::NotRun {
                     (String::new(), false)
+                } else if let Some(steps) = crate::turn_activity::plan_lines(name, input) {
+                    tail(&steps, MAX_TOOL_OUTPUT)
                 } else {
                     tail(output, MAX_TOOL_OUTPUT)
                 };
@@ -1254,6 +1256,8 @@ impl Screen for TranscriptScreen {
         change == Change::Chat(self.chat)
             || change == Change::Approvals
             || change == Change::Memories
+            // An approved proposal waits until its server is set up or deleted.
+            || change == Change::McpServers
     }
 
     fn update(
@@ -1302,11 +1306,18 @@ impl Screen for TranscriptScreen {
                 turns
             };
             let fresh_text = live.streaming_after == total;
+            let reviewing: Vec<u64> = live
+                .open_requests
+                .iter()
+                .filter(|request| request.reviewing.is_some())
+                .filter_map(|request| request.seq)
+                .collect();
             let now = Now {
                 active: status.is_active(),
                 waiting: status == ChatStatus::NeedsYou,
                 streaming: if fresh_text { &live.streaming } else { "" },
                 thinking: &live.thinking,
+                reviewing: &reviewing,
                 total,
                 files_here,
             };

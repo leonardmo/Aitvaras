@@ -249,6 +249,8 @@ pub(crate) struct Now<'a> {
     pub(crate) waiting: bool,
     pub(crate) streaming: &'a str,
     pub(crate) thinking: &'a str,
+    /// Rows of requests the Auto reviewer judges: they don't need the user.
+    pub(crate) reviewing: &'a [u64],
     pub(crate) total: u64,
     /// The chat's files are on this device: a copy of another device's
     /// chat and a screen served to another device name no file there.
@@ -545,10 +547,13 @@ impl Turn<'_> {
                 Brief::Note => note(*seq),
                 // Nobody can answer a card once its turn is over.
                 Brief::Card { answered } => {
-                    card_waits |= !answered && now.is_some();
-                    *answered || now.is_none()
+                    let asks = !answered && now.is_some_and(|now| !now.reviewing.contains(seq));
+                    card_waits |= asks;
+                    !asks
                 }
-                Brief::Start | Brief::Plan(_) | Brief::Stopped { .. } | Brief::Other => false,
+                // The running panel has the steps itself.
+                Brief::Plan(_) => now.is_none(),
+                Brief::Start | Brief::Stopped { .. } | Brief::Other => false,
             };
             if detail {
                 details.insert(*seq);
@@ -598,7 +603,12 @@ impl Turn<'_> {
                             | ToolRowState::Denied
                             | ToolRowState::NotRun
                     );
-                    commands += u32::from(ran && call.kind == ActivityKind::Terminal);
+                    // Not a look at one that runs in the background, or its end.
+                    let command = call.kind == ActivityKind::Terminal
+                        && !["bashoutput", "killshell"]
+                            .iter()
+                            .any(|tool| call.name.eq_ignore_ascii_case(tool));
+                    commands += u32::from(ran && command);
                     memories += u32::from(call.remembers && call.state == ToolRowState::Succeeded);
                     if ran && alerts.len() < MAX_FACTS {
                         alerts.extend(call.alert.clone());
@@ -863,7 +873,9 @@ fn brief(row: Row) -> Brief {
             };
             let checks = match state {
                 _ if kind != ActivityKind::Terminal => Vec::new(),
-                ToolRowState::Succeeded => turn_facts::checks(&input, Some(true)),
+                ToolRowState::Succeeded => {
+                    turn_facts::checks(&input, (!turn_facts::runs_on(&output)).then_some(true))
+                }
                 ToolRowState::Failed => turn_facts::checks(&input, Some(false)),
                 // Not over, or it never ran.
                 _ => Vec::new(),
@@ -903,6 +915,25 @@ fn brief(row: Row) -> Brief {
         }
         Row::Marker(_) | Row::Conversation { .. } => Brief::Other,
     }
+}
+
+/// A plan's steps as lines, for its row in the details.
+pub(crate) fn plan_lines(tool: &str, input: &Value) -> Option<String> {
+    if tool != PLAN_TOOL {
+        return None;
+    }
+    let steps: Vec<PlanStep> = serde_json::from_value(input["steps"].clone()).ok()?;
+    let lines: Vec<String> = steps
+        .iter()
+        .map(|step| {
+            let mark = match step.status {
+                StepStatus::Completed => "✓",
+                StepStatus::InProgress | StepStatus::Pending => "○",
+            };
+            format!("{mark} {}", step.text)
+        })
+        .collect();
+    Some(lines.join("\n"))
 }
 
 fn kind(tool: &str) -> ActivityKind {
@@ -1058,6 +1089,7 @@ mod tests {
             waiting: false,
             streaming: "",
             thinking: "",
+            reviewing: &[],
             total,
             files_here: true,
         }
@@ -1418,6 +1450,14 @@ mod tests {
         assert!(panel.panel);
         assert_eq!(panel.calls, 0);
         assert_eq!(panel.steps[0].state, ActivityStepState::Done);
+        // The panel has the steps while it runs; then the details do.
+        assert_eq!(details(&placed), Vec::<u64>::new());
+        let placed = place(&[user(), plan("completed")], false);
+        assert_eq!(details(&placed), [2]);
+        let input = plan("completed")["input"].clone();
+        assert_eq!(plan_lines(PLAN_TOOL, &input).unwrap(), "✓ Read");
+        assert_eq!(plan_lines("Bash", &input), None);
+        assert_eq!(plan_lines(PLAN_TOOL, &json!({"steps": ["?"]})), None);
         // A plan that can't be read is no plan.
         let bad = json!({"row": "tool", "call": "plan", "name": PLAN_TOOL, "state": "succeeded",
             "output": "", "input": {"steps": ["?"]}});
@@ -1651,6 +1691,10 @@ mod tests {
         };
         let mut warned = tool("Bash", "succeeded", "scp a b:");
         warned["flagged"] = json!("It copies the database.");
+        let mut looks_risky = tool("Bash", "succeeded", "rm -rf build");
+        looks_risky["warnings"] = json!(["deletes_files"]);
+        let mut goes_on = tool("Bash", "succeeded", "make check");
+        goes_on["output"] = json!("Command running in background with ID: b1.");
         let mut denied = tool("Bash", "failed", "rm -rf /tmp/x");
         denied["state"] = json!({"denied": {"reason": "no"}});
         denied["flagged"] = json!("Never ran.");
@@ -1663,6 +1707,9 @@ mod tests {
             json!({"row": "tool", "call": "c", "name": "Write", "state": "succeeded",
                 "output": "The file c.rs has been updated.", "input": {"file_path": "c.rs", "content": "a"}}),
             tool("Bash", "succeeded", "cargo test"),
+            tool("BashOutput", "succeeded", ""),
+            looks_risky,
+            goes_on,
             warned,
             denied,
             memory("save"),
@@ -1682,16 +1729,53 @@ mod tests {
         // The check's latest result, once.
         assert_eq!(
             panel.checks,
-            [CheckResult {
-                command: "cargo test".into(),
-                passed: Some(true)
-            }]
+            [
+                CheckResult {
+                    command: "cargo test".into(),
+                    passed: Some(true)
+                },
+                CheckResult {
+                    command: "make check".into(),
+                    passed: None
+                }
+            ]
         );
-        assert_eq!((panel.commands, panel.memories), (3, 1));
+        assert_eq!((panel.commands, panel.memories), (5, 1));
         assert_eq!(
             panel.alerts,
-            ["The reviewer would have stopped this: It copies the database."]
+            [
+                "Deletes files: rm -rf build",
+                "The reviewer would have stopped this: It copies the database."
+            ]
         );
+    }
+
+    /// While the Auto reviewer judges a call, nothing needs the user: no
+    /// card comes and goes below the panel.
+    #[test]
+    fn a_request_under_review_stays_in_the_details() {
+        let rows = stored(&[user(), tool("Bash", "running", "ls"), card(false)]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 3), 1);
+        let below = |placed: &BTreeMap<u64, Placement>| {
+            placed
+                .values()
+                .find_map(|place| Some(place.activity.as_ref()?.below))
+        };
+        let reviewed = turns.place(
+            Some((1, 3)),
+            &Now {
+                reviewing: &[3],
+                ..now(true, 3)
+            },
+        );
+        assert_eq!(
+            (details(&reviewed), below(&reviewed)),
+            (vec![2, 3], Some(3))
+        );
+        // The reviewer stopped it: now it is the user's.
+        let asked = turns.place(Some((1, 3)), &now(true, 3));
+        assert_eq!((details(&asked), below(&asked)), (vec![2], Some(2)));
     }
 
     #[test]

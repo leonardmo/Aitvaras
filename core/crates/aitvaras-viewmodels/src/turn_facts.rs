@@ -167,19 +167,18 @@ pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<CheckResult>
     let background = input["run_in_background"].as_bool() == Some(true);
     // After these a command's end isn't that of every part. In a quoted
     // argument they only make the result unknown.
-    let plain = !command.replace("&&", "").contains(['|', ';', '&', '\n']);
+    let (parts, plain) = parts(command);
     let known = succeeded.filter(|_| plain && !background);
-    let parts: Vec<&str> = command
-        .split(['|', ';', '&', '\n'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect();
     parts
         .iter()
         .enumerate()
         .filter(|(_, part)| is_check(part))
         .map(|(index, part)| CheckResult {
-            command: part.split_whitespace().collect::<Vec<_>>().join(" "),
+            command: part
+                .split_whitespace()
+                .take_while(|word| !redirects(word))
+                .collect::<Vec<_>>()
+                .join(" "),
             passed: match known {
                 Some(true) => Some(true),
                 // Only the last part's failure is surely its own: another
@@ -194,6 +193,49 @@ pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<CheckResult>
             },
         })
         .collect()
+}
+
+/// The commands in a line, and whether only `&&` joins them. The `&` of a
+/// redirection (`2>&1`, `&>file`) joins none.
+fn parts(line: &str) -> (Vec<&str>, bool) {
+    let bytes = line.as_bytes();
+    let redirection = |at: usize| {
+        bytes[at] == b'&' && (at > 0 && bytes[at - 1] == b'>' || bytes.get(at + 1) == Some(&b'>'))
+    };
+    let (mut parts, mut start, mut plain, mut at) = (Vec::new(), 0, true, 0);
+    while at < bytes.len() {
+        if !matches!(bytes[at], b'|' | b';' | b'&' | b'\n') || redirection(at) {
+            at += 1;
+            continue;
+        }
+        let both = bytes[at..].starts_with(b"&&");
+        plain &= both;
+        parts.push(line[start..at].trim());
+        at += if both { 2 } else { 1 };
+        start = at;
+    }
+    parts.push(line[start..].trim());
+    parts.retain(|part| !part.is_empty());
+    (parts, plain)
+}
+
+/// `2>&1`, `>out.txt`, `&>`: where the output goes, not what runs.
+fn redirects(word: &str) -> bool {
+    word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
+        .starts_with('>')
+}
+
+/// Claude Code says so when a command goes on in the background: asked to,
+/// at its timeout, or sent there by the user. The call then succeeded,
+/// whatever the command does.
+pub(crate) fn runs_on(output: &str) -> bool {
+    [
+        "running in background with ID: ",
+        "backgrounded by user with ID: ",
+        "moved to the background (ID: ",
+    ]
+    .iter()
+    .any(|said| output.contains(said))
 }
 
 /// Parts that only choose the folder.
@@ -272,6 +314,39 @@ mod tests {
                 ("cargo test".into(), Some(true))
             ]
         );
+    }
+
+    /// Where the output goes changes neither the check nor its result.
+    #[test]
+    fn a_redirection_is_no_second_command() {
+        for command in [
+            "cargo test 2>&1",
+            "cargo test > out.txt 2>&1",
+            "cargo test &>out.txt",
+            "cd core && cargo test 2>&1",
+        ] {
+            assert_eq!(
+                ran(command, false),
+                [("cargo test".into(), Some(false))],
+                "{command}"
+            );
+        }
+        assert_eq!(
+            ran("cargo test 2>&1 | tail -5", false),
+            [("cargo test".into(), None)]
+        );
+    }
+
+    #[test]
+    fn a_command_that_goes_on_in_the_background_is_noticed() {
+        for output in [
+            "Command running in background with ID: b1. Output is being written to: /tmp/x",
+            "Command was manually backgrounded by user with ID: b1",
+            "Command did not complete within its 120s timeout and was moved to the background (ID: b1)",
+        ] {
+            assert!(runs_on(output), "{output}");
+        }
+        assert!(!runs_on("test runs_in_the_background ... ok"));
     }
 
     /// The end of a pipe or a list says nothing about the check.

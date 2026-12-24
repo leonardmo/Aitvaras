@@ -332,7 +332,7 @@ public final class TranscriptListController: NSObject {
     private func updatePlacements() -> (redraw: Set<UInt64>, resize: Set<UInt64>) {
         var next: [UInt64: Placement] = [:]
         next.reserveCapacity(window.rows.count)
-        var turn: (key: UInt64, active: Bool)?
+        var turn: UInt64?
         var turns: Set<UInt64> = []
         for row in window.rows {
             var placement = next[row.seq] ?? Placement()
@@ -340,7 +340,7 @@ public final class TranscriptListController: NSObject {
                 // A turn that starts above the window has its activity on
                 // the first row in it.
                 let key = activity.first == 0 ? row.seq : activity.first
-                turn = (key, activity.phase.isActive)
+                turn = key
                 turns.insert(key)
                 updatePanel(key, activity)
                 let place = activity.below == 0 ? row.seq : activity.below
@@ -348,10 +348,8 @@ public final class TranscriptListController: NSObject {
             } else if case .user = row.item {
                 turn = nil
             }
-            let open = turn.map { openDetails.contains($0.key) } ?? false
-            // The running panel has the plan itself.
-            let plan = if case .plan = row.item { turn?.active == false } else { false }
-            placement.hidden = row.details ? !open : row.grouped && !(open && plan)
+            let open = turn.map { openDetails.contains($0) } ?? false
+            placement.hidden = row.details ? !open : row.grouped
             placement.waits = TranscriptLayouts.waits(row.item) && !placement.hidden
             next[row.seq] = placement
         }

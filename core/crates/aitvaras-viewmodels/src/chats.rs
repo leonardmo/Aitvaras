@@ -357,7 +357,8 @@ impl Screen for ChatsScreen {
     type Patch = ChatsPatch;
 
     fn cares(&self, change: Change) -> bool {
-        change == Change::Chats
+        // An approved proposal waits until its server is set up or deleted.
+        matches!(change, Change::Chats | Change::McpServers)
     }
 
     fn update(

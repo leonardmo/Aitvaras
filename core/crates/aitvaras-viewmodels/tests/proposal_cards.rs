@@ -68,13 +68,42 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
         })
         .await
         .unwrap();
-    // One call that made the proposal, and one whose answer names none.
+    let other = core
+        .start_chat(
+            &ProjectId::GENERAL.to_string(),
+            ChatAgent::ClaudeCode,
+            "Another chat",
+        )
+        .await
+        .unwrap();
+    let other: ChatId = other.parse().unwrap();
+    let foreign = core
+        .store()
+        .write(move |ctx| {
+            let provenance = Provenance {
+                chat: Some(other),
+                input: Some("turn".into()),
+                trigger: Trigger::Agent,
+                ..Provenance::default()
+            };
+            let change = ChangeRequest::Setting {
+                setting: APPEARANCE_MODE.into(),
+                value: json!("light"),
+                project: None,
+            };
+            proposals::stage(ctx, other, ProjectId::GENERAL, provenance, vec![change])
+        })
+        .await
+        .unwrap();
+    // One call that made the proposal, one whose answer names none, and one
+    // that names another chat's.
     for (call, output) in [
         ("c1", format!("It is in the chat. Proposal ID: {id}")),
         (
             "c2",
             "This turn already has a proposal. Proposal ID: none".into(),
         ),
+        ("c3", format!("Proposal ID: {foreign}")),
     ] {
         agent.emit(AgentEvent::ToolStarted {
             call: call.into(),
@@ -110,7 +139,7 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
         .await;
     let window = mirror.window();
     assert_eq!(window.live.as_ref().unwrap().proposals.len(), 1);
-    assert_eq!(lines(&window)[1], None);
+    assert_eq!(lines(&window)[1..], [None, None]);
 
     core.decide_proposal(&id.to_string(), 1, false, Vec::new())
         .await

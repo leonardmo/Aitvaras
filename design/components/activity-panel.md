@@ -45,7 +45,9 @@ which row the panel is below (`below`).
 
 - Details: every call, also those with a warning (D30), the ones the reviewer
   would have stopped (D33) and those that use the memory; every message the
-  agent writes before a later call; answered cards; decided proposals.
+  agent writes before a later call; answered cards; decided proposals; the
+  agent's steps once the turn is over; a request the Auto reviewer still
+  judges, since it doesn't need the user.
 - The panel: the plan, the current call, the newest sentence.
 - The chat: open cards, "Stopped" and other markers, and the answer.
 - The "Finished:" paragraph that starts the answer shows in the summary and
