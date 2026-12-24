@@ -2,7 +2,7 @@
 //! activity and cards"): "Searched the web" and the query, never the call's
 //! JSON.
 
-use aitvaras_model::{is_configuration_proposal_call, is_memory_call};
+use aitvaras_model::{is_configuration_proposal_call, is_memory_call, is_open_page};
 use serde_json::Value;
 
 const MAX: usize = 200;
@@ -64,7 +64,11 @@ fn words(
     [&'static str; 3],
     &'static [&'static str],
 )> {
-    let tool = tool.to_ascii_lowercase();
+    let tool = if is_open_page(tool) {
+        "webfetch".to_owned()
+    } else {
+        tool.to_ascii_lowercase()
+    };
     WORDS
         .iter()
         .find(|(names, ..)| names.contains(&tool.as_str()))
@@ -167,6 +171,12 @@ mod tests {
             assert_eq!(label(tool, Tense::Plain), Some("Search the web"));
         }
         assert_eq!(label("Bash", Tense::Done), None);
+        for tool in ["WebFetch", "mcp__aitvaras__aitvaras_open_page"] {
+            assert_eq!(label(tool, Tense::Now), Some("Reading a web page"));
+            let input = json!({"url": "https://example.org/a", "start": 40000});
+            assert_eq!(target(tool, &input), "https://example.org/a");
+        }
+        assert_eq!(label("mcp__other__aitvaras_open_page", Tense::Now), None);
     }
 
     /// Their text is never part of a row (D20, D16).

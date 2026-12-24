@@ -11,7 +11,7 @@
 ^core/crates/aitvaras-policy/
 # Tool registry, remote capability calls, the MCP gateway (D7, D17)
 ^core/crates/aitvaras-tools/
-^core/crates/aitvaras-chat/src/(gateway|launcher|web)\.rs$
+^core/crates/aitvaras-chat/src/(gateway|launcher)\.rs$
 # Agent launch, child environment, tool lockdown, logins (D13)
 ^core/crates/aitvaras-agents/src/
 # The sandbox agents run in (D31)

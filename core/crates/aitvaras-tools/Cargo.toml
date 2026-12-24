@@ -19,8 +19,14 @@ aitvaras-sandbox.workspace = true
 aitvaras-store.workspace = true
 async-trait.workspace = true
 base64.workspace = true
+# Reads pages in the charset they were written in.
+encoding_rs = "0.8"
 futures = "0.3"
 getrandom = "0.4"
+# Only its tokenizer, for the text of a page.
+html5ever = "0.40"
+# This device's own network, which no page may lead to.
+if-addrs = "0.16"
 rusqlite.workspace = true
 rmcp = { version = "3.12", default-features = false, features = ["client", "server", "transport-child-process", "transport-async-rw", "transport-streamable-http-client-reqwest", "auth"] }
 serde.workspace = true
@@ -32,6 +38,7 @@ sse-stream = "0.2"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "io-std"] }
 tokio-util = "0.7"
+url.workspace = true
 uuid.workspace = true
 zeroize = "1"
 

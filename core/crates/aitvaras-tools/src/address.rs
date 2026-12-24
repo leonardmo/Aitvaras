@@ -62,7 +62,7 @@ const PRIVATE_ENDS: &[&str] = &[
 
 /// Whether `address` is an ordinary page on a public website, with nothing
 /// in it that looks like data being carried out.
-pub(crate) fn is_ordinary(address: &str) -> bool {
+pub fn is_ordinary(address: &str) -> bool {
     if address.len() > MAX_ADDRESS {
         return false;
     }
