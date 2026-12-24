@@ -42,7 +42,7 @@ final class Draft {
     }
 
     /// What was typed or added meanwhile stays; refused files go.
-    private func sent(_ message: String, attachments: [String]) {
+    func sent(_ message: String, attachments: [String]) {
         if text == message { text = "" }
         staged.removeAll { item in
             switch item.state {
@@ -83,6 +83,22 @@ final class Drafts {
         draft.changed = { [weak self] in self?.changed($0) }
         all[place] = draft
         return draft
+    }
+
+    /// The draft a file is in: it may have moved while the file was added.
+    func holding(_ file: UUID) -> Draft? {
+        all.values.first { $0.staged.contains { $0.id == file } }
+    }
+
+    /// What is still in `draft` goes on in `place`, whose field the user
+    /// sees now.
+    func move(_ draft: Draft, to place: DraftPlace) {
+        let target = self[place]
+        guard target !== draft else { return }
+        target.prepend(draft.text)
+        target.staged = draft.staged + target.staged
+        draft.text = ""
+        draft.staged = []
     }
 
     /// Reads what was unsent when the app closed. Saves wait for it.

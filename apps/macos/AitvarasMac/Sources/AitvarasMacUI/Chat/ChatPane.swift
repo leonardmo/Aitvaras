@@ -1260,7 +1260,7 @@ struct Composer: View {
             // With no model named, another device applies its own
             // project default, which an older one also understands.
             let started = await session.startChat(
-                in: project, on: place, agent: choice.agent, text: message, mode: mode,
+                from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
                 worktree: inWorktree, attachments: attachments,
                 model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
             // The project remembers the choice now. One made meanwhile for

@@ -564,11 +564,21 @@ public final class AppSession {
     }
 
     /// Starts a chat with its first message on `place` and shows it, unless
-    /// the user went elsewhere meanwhile.
+    /// the user went elsewhere meanwhile. What was added to `draft` while it
+    /// started goes along into the new chat's field.
     public func startChat(
         in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil,
         worktree: Bool = false, attachments: [String] = [], model: String? = nil, effort: String? = nil,
         account: String? = nil
+    ) async -> Bool {
+        await startChat(
+            from: nil, in: project, on: place, agent: agent, text: text, mode: mode, worktree: worktree,
+            attachments: attachments, model: model, effort: effort, account: account)
+    }
+
+    func startChat(
+        from draft: Draft?, in project: String?, on place: Place, agent: ChatAgent, text: String, mode: ChatMode?,
+        worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         let from = selection
@@ -576,7 +586,11 @@ public final class AppSession {
             let id = try await target.startChat(
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
                 model: model, effort: effort, account: account)
-            if selection == from { select(.chat(id, on: place)) }
+            draft?.sent(text, attachments: attachments)
+            if selection == from {
+                if let draft { drafts.move(draft, to: .chat(id: id)) }
+                select(.chat(id, on: place))
+            }
             return true
         } catch {
             lastError = Self.describe(error)
@@ -830,7 +844,7 @@ public final class AppSession {
             } catch {
                 state = .refused(Self.describe(error))
             }
-            if let index = draft.staged.firstIndex(where: { $0.id == item.id }) {
+            if let draft = drafts.holding(item.id), let index = draft.staged.firstIndex(where: { $0.id == item.id }) {
                 draft.staged[index].state = state
             } else if case .ready(let view) = state {
                 // Removed while it was being added.

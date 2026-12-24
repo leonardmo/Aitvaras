@@ -31,7 +31,7 @@ use aitvaras_model::{
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
 use aitvaras_store::accepted::{self, DeviceRole};
 use aitvaras_store::{
-    SharedClock, Store, StoreConfig, StoreError, activity, devices, drafts, memory,
+    Change, SharedClock, Store, StoreConfig, StoreError, activity, devices, drafts, memory,
 };
 use aitvaras_sync::SystemClock;
 use aitvaras_tools::devices::DevicesTool;
@@ -580,6 +580,26 @@ impl Core {
         // shows as gone. A repository that can't be read now is checked
         // again before each turn and git action, so this never blocks.
         let _ = chats.reconcile_worktrees().await;
+        // A project deleted on another device takes its draft along here.
+        {
+            let chats = Arc::downgrade(&chats);
+            let mut changes = store.subscribe();
+            tokio::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    match changes.recv().await {
+                        Ok(Change::Projects) | Err(RecvError::Lagged(_)) => {}
+                        Ok(_) => continue,
+                        Err(RecvError::Closed) => return,
+                    }
+                    let Some(chats) = chats.upgrade() else {
+                        return;
+                    };
+                    // Tried again at the next start.
+                    let _ = chats.prune_drafts().await;
+                }
+            });
+        }
         // The Model chip's lists (#282): read at start and again every few
         // minutes, so a CLI installed, updated or signed in while the
         // device runs shows up (a server runs for weeks). A read only

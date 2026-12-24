@@ -699,6 +699,16 @@ impl ChatService {
         }
     }
 
+    /// Removes the drafts of chats and projects that were deleted, also on
+    /// another device, with their files.
+    pub async fn prune_drafts(&self) -> Result<(), ChatError> {
+        if self.read(|store| store.read(drafts::any_gone)).await? {
+            let files = self.store.write(drafts::prune).await?;
+            self.discard_attachments(files).await;
+        }
+        Ok(())
+    }
+
     /// Every message not sent yet, with its attachments. One whose file is
     /// gone comes without it.
     pub async fn drafts(&self) -> Result<Vec<Draft>, ChatError> {
@@ -789,7 +799,7 @@ impl ChatService {
         let attachments = self.attachments().clone();
         let store = self.store.clone();
         // Best effort: the next start tries again.
-        let _ = self.store.write(drafts::prune).await;
+        let _ = self.prune_drafts().await;
         tokio::task::spawn_blocking(move || {
             // When in doubt, keep.
             let drafted = store.read(drafts::list).ok().map(|drafts| {

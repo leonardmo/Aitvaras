@@ -123,15 +123,27 @@ pub fn forget_deleted(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<Vec<Uuid>,
     }
 }
 
-/// At startup: removes the drafts of chats and projects deleted meanwhile,
-/// also on another device.
-pub fn prune(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
-    for draft in list(ctx.conn())? {
-        if is_gone(ctx.conn(), draft.place)? {
-            forget(ctx, draft.place)?;
+/// Whether a chat or project with a draft was deleted, here or on another
+/// device.
+pub fn any_gone(conn: &Connection) -> Result<bool, StoreError> {
+    for draft in list(conn)? {
+        if is_gone(conn, draft.place)? {
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(false)
+}
+
+/// Removes the drafts of deleted chats and projects. Returns their staged
+/// attachments, for the caller to remove.
+pub fn prune(ctx: &mut WriteCtx<'_>) -> Result<Vec<Uuid>, StoreError> {
+    let mut files = Vec::new();
+    for draft in list(ctx.conn())? {
+        if is_gone(ctx.conn(), draft.place)? {
+            files.extend(forget(ctx, draft.place)?);
+        }
+    }
+    Ok(files)
 }
 
 /// Known to be deleted. A chat this device knows nothing about may run on

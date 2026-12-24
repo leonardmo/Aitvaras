@@ -144,6 +144,49 @@ final class DraftsTests: XCTestCase {
         await session.close()
     }
 
+    private func sendNew(_ session: AppSession, during: @escaping @MainActor (Draft) -> Void) async {
+        let draft = session.draft
+        await draft.send { text, files in
+            Task { @MainActor in during(draft) }
+            return await session.startChat(
+                from: draft, in: nil, on: .mac, agent: .codex, text: text, mode: nil, worktree: false,
+                attachments: files, model: nil, effort: nil, account: nil)
+        }.value
+    }
+
+    func testWhatIsAddedWhileANewChatStartsGoesAlongUnlessTheUserLeft() async throws {
+        let session = try await open()
+        let other = try await startChat(session, "Other")
+
+        session.select(.newChat(project: nil))
+        session.draft.text = "Fix X"
+        let late = StagedAttachment(name: "late.txt", state: .staging)
+        await sendNew(session) {
+            $0.text = "Fix X and Y"
+            $0.staged.append(late)
+        }
+        let started = try XCTUnwrap(session.openChat?.id, session.lastError ?? "")
+        XCTAssertNotEqual(started, other)
+        XCTAssertEqual(session.draft.text, "Fix X and Y")
+        XCTAssertEqual(session.draft.staged, [late])
+        XCTAssertTrue(session.drafts.holding(late.id) === session.draft)
+        XCTAssertEqual(session.drafts[.newChat(project: nil)].text, "")
+        XCTAssertTrue(session.drafts[.newChat(project: nil)].staged.isEmpty)
+
+        // The user went to another chat: they stay there, and what was
+        // added stays where it was typed.
+        session.select(.newChat(project: nil))
+        session.draft.text = "Third"
+        await sendNew(session) {
+            $0.text = "Third and more"
+            session.select(.chat(other))
+        }
+        XCTAssertEqual(session.openChat?.id, other)
+        XCTAssertEqual(session.draft.text, "")
+        XCTAssertEqual(session.drafts[.newChat(project: nil)].text, "Third and more")
+        await session.close()
+    }
+
     func testAnEditThatEndsGoesToTheChatItWasIn() async throws {
         let session = try await open()
         let first = try await startChat(session, "One")

@@ -765,6 +765,65 @@ async fn drafts_keep_their_attachments_across_a_restart_and_go_with_their_chat()
     assert_eq!(left[0].place, Place::NewChat(ProjectId::GENERAL));
 }
 
+/// The startup cleanup of drafts: one whose chat was deleted goes with its
+/// file, one whose chat is still here stays despite a tombstone, and when
+/// the drafts can't be read every file stays.
+#[tokio::test]
+async fn startup_removes_only_drafts_known_to_be_gone() {
+    use aitvaras_store::drafts::Place;
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let here = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "Hi", options(vec![]))
+        .await
+        .unwrap();
+    accepted_user_row(&s, here).await;
+    launcher.latest().end_turn();
+    s.finish_turn(here, None).await;
+    let gone = ChatId::new(s.ids.as_ref());
+    let mut files = Vec::new();
+    for chat in [here, gone] {
+        let file = s
+            .service
+            .stage_attachment_data("a.txt".into(), b"a".to_vec())
+            .await
+            .unwrap();
+        s.service
+            .save_draft(Place::Chat(chat), "Draft".into(), vec![file.id])
+            .await
+            .unwrap();
+        files.push(s.dir.path().join(format!("attachments/staged/{}", file.id)));
+    }
+    s.store
+        .write(move |ctx| {
+            for chat in [here, gone] {
+                ctx.conn().execute(
+                    "INSERT INTO chat_tombstones (id, owner, hops, deleted_ms) \
+                     VALUES (?1, 'other', 0, 1)",
+                    [chat.as_bytes().as_slice()],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let s = s.restart(launcher.clone()).await;
+    let left = s.service.drafts().await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].place, Place::Chat(here));
+    assert!(files[0].exists());
+    assert!(!files[1].exists());
+
+    s.store
+        .write(|ctx| Ok(ctx.conn().execute_batch("DROP TABLE drafts")?))
+        .await
+        .unwrap();
+    let _s = s.restart(launcher).await;
+    assert!(files[0].exists(), "when in doubt, keep");
+}
+
 #[tokio::test]
 async fn startup_keeps_arriving_move_files_and_removes_unowned_folders() {
     use aitvaras_model::Mode;
