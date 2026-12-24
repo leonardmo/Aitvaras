@@ -109,10 +109,10 @@ extension GallerySample {
     static let proposal = ProposalView(
         id: "p", revision: 1, status: "pending", mayRepeat: false,
         changes: [
-            ProposalChangeView(label: "Turn a chat into its own worktree", before: "Off", after: "On", warning: nil),
+            ProposalChangeView(label: "Turn a chat into its own worktree", before: "Off", after: "On", warning: nil, connect: nil),
             ProposalChangeView(
                 label: "Add the server “calendar”", before: "Not set up", after: "calendar.example.org",
-                warning: "It can read your calendar"),
+                warning: "It can read your calendar", connect: nil),
         ], fields: [], servers: [])
 
     static var quietRows: [TranscriptItem] {

@@ -7,7 +7,10 @@
 
 use std::collections::BTreeMap;
 
-use aitvaras_model::{ChatId, DefinitionHash, Grant, McpServerDefinition, ProjectId, StoredMark};
+use aitvaras_model::{
+    ChatId, DefinitionHash, Grant, McpServerDefinition, McpTransport, ProjectId, Setting,
+    SettingValue, StoredMark,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -98,6 +101,89 @@ impl WriteCtx<'_> {
         )?;
         self.changed(Change::McpServers);
         Ok(id)
+    }
+
+    /// The user's key for a hosted server: for the secret header it has, or
+    /// as `Authorization`. `save` puts it into this device's secret store.
+    pub fn add_mcp_key(
+        &mut self,
+        id: Uuid,
+        save: impl FnOnce(&str) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        const HEADER: &str = "Authorization";
+        let record = get_mcp_server(self.conn(), id)?.ok_or(StoreError::NotFound("MCP server"))?;
+        let mut definition = record.definition.clone();
+        let McpTransport::Http { headers, .. } = &mut definition.transport else {
+            return Err(StoreError::Refused("Only a web server takes a key here."));
+        };
+        // Its card compares it with what the user approved.
+        if record.pending_review {
+            return Err(StoreError::Refused(
+                "Finish connecting this server on its card in the chat.",
+            ));
+        }
+        // A server set up on another device already says what it takes; only
+        // the value is missing here.
+        let mut secret = headers
+            .iter()
+            .filter(|header| header.value == SettingValue::Secret);
+        if let Some(header) = secret.next() {
+            if secret.next().is_some() {
+                return Err(StoreError::Refused(
+                    "This server takes several keys. Remove it and ask in a chat to connect it \
+                     again.",
+                ));
+            }
+            let name = header.name.clone();
+            if record.definition.is_unencrypted() {
+                return Err(StoreError::Refused(
+                    "A server with credentials needs HTTPS.",
+                ));
+            }
+            return save(&name);
+        }
+        headers.retain(|header| !header.name.trim().eq_ignore_ascii_case(HEADER));
+        headers.push(Setting {
+            name: HEADER.into(),
+            value: SettingValue::Secret,
+        });
+        if definition.is_unencrypted() {
+            return Err(StoreError::Refused(
+                "A server with credentials needs HTTPS.",
+            ));
+        }
+        validate_definition(self.conn(), Some(id), &definition)?;
+        if record.runs_on_device.is_some() {
+            self.conn().execute(
+                "UPDATE local_mcp_definition SET definition = ?2 WHERE server = ?1 AND deleted = 0",
+                params![
+                    id.as_bytes().as_slice(),
+                    serde_json::to_string(&definition)?
+                ],
+            )?;
+            self.changed(Change::McpServers);
+        } else {
+            self.publish_mcp_definition(id, &definition, record.all_projects)?;
+        }
+        save(HEADER)
+    }
+
+    /// Changes a definition that nothing uses yet.
+    pub(crate) fn redefine_reserved(
+        &mut self,
+        id: Uuid,
+        definition: &McpServerDefinition,
+    ) -> Result<(), StoreError> {
+        let changed = self.conn().execute(
+            "UPDATE local_mcp_definition SET definition = ?2
+             WHERE server = ?1 AND pending = 1 AND deleted = 0",
+            params![id.as_bytes().as_slice(), serde_json::to_string(definition)?],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound("MCP server"));
+        }
+        self.changed(Change::McpServers);
+        Ok(())
     }
 
     pub(crate) fn activate_mcp_definition(

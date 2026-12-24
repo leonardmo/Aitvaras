@@ -1223,6 +1223,38 @@ impl AitvarasCore {
             .await
     }
 
+    pub async fn enter_server_key(
+        &self,
+        proposal: String,
+        server: String,
+        keys: Vec<aitvaras_viewmodels::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.enter_server_key(&proposal, &server, keys).await })
+            .await
+    }
+
+    /// Settings: tries a server, and starts its browser sign-in if it
+    /// wants one.
+    pub async fn connect_mcp_server(
+        &self,
+        server_id: String,
+    ) -> Result<aitvaras_viewmodels::McpConnection, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.connect_mcp_server(&server_id).await })
+            .await
+    }
+
+    pub async fn set_mcp_server_key(
+        &self,
+        server_id: String,
+        key: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_mcp_server_key(&server_id, key).await })
+            .await
+    }
+
     pub async fn review_proposal_server(
         &self,
         proposal: String,
@@ -1780,6 +1812,17 @@ impl RemoteCore {
     pub async fn allow_proposal_again(&self, id: String, revision: u32) -> Result<(), CoreError> {
         let core = self.remote.clone();
         self.run(async move { core.allow_proposal_again(id, revision).await })
+            .await
+    }
+
+    pub async fn enter_server_key(
+        &self,
+        proposal: String,
+        server: String,
+        keys: Vec<aitvaras_viewmodels::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.enter_server_key(proposal, server, keys).await })
             .await
     }
 

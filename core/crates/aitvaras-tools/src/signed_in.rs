@@ -17,7 +17,7 @@ use rmcp::transport::streamable_http_client::{
 };
 use sse_stream::{Error as SseError, Sse};
 
-use crate::oauth::Account;
+use crate::oauth::{Account, refused};
 
 type Headers = HashMap<HeaderName, HeaderValue>;
 type Http = StreamableHttpError<reqwest::Error>;
@@ -54,17 +54,22 @@ impl SignedInClient {
             Err(AuthError::AuthorizationRequired) => None,
             Err(error) => return Err(error.into()),
         };
-        let refused = match call(token.clone()).await {
-            Err(StreamableHttpError::AuthRequired(refused)) => refused,
+        let refusal = match call(token.clone()).await {
+            Err(error)
+                if matches!(error, StreamableHttpError::AuthRequired(_))
+                    || refused(&error) == Some(401) =>
+            {
+                error
+            }
             result => return result,
         };
         let Some(sent) = token else {
-            return Err(StreamableHttpError::AuthRequired(refused));
+            return Err(refusal);
         };
         match self.token(Some(sent.clone())).await {
             Ok(fresh) if fresh != sent => call(Some(fresh)).await,
             Ok(_) | Err(AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_)) => {
-                Err(StreamableHttpError::AuthRequired(refused))
+                Err(refusal)
             }
             Err(error) => Err(error.into()),
         }

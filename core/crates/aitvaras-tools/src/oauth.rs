@@ -27,7 +27,9 @@ use rmcp::transport::auth::{
     CredentialStore, InMemoryCredentialStore, OAuthAddressPolicy, OAuthClientConfig,
     StoredCredentials,
 };
-use rmcp::transport::streamable_http_client::{AuthRequiredError, InsufficientScopeError};
+use rmcp::transport::streamable_http_client::{
+    AuthRequiredError, InsufficientScopeError, StreamableHttpError,
+};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -296,6 +298,9 @@ pub(crate) struct Account {
     challenge: Mutex<Option<String>>,
     /// The sign-in that works, but grants less than the server wants.
     too_little: Mutex<Option<Uuid>>,
+    /// The address that refused a call on a running connection. Some servers
+    /// let anyone connect and list their tools.
+    refused_call: Mutex<Option<String>>,
 }
 
 impl fmt::Debug for Account {
@@ -529,6 +534,9 @@ pub(crate) fn wants_sign_in(error: &(dyn std::error::Error + 'static)) -> Option
         if let Some(needed) = error.downcast_ref::<InsufficientScopeError>() {
             return wanted(Some(needed.www_authenticate_header.clone()), true);
         }
+        if refused(error) == Some(401) {
+            return wanted(None, false);
+        }
         match error.downcast_ref::<AuthError>() {
             Some(AuthError::AuthorizationRequired) => return wanted(None, false),
             // The service no longer knows this app: only a new sign-in, which
@@ -543,6 +551,25 @@ pub(crate) fn wants_sign_in(error: &(dyn std::error::Error + 'static)) -> Option
         next = error.source();
     }
     None
+}
+
+/// The status of a refusal that doesn't say what the server wants (no
+/// `WWW-Authenticate`): `rmcp` has it only as text.
+pub(crate) fn refused(error: &(dyn std::error::Error + 'static)) -> Option<u16> {
+    let Some(StreamableHttpError::UnexpectedServerResponse(text)) =
+        error.downcast_ref::<StreamableHttpError<reqwest::Error>>()
+    else {
+        return None;
+    };
+    [401, 403]
+        .into_iter()
+        .find(|status| text.starts_with(&format!("HTTP {status}")))
+}
+
+/// Whether `error` says the server doesn't take the key it got, or wants one.
+pub(crate) fn wants_key(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |error| error.source())
+        .any(|error| refused(error).is_some() || error.is::<AuthRequiredError>())
 }
 
 struct Flow {
@@ -592,6 +619,7 @@ impl SignIns {
                     renewing: tokio::sync::Mutex::new(()),
                     challenge: Mutex::new(None),
                     too_little: Mutex::new(None),
+                    refused_call: Mutex::new(None),
                 })
             })
             .clone()
@@ -647,10 +675,32 @@ impl SignIns {
         UpstreamError::SignIn
     }
 
+    /// A call was refused, so connecting without a sign-in proves nothing.
+    pub(crate) fn call_refused(&self, server: Uuid, url: &str) {
+        *lock(&self.account_of(server).refused_call) = Some(url.to_owned());
+    }
+
+    /// The server connected without a sign-in.
+    pub(crate) fn connected_without(&self, server: Uuid, url: &str) {
+        if lock(&self.account_of(server).refused_call).as_deref() != Some(url) {
+            self.not_needed(server);
+        }
+    }
+
+    /// The server has a key, or works without a sign-in: whatever it said
+    /// about one before no longer counts.
+    pub(crate) fn not_needed(&self, server: Uuid) {
+        if !lock(&self.flows).contains_key(&server) {
+            self.states
+                .send_if_modified(|states| states.remove(&server).is_some());
+        }
+    }
+
     pub(crate) fn connected(&self, server: Uuid) {
         let account = self.account_of(server);
         // Another connection with a sign-in that grants too little changes
         // nothing: the user still has to sign in again.
+        *lock(&account.refused_call) = None;
         let too_little = *lock(&account.too_little);
         let still = too_little.is_some() && too_little == account.known().map(|saved| saved.id);
         if !still && !lock(&self.flows).contains_key(&server) {
@@ -664,8 +714,10 @@ impl SignIns {
         self: &Arc<Self>,
         record: &McpServerRecord,
     ) -> Result<Prompt, SignInError> {
-        let account = self.account(record).ok_or(SignInError::Unsupported)?;
-        let McpTransport::Http { url, .. } = &record.definition.transport else {
+        let (Some(account), McpTransport::Http { url, .. }) =
+            (self.account(record), &record.definition.transport)
+        else {
+            self.set(record.id, SignInState::Failed(SignInError::Unsupported));
             return Err(SignInError::Unsupported);
         };
         // Before the user signs in for nothing.
@@ -878,7 +930,19 @@ async fn prepare(
             &scopes,
         )
         .await
-        .map_err(|_| SignInError::Unsupported)?;
+        .map_err(|error| match error {
+            // Only a clear answer says that apps can't register there: a busy
+            // service (408, 429) takes them later.
+            AuthError::RegistrationFailed(reason)
+                if reason.starts_with("HTTP 4")
+                    && !["HTTP 408", "HTTP 429"]
+                        .iter()
+                        .any(|busy| reason.starts_with(busy)) =>
+            {
+                SignInError::Unsupported
+            }
+            _ => SignInError::Unreachable,
+        })?;
     let page = manager
         .get_authorization_url(&scopes)
         .await

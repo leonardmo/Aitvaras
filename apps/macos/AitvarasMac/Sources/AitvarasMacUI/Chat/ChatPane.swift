@@ -78,7 +78,8 @@ struct ChatPane: View {
                 if let chat = session.openChat {
                     // Keyed by the object, not the chat's ID: a chat and its
                     // copy share the ID but not the transcript view.
-                    TranscriptArea(session: session, chat: chat, bottomInset: barHeight, showsCards: !projectUnavailable)
+                    TranscriptArea(session: session, chat: chat, bottomInset: barHeight, showsCards: !projectUnavailable,
+                        project: summary?.projectId)
                         .id(ObjectIdentifier(chat))
                 } else {
                     emptyTranscript.padding(.bottom, barHeight)
@@ -455,6 +456,7 @@ private struct TranscriptArea: View {
     let chat: OpenChat
     let bottomInset: CGFloat
     let showsCards: Bool
+    let project: String?
 
     private var follow: TranscriptFollowState { chat.transcript.state }
 
@@ -465,9 +467,11 @@ private struct TranscriptArea: View {
         let live = follow.live
         let worker = live.worker.flatMap { $0.creator == chat.id ? $0 : nil }
         let approvals = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
-        guard worker != nil || !live.proposals.isEmpty || !approvals.isEmpty else { return nil }
+        let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
+        guard worker != nil || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty else { return nil }
         return ChatCards(
-            session: session, chat: chat, worker: worker, proposals: live.proposals, approvals: approvals)
+            session: session, chat: chat, worker: worker, proposals: live.proposals, signIns: signIns,
+            approvals: approvals)
     }
 
     var body: some View {

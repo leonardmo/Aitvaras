@@ -146,12 +146,12 @@ the Mac one Keychain item, so a self-signed update asks once, D32). They
 are available once the app has read that entry with the user's OK; until
 then a server's credential counts as missing and a new one can't be saved. A
 server that uses plaintext HTTP cannot take credentials. An approved server
-starts disabled. Its connection check lists the discovered tools and the
-user can confirm or tighten their marks before turning the server on.
+starts disabled. For a command, the connection check lists the discovered
+tools and the user can confirm or tighten their marks before turning the
+server on. A hosted server connects from its card (next section).
 The app keeps the definition on this device until that review finishes.
 Servers assigned to this device keep their definition and project scope here.
-Servers with a browser sign-in: [agents.md](agents.md#mcp-gateway),
-"Signing in to an MCP server". Forwarding a device's server to other devices
+Forwarding a device's server to other devices
 is tracked in #123.
 
 ## Home and attention
@@ -168,3 +168,38 @@ is tracked in #123.
 - **On this device** (its own page only, never another device's): notifications
   on or off, and their sound. Nothing is posted for the chat the user is
   looking at. Agents can't propose turning them off.
+
+### Connecting a hosted MCP server
+
+"Connect <service>" in a chat, or Add Server in Settings > MCP servers.
+
+1. **One card** shows the name, the whole address, the projects and the
+   devices, and every header value the agent chose. The address is the one
+   really reached: look-alike letters show as `xn--…`. Connect approves exactly
+   that; Not Now rejects it. The agent can't put a key field on it.
+2. **Aitvaras tries the server.** If it wants a sign-in, the card shows the
+   host of the sign-in page in large type and which server gets the access,
+   and Sign In opens the page in the browser. Two clicks on purpose: the host
+   is known only after the server was asked, and nothing opens without a click.
+   How the sign-in works:
+   [agents.md](agents.md#mcp-gateway), "Signing in to an MCP server".
+3. **A key field appears only** if the server has no browser sign-in, or if it
+   failed and the agent named another header for its key. The key goes into
+   this device's secret store. If it doesn't work, the card asks again.
+4. **Connected:** the server turns on by itself, and the card lists its tools.
+   Each tool's mark follows the server's annotations, or the agent's proposal
+   where that is stricter; the agent can't loosen one. A command never turns on
+   by itself. The card stays until the user's next message; after that the
+   proposal is only in the details.
+5. **The agent carries on** in the same chat: a note tells it that the server is
+   connected, once its turn has ended. It waits at most ten minutes and doesn't
+   start a chat the user stopped; there, the tools are ready for the next
+   message.
+
+- **When a sign-in ends or is missing on this Mac,** the tools return an error
+  that says so, and chats whose project uses the server show a card to sign in.
+- **In Settings,** each hosted server has a line for this Mac: Connect, Sign In,
+  the key, Try Again or Sign Out. Every device signs in for itself. Connecting
+  and saving a key are in the activity log. A server whose card still waits in
+  a chat gets its key there.
+- **A chat on another device** needs that device's sign-in; its card says so.

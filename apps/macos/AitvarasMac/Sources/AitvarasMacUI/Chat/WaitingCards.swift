@@ -56,7 +56,8 @@ struct WaitingCount: View {
 }
 
 /// The cards below the transcript that wait for the user: a worker to
-/// start, configuration proposals (settings-and-proposals.md), and what the
+/// start, configuration proposals (settings-and-proposals.md), servers that
+/// lack a sign-in on this Mac, and what the
 /// policy asks about this chat's Aitvaras tools, which waited unseen when
 /// only the Activity page had them (S1).
 struct ChatCards: View {
@@ -64,16 +65,21 @@ struct ChatCards: View {
     let chat: OpenChat
     let worker: WorkerCard?
     let proposals: [ProposalView]
+    let signIns: [McpServerRow]
     let approvals: [PlacedCard]
 
     /// A worker that started or failed only tells so.
     private static func waits(_ worker: WorkerCard?) -> Bool { worker?.state == .draft }
 
-    var count: Int { (Self.waits(worker) ? 1 : 0) + proposals.count + approvals.count }
+    private var waitingProposals: [String] { proposals.filter(\.waits).map(\.id) }
+
+    var count: Int { (Self.waits(worker) ? 1 : 0) + waitingProposals.count + signIns.count + approvals.count }
 
     var body: some View {
         let waiting = chat.transcript.waiting
         let first = Self.waits(worker) ? 1 : 0
+        let asking = waitingProposals
+        let device = session.name(of: chat.place)
         VStack(spacing: AitvarasTokens.Space.md) {
             if let worker {
                 WorkerStartCard(card: worker, count: { first == 1 ? waiting.count(of: .below(0)) : nil }) { edit in
@@ -84,15 +90,31 @@ struct ChatCards: View {
                 }
                 .id(worker.id)
             }
-            ForEach(Array(proposals.enumerated()), id: \.element.id) { index, proposal in
-                ConfigurationProposalCard(proposal: proposal, target: chat.target) {
-                    waiting.count(of: .below(first + index))
+            ForEach(proposals, id: \.id) { proposal in
+                let count: @MainActor () -> String? = {
+                    asking.firstIndex(of: proposal.id).flatMap { waiting.count(of: .below(first + $0)) }
+                }
+                Group {
+                    if let connect = proposal.connects {
+                        ConnectProposal(
+                            proposal: proposal, connect: connect, target: chat.target, settings: session.settings,
+                            device: device, count: count)
+                    } else {
+                        ConfigurationProposalCard(
+                            proposal: proposal, target: chat.target, settings: session.settings, device: device,
+                            count: count)
+                    }
                 }
                 .id("\(proposal.id) \(proposal.revision)")
             }
+            ForEach(Array(signIns.enumerated()), id: \.element.id) { index, server in
+                SignInAgainCard(server: server, settings: session.settings) {
+                    waiting.count(of: .below(first + asking.count + index))
+                }
+            }
             ForEach(Array(approvals.enumerated()), id: \.element.id) { index, card in
                 ApprovalCardBox(card: card, session: session) {
-                    waiting.count(of: .below(first + proposals.count + index))
+                    waiting.count(of: .below(first + asking.count + signIns.count + index))
                 }
             }
         }

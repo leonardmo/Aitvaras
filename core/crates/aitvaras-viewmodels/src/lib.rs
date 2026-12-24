@@ -83,6 +83,7 @@ pub use chats::{
     ChatAgent, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree, ChatsListener,
     ChatsPatch, MirrorsListener, MirrorsPatch,
 };
+pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
 pub use error::CoreError;
 pub use folders::{FolderEntry, FolderListing};

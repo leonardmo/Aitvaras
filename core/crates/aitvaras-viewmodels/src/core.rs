@@ -7,6 +7,7 @@ pub mod history;
 mod live_setup;
 #[cfg(test)]
 mod live_workers;
+pub mod mcp_connect;
 pub mod presence;
 pub mod workers;
 
@@ -253,7 +254,7 @@ pub struct Core {
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
     chats: Arc<ChatService>,
     /// The MCP gateway every chat launch gets its tools through.
-    mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
+    pub(crate) mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
     device_secrets: Option<Arc<crate::DeviceSecrets>>,
     gateway: Option<Arc<Gateway>>,
     runtime: Handle,
@@ -503,6 +504,13 @@ impl Core {
             })
             .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
         let installed_agents = matches!(&config.agents, AgentSource::Installed);
+        let new_gateway = || {
+            Arc::new(Gateway::new(
+                store.clone(),
+                engine.clone(),
+                mcp_secrets.clone(),
+            ))
+        };
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
@@ -527,11 +535,7 @@ impl Core {
                     launcher = launcher.with_profile(profile, model);
                 }
                 if let Some(helper) = config.gateway_helper {
-                    let running = Arc::new(Gateway::new(
-                        store.clone(),
-                        engine.clone(),
-                        mcp_secrets.clone(),
-                    ));
+                    let running = new_gateway();
                     let dir = state_dir.clone().unwrap_or_default().join("gateway");
                     launcher = launcher.with_gateway(Arc::new(ChatGateway::new(
                         running.clone(),
@@ -546,7 +550,12 @@ impl Core {
             AgentSource::Custom {
                 launcher,
                 input_ids,
-            } => (launcher, input_ids),
+            } => {
+                // Its agents don't reach it, but its servers and sign-ins
+                // work.
+                gateway = config.gateway_helper.map(|_| new_gateway());
+                (launcher, input_ids)
+            }
         };
         // Agents of General's projects read their folders inside the
         // state folder, so files from there may be attached.
@@ -672,6 +681,7 @@ impl Core {
             }
         }
         core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
+        core.finish_sign_ins();
         core.start_mail();
         core.start_workers();
         core.keep_memories_tidy();
@@ -2224,18 +2234,11 @@ impl Core {
             let id = id.to_owned();
             self.runtime.spawn(async move {
                 if let Ok(proposal) = core.load_proposal(&id).await {
-                    let checks = proposal.servers.iter().map(|server| {
-                        crate::proposals::review_server(
-                            &core,
-                            gateway.clone(),
-                            proposal.clone(),
-                            server.id,
-                            None,
-                        )
-                    });
                     // A slow server does not hold up the approval response.
-                    for check in checks {
-                        let _ = check.await;
+                    for server in &proposal.servers {
+                        let _ = core
+                            .check_proposed(gateway.clone(), proposal.id, server.id)
+                            .await;
                     }
                 }
             });
@@ -2306,7 +2309,7 @@ impl Core {
     }
 
     pub async fn review_proposal_server(
-        &self,
+        self: &Arc<Self>,
         proposal: &str,
         server: &str,
         picks: Option<Vec<crate::proposals::ProposalToolChoice>>,
@@ -2314,7 +2317,11 @@ impl Core {
         let proposal = self.load_proposal(proposal).await?;
         let server = uuid::Uuid::parse_str(server).map_err(|_| CoreError::not_found("server"))?;
         let gateway = self.running_gateway()?;
-        crate::proposals::review_server(self, gateway, proposal, server, picks).await
+        let Some(picks) = picks else {
+            return self.check_proposed(gateway, proposal.id, server).await;
+        };
+        let step = crate::proposals::ServerStep::turn_on(picks)?;
+        crate::proposals::review_server(self, gateway, proposal, server, step).await
     }
 
     pub fn subscribe_projects(&self, listener: Arc<dyn ProjectsListener>) -> Subscription {
@@ -4193,6 +4200,21 @@ impl RemoteDevice {
             proposal,
             server,
             picks,
+        })
+        .await
+    }
+
+    /// Sent directly like a decision's credentials, never queued.
+    pub async fn enter_server_key(
+        &self,
+        proposal: String,
+        server: String,
+        keys: Vec<crate::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::EnterServerKey {
+            proposal,
+            server,
+            keys,
         })
         .await
     }
