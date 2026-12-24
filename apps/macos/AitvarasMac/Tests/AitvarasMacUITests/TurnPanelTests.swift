@@ -78,16 +78,65 @@ final class TurnPanelTests: XCTestCase {
 
     func testARunningTurnIsOpenAndAnEarlierOneIsAPill() {
         XCTAssertTrue(model(working([])).isOpen)
-        let earlier = model(GallerySample.activity(.finished, entries: [call(1, .succeeded)], narration: nil))
+        // With nothing to tell, the summary is one line.
+        let earlier = model(GallerySample.activity(.finished, steps: 4, entries: [call(1, .succeeded)], narration: nil))
         XCTAssertFalse(earlier.isOpen)
-        XCTAssertEqual(earlier.bubbles.count, 1)
-        XCTAssertEqual(earlier.height, TurnPanelModel.pillHeight)
+        XCTAssertEqual(earlier.height(width: 600), TurnPanelModel.pillHeight, accuracy: 1)
         var resized = 0
         earlier.resized = { resized += 1 }
         earlier.toggle()
-        XCTAssertEqual(earlier.height, earlier.panelHeight)
-        XCTAssertEqual(resized, 1)
+        XCTAssertFalse(earlier.isOpen, "a summary has nothing to open but its details")
+        XCTAssertEqual(resized, 0)
     }
+
+    // MARK: Summary
+
+    /// The agent's sentences are never cut: more of them take more room.
+    func testTheSummaryShowsTheWholeSentence() {
+        let long = "Finished: " + String(repeating: "This sentence is part of a long one. ", count: 12)
+        let short = model(GallerySample.activity(.finished, steps: 4, entries: [], narration: "Finished: Done."))
+        let tall = model(GallerySample.activity(.finished, steps: 4, entries: [], narration: long))
+        XCTAssertEqual(short.narration, "Done.")
+        XCTAssertGreaterThan(tall.height(width: 500), short.height(width: 500) + 40)
+        XCTAssertGreaterThan(tall.height(width: 300), tall.height(width: 500))
+    }
+
+    func testTheSummaryListsWhatIsKnown() {
+        let facts = TurnSummary.facts(GallerySample.summary(entries: []))
+        XCTAssertEqual(facts.map(\.text), [
+            "2 files changed", "sync_test.rs", "sync_events.rs", "cargo test sync: passed",
+        ])
+        XCTAssertEqual(facts[0].added, 17)
+        XCTAssertEqual(facts[0].removed, 6)
+    }
+
+    /// What isn't known is never summed up or called passed.
+    func testTheSummaryClaimsNothingItDoesNotKnow() {
+        var activity = GallerySample.activity(.finished, steps: 3, entries: [], narration: nil)
+        activity.changes = [
+            FileChange(path: "a.rs", added: 1, removed: 1), FileChange(path: "b.rs", added: nil, removed: nil),
+        ]
+        activity.checks = [CheckResult(command: "make test", passed: nil), CheckResult(command: "make lint", passed: false)]
+        activity.alerts = ["rm -rf target: Deletes files"]
+        let facts = TurnSummary.facts(activity)
+        XCTAssertEqual(facts.map(\.text), [
+            "2 files changed", "a.rs", "b.rs", "make lint: failed", "make test: ran, result not known",
+            "rm -rf target: Deletes files", "Not done: Summarize",
+        ])
+        XCTAssertNil(facts[0].added)
+        XCTAssertNil(facts[2].added)
+    }
+
+    func testTheSummaryStaysShortAndSaysHowMuchMore() {
+        var activity = GallerySample.activity(.finished, steps: 4, entries: [], narration: nil)
+        activity.changes = (1...20).map { FileChange(path: "f\($0).rs", added: 1, removed: 0) }
+        activity.files = 25
+        let facts = TurnSummary.facts(activity)
+        XCTAssertEqual(facts.map(\.text), ["25 files changed", "f1.rs", "f2.rs", "f3.rs", "and 22 more"])
+        XCTAssertNil(facts[0].added, "five files aren't listed")
+    }
+
+    // MARK: Height
 
     func testOnlyThePlanChangesTheHeight() {
         var bare = working([])
@@ -99,8 +148,9 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertEqual(resized, 1)
         after(1, model)
         model.update(working([call(1, .succeeded), call(2, .running)]))
-        model.update(GallerySample.activity(.finished, entries: [], narration: "Finished: done."))
         XCTAssertEqual(resized, 1)
+        model.update(GallerySample.activity(.finished, entries: [], narration: "Finished: done."))
+        XCTAssertEqual(resized, 2, "the summary has its own")
     }
 
     func testASmallTaskCannotOpen() {
@@ -124,7 +174,8 @@ final class TurnPanelTests: XCTestCase {
     func testThePillFillsTheWidthWhateverItSays() throws {
         for narration in [nil, "Go.", String(repeating: "A long sentence. ", count: 20)] {
             let model = model(GallerySample.activity(
-                .finished, entries: [call(1, .succeeded)], narration: narration))
+                .working, entries: [call(1, .succeeded)], narration: narration))
+            model.toggle()
             for width: CGFloat in [360, 900] {
                 let image = try Snapshots.render(
                     TurnPanel(model: model).frame(height: model.height), width: width, dark: false)
@@ -210,18 +261,245 @@ final class TurnPanelTests: XCTestCase {
         var rows = turn(101...120, nil)
         rows[0].grouped = true
         rows[0].item = rows[1].item
-        rows[0].activity = working([])
+        var activity = working([])
+        activity.first = 50
+        rows[0].activity = activity
         h.apply([.reset(rows: rows, total: 120, newer: 0, live: TranscriptLive(state: .running), streaming: nil)])
-        let panel = try XCTUnwrap(h.controller.panels[101])
+        let panel = try XCTUnwrap(h.controller.panels[50])
         panel.toggle()
-        rows[1].activity = working([])
+        rows[1].activity = activity
         h.apply([.trimFront(count: 1), .update(rows: [rows[1]])])
-        XCTAssertTrue(h.controller.panels[102] === panel)
+        XCTAssertTrue(h.controller.panels[50] === panel)
         XCTAssertFalse(panel.isOpen)
         let compact = h.table.rect(ofRow: 0).height
         panel.toggle()
         h.layout()
         XCTAssertGreaterThan(h.table.rect(ofRow: 0).height, compact)
+    }
+
+    // MARK: Place
+
+    /// The turn's rows with the panel below `below`; the rows up to it are
+    /// details, the rest shows.
+    private func work(_ seqs: ClosedRange<UInt64>, below: UInt64, _ phase: TurnPhase = .working) -> [TranscriptRow] {
+        var activity = GallerySample.activity(phase, entries: [call(seqs.lowerBound + 1, .succeeded)], narration: nil)
+        activity.first = seqs.lowerBound
+        activity.below = below
+        return seqs.map { seq in
+            if seq == seqs.lowerBound {
+                return TranscriptRow(
+                    seq: seq, item: .user(text: "Go", accepted: true, attachments: []), activity: activity)
+            }
+            var row = tool(seq, outputLines: 3)
+            row.details = seq <= below
+            row.grouped = row.details
+            return seq <= below ? row : message(seq)
+        }
+    }
+
+    private func reset(_ rows: [TranscriptRow], state: ChatState = .running) -> TranscriptPatch {
+        .reset(rows: rows, total: rows.last?.seq ?? 0, newer: 0, live: TranscriptLive(state: state), streaming: nil)
+    }
+
+    private func panelView(_ h: TranscriptHarness, row: Int) -> NSView? {
+        h.table.view(atColumn: 0, row: row, makeIfNecessary: true)?.subviews.first { $0 is NSHostingView<TurnPanel> }
+    }
+
+    func testThePanelMovesDownWithTheWorkAndKeepsItsView() throws {
+        let h = TranscriptHarness(height: 900)
+        h.apply([reset(work(1...4, below: 4))])
+        XCTAssertEqual(h.controller.row(ofPanel: 1), 3)
+        let panel = try XCTUnwrap(h.controller.panels[1])
+        let view = try XCTUnwrap(panelView(h, row: 3))
+        XCTAssertEqual(h.table.rect(ofRow: 1).height, 0, accuracy: 0.01)
+        let end = h.table.rect(ofRow: 3).maxY
+
+        let next = work(1...6, below: 6)
+        h.apply([.append(rows: Array(next[4...])), .update(rows: [next[0]])])
+        XCTAssertTrue(h.controller.panels[1] === panel)
+        XCTAssertTrue(panelView(h, row: 5) === view, "the same view, one row on")
+        XCTAssertNil(panelView(h, row: 3))
+        XCTAssertEqual(h.table.rect(ofRow: 3).height, 0, accuracy: 0.01)
+        XCTAssertEqual(h.table.rect(ofRow: 5).maxY, end, accuracy: 0.1, "it stays where it was")
+    }
+
+    func testTheAnswerFollowsTheSummary() {
+        let h = TranscriptHarness(height: 900)
+        h.apply([reset(work(1...6, below: 5, .finished), state: .finished)])
+        XCTAssertEqual(h.controller.row(ofPanel: 1), 4)
+        XCTAssertGreaterThan(h.table.rect(ofRow: 5).height, 10)
+    }
+
+    func testDetailsOpenAboveThePanelAndCloseAgain() throws {
+        let h = TranscriptHarness()
+        h.apply([reset(messages(1...30) + work(31...50, below: 48, .finished) + messages(51...80), state: .finished)])
+        h.userScroll(toTop: h.table.rect(ofRow: 47).minY - 150)
+        XCTAssertFalse(h.controller.state.isFollowing)
+        let panel = try XCTUnwrap(h.controller.panels[31])
+        XCTAssertTrue(panel.hasDetails)
+        func end() -> CGFloat { h.table.rect(ofRow: 47).maxY - h.viewport.minY }
+        let before = end()
+        panel.toggleDetails()
+        h.layout()
+        XCTAssertTrue(panel.detailsOpen)
+        XCTAssertGreaterThan(h.table.rect(ofRow: 35).height, 10)
+        XCTAssertEqual(end(), before, accuracy: 0.5, "the panel stays under the pointer")
+        // They stay open when the window moves.
+        h.apply([reset(messages(1...30) + work(31...50, below: 48, .finished) + messages(51...80), state: .finished)])
+        XCTAssertGreaterThan(h.table.rect(ofRow: 35).height, 10)
+        XCTAssertEqual(h.controller.panels[31]?.detailsOpen, true)
+        h.controller.panels[31]?.toggleDetails()
+        h.layout()
+        XCTAssertEqual(h.table.rect(ofRow: 35).height, 0, accuracy: 0.01)
+    }
+
+    func testDetailsOfOneTurnLeaveTheOthersClosed() {
+        let h = TranscriptHarness(height: 900)
+        h.apply([reset(work(1...6, below: 5, .finished) + work(7...12, below: 11, .finished), state: .finished)])
+        h.controller.toggleDetails(7)
+        h.layout()
+        XCTAssertEqual(h.table.rect(ofRow: 2).height, 0, accuracy: 0.01)
+        XCTAssertGreaterThan(h.table.rect(ofRow: 8).height, 10)
+    }
+
+    /// Opening a chat with a card that waits: the card is there before the
+    /// chat's rows are.
+    func testACardBeforeTheFirstRowsIsARow() {
+        let controller = TranscriptListController(request: { _ in })
+        controller.setFooter(AnyView(Color.red.frame(height: 80)), cards: 1)
+        XCTAssertEqual(controller.tableView.numberOfRows, 1)
+        controller.apply([reset(messages(1...3), state: .needsYou)])
+        XCTAssertEqual(controller.tableView.numberOfRows, 4)
+        controller.setFooter(nil, cards: 0)
+        XCTAssertEqual(controller.tableView.numberOfRows, 3)
+
+        let gone = TranscriptListController(request: { _ in })
+        gone.setFooter(AnyView(Color.red.frame(height: 80)), cards: 1)
+        gone.setFooter(nil, cards: 0)
+        XCTAssertEqual(gone.tableView.numberOfRows, 0)
+    }
+
+    /// The panel's row isn't loaded: nothing to draw, nothing to crash on.
+    func testAPanelOutsideTheWindowIsNotDrawn() {
+        let h = TranscriptHarness()
+        h.apply([reset(work(1...4, below: 9))])
+        XCTAssertNil(h.controller.row(ofPanel: 1))
+        h.controller.toggleDetails(1)
+        h.layout()
+        XCTAssertGreaterThan(h.table.rect(ofRow: 2).height, 10)
+    }
+
+    // MARK: Cards that need the user
+
+    private func question(_ seq: UInt64, actionable: Bool = true) -> TranscriptRow {
+        TranscriptRow(seq: seq, item: .questions(
+            request: "q\(seq)",
+            questions: [QuestionView(id: "q", prompt: "Which?", options: [], multiple: false, freeText: true)],
+            answered: !actionable, actionable: actionable), details: !actionable)
+    }
+
+    private func card(_ h: TranscriptHarness, _ row: Int) -> (CardContent, CardInputs)? {
+        guard case .card(let content, let inputs)? = h.controller.layout(ofRow: row).parts.first else { return nil }
+        return (content, inputs)
+    }
+
+    func testWaitingCardsAreCounted() throws {
+        let h = TranscriptHarness(height: 900)
+        var rows = work(1...3, below: 3, .waiting) + [question(4)]
+        h.apply([reset(rows)])
+        XCTAssertNil(try XCTUnwrap(card(h, 3)).0.count?(), "the only one")
+        let inputs = try XCTUnwrap(card(h, 3)).1
+        inputs.typed["q"] = "Draft"
+
+        h.apply([.append(rows: [question(5)])])
+        XCTAssertEqual(card(h, 3)?.0.count?(), "1 of 2")
+        h.controller.setFooter(AnyView(Color.red.frame(height: 120)), cards: 1)
+        XCTAssertEqual(card(h, 3)?.0.count?(), "1 of 3")
+        XCTAssertEqual(card(h, 4)?.0.count?(), "2 of 3")
+        XCTAssertEqual(h.controller.waiting.count(of: .below(0)), "3 of 3")
+        XCTAssertEqual(card(h, 3)?.1.typed["q"], "Draft", "counting keeps what was typed")
+
+        // Answered: it goes into the details, and the others count without it.
+        rows = work(1...4, below: 4, .waiting)
+        h.apply([.update(rows: [rows[0], question(4, actionable: false)])])
+        XCTAssertEqual(h.controller.row(ofPanel: 1), 3)
+        XCTAssertEqual(h.controller.waiting.count(of: .below(0)), "2 of 2")
+        h.controller.setFooter(nil, cards: 0)
+        XCTAssertNil(card(h, 4)?.0.count?())
+    }
+
+    func testCardsBelowTheTranscriptAreItsLastRow() throws {
+        let h = TranscriptHarness()
+        h.window.orderBack(nil)
+        h.apply([reset(messages(1...40), state: .finished)])
+        h.controller.setFooter(AnyView(Color.red.frame(height: 80)), cards: 1)
+        XCTAssertEqual(h.controller.footerHeight, 80)
+        // It grows by itself, such as with an error under a button.
+        h.controller.setFooter(AnyView(Color.red.frame(height: 120)), cards: 1)
+        for _ in 0..<50 where h.controller.footerHeight == 80 {
+            h.window.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        h.layout()
+        XCTAssertEqual(h.controller.footerHeight, 120)
+        XCTAssertEqual(h.table.numberOfRows, 41)
+        XCTAssertTrue(h.lastRowFullyVisible, "following keeps them in view")
+        // Text that streams goes above them.
+        h.apply([.stream(change: .start(streaming: Streaming(committed: [], tail: parseMarkdown(text: "Writing").blocks)))])
+        XCTAssertEqual(h.table.numberOfRows, 42)
+        XCTAssertEqual(h.table.rect(ofRow: 41).height, 120, accuracy: 0.5)
+        h.apply([.append(rows: [message(41)])])
+        XCTAssertEqual(h.table.rect(ofRow: h.table.numberOfRows - 1).height, 120, accuracy: 0.5)
+        h.controller.setFooter(nil, cards: 0)
+        h.layout()
+        XCTAssertEqual(h.table.numberOfRows, h.controller.window.rows.count + (h.controller.window.streaming == nil ? 0 : 1))
+        XCTAssertTrue(h.controller.state.isFollowing)
+    }
+
+    func testCardsComingDoNotMoveTheTextBeingRead() {
+        let h = TranscriptHarness()
+        h.apply([reset(messages(1...40), state: .finished)])
+        h.userScroll(toTop: 200)
+        let before = h.position(of: 5)
+        h.controller.setFooter(AnyView(Color.red.frame(height: 120)), cards: 1)
+        h.layout()
+        XCTAssertEqual(h.position(of: 5), before)
+        XCTAssertFalse(h.controller.state.isFollowing)
+    }
+
+    // MARK: Proposals
+
+    private func proposal(_ answer: ProposalAnswer, mayRepeat: Bool = false) -> RowLayout {
+        TranscriptLayouts.proposalLine(
+            ProposalLineView(id: "p", revision: 2, answer: answer, mayRepeat: mayRepeat, changes: [
+                ProposalChangeView(label: "Language", before: "English", after: "German", warning: nil, connect: nil),
+            ]), actions: actions, expanded: false, toggle: {})
+    }
+
+    private var allowed: [String] = []
+    private var actions: TranscriptActions {
+        var actions = TranscriptActions()
+        actions.allowProposalAgain = { [unowned self] in allowed.append("\($0) \($1)") }
+        return actions
+    }
+
+    func testADecidedProposalKeepsItsAnswerInTheDetails() throws {
+        XCTAssertEqual(proposal(.approved).fields.first?.text.string, "You accepted: Language")
+        let declined = proposal(.rejected)
+        XCTAssertEqual(declined.fields.first?.text.string, "You declined: Language")
+        guard case .buttons(let buttons)? = declined.parts.last else { return XCTFail("no button") }
+        buttons[0].action()
+        XCTAssertEqual(allowed, ["p 2"])
+        XCTAssertEqual(proposal(.rejected, mayRepeat: true).parts.count, 2)
+        guard case .text? = proposal(.rejected, mayRepeat: true).parts.last else { return XCTFail("asked for already") }
+    }
+
+    func testAnOpenProposalMarksTheChat() {
+        for (state, waits, dot) in [
+            (ChatState.seen, true, DotState.needsYou), (.running, true, .needsYou), (.seen, false, .seen),
+        ] {
+            XCTAssertEqual(DotState(chat: state, proposalWaits: waits), dot)
+        }
     }
 
     func testAnOrdinaryTailStaysAsItIs() {

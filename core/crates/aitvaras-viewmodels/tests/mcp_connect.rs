@@ -326,6 +326,15 @@ async fn one_connect_a_sign_in_and_the_agent_carries_on() {
     let server = s.server();
     assert!(!pending() && !server.needs_sign_in);
     assert!(!server.tools.is_empty());
+    let chat = s.chat;
+    let shown = || s.core.store().read(|c| proposals::shown(c, chat)).unwrap();
+    assert_eq!(shown().len(), 1, "its tools stay to be seen");
+    assert!(
+        !s.core
+            .store()
+            .read(|c| proposals::has_unresolved(c, chat))
+            .unwrap()
+    );
 
     // The agent hears of it once, after its turn, in Aitvaras's words.
     let agent = s.agent().await;
@@ -342,6 +351,14 @@ async fn one_connect_a_sign_in_and_the_agent_carries_on() {
     s.agent().await.end_turn();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(agent.sent().len(), 2);
+
+    // Until the user goes on.
+    assert_eq!(shown().len(), 1, "the note isn't the user's message");
+    s.core
+        .send_message(&chat.to_string(), "Thanks")
+        .await
+        .unwrap();
+    until(s.core.store(), "the card goes", || shown().is_empty()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

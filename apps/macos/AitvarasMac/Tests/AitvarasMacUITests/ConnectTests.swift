@@ -48,6 +48,23 @@ final class ConnectTests: XCTestCase {
         }
     }
 
+    /// "1 of 3" counts what the user still has to do.
+    func testAConnectedServerNoLongerWaits() {
+        func proposal(_ status: String, _ server: ProposalServerView?) -> ProposalView {
+            let connect = ProposalConnectView(
+                name: "Tracker", address: "https://mcp.example.com/mcp", scope: "Website", location: "all your devices",
+                headers: [])
+            let change = ProposalChangeView(label: "", before: "", after: "", warning: nil, connect: connect)
+            return ProposalView(
+                id: "p", revision: 1, status: status, mayRepeat: false, changes: [change], fields: [],
+                servers: server.map { [$0] } ?? [])
+        }
+        XCTAssertTrue(proposal("pending", nil).waits)
+        XCTAssertTrue(proposal("approved", server("failed", needsSignIn: true)).waits)
+        XCTAssertFalse(proposal("approved", server("enabled")).waits)
+        XCTAssertTrue(GallerySample.proposal.waits)
+    }
+
     func testALongToolListIsCut() {
         let tools = (1...10).map { "tool\($0)" }
         XCTAssertTrue(ConnectSteps.list(tools).hasSuffix("tool8 and 2 more"))

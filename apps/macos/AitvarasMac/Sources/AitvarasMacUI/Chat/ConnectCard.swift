@@ -96,6 +96,8 @@ struct ConnectCard: View {
     var device = "the other device"
     var error: String?
     var busy = false
+    /// "1 of 3" when others wait too.
+    var count: String?
     let actions: ConnectActions
 
     var body: some View {
@@ -112,6 +114,7 @@ struct ConnectCard: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if let count { WaitingCount(text: count) }
             }
             .padding(.vertical, 14)
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
@@ -319,6 +322,7 @@ struct ConnectSteps: View {
 struct SignInAgainCard: View {
     let server: McpServerRow
     let settings: SettingsModel
+    var count: @MainActor () -> String? = { nil }
     @State private var error: String?
 
     private var step: ConnectStep { ConnectStep(settings.signIns[server.id]) }
@@ -326,9 +330,7 @@ struct SignInAgainCard: View {
     var body: some View {
         ConnectCard(
             name: server.name, address: server.target, place: "For chats on this Mac", step: step, error: error,
-            actions: actions)
-            .padding(.horizontal, AitvarasTokens.Space.md)
-            .padding(.top, AitvarasTokens.Space.md)
+            count: count(), actions: actions)
     }
 
     private var actions: ConnectActions {

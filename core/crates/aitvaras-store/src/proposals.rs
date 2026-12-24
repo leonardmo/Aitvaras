@@ -261,6 +261,9 @@ pub struct ServerReview {
     /// What it was turned on with.
     #[serde(default)]
     pub tools: BTreeMap<String, StoredMark>,
+    /// The chat's last row when it was turned on.
+    #[serde(default)]
+    pub enabled_after: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -900,6 +903,8 @@ pub fn stage(
         ],
     )?;
     ctx.changed(Change::Chat(chat));
+    // The chat list says whether one waits.
+    ctx.changed(Change::Chats);
     Ok(id)
 }
 
@@ -912,6 +917,41 @@ const UNRESOLVED: &str = "
     )
 ";
 
+/// The proposals that still need the user, oldest first: undecided ones,
+/// and approved ones with a server to check and turn on.
+pub fn waiting(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}) ORDER BY p.rowid"
+    ))?;
+    let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+/// The proposals a chat shows: those that still need the user, and hosted
+/// servers that connected since the user's last message, with their tools.
+pub fn shown(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND (({UNRESOLVED}) OR EXISTS (
+            SELECT 1 FROM json_each(p.proposal, '$.servers') AS server
+            WHERE json_extract(server.value, '$.hosted')
+              AND json_extract(server.value, '$.enabled_after') IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM local_mcp_definition AS local
+                WHERE lower(hex(local.server)) = replace(json_extract(server.value, '$.id'), '-', '')
+                  AND local.deleted = 1
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM transcript AS t
+                WHERE t.chat = ?1 AND t.seq > json_extract(server.value, '$.enabled_after')
+                  AND json_extract(t.row, '$.row') = 'user'
+              )
+         )) ORDER BY p.rowid"
+    ))?;
+    let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+/// Every open proposal and the newest decided ones.
 pub fn list(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
     let mut stmt = conn.prepare(&format!(
         "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND (
@@ -936,7 +976,7 @@ fn require_stable_chat(conn: &Connection, proposal: &Proposal) -> Result<(), Sto
     Ok(())
 }
 
-pub(crate) fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+pub fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
     Ok(conn.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}))"),
         [chat.as_bytes().as_slice()],
@@ -1105,6 +1145,7 @@ fn apply(
                 keys: Vec::new(),
                 asks: None,
                 tools: BTreeMap::new(),
+                enabled_after: None,
             }));
         }
     }
@@ -1129,6 +1170,8 @@ fn save(ctx: &mut WriteCtx<'_>, proposal: &Proposal) -> Result<(), StoreError> {
         params![proposal.id.to_string(), serde_json::to_string(proposal)?],
     )?;
     ctx.changed(Change::Chat(chat));
+    // The chat list says whether one waits.
+    ctx.changed(Change::Chats);
     Ok(())
 }
 
@@ -1223,6 +1266,14 @@ pub fn activate(
 ) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
     require_stable_chat(ctx.conn(), &proposal)?;
+    let last_row = match proposal.provenance.chat {
+        Some(chat) => ctx.conn().query_row(
+            "SELECT coalesce(max(seq), 0) FROM transcript WHERE chat = ?1",
+            [chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )?,
+        None => None,
+    };
     let review = proposal
         .servers
         .iter_mut()
@@ -1292,6 +1343,7 @@ pub fn activate(
         })
         .collect();
     review.check = ServerCheck::Enabled;
+    review.enabled_after = last_row;
     save(ctx, &proposal)
 }
 

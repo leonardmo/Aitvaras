@@ -68,7 +68,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
 | Question: options, and "Something else…" | Answer (primary) |
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
-| Memory: one quiet line in the chat (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
+| Memory: one quiet line in the turn's details (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
 | Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
@@ -109,7 +109,8 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   its review is a caption line above the composer, next to the queue: an
   eye glyph, "Reviewing Save a memory, quick check" and "0:03".
 - **Flagged:** a call that ran in Full access and that the reviewer would
-  have stopped: always under its row (not behind Show), in the warnings' color, "⚠︎ The reviewer
+  have stopped: under its row in the details (not behind Show) and as a line
+  of the turn's summary, in the warnings' color, "⚠︎ The reviewer
   would have stopped this:" and the reason. The call already ran; the line
   only informs.
 - **Notes:** Context compacted; Caught up on N messages (Show, which expands

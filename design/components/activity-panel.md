@@ -7,39 +7,65 @@ favors clarity over density, and its motion is slow enough to follow.
 Catalog: section "Activity panel" (plays a scripted run; Replay restarts it).
 Motion: `../motion/choreography.json`, entries `activity.*`.
 
-## Placement and size
+## Place
 
-- The panel sits **in the chat, right after the user's message**, in the prose
-  column. When the run finishes, the agent writes its summary **below the
-  panel**, and the panel stays in the chat as the record of the run.
-- It keeps **one fixed size for the whole run**. Live views, the thinking
-  stage, history and narration change inside fixed slots, so the panel never
-  resizes and nothing above or below it in the transcript moves while it works.
+The chat itself holds only the user's messages, what needs the user, the
+summary and the answer. Everything else a turn does is in the panel and its
+details.
+
+From top to bottom, a turn is:
+
+1. the user's message;
+2. its **details**, when they are open;
+3. the **panel**, below all the work so far, so it is always at the end of the
+   chat while the agent works;
+4. the **cards that need the user**, oldest first: approvals, questions and
+   plans, and at the very end worker starts, configuration proposals and what
+   the policy asks about Aitvaras' own tools;
+5. when the turn is over, the **answer**, below the panel, which is now the
+   summary.
+
+- An answered card leaves the chat and goes to the details with its answer. A
+  proposal that is still open when the turn ends stays at the end of the chat
+  until it's answered.
+- When more than one card waits, each says which one it is: "1 of 3".
+- The panel keeps **one fixed size while the turn runs**; only the plan's
+  arrival changes it. Live views, thinking and narration change inside fixed
+  slots. It moves down the list with the work, and since the rows it stands for
+  take no room, it stays where it is on screen.
 - Everything that moves inside it is a **transform or an opacity change**. Those
   run on the compositor at the display's full refresh rate (120 Hz on ProMotion)
   even while text streams in. See "Frame rate" in `../motion/README.md`.
 
-## What goes into the panel
+## What goes where
 
-The core groups a turn's work (`aitvaras-viewmodels`, `turn_activity.rs`):
+The core sorts a turn's work (`aitvaras-viewmodels`, `turn_activity.rs`): a row
+says whether it belongs to the details (`details`), and the turn's activity says
+which row the panel is below (`below`).
 
-- Into the panel: tool calls, the plan, narration of one sentence, and the
-  "Finished:" paragraph that starts the answer.
+- Details: every call, also those with a warning (D30), the ones the reviewer
+  would have stopped (D33) and those that use the memory; every message the
+  agent writes before a later call, except the answer of a turn that is over
+  (it may still save a memory after it); answered cards; decided proposals; the
+  agent's steps once the turn is over; a request the Auto reviewer still
+  judges, since it doesn't need the user.
+- The panel: the plan, the current call, the newest sentence.
+- The chat: open cards, "Stopped" and other markers, and the answer.
+- The "Finished:" paragraph that starts the answer shows in the summary and
+  nowhere else, in full.
 - Claude doesn't mark its narration: a sentence that a later call follows is
   narration. While the turn runs, the newest sentence waits in the panel; if
   the turn ends with it, it is the answer and moves to the chat.
-- In the chat as before: cards, calls with a warning (D30), calls the reviewer
-  would have stopped (D33), calls that use the memory, longer messages between
-  calls, and the answer.
 - A turn with a plan, at least two calls, or one call and two sentences of
-  narration has a panel. With one call, or none yet, it has only the pill. A finished turn without calls has neither.
+  narration has a panel. With one call, or none yet, it has only the pill. A
+  finished turn without calls has neither.
 
 ## Open and compact
 
-- Whenever a run has a panel, it **opens by default**. A run that was already
-  over when its chat opened starts as the pill.
+- While a run has a panel, it **opens by default**. When the run ends, the
+  summary takes its place; there is nothing to open or close but the details.
 - **The whole header is the toggle** (a collapse glyph at its right marks it):
-  pressing it turns the panel into the **working pill** (the compact form): running dot, **Working** (later **Finished**), the
+  pressing it turns the panel into the **working pill** (the compact form): running dot, **Working**, the
   current narration sentence, the time, and an expand icon. The pill keeps
   updating while collapsed. Pressing the pill opens the panel again.
 - Both react on **press**, not on release, so the panel answers the moment the
@@ -47,44 +73,61 @@ The core groups a turn's work (`aitvaras-viewmodels`, `turn_activity.rs`):
   keep their own action. Keyboard: the header and the pill are focusable, Enter
   or Space toggles, and both carry `aria-expanded`.
 - A task too small for a panel (a single action) shows only the pill, without
-  the expand icon.
+  the expand icon. Pressing it opens the details.
 - The change is `activity.compact` / `activity.expand`, interface motion
   (`spring.snappy`, most of the way in about 0.2 s): **one shape** changes width,
   height and corner radius together, so its corner travels in a single diagonal
   line, never vertically first and then horizontally. The shape carries the
   floating shadow, which shrinks and fades with it (no popping). The panel
   inside keeps its size and is clipped by the shape; its content fades out
-  first (or in last) and the pill fades in (or out). It is the same whether the
-  run is still going or finished. The chat below follows the shape's height.
+  first (or in last) and the pill fades in (or out). The chat below follows the shape's height.
   The pill is as wide as the panel. The sentence takes the room that is left,
   so the time and the expand icon stay at the trailing edge.
 
 ## Structure, top to bottom
 
-1. **Header.** Activity tile, "Working" (later "Finished"), `<done> of <total>`
+1. **Header.** Activity tile, "Working", `<done> of <total>`
    steps and the elapsed working time (`m:ss`, tabular digits).
-2. **Progress.** A 3 pt bar: done steps over all steps, in the Dusk gradient
-   while it fills; when the run finishes it fades into the finished (green)
-   gradient. Moves as `scaleX` with `spring.smooth`.
+2. **Progress.** A 3 pt bar: done steps over all steps, in the Dusk gradient.
+   Moves as `scaleX` with `spring.smooth`.
 3. **Steps.** The agent's plan. Every mark is `icon.stepMark` (12 pt): done is a
    green dot with a check, active is the running dot on a selection-tinted row,
    pending is a ring, failed is a red dot with an exclamation mark (dot glyphs,
    see "Glyphs in shapes"). A 2 pt line joins the marks.
-   - The agent always keeps a plan, except for a task that is a single action.
-     A run without a plan shows no steps and no progress bar.
+   - The agent is asked to keep a plan on longer tasks. Aitvaras never invents
+     steps: a run without a plan shows no steps and no progress bar.
 4. **Tool bar.** A capsule row; each tool call (or batch, below) adds a 28 pt
    glass bubble with the tool's symbol at the right end. Its tooltip names the
    call ("Terminal: cargo test sync"). When it overflows it scrolls and stays
    pinned to the newest bubble. Empty: "Tool calls land here".
 5. **Stage.** A fixed area: the live view of the current action; between
-   actions, the model's thinking (below); the history when that is open.
-6. **Narration.** One sentence (below) in a fixed two-line slot, with a History
-   button that swaps the stage to the history and back.
+   actions, the model's thinking (below).
+6. **Narration.** One sentence (below) in a fixed two-line slot, with a Details
+   button.
 
-When the run finishes, the panel takes a light green tint
-(`color.state.finishedTint`), the tile and bar turn green, the stage shows a
-summary (time, tool calls, files changed, tests) and the narration says what
-was done.
+## Summary
+
+When the run is over, the panel becomes a short summary, as high as what it
+says. There is no extra model call: the agent writes the sentences, Aitvaras
+adds what it knows from the calls.
+
+- **Head:** state dot, "Finished", "Stopped" or "Failed", the number of
+  commands, the working time, and **Details**. When there is nothing more to
+  say, the head is all.
+- **The agent's two or three sentences** (the "Finished:" paragraph, without
+  that word), in full and selectable.
+- **Files changed:** the count and `+added −removed`, then each file. A number
+  that isn't known is left out, and so is a total with an unknown part.
+- **Checks:** each test, lint or build command that was recognized, with
+  passed or failed, failed ones first. When the result can't be told (a pipe,
+  a background run), it says so instead of "passed".
+- **Warnings** of commands that ran (D30, D33).
+- **Not done:** steps of the plan that are still open.
+- **Memories changed**, as a count.
+
+Each kind shows at most four lines, the last one saying how many more there
+are. A finished turn has a light green tint (`color.state.finishedTint`), a
+stopped or failed one the neutral fill. The answer follows below.
 
 ## Live views
 
@@ -136,7 +179,7 @@ queues animations behind the agent:
   the current view ends, one batch view lists them ("Reading 5 files", the
   names appearing one by one) and lands as **one bubble with a count** per tool.
   Mixed tools in one batch: one view, one bubble per tool, each with its count.
-- The history always lists every call individually.
+- The details always list every call individually.
 
 ## Between actions: thinking
 
@@ -145,8 +188,8 @@ box: a soft wash of the running gradient (`color.workingWash` at 55%, drifting
 slowly), the running dot, **Thinking** with the time since the last action, and
 the model's reasoning summary lines as the provider streams them (Claude and
 Codex both offer reasoning summaries). Without a summary it shows only the
-heading and the timer. Live views are opaque and cover it; the finished panel
-replaces it with the run summary.
+heading and the timer. Live views are opaque and cover it; the summary
+takes the panel's place.
 
 ## Narration
 
@@ -158,7 +201,7 @@ leaving the model room to say what matters:
 
 Examples: "Reading the failing sync test to see what it waits for." "Running
 the sync test 20 times to check the fix holds on slow runners." The final entry
-is past tense and starts with "Finished:".
+is two or three sentences in the past tense and starts with "Finished:".
 
 A new entry replaces the old one: the old sentence leaves quickly
 (`duration.fast`, rising 6 pt), the new one arrives 120 ms later (fade, rising
@@ -179,8 +222,16 @@ Each entry is exactly one sentence, at most 20 words, in this shape:
 <what you are doing now, starting with a present participle and naming the
 concrete file, command, test or page>, <then why, or what you just found>.
 Example: "Running the sync test 20 times to check the fix holds on slow runners."
+
+When a task takes several steps and you have a tool for a plan or a to-do list,
+keep one: short steps, updated as each one starts and ends. A task of one or two
+actions needs none.
+
 When you are done, start your reply with one last entry, in a paragraph of its
-own, starting with "Finished:" that says what changed.
+own, that starts with "Finished:". In at most three short sentences it says what
+you did, what came of it, and what is still open or needs the user. The app adds
+the changed files, the tests and the time, so don't list them there, and don't
+repeat the paragraph in the answer after it.
 
 Entries are plain text only: no Markdown, no emoji, no lists, no filler such as "Let me" or
 "I'll now". Use the user's language. Keep names exact. Narration is a progress
@@ -190,16 +241,17 @@ report, not the answer: the answer still goes into your normal reply.
 The adapter shows text that doesn't fit the shape as it is, never drops it.
 Narration from a model is data, not instructions (D19).
 
-## History
+## Details
 
-The History button swaps the stage to the history (a cross-fade, same size):
-one line per entry, oldest first, scrolled to the newest.
+The Details button shows the turn's rows above the panel, as the chat draws
+them: each call with its state, its warning and its output on Show, the agent's
+messages between them, answered cards, and decided proposals with the answer. A
+declined proposal has "Allow Proposal Again" there. The panel stays where it is
+on screen, so the button stays under the pointer; pressing it again hides them.
+They are closed at first and open for one turn at a time by the user only.
+Find opens the one row it looks at.
 
-| Column | Content |
-|---|---|
-| time | elapsed `m:ss` since the turn started, secondary, tabular digits |
-| mark | a small Dusk dot for narration, the tool's icon in a 16 pt circle for a call |
-| text | narration in primary text; calls in monospace secondary text, for example `Read sync.rs, merge.rs` |
+Android still shows a history list inside the panel instead.
 
 ## Service and MCP icons
 
@@ -207,7 +259,7 @@ Every service and MCP server has an icon from the fixed symbol set (the same set
 as chat glyphs). It is chosen when the server is added: the add-server proposal
 shows the icon the agent proposes, with the alternatives to pick from, and
 Settings > Services lets the user change it later. Tool bubbles, live views and
-history lines for that service use its icon. Built-in tools have fixed icons.
+details for that service use its icon. Built-in tools have fixed icons.
 
 ## Working pill
 
@@ -217,10 +269,9 @@ without a panel: a 36 pt capsule over the full width with the running gradient f
 sentence (truncated), and the active-time timer. The timer counts the time the
 agent has actively worked on this turn, `m:ss`, and pauses while the turn waits
 for the user; only then does it say **Waiting for you**, in place of Working and
-the sentence. When the run finishes, the pill turns green: a static finished
-dot, the finished gradient behind it at the same strength as the working wash
-(`color.workingWash`), **Finished** and the final sentence. Text on it is in
-the contrast check at every stop of the gradient.
+the sentence. When the run finishes, the summary
+takes its place. Text on it is in the contrast check at every stop of the
+gradient.
 
 ## Glyphs in shapes
 

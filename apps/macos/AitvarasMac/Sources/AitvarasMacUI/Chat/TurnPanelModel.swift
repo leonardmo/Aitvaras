@@ -2,6 +2,7 @@ import AitvarasCore
 import AitvarasTokens
 import Foundation
 import Observation
+import SwiftUI
 
 /// One turn's activity panel: what the core says about the turn, and which
 /// of its calls shows on the stage now. The panel runs behind the agent
@@ -34,7 +35,8 @@ final class TurnPanelModel {
 
     private(set) var activity: TurnActivity
     private(set) var isOpen: Bool
-    var showsHistory = false
+    /// The turn's rows show above the panel (activity-panel.md, "Details").
+    var detailsOpen = false
     private(set) var bubbles: [Bubble] = []
     private(set) var live: Live?
     private(set) var landing: Landing?
@@ -43,6 +45,10 @@ final class TurnPanelModel {
 
     /// The panel's height changed.
     @ObservationIgnored var resized: () -> Void = {}
+    /// Shows or hides the details; the list has the rows.
+    @ObservationIgnored var toggleDetails: () -> Void = {}
+    /// The finished summary's height, by width.
+    @ObservationIgnored private var summaryHeight: (width: CGFloat, height: CGFloat)?
     /// Fixed in tests and pictures.
     @ObservationIgnored let clock: () -> Date
     @ObservationIgnored private let automatic: Bool
@@ -76,9 +82,10 @@ final class TurnPanelModel {
     // MARK: From the core
 
     func update(_ next: TurnActivity) {
-        let before = height
+        let before = activity.phase.isActive ? height : nil
         let wasPanel = activity.panel
         activity = next
+        summaryHeight = nil
         if next.panel, !wasPanel, next.phase.isActive { isOpen = true }
         let byRow = Dictionary(next.entries.map { ($0.seq, $0) }, uniquingKeysWith: { $1 })
         for entry in next.entries where entry.kind != .narration && !seen.contains(entry.seq) {
@@ -95,11 +102,11 @@ final class TurnPanelModel {
         }
         if !next.phase.isActive { finish() }
         run()
-        if height != before { resized() }
+        if !next.phase.isActive || height != before { resized() }
     }
 
     func toggle() {
-        guard activity.panel else { return }
+        guard activity.panel, activity.phase.isActive else { return }
         isOpen.toggle()
         resized()
     }
@@ -150,7 +157,7 @@ final class TurnPanelModel {
         live = nil
         add(shown.calls)
         idleSince = clock()
-        guard isOpen, !showsHistory, automatic, Motion.allowsMovement else { return }
+        guard isOpen, automatic, Motion.allowsMovement else { return }
         let flight = Landing(id: shown.id, dark: shown.calls.count == 1 && shown.calls[0].kind == .terminal)
         landing = flight
         Task { [weak self] in
@@ -247,7 +254,28 @@ final class TurnPanelModel {
             + Self.toolBarHeight + Self.stageHeight + Self.narrationHeight
     }
 
+    /// While the turn runs.
     var height: CGFloat { isOpen ? panelHeight : Self.pillHeight }
+
+    /// In a column of `width`: a finished turn's summary is as high as what
+    /// it says.
+    func height(width: CGFloat) -> CGFloat {
+        guard !activity.phase.isActive else { return height }
+        if let summaryHeight, summaryHeight.width == width { return summaryHeight.height }
+        let host = NSHostingController(rootView: TurnSummary(model: self).frame(width: width))
+        let height = ceil(host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        summaryHeight = (width, height)
+        return height
+    }
+
+    /// The room its view gets: an open panel's also while it closes, since
+    /// only the shape inside shrinks.
+    func viewHeight(width: CGFloat) -> CGFloat {
+        activity.phase.isActive ? panelHeight : height(width: width)
+    }
+
+    /// Whether there is anything to list.
+    var hasDetails: Bool { activity.calls > 0 || !activity.entries.isEmpty || activity.below > activity.first }
     /// Where the tool bar starts.
     var toolBarTop: CGFloat {
         Self.headHeight + (activity.steps.isEmpty ? 0 : Self.progressHeight + stepsHeight)

@@ -327,10 +327,39 @@ final class TranscriptSelectionTests: XCTestCase {
         h.apply([.reset(
             rows: (40...45).map { answer($0, "Row \($0).") }, total: 45, newer: 0, live: TranscriptLive(state: .seen),
             streaming: nil)])
+        XCTAssertEqual(copied(h), (1...5).map { "Row \($0)." }.joined(separator: "\n\n"), "the jump keeps the selection")
         drag(h, from: point(try XCTUnwrap(fields(h, 41).first), x: 500), to: [], modifiers: .shift)
         XCTAssertNil(copied(h))
         drag(h, from: point(try XCTUnwrap(fields(h, 42).first), x: 500), to: [], modifiers: .shift)
         XCTAssertEqual(copied(h), "Row 42.")
+    }
+
+    func testAJumpKeepsSelectedStreamingText() throws {
+        let h = TranscriptHarness(width: 700)
+        show([answer(1, "Row 1.")], in: h)
+        h.apply([.stream(change: .start(streaming: Streaming(committed: [], tail: parseMarkdown(text: "Still writing").blocks)))])
+        h.window.displayIfNeeded()
+        drag(h, from: point(try XCTUnwrap(fields(h, 1).first), x: 0),
+             to: [point(try XCTUnwrap(fields(h, 2).first), x: 600)])
+        XCTAssertEqual(copied(h), "Row 1.\n\nStill writing")
+        h.apply([.reset(
+            rows: (40...45).map { answer($0, "Row \($0).") }, total: 45, newer: 0, live: TranscriptLive(state: .seen),
+            streaming: nil)])
+        XCTAssertEqual(copied(h), "Row 1.\n\nStill writing")
+    }
+
+    func testAPlainClickKeepsNoWholeChat() {
+        let selection = TranscriptSelection()
+        let text = [TranscriptSelection.Field(text: NSAttributedString(string: "x"))]
+        selection.start(at: .init(seq: 1, field: 0, index: 0))
+        for seq in 1...UInt64(TranscriptSelection.mostKept + 1) { selection.keep(seq, text) }
+        // The text of a row in between is missing: it starts anew.
+        selection.move(to: .init(seq: UInt64(TranscriptSelection.mostKept + 1), field: 0, index: 1)) { _ in false }
+        XCTAssertTrue(selection.isEmpty)
+        selection.start(at: .init(seq: 1, field: 0, index: 0))
+        for seq in 1...10 { selection.keep(UInt64(seq), text) }
+        selection.move(to: .init(seq: 10, field: 0, index: 1)) { _ in false }
+        XCTAssertFalse(selection.isEmpty)
     }
 
     func testSpacePreviewsTheSelectedFileLink() throws {

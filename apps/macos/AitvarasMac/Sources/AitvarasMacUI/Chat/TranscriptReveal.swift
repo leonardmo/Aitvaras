@@ -127,6 +127,8 @@ extension TranscriptListController {
 
     func revealRow(ofRow row: Int) -> RevealRow? {
         if row >= window.rows.count {
+            // Not the cards below it.
+            guard row == window.rows.count else { return nil }
             return window.streaming != nil && answer != nil ? .streaming : nil
         }
         if let revealing, window.rows[row].seq == revealing.seq {
