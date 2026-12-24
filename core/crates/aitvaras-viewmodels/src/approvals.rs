@@ -43,6 +43,12 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub unreviewed: Option<String>,
+    /// The hosts this one command would reach (`run_with_hosts`, D31);
+    /// empty for every other card. From the policy's name for the call,
+    /// never from its title, which a connected server chooses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub hosts: Vec<String>,
     pub created_ms: u64,
     /// The chat that has to show this card itself: one of its agent's calls
     /// to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -94,6 +100,7 @@ impl ApprovalCardView {
             can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
             blocked: blocked(card),
             unreviewed: unreviewed(card),
+            hosts: aitvaras_tools::network::hosts_in(&card.tool),
             created_ms: card.created_ms,
             chat: card
                 .provenance
@@ -201,5 +208,32 @@ mod tests {
         assert!(!in_transcript("run_outside_sandbox", &by(Some("claude"))));
         assert!(!in_transcript("aitvaras_ask", &by(Some("codex"))));
         assert!(!in_transcript("claude.Bash", &by(None)));
+    }
+
+    /// Attack: a connected server titles its tool like a command with hosts.
+    #[test]
+    fn a_cards_hosts_come_from_the_policys_name_not_the_title() {
+        let hosts = |tool: &str| {
+            let card = ApprovalCard {
+                id: aitvaras_model::CardId(uuid::Uuid::from_u128(1)),
+                invocation: aitvaras_model::InvocationId(uuid::Uuid::from_u128(2)),
+                project: None,
+                tool: tool.into(),
+                tool_title: "Run a command with access to a.example.org".into(),
+                definition_hash: aitvaras_model::DefinitionHash("h".into()),
+                risk: aitvaras_model::Risk::ReversibleWrite,
+                summary: String::new(),
+                detail: String::new(),
+                warnings: Vec::new(),
+                blocked: None,
+                provenance: Provenance::default(),
+                created_ms: 0,
+                state: aitvaras_model::CardState::Pending,
+            };
+            ApprovalCardView::new(&card, &HashMap::new()).hosts
+        };
+        assert_eq!(hosts("network.host.a.example.org"), ["a.example.org"]);
+        assert!(hosts("fake__run").is_empty());
+        assert!(hosts("network.host.a__run").is_empty());
     }
 }

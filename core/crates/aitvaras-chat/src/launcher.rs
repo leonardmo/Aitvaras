@@ -592,6 +592,30 @@ impl CliLauncher {
         })
     }
 
+    /// How this launch's `run_with_hosts` runs its commands (D31), without
+    /// any API key of the user's environment (D13).
+    fn commands(
+        &self,
+        spec: &LaunchSpec,
+        host: &Host,
+        program: &Path,
+        shell: &[(String, String)],
+    ) -> Option<Commands> {
+        let sandbox = sandbox::for_command(spec, host)?;
+        let mut env = passed_env(self.parent_env.iter().cloned());
+        env.retain(|(key, _)| key != "PATH");
+        env.push((
+            "PATH".to_owned(),
+            first_in_path(shell, &self.child_path(program)),
+        ));
+        add_unset(&mut env, shell);
+        Some(Commands {
+            sandbox,
+            env,
+            web: spec.web,
+        })
+    }
+
     async fn start(
         &self,
         kind: AgentKind,
@@ -633,16 +657,7 @@ impl CliLauncher {
             Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
             None => Vec::new(),
         };
-        let commands = sandbox::for_command(&spec, &host).map(|sandbox| {
-            let mut env = passed_env(self.parent_env.iter().cloned());
-            env.retain(|(key, _)| key != "PATH");
-            env.push((
-                "PATH".to_owned(),
-                first_in_path(&shell, &self.child_path(&program)),
-            ));
-            add_unset(&mut env, &shell);
-            Commands { sandbox, env }
-        });
+        let commands = self.commands(&spec, &host, &program, &shell);
         let opens_hosts = commands.is_some();
         let (connection, missing_tools) = match (&self.gateway, chat) {
             (Some(gateway), Some(chat)) => {
@@ -676,6 +691,9 @@ impl CliLauncher {
                     .flatten()
                 {
                     text.push_str(HOSTS);
+                    if !spec.web {
+                        text.push_str(HOSTS_WITHOUT_WEB);
+                    }
                     if !host.hosts.is_empty() {
                         text.push_str(&format!(
                             " The user also opened these for every command in this project: {}.",
@@ -711,6 +729,10 @@ impl CliLauncher {
         })
     }
 }
+
+/// Follows [`HOSTS`] with web access off (D36).
+const HOSTS_WITHOUT_WEB: &str = " The user turned web access off: use it only for what their \
+work needs, never to search the web or read a page.";
 
 /// Adds what the user's shell files set, except what the launch sets.
 fn add_unset(env: &mut Vec<(String, String)>, shell: &[(String, String)]) {
@@ -1088,7 +1110,7 @@ mod tests {
             project: ProjectId::GENERAL,
             state: state.1,
             title_input: None,
-            hosts: Vec::new(),
+            hosts: vec!["files.example.org".into()],
             reviewer: None,
             model: String::new(),
             effort: String::new(),
@@ -1138,6 +1160,9 @@ mod tests {
             assert!(failed.await.is_err());
             let args = std::fs::read_to_string(&got).unwrap();
             assert!(!args.contains("aitvaras_open_page"), "{args}");
+            // And commands with hosts are for the user's work only.
+            let work_only = args.contains(HOSTS_WITHOUT_WEB.trim());
+            assert_eq!(work_only, note == Some(SETUP), "{args}");
             // The scripts start no session, so the start fails.
             let start = launcher.start(kind, &project, start, LaunchMode::default(), chat);
             assert!(start.await.is_err());
@@ -1153,9 +1178,46 @@ mod tests {
             // How to reach another host, only with the tool for it.
             let hosts = args.contains(HOSTS.trim());
             assert_eq!(hosts, note == Some(SETUP), "{args}");
+            assert!(!args.contains(HOSTS_WITHOUT_WEB.trim()), "{args}");
+            // The project's own hosts are open and named.
+            let open = args.contains("every command in this project: files.example.org.");
+            assert_eq!(open, note == Some(SETUP), "{args}");
             let pages = args.contains(PAGES.trim());
             assert_eq!(pages, kind == claude && note == Some(SETUP), "{args}");
         }
+    }
+
+    /// Attack: a command with an open host looks for the user's API keys
+    /// (D13). It gets the short environment, and the project's hosts.
+    #[test]
+    fn a_command_with_hosts_gets_no_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.parent_env = [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/home/user"),
+            ("OPENAI_API_KEY", "value"),
+            ("ANTHROPIC_API_KEY", "value"),
+            ("ANTHROPIC_AUTH_TOKEN", "value"),
+            ("GH_TOKEN", "value"),
+            ("DATABASE_URL", "value"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .to_vec();
+        let spec = LaunchSpec::new(dir.path(), Profile::default_home("default"));
+        let host = Host {
+            hosts: vec!["files.example.org".into()],
+            ..launcher.host()
+        };
+        let shell = [("JAVA_HOME".to_owned(), "/my/java".to_owned())];
+        let commands = launcher
+            .commands(&spec, &host, Path::new("/usr/bin/claude"), &shell)
+            .expect("a chat's launch has them");
+        let mut names: Vec<&str> = commands.env.iter().map(|(key, _)| key.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["HOME", "JAVA_HOME", "PATH"]);
+        assert!(commands.sandbox.hosts.allows("files.example.org"));
+        assert_eq!(commands.web, spec.web);
     }
 
     /// A sandboxed chat's CLI gets the user's shell's `PATH` first and its

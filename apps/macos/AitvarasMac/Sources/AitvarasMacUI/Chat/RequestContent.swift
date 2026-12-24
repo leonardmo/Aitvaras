@@ -37,8 +37,11 @@ struct RequestContent: Equatable {
     }
 
     /// `title` names the tool when nothing better is known; `detail` is its
-    /// input as JSON, which can be cut off at the end.
-    init(tool: String, title: String? = nil, summary: String, detail: String, warnings: [String]) {
+    /// input as JSON, which can be cut off at the end. `hosts`: what this one
+    /// command would reach, as the core says.
+    init(
+        tool: String, title: String? = nil, summary: String, detail: String, warnings: [String], hosts: [String] = []
+    ) {
         self.warnings = warnings
         let tool = Self.withoutAgent(tool)
         let name = Self.plainName(tool)
@@ -47,13 +50,13 @@ struct RequestContent: Equatable {
         let input = (try? JSONSerialization.jsonObject(with: Data(detail.utf8))) as? [String: Any]
         let outside = Self.outside.contains(tool)
 
-        let hosts = tool.hasPrefix(Self.withHosts)
-        if hosts { always = tool.contains(", ") ? "Always allow these hosts" : "Always allow this host" }
+        let withHosts = !hosts.isEmpty
+        if withHosts { always = hosts.count > 1 ? "Always allow these hosts" : "Always allow this host" }
 
-        if outside || hosts || Self.shells.contains(tool.lowercased()),
+        if outside || withHosts || Self.shells.contains(tool.lowercased()),
            var input, let line = Self.commandLine(input["command"] ?? input["cmd"]) {
-            symbol = outside ? "exclamationmark.shield" : hosts ? "globe" : "terminal"
-            self.title = outside ? "Run a command outside the sandbox" : hosts ? tool : "Run a command"
+            symbol = outside ? "exclamationmark.shield" : withHosts ? "globe" : "terminal"
+            self.title = outside ? "Run a command outside the sandbox" : withHosts ? tool : "Run a command"
             alwaysRisky = outside
             command = Self.visible(line)
             input["command"] = nil
@@ -101,9 +104,6 @@ struct RequestContent: Equatable {
     private static let outside: Set = [
         "run_outside_sandbox", "mcp__aitvaras__run_outside_sandbox", "Run a command outside the sandbox",
     ]
-
-    /// How the title of a command with hosts of its own starts; they follow.
-    private static let withHosts = "Run a command with access to "
 
     /// The Activity pane's titles say who asks: "Bash (Claude Code)".
     private static func withoutAgent(_ title: String) -> String {

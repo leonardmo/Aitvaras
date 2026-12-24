@@ -39,9 +39,6 @@ data class RequestContent(
     companion object {
         private const val OUTSIDE_TITLE = "Run a command outside the sandbox"
 
-        /** How the title of a command with hosts of its own starts; they follow. */
-        private const val WITH_HOSTS = "Run a command with access to "
-
         /** Tools whose `command` is a shell line. */
         private val shells = setOf("bash", "shell", "commandexecution")
 
@@ -53,18 +50,22 @@ data class RequestContent(
 
         /**
          * [title] names the tool when nothing better is known; [detail] is
-         * its input as JSON, which can be cut off at the end.
+         * its input as JSON, which can be cut off at the end. [hosts]: what
+         * this one command would reach, as the core says.
          */
-        fun of(tool: String, summary: String, detail: String, warnings: List<String>, blocked: String? = null, title: String? = null): RequestContent {
+        fun of(
+            tool: String, summary: String, detail: String, warnings: List<String>, blocked: String? = null, title: String? = null,
+            hosts: List<String> = emptyList(),
+        ): RequestContent {
             val plain = withoutAgent(tool)
             val name = plainName(plain)
             val outside = plain in outsideTools
-            val hosts = plain.startsWith(WITH_HOSTS)
+            val withHosts = hosts.isNotEmpty()
             val lower = plain.lowercase()
             val input = parse(detail)
             val stopped = blocked?.let(::visible)?.takeIf { it.isNotEmpty() }
 
-            val line = if (outside || hosts || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
+            val line = if (outside || withHosts || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
             if (input != null && line != null) {
                 val rest = input.toMutableMap()
                 rest.remove("command")
@@ -79,14 +80,14 @@ data class RequestContent(
                     }
                 }
                 return RequestContent(
-                    symbol = if (outside) R.drawable.sym_gpp_maybe else if (hosts) R.drawable.sym_language else R.drawable.sym_terminal,
-                    title = if (outside) OUTSIDE_TITLE else if (hosts) plain else "Run a command",
+                    symbol = if (outside) R.drawable.sym_gpp_maybe else if (withHosts) R.drawable.sym_language else R.drawable.sym_terminal,
+                    title = if (outside) OUTSIDE_TITLE else if (withHosts) plain else "Run a command",
                     reason = reason, command = visible(line), detail = lines(rest), warnings = warnings,
                     alwaysRisky = outside, stopped = stopped,
-                    always = when {
-                        !hosts -> "Always allow in this project"
-                        ", " in plain -> "Always allow these hosts"
-                        else -> "Always allow this host"
+                    always = when (hosts.size) {
+                        0 -> "Always allow in this project"
+                        1 -> "Always allow this host"
+                        else -> "Always allow these hosts"
                     },
                 )
             }

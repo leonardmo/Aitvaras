@@ -243,15 +243,7 @@ async fn tunnel(
         client.write_all(reply.as_bytes()).await?;
         return Ok(());
     };
-    let connect = async {
-        if targets.hosts.is_fixed(host.trim_end_matches('.')) {
-            return TcpStream::connect((host.as_str(), port)).await;
-        }
-        let found = tokio::net::lookup_host((host.as_str(), port)).await?;
-        // Connects to what was checked, not to the name again.
-        TcpStream::connect(&public_only(found.collect(), &own_networks()?)?[..]).await
-    };
-    let upstream = match tokio::time::timeout(TIMEOUT, connect).await {
+    let upstream = match tokio::time::timeout(TIMEOUT, connect(&targets.hosts, &host, port)).await {
         Ok(Ok(stream)) => stream,
         _ => {
             client
@@ -271,6 +263,18 @@ async fn tunnel(
     }
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
+}
+
+/// Connects to a host the list allows: a chosen one only at public
+/// addresses.
+async fn connect(hosts: &HostList, host: &str, port: u16) -> std::io::Result<TcpStream> {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if hosts.is_fixed(&host) {
+        return TcpStream::connect((host.as_str(), port)).await;
+    }
+    let found = tokio::net::lookup_host((host.as_str(), port)).await?;
+    // Connects to what was checked, not to the name again.
+    TcpStream::connect(&public_only(found.collect(), &own_networks()?)?[..]).await
 }
 
 /// The addresses of a chosen name, if all of them are public. One private
@@ -403,9 +407,20 @@ mod tests {
         assert!(!check(&[]));
     }
 
-    /// The same through a real proxy: `localhost` resolves everywhere.
+    /// The same with a real name: `localhost` resolves everywhere, and
+    /// something listens there.
     #[tokio::test]
     async fn a_chosen_name_of_this_device_opens_no_tunnel() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut chosen = HostList::default();
+        chosen.add_chosen("localhost");
+        let refused = connect(&chosen, "localhost", port).await.unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        // A name from Aitvaras's own list isn't checked.
+        let fixed = HostList::new(["localhost"]);
+        assert!(connect(&fixed, "LOCALHOST.", port).await.is_ok());
+
         let mut hosts = HostList::default();
         hosts.add_chosen("localhost");
         let proxy = Proxy::start(hosts, None).unwrap();

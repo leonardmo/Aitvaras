@@ -599,6 +599,8 @@ command comes with something they can judge.
     - **In Auto the reviewer decides** (D33), about command and hosts
       together. An ordinary download or GET runs without a card. Without a
       reviewer, or when it fails or blocks, it is a card.
+    - **With web access off (D36)** every call is a card in Auto too: a
+      download reads a page as well as the page tool does.
     - **Never without a card,** by fixed rules, whatever the reviewer
       would say: what D30 flags as running a download or sending data (a
       substitution or variable as the host counts as that), an address that
@@ -1335,7 +1337,8 @@ Agents read any public web page through one read-only gateway tool,
   the tool at once, the CLIs' from the next message. It is on by default,
   User-only, and independent of the local-only switch (D4). The Auto reviewer
   never has web tools. It doesn't cover
-  commands: the sandbox does.
+  commands: the sandbox does, and a command that asks for another host
+  (`run_with_hosts`, D31) is then always a card.
 - **Limits:** 30 seconds, 5 MB, text only. Pages that need scripts or a login
   can't be read. A device in another network or subnet of the user's counts
   as a public site if it has a public address, a name and a valid

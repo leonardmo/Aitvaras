@@ -271,6 +271,7 @@ impl Setup {
             .with_commands(Some(aitvaras_tools::network::Commands {
                 sandbox,
                 env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+                web: true,
             }))
             .with_reviewer(reviewer.cloned().map(|reviews| {
                 CallReviewer(Arc::new(move |definition, call| {

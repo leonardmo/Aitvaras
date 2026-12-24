@@ -32,7 +32,7 @@ struct ApprovalCardBox: View {
         let view = card.card
         let request = RequestContent(
             tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
-            warnings: view.warnings).stopped(view.blocked, unreviewed: view.unreviewed)
+            warnings: view.warnings, hosts: view.hosts).stopped(view.blocked, unreviewed: view.unreviewed)
         AskCard(
             content: CardContent(
                 request: request,

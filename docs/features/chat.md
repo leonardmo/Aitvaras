@@ -304,7 +304,7 @@ issues from that app that are still wanted.
   - A command that needs a host the sandbox keeps closed comes through the
     gateway's `run_with_hosts` (D31). In Auto the reviewer judges command and
     hosts together; sending data, running a download and D30's fixed list are
-    cards by fixed rules. In Ask each is a card titled "Run a command with
+    cards by fixed rules, and with web access off every one is. In Ask each is a card titled "Run a command with
     access to <host>", with "Always allow this host" in place of "Always allow
     in this project": it opens the host for the project's commands, and the
     next `run_with_hosts` still asks.

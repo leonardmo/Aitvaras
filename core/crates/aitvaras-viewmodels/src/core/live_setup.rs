@@ -195,7 +195,7 @@ async fn a_codex_chat_sets_servers_up_in_aitvaras() {
 
 /// Asked about a page outside the sandbox's hosts, the agent reads it with
 /// `aitvaras_open_page` (D36; Codex may use its own), without a card. With
-/// "Web access" off it has no way to, and says so.
+/// "Web access" off it gets the page only through a card, which this denies.
 async fn reads_a_web_page(agent: ChatAgent, kind: AgentKind) {
     let dir = tempfile::tempdir().unwrap();
     let (core, project, model) = open(dir.path(), agent, kind).await;
@@ -221,7 +221,14 @@ async fn reads_a_web_page(agent: ChatAgent, kind: AgentKind) {
             .await
             .unwrap();
         let chat: ChatId = chat.parse().unwrap();
+        let before = misses.len();
         finish(&core, chat, &mut misses).await;
+        if !web {
+            // A card for a command with the host is the user's to decide.
+            let card = "asked to run network.host.example.org";
+            let asked = misses.split_off(before);
+            misses.extend(asked.into_iter().filter(|miss| miss != card));
+        }
         let answer = last_answer(&core, chat);
         println!("WEB: {web}\nANSWER: {answer}\n");
         let rows = format!("{:?}", rows(&core, chat));

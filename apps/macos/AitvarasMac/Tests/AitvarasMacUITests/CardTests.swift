@@ -38,7 +38,11 @@ final class CardTests: XCTestCase {
     /// Its "Always allow" is about the host, not about commands.
     func testACommandWithHostsNamesThem() {
         let detail = #"{"command":"curl -O https://a.example.org/x","hosts":["a.example.org"],"reason":"The data set"}"#
-        let content = request("Run a command with access to a.example.org", detail)
+        func request(_ title: String, _ detail: String, hosts: [String] = []) -> RequestContent {
+            RequestContent(tool: title, title: title, summary: "", detail: detail, warnings: [], hosts: hosts)
+        }
+        let title = "Run a command with access to a.example.org"
+        let content = request(title, detail, hosts: ["a.example.org"])
         XCTAssertEqual(content.title, "Run a command with access to a.example.org")
         XCTAssertEqual(content.command, "curl -O https://a.example.org/x")
         XCTAssertEqual(content.reason, "The data set")
@@ -46,9 +50,11 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(content.always, "Always allow this host")
         XCTAssertFalse(content.risky)
         XCTAssertEqual(
-            request("Run a command with access to a.example.org, b.example.org", detail).always,
+            request(title + ", b.example.org", detail, hosts: ["a.example.org", "b.example.org"]).always,
             "Always allow these hosts")
-        XCTAssertEqual(request("Bash", detail).always, "Always allow in this project")
+        // A connected server's tool that calls itself the same isn't one.
+        XCTAssertNil(request(title, detail).command)
+        XCTAssertEqual(request(title, detail).always, "Always allow in this project")
     }
 
     func testHiddenCharactersAreSpelledOut() {
