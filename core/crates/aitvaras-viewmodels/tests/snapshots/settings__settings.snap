@@ -84,6 +84,20 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "chats.webAccess",
+    "name": "Web access",
+    "hint": "Agents can search the web and open pages. Commands have network rules of their own.",
+    "page": "chats",
+    "group": "Privacy",
+    "scope": "allDevices",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "true",
+    "isDefault": true
+  },
+  {
     "id": "chats.fullAccessMinutes",
     "name": "Full access ends after",
     "hint": "In minutes. Then the chat goes back to its earlier mode.",

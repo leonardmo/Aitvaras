@@ -59,7 +59,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
         XCTAssertEqual(settings.rows(on: .chats).map(\.id), [
             "chats.agent", "chats.model", "chats.effort", "chats.mode", "chats.generalHistory",
-            "chats.fullAccessMinutes",
+            "chats.webAccess", "chats.fullAccessMinutes",
         ])
         XCTAssertEqual(settings.row("chats.generalHistory")?.valueJson, "false")
         settings.set("chats.generalHistory", "true")

@@ -106,12 +106,24 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         "sandbox": { "enabled": false },
         "useAutoModeDuringPlan": false,
     });
+    let mut deny = Vec::new();
+    if !spec.web {
+        deny.push("WebSearch".to_owned());
+    }
+    // Aitvaras opens pages itself (D36): Claude Code's own tool does it from
+    // inside the sandbox, which few sites are reachable from (D31). A bare
+    // name takes the tool away, so the agent doesn't try it first.
+    if !spec.web || spec.gateway_decides() {
+        deny.push("WebFetch".to_owned());
+    }
     if spec.policy == PermissionPolicy::Lockdown {
         // Deny wins over any allow rule in the user's or project's
         // settings, so the adapter's own check (`lockdown_allows`) isn't
         // the only one that keeps it out of the Aitvaras chat (D31).
-        settings["permissions"]["deny"] =
-            json!([format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}")]);
+        deny.push(format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}"));
+    }
+    if !deny.is_empty() {
+        settings["permissions"]["deny"] = json!(deny);
     }
     if matches!(
         spec.policy,
@@ -162,7 +174,8 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
             String::new(),
         ]);
     } else if spec.policy == PermissionPolicy::Lockdown {
-        args.extend(["--tools".into(), "WebSearch".into(), "--restricted".into()]);
+        let tools = if spec.web { "WebSearch" } else { "" };
+        args.extend(["--tools".into(), tools.into(), "--restricted".into()]);
     }
     if let Some(gateway) = spec.gateway.as_ref().filter(|_| !spec.one_shot) {
         args.extend(["--mcp-config".into(), mcp_config(gateway).to_string()]);

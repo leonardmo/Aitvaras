@@ -15,14 +15,16 @@ Notable changes per release. The format follows
   Settings: sign in in the browser, see its tools, and the agent carries on. A
   key is asked for only if the server has no browser sign-in, and a sign-in
   that ended shows a card with Sign In Again.
+- **Agents read any public web page:** Aitvaras opens it for them, without a
+  card in Auto. Pages on your own device or network stay closed.
+- **Web access** in Settings, Chats turns web search and page reading off.
 
 ### Changed
 
 - **Auto asks less:** Claude Code's web searches and visits to ordinary web
   pages run without a card or a review. An address that looks like it carries
   a secret or a lot of data, or that isn't a public website, still goes to the
-  reviewer. Claude Code can so far open only pages on the hosts its sandbox
-  reaches.
+  reviewer.
 - The Auto reviewer reads actions of up to 60,000 bytes (8,000 characters
   before). A longer one comes to you with a note instead of "The reviewer
   stopped this", and its card shows the whole call.

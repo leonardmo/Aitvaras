@@ -57,7 +57,10 @@ written in Swift now would have to be carried over again later.
 - Models can be local or cloud, chosen per task (D15). Cloud agents (Claude
   Code, Codex, …) are first-class.
 - **Everything must keep working with local models only.** A global
-  "local only" switch turns every cloud model and agent off.
+  "local only" switch turns every cloud model and agent off. It covers
+  models and agents only, and its text says so: web search and page reading
+  stay on, because fetching a page isn't sending the user's data to a cloud
+  model. Web access has a switch of its own (D36).
 - Data scopes decide what a cloud model may see. Some scopes default to local
   models only, for example sensitive memory (D21).
 - A paid, hosted server that behaves like the self-hosted one is a later idea,
@@ -887,16 +890,15 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   secret or a long chunk of data goes to the reviewer, and so does anything
   that isn't a public website (an IP address, a name in the local network,
   this device, another port or scheme, a login in the address). The check is
-  fixed rules over the address alone (`web.rs` in `aitvaras-chat`): a
+  fixed rules over the address alone (`address.rs` in `aitvaras-tools`): a
   seatbelt, like D30's. It stays narrow, so ordinary pages open: a short
   secret, one written like a page's ID or a commit's hash, or one split over
   many visits passes it. A redirect to another site is a new visit, judged
   again. Ask still asks for each. In Full access, where
   the reviewer only warns, it looks at the same addresses as in Auto.
-  - The sandbox's network rules stay as they are (D31): Claude Code opens
-    pages from inside it, so a page outside the hosts the chat may reach
-    fails there. Codex searches and opens pages on its provider's side,
-    without asking Aitvaras. A page fetched by a command (`curl`) is a
+  - The sandbox's network rules stay as they are (D31): Aitvaras opens the
+    page itself, outside the sandbox (D36). Codex can also search and open
+    pages on its provider's side, without asking Aitvaras. A page fetched by a command (`curl`) is a
     command: the reviewer judges it, and the sandbox limits its hosts.
 - **It reads the whole call or none of it.** A call longer than 60,000 bytes
   isn't cut or reviewed: it becomes a card that says "Too long to check
@@ -1266,3 +1268,38 @@ background process, or a job that runs on a schedule or a trigger.
 - Devices paired before this rule may still use each other. One that comes
   back with a new key has to be allowed again.
 → [features/devices-and-sync.md](features/devices-and-sync.md)
+
+### D36: Aitvaras opens web pages for agents ✅
+Agents read any public web page through one read-only gateway tool,
+`aitvaras_open_page`, so their commands can keep a short list of hosts (D31).
+- **It only reads.** One GET over HTTPS, without cookies, logins, a referrer
+  or scripts. It returns the page's text as Markdown, marked as information
+  and never instructions (D19).
+- **No list of sites and no waiting.** In Auto an ordinary page opens at once.
+  An address that looks like it carries data goes to the reviewer, by D33's
+  narrow check; without a reviewer it is a card. Ask has a card for each
+  page, and there a redirect to another site stops, so the agent asks for the
+  new address. "Always allow in this project" in Ask covers the tool, so
+  every page.
+- **Never this device or its network,** in any mode, and no card can allow it.
+  Aitvaras looks a host's addresses up, refuses it if any isn't public or is
+  in a network this device is on (IPv6 at home and servers have public
+  ones), and
+  connects to exactly the ones it checked, again after every redirect. A
+  redirect to another site is judged like a new address.
+- **For every agent.** It belongs to no provider, so local models get the same
+  tool. It takes the place of Claude Code's `WebFetch`, which works from
+  inside the sandbox, wherever the gateway decides; Plan and Lockdown keep the
+  CLI's own tools.
+  Claude Code's instructions name the tool at each launch: without that it
+  often tried `curl` first.
+- **"Web access" turns it off,** together with both CLIs' own web search:
+  the tool at once, the CLIs' from the next message. It is on by default,
+  User-only, and independent of the local-only switch (D4). The Auto reviewer
+  never has web tools. It doesn't cover
+  commands: the sandbox does.
+- **Limits:** 30 seconds, 5 MB, text only. Pages that need scripts or a login
+  can't be read. A device in another network or subnet of the user's counts
+  as a public site if it has a public address, a name and a valid
+  certificate, also when a router keeps the internet out.
+- Changing it is security-relevant (AGENTS.md).

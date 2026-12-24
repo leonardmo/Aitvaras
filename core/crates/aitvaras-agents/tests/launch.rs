@@ -199,6 +199,58 @@ fn claude_resume_fork_and_hook_points() {
     assert!(has_pair(&args, "--resume-session-at", "m3"));
 }
 
+/// "Web access" off takes both CLIs' own web tools away in every mode. On,
+/// Claude Code's page tool still goes where Aitvaras's replaces it (D36).
+#[test]
+fn web_access_decides_on_the_clis_own_web_tools() {
+    let denied = |spec: &LaunchSpec| {
+        let args = claude::arguments(spec, &SessionStart::New);
+        let settings: Value =
+            serde_json::from_str(&value_after(&args, "--settings").unwrap()).unwrap();
+        let denied = settings["permissions"]["deny"].as_array().cloned();
+        let names = denied.unwrap_or_default();
+        names
+            .iter()
+            .filter_map(|name| name.as_str())
+            .filter(|name| name.starts_with("Web"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    for policy in [
+        PermissionPolicy::Ask,
+        PermissionPolicy::Auto,
+        PermissionPolicy::FullAccess,
+        PermissionPolicy::Lockdown,
+    ] {
+        let mut spec = spec(policy);
+        let replaced = policy != PermissionPolicy::Lockdown;
+        assert_eq!(
+            denied(&spec),
+            ["WebFetch"][..usize::from(replaced)],
+            "{policy:?}"
+        );
+        assert!(!has_pair(
+            &codex::arguments(&spec),
+            "-c",
+            "web_search=\"disabled\""
+        ));
+        spec.web = false;
+        assert_eq!(denied(&spec), ["WebSearch", "WebFetch"], "{policy:?}");
+        let args = claude::arguments(&spec, &SessionStart::New);
+        assert_ne!(value_after(&args, "--tools").as_deref(), Some("WebSearch"));
+        let args = codex::arguments(&spec);
+        assert!(
+            has_pair(&args, "-c", "web_search=\"disabled\""),
+            "{policy:?}"
+        );
+        assert!(!has_pair(&args, "-c", "web_search=\"live\""), "{policy:?}");
+    }
+    // Without the gateway there is nothing in its place.
+    let mut alone = spec(PermissionPolicy::Auto);
+    alone.gateway = None;
+    assert!(denied(&alone).is_empty());
+}
+
 #[test]
 fn codex_arguments() {
     let args = codex::arguments(&spec(PermissionPolicy::Auto));
@@ -376,10 +428,8 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
         PermissionPolicy::Plan,
         PermissionPolicy::FullAccess,
     ] {
-        assert!(
-            settings(policy)["permissions"]["deny"].is_null(),
-            "{policy:?}"
-        );
+        let denied = settings(policy)["permissions"]["deny"].to_string();
+        assert!(!denied.contains("run_outside"), "{policy:?}: {denied}");
     }
 }
 
