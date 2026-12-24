@@ -152,17 +152,32 @@ pub(crate) async fn run(
     } else {
         ("mcp.sign_in", format!("Sign in to {name}"))
     };
-    let definition = ToolDefinition {
-        name: tool.into(),
-        title: title.clone(),
-        description: title,
+    let action = Arc::new(SignInAction {
+        gateway,
+        definition: user_action(tool, &title),
+        server: record,
+        out,
+    });
+    run_for_user(core, action).await
+}
+
+/// What the user does to a server from the app's own controls.
+pub(crate) fn user_action(name: &str, title: &str) -> ToolDefinition {
+    ToolDefinition {
+        name: name.into(),
+        title: title.into(),
+        description: title.into(),
         risk: Risk::ReversibleWrite,
         input_schema: json!({"type": "object"}),
         annotations: None,
         always_asks: false,
-    };
+    }
+}
+
+/// Passes the policy as the user's own action and lands in the activity log.
+pub(crate) async fn run_for_user(core: &Core, action: Arc<dyn Tool>) -> Result<(), CoreError> {
     let call = ToolCall {
-        tool: tool.into(),
+        tool: action.definition().name.clone(),
         input: Value::Null,
         project: None,
         provenance: Provenance {
@@ -174,12 +189,6 @@ pub(crate) async fn run(
         },
         mode: Mode::Auto,
     };
-    let action = Arc::new(SignInAction {
-        gateway,
-        definition,
-        server: record,
-        out,
-    });
     let invocation = InvocationId::new(core.store().ids().as_ref());
     let invalid = |message: String| CoreError::Invalid { message };
     match core.engine().invoke_tool(invocation, action, call).await {

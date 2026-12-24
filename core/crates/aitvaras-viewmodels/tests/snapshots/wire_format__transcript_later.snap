@@ -225,7 +225,10 @@ expression: later
                 "name": "tracker",
                 "address": "https://mcp.example.com/mcp",
                 "scope": "This project",
-                "location": "this device"
+                "location": "this device",
+                "headers": [
+                  "X-Region: eu"
+                ]
               }
             }
           ],

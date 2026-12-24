@@ -90,6 +90,8 @@ struct ConnectCard: View {
     /// For which projects, and on which devices.
     let place: String
     var warning: String?
+    /// Header values the agent chose, such as an account's name.
+    var headers: [String] = []
     let step: ConnectStep
     var device = "the other device"
     var error: String?
@@ -145,6 +147,16 @@ struct ConnectCard: View {
             Text(verbatim: address)
                 .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
                 .textSelection(.enabled)
+            if !headers.isEmpty {
+                Text("Sent with every request:")
+                    .font(.system(size: AitvarasTokens.Text.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                ForEach(headers, id: \.self) { header in
+                    Text(verbatim: header)
+                        .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+            }
             if let warning {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.system(size: AitvarasTokens.Text.footnote))

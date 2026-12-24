@@ -130,6 +130,21 @@ impl Transport {
         }
     }
 
+    /// Every text of it the card shows.
+    fn shown(&self) -> impl Iterator<Item = &str> {
+        let (target, args) = match self {
+            Self::Stdio { command, args, .. } => (command, args.as_slice()),
+            Self::Http { url, .. } => (url, &[][..]),
+        };
+        let values = self
+            .fields()
+            .iter()
+            .filter_map(|field| field.public_value.as_deref());
+        std::iter::once(target.as_str())
+            .chain(args.iter().map(String::as_str))
+            .chain(values)
+    }
+
     fn definition(&self, name: &str) -> McpServerDefinition {
         let fields = self
             .fields()
@@ -182,6 +197,9 @@ pub struct Connect {
     pub address: String,
     pub scope: String,
     pub location: String,
+    /// `name: value` of each header the agent chose a public value for.
+    #[serde(default)]
+    pub headers: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -525,7 +543,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 Transport::Http { .. } => None,
             };
             let connect = match transport {
-                Transport::Http { url, .. } => Some(Connect {
+                Transport::Http { url, headers } => Some(Connect {
                     name: name.clone(),
                     address: url.clone(),
                     scope: scope_text.clone(),
@@ -534,6 +552,13 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                         RunsOn::EveryDevice => "all your devices",
                     }
                     .into(),
+                    headers: headers
+                        .iter()
+                        .filter_map(|header| {
+                            let value = header.public_value.as_deref()?;
+                            Some(format!("{}: {value}", header.name))
+                        })
+                        .collect(),
                 }),
                 Transport::Stdio { .. } => None,
             };
@@ -767,6 +792,17 @@ pub fn stage(
                 }) {
                     return Err(StoreError::Refused(
                         "Check the field names and use secure fields for credentials.",
+                    ));
+                }
+                // The user approves what the card shows.
+                if transport.shown().chain([name.as_str()]).any(|text| {
+                    text.contains("\u{fe0f}\u{fe0f}")
+                        || text
+                            .chars()
+                            .any(|c| (c.is_control() && c != '\n' && c != '\t') || hides(c))
+                }) {
+                    return Err(StoreError::Refused(
+                        "Use plain text without hidden characters for the server.",
                     ));
                 }
                 format!("mcp:{name}")
@@ -1317,22 +1353,23 @@ pub fn add_keys(
     save(ctx, &proposal)
 }
 
-/// The approved proposal whose server still waits to be turned on.
+/// The approved proposal whose server still waits to be turned on. Others
+/// may name the server too, such as one that would remove it.
 pub fn waiting_for(conn: &Connection, server: Uuid) -> Result<Option<Proposal>, StoreError> {
-    let text: Option<String> = conn
-        .query_row(
-            "SELECT proposal FROM proposals WHERE instr(proposal, ?1) > 0 ORDER BY rowid DESC",
-            [server.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(text) = text else { return Ok(None) };
-    let proposal: Proposal = serde_json::from_str(&text)?;
-    Ok(proposal
-        .servers
-        .iter()
-        .any(|review| review.id == server && review.check != ServerCheck::Enabled)
-        .then_some(proposal))
+    let mut query = conn
+        .prepare("SELECT proposal FROM proposals WHERE instr(proposal, ?1) > 0 ORDER BY rowid")?;
+    let texts = query.query_map([server.to_string()], |row| row.get::<_, String>(0))?;
+    for text in texts {
+        let proposal: Proposal = serde_json::from_str(&text?)?;
+        if proposal
+            .servers
+            .iter()
+            .any(|review| review.id == server && review.check != ServerCheck::Enabled)
+        {
+            return Ok(Some(proposal));
+        }
+    }
+    Ok(None)
 }
 
 /// Characters that show nothing or change the order of text, so that what

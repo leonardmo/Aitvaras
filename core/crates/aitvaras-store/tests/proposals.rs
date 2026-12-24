@@ -471,3 +471,44 @@ fn a_hosted_servers_key_comes_later_or_never() {
     add().unwrap();
     assert_eq!(headers().len(), 1);
 }
+
+/// The user approves what the card shows, so nothing in it may hide.
+#[test]
+fn a_server_with_hidden_characters_is_refused() {
+    let (_dir, store, chat) = fixture();
+    let field = |value: &str| proposals::Field {
+        name: "X-Region".into(),
+        public_value: Some(value.into()),
+    };
+    let http = |url: &str, value: &str| Transport::Http {
+        url: url.into(),
+        headers: vec![field(value)],
+    };
+    let stdio = |command: &str, arg: &str| Transport::Stdio {
+        command: command.into(),
+        args: vec![arg.into()],
+        environment: vec![field("eu")],
+    };
+    let good = "https://mcp.example.org/";
+    for (n, (transport, fine)) in [
+        (http(good, "eu"), true),
+        (http(good, "e\u{202e}u"), false),
+        (http("https://mcp.example.org/\u{200b}", "eu"), false),
+        (stdio("tool", "one\ntwo"), true),
+        (stdio("to\u{2066}ol", "one"), false),
+        (stdio("tool", "one\u{ad}two"), false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let change = ChangeRequest::AddMcpServer {
+            name: format!("example{n}"),
+            transport,
+            tool_marks: Default::default(),
+            runs_on: proposals::RunsOn::ThisDevice,
+            scope: Scope::AllProjects,
+        };
+        let staged = stage(&store, chat, &format!("turn-{n}"), vec![change]);
+        assert_eq!(staged.is_ok(), fine, "{n}: {staged:?}");
+    }
+}

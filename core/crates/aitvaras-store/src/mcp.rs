@@ -116,6 +116,12 @@ impl WriteCtx<'_> {
         let McpTransport::Http { headers, .. } = &mut definition.transport else {
             return Err(StoreError::Refused("Only a web server takes a key here."));
         };
+        // Its card compares it with what the user approved.
+        if record.pending_review {
+            return Err(StoreError::Refused(
+                "Finish connecting this server on its card in the chat.",
+            ));
+        }
         headers.retain(|header| !header.name.trim().eq_ignore_ascii_case(HEADER));
         headers.push(Setting {
             name: HEADER.into(),
@@ -127,7 +133,7 @@ impl WriteCtx<'_> {
             ));
         }
         validate_definition(self.conn(), Some(id), &definition)?;
-        if record.runs_on_device.is_some() || record.pending_review {
+        if record.runs_on_device.is_some() {
             self.conn().execute(
                 "UPDATE local_mcp_definition SET definition = ?2 WHERE server = ?1 AND deleted = 0",
                 params![

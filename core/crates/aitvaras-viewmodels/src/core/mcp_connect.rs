@@ -5,19 +5,26 @@
 //! The approved card is the only way in. Nothing here opens a browser: the
 //! card shows whose page it is, and the user taps.
 
-use std::sync::Arc;
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aitvaras_chat::ChatError;
-use aitvaras_model::{ChatId, ProjectId};
-use aitvaras_store::mcp::get_mcp_server;
+use aitvaras_model::{
+    ChatId, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput,
+};
+use aitvaras_store::mcp::{McpServerRecord, get_mcp_server, servers_in_project};
 use aitvaras_store::proposals::{self, Asks, Proposal, ServerCheck};
-use aitvaras_store::{Change, StoreError, chats};
-use aitvaras_tools::{Gateway, SignInError, SignInState, UpstreamError};
+use aitvaras_store::{Change, Store, StoreError, chats};
+use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInState, UpstreamError};
+use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::{Core, CoreError};
+use crate::mcp_sign_in::{run_for_user, user_action};
 use crate::proposals::{
     ProposalCredential, ServerStep, bearer, is_credential, review_server, save_credential,
 };
@@ -42,6 +49,98 @@ pub enum McpConnection {
 /// only with the user's next message.
 const CARRY_ON: Duration = Duration::from_secs(10 * 60);
 
+/// Reaching a server and changing its key pass the policy as the user's own
+/// action and are in the activity log (D14).
+struct ConnectAction {
+    definition: ToolDefinition,
+    gateway: Arc<Gateway>,
+    server: McpServerRecord,
+    folder: PathBuf,
+    /// What the log's one line can't say.
+    result: Mutex<Option<Result<usize, UpstreamError>>>,
+}
+
+impl fmt::Debug for ConnectAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectAction")
+            .field("server", &self.server.id)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for ConnectAction {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        let result = self.gateway.check_server(&self.server, &self.folder).await;
+        let output = match &result {
+            Ok(_) => Ok(done(&self.definition)),
+            Err(error) => Err(ToolError::Failed(error.to_string())),
+        };
+        if let Ok(mut slot) = self.result.lock() {
+            *slot = Some(result.map(|tools| tools.len()));
+        }
+        output
+    }
+}
+
+struct KeyAction {
+    definition: ToolDefinition,
+    store: Store,
+    secrets: Arc<dyn McpSecrets>,
+    server: Uuid,
+    key: Zeroizing<String>,
+}
+
+impl fmt::Debug for KeyAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyAction")
+            .field("server", &self.server)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for KeyAction {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        let (server, key, secrets) = (self.server, self.key.clone(), self.secrets.clone());
+        self.store
+            .write(move |ctx| {
+                if !is_credential(&key) {
+                    return Err(StoreError::Refused("Enter the server's key."));
+                }
+                ctx.add_mcp_key(server, |header| {
+                    save_credential(secrets.as_ref(), server, header, &key)
+                })
+            })
+            .await
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
+        Ok(done(&self.definition))
+    }
+}
+
+fn done(definition: &ToolDefinition) -> ToolOutput {
+    ToolOutput {
+        summary: definition.title.clone(),
+        detail: None,
+    }
+}
+
 impl Core {
     /// Checks one server of an approved proposal. A hosted one goes on from
     /// there by itself; a command waits for the user's look at its tools.
@@ -64,6 +163,7 @@ impl Core {
         match (&review.check, review.asks) {
             (ServerCheck::Ready(_), _) => {
                 let (chat, name) = (approved.provenance.chat, review.name.clone());
+                let project = approved.project;
                 let step = ServerStep::TurnOn(Default::default());
                 let on = review_server(self, gateway, approved, server, step).await;
                 if on.is_err() && self.is_on(proposal, server).await {
@@ -71,7 +171,12 @@ impl Core {
                     return Ok(());
                 }
                 on?;
-                if let Some(chat) = chat {
+                let here = self
+                    .read_blocking(move |conn| servers_in_project(conn, project))
+                    .await?;
+                if let Some(chat) = chat
+                    && here.iter().any(|on| on.id == server)
+                {
                     self.carry_on(chat, &name);
                 }
                 Ok(())
@@ -120,15 +225,32 @@ impl Core {
     ) -> Result<McpConnection, CoreError> {
         let server = super::mcp_server_id(server)?;
         let gateway = self.running_gateway()?;
-        let record = self
-            .read_blocking(move |conn| get_mcp_server(conn, server))
-            .await?
-            .ok_or_else(|| CoreError::not_found("MCP server"))?;
+        let record = self.hosted_server(server).await?;
         let folder = self.chats.folder(ProjectId::GENERAL).await;
         let folder = folder.map_err(|message| CoreError::Invalid { message })?;
-        match gateway.check_server(&record, &folder).await {
+        let title = format!("Connect {}", record.definition.name);
+        let action = Arc::new(ConnectAction {
+            definition: user_action("mcp.connect", &title),
+            gateway: gateway.clone(),
+            server: record,
+            folder,
+            result: Mutex::default(),
+        });
+        let ran = run_for_user(self, action.clone()).await;
+        let result = action
+            .result
+            .lock()
+            .ok()
+            .and_then(|mut result| result.take());
+        let Some(result) = result else {
+            ran?;
+            return Err(CoreError::Invalid {
+                message: "The connection check stopped.".into(),
+            });
+        };
+        match result {
             Ok(tools) => Ok(McpConnection::Connected {
-                tools: tools.len() as u32,
+                tools: tools as u32,
             }),
             Err(UpstreamError::SignIn) => {
                 let started = crate::mcp_sign_in::run(self, gateway.clone(), server, false).await;
@@ -139,6 +261,7 @@ impl Core {
                     _ => started.map(|()| McpConnection::SignIn),
                 }
             }
+            Err(UpstreamError::Key) => Ok(McpConnection::NeedsKey),
             Err(error) => Ok(McpConnection::Failed {
                 problem: error.to_string(),
             }),
@@ -147,20 +270,31 @@ impl Core {
 
     /// Settings: the key of a server without a browser sign-in.
     pub async fn set_mcp_server_key(&self, server: &str, key: String) -> Result<(), CoreError> {
-        let server = super::mcp_server_id(server)?;
-        let key = bearer(key);
-        let secrets = self.mcp_secrets.clone();
-        self.store
-            .write(move |ctx| {
-                if !is_credential(&key) {
-                    return Err(StoreError::Refused("Enter the server's key."));
-                }
-                ctx.add_mcp_key(server, |header| {
-                    save_credential(secrets.as_ref(), server, header, &key)
-                })
-            })
-            .await?;
-        Ok(())
+        let record = self.hosted_server(super::mcp_server_id(server)?).await?;
+        let title = format!("Save the key of {}", record.definition.name);
+        let action = Arc::new(KeyAction {
+            definition: user_action("mcp.set_key", &title),
+            store: self.store.clone(),
+            secrets: self.mcp_secrets.clone(),
+            server: record.id,
+            key: bearer(key),
+        });
+        run_for_user(self, action).await
+    }
+
+    /// Settings connects and gives keys to web servers only: a command runs
+    /// after its own card.
+    async fn hosted_server(&self, server: Uuid) -> Result<McpServerRecord, CoreError> {
+        let record = self
+            .read_blocking(move |conn| get_mcp_server(conn, server))
+            .await?
+            .ok_or_else(|| CoreError::not_found("MCP server"))?;
+        match record.definition.transport {
+            McpTransport::Http { .. } => Ok(record),
+            McpTransport::Stdio { .. } => Err(CoreError::Invalid {
+                message: "Only a web server connects here.".into(),
+            }),
+        }
     }
 
     /// Goes on with a card's server once its browser sign-in worked.

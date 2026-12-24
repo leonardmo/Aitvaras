@@ -11932,6 +11932,11 @@ data class ProposalConnectView (
     var `scope`: kotlin.String
     , 
     var `location`: kotlin.String
+    , 
+    /**
+     * `name: value` of each header the agent chose a public value for.
+     */
+    var `headers`: List<kotlin.String>
     
 ){
     
@@ -11952,6 +11957,7 @@ public object FfiConverterTypeProposalConnectView: FfiConverterRustBuffer<Propos
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -11959,7 +11965,8 @@ public object FfiConverterTypeProposalConnectView: FfiConverterRustBuffer<Propos
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`address`) +
             FfiConverterString.allocationSize(value.`scope`) +
-            FfiConverterString.allocationSize(value.`location`)
+            FfiConverterString.allocationSize(value.`location`) +
+            FfiConverterSequenceString.allocationSize(value.`headers`)
     )
 
     override fun write(value: ProposalConnectView, buf: ByteBuffer) {
@@ -11967,6 +11974,7 @@ public object FfiConverterTypeProposalConnectView: FfiConverterRustBuffer<Propos
             FfiConverterString.write(value.`address`, buf)
             FfiConverterString.write(value.`scope`, buf)
             FfiConverterString.write(value.`location`, buf)
+            FfiConverterSequenceString.write(value.`headers`, buf)
     }
 }
 

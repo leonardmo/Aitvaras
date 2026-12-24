@@ -178,6 +178,8 @@ pub struct Behaviour {
     pub resource: Option<String>,
     /// No sign-in service at all, only 401.
     pub no_metadata: bool,
+    /// Its 401 doesn't say what it wants (no `WWW-Authenticate`).
+    pub silent: bool,
     /// Tokens the MCP server takes.
     pub valid: Vec<String>,
     /// `expires_in` of new tokens.
@@ -217,6 +219,7 @@ impl Default for Behaviour {
             services: None,
             resource: None,
             no_metadata: false,
+            silent: false,
             valid: vec![],
             lifetime: 3600,
             refresh_refused: false,
@@ -451,6 +454,9 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
     }
     let token = request.bearer().unwrap_or_default().to_owned();
     if !b.valid.contains(&token) {
+        if b.silent {
+            return Response::empty("401 Unauthorized");
+        }
         let challenge = if b.no_metadata {
             "Bearer".to_owned()
         } else {

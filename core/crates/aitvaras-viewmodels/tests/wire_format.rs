@@ -234,6 +234,7 @@ async fn chat_patches_as_json() {
                             address: "https://mcp.example.com/mcp".into(),
                             scope: "This project".into(),
                             location: "this device".into(),
+                            headers: vec!["X-Region: eu".into()],
                         }),
                     }],
                     fields: Vec::new(),

@@ -27,7 +27,9 @@ use rmcp::transport::auth::{
     CredentialStore, InMemoryCredentialStore, OAuthAddressPolicy, OAuthClientConfig,
     StoredCredentials,
 };
-use rmcp::transport::streamable_http_client::{AuthRequiredError, InsufficientScopeError};
+use rmcp::transport::streamable_http_client::{
+    AuthRequiredError, InsufficientScopeError, StreamableHttpError,
+};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -529,6 +531,9 @@ pub(crate) fn wants_sign_in(error: &(dyn std::error::Error + 'static)) -> Option
         if let Some(needed) = error.downcast_ref::<InsufficientScopeError>() {
             return wanted(Some(needed.www_authenticate_header.clone()), true);
         }
+        if refused(error) == Some(401) {
+            return wanted(None, false);
+        }
         match error.downcast_ref::<AuthError>() {
             Some(AuthError::AuthorizationRequired) => return wanted(None, false),
             // The service no longer knows this app: only a new sign-in, which
@@ -543,6 +548,25 @@ pub(crate) fn wants_sign_in(error: &(dyn std::error::Error + 'static)) -> Option
         next = error.source();
     }
     None
+}
+
+/// The status of a refusal that doesn't say what the server wants (no
+/// `WWW-Authenticate`): `rmcp` has it only as text.
+pub(crate) fn refused(error: &(dyn std::error::Error + 'static)) -> Option<u16> {
+    let Some(StreamableHttpError::UnexpectedServerResponse(text)) =
+        error.downcast_ref::<StreamableHttpError<reqwest::Error>>()
+    else {
+        return None;
+    };
+    [401, 403]
+        .into_iter()
+        .find(|status| text.starts_with(&format!("HTTP {status}")))
+}
+
+/// Whether `error` says the server doesn't take the key it got, or wants one.
+pub(crate) fn wants_key(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |error| error.source())
+        .any(|error| refused(error).is_some() || error.is::<AuthRequiredError>())
 }
 
 struct Flow {
@@ -880,7 +904,13 @@ async fn prepare(
             &scopes,
         )
         .await
-        .map_err(|_| SignInError::Unsupported)?;
+        .map_err(|error| match error {
+            // Only an answer says that apps can't register there.
+            AuthError::RegistrationFailed(reason) if reason.starts_with("HTTP 4") => {
+                SignInError::Unsupported
+            }
+            _ => SignInError::Unreachable,
+        })?;
     let page = manager
         .get_authorization_url(&scopes)
         .await

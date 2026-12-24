@@ -369,6 +369,26 @@ async fn tokens_are_renewed_once_for_everyone() {
     assert!(s.keys.everything().contains("refresh-token-2"));
 }
 
+/// Not every server says with its 401 what it wants.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_refusal_renews_the_token_or_asks_for_a_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let agent = s.agent().await;
+    w.change(|b| {
+        b.silent = true;
+        b.valid.clear();
+    });
+    assert_eq!(agent.check().await, "reachable");
+    w.change(|b| {
+        b.valid.clear();
+        b.refresh_refused = true;
+    });
+    agent.check().await;
+    assert_eq!(s.state(&server), Some(SignInState::Needed { again: true }));
+}
+
 /// Two projects have connections of their own, but one sign-in.
 #[tokio::test(flavor = "multi_thread")]
 async fn projects_share_one_renewal() {

@@ -9935,14 +9935,22 @@ public struct ProposalConnectView: Equatable, Hashable {
     public var address: String
     public var scope: String
     public var location: String
+    /**
+     * `name: value` of each header the agent chose a public value for.
+     */
+    public var headers: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, address: String, scope: String, location: String) {
+    public init(name: String, address: String, scope: String, location: String, 
+        /**
+         * `name: value` of each header the agent chose a public value for.
+         */headers: [String]) {
         self.name = name
         self.address = address
         self.scope = scope
         self.location = location
+        self.headers = headers
     }
 
     
@@ -9964,7 +9972,8 @@ public struct FfiConverterTypeProposalConnectView: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 address: FfiConverterString.read(from: &buf), 
                 scope: FfiConverterString.read(from: &buf), 
-                location: FfiConverterString.read(from: &buf)
+                location: FfiConverterString.read(from: &buf), 
+                headers: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -9973,6 +9982,7 @@ public struct FfiConverterTypeProposalConnectView: FfiConverterRustBuffer {
         FfiConverterString.write(value.address, into: &buf)
         FfiConverterString.write(value.scope, into: &buf)
         FfiConverterString.write(value.location, into: &buf)
+        FfiConverterSequenceString.write(value.headers, into: &buf)
     }
 }
 

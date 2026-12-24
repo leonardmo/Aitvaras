@@ -26,7 +26,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::MAX_TOOL_NAME;
-use crate::oauth::{Account, SECRET, SignInError, SignIns, wants_sign_in};
+use crate::oauth::{Account, SECRET, SignInError, SignIns, wants_key, wants_sign_in};
 use crate::secrets::McpSecrets;
 
 /// Variables a stdio server inherits from Aitvaras's own environment, as
@@ -87,6 +87,9 @@ pub enum UpstreamError {
          for a key or send them to a terminal, and try again once they have"
     )]
     SignIn,
+    /// It has no sign-in, or got a key it doesn't take.
+    #[error("the server doesn't accept its key, or needs one")]
+    Key,
     #[error("the user signed in to it again while this call waited: try it again")]
     Renewed,
     #[error("the server couldn't start: {0}")]
@@ -622,16 +625,17 @@ async fn start(
                         Ok(service)
                     }
                     Err(error) => {
-                        let wanted = match &error {
+                        let cause: &(dyn std::error::Error + 'static) = match &error {
                             ClientInitializeError::TransportError { error, .. } => {
-                                wants_sign_in(error.error.as_ref())
+                                error.error.as_ref()
                             }
-                            error => wants_sign_in(error),
+                            error => error,
                         };
-                        match wanted {
+                        match wants_sign_in(cause) {
                             Some(wanted) if environment.account.is_some() => {
                                 Err(sign_ins.needed(record.id, url, environment.session, wanted))
                             }
+                            _ if !has_token && wants_key(cause) => Err(UpstreamError::Key),
                             _ => Err(UpstreamError::Start("HTTP negotiation failed".into())),
                         }
                     }

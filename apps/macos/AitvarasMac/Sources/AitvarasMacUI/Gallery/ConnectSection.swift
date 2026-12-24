@@ -16,7 +16,7 @@ struct ConnectSection: View {
             ForEach(Self.steps.indices, id: \.self) { index in
                 ConnectCard(
                     name: "Tracker", address: "https://mcp.example.com/mcp", place: "Website, on all your devices",
-                    step: Self.steps[index], device: "Home server", actions: ConnectActions(cancel: {}))
+                    headers: index == 0 ? ["X-Region: eu"] : [], step: Self.steps[index], device: "Home server", actions: ConnectActions(cancel: {}))
             }
         }
     }

@@ -10,6 +10,7 @@ use aitvaras_model::{
     ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, Engine, ToolCall};
+use aitvaras_store::mcp::McpServerRecord;
 use aitvaras_store::proposals::{
     self, Asks, ChangeRequest, Decision, Proposal, ServerCheck, Status, Transport,
 };
@@ -287,6 +288,9 @@ pub struct ProposalConnectView {
     pub address: String,
     pub scope: String,
     pub location: String,
+    /// `name: value` of each header the agent chose a public value for.
+    #[serde(default)]
+    pub headers: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,6 +479,7 @@ impl From<Proposal> for ProposalView {
                         address: connect.address,
                         scope: connect.scope,
                         location: connect.location,
+                        headers: connect.headers,
                     }),
                 })
                 .collect(),
@@ -801,6 +806,16 @@ pub(crate) fn save_credential(
     })
 }
 
+fn has_key(server: &McpServerRecord) -> bool {
+    let settings = match &server.definition.transport {
+        McpTransport::Http { headers, .. } => headers,
+        McpTransport::Stdio { env, .. } => env,
+    };
+    settings
+        .iter()
+        .any(|setting| setting.value == SettingValue::Secret)
+}
+
 impl fmt::Debug for ServerAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ServerAction")
@@ -887,6 +902,10 @@ impl Tool for ServerAction {
                     .collect()),
                 Ok(_) => Err(None),
                 Err(UpstreamError::SignIn) => Err(Some(Asks::SignIn)),
+                Err(UpstreamError::Key) => Err(Some(Asks::Key)),
+                // It has the user's key and still doesn't work, so they can
+                // enter another one.
+                Err(_) if review.hosted && has_key(&target.record) => Err(Some(Asks::Key)),
                 // The agent knew of a key, and without one it doesn't work.
                 Err(_) if review.keys != ["Authorization"] && !review.keys.is_empty() => {
                     Err(Some(Asks::Key))

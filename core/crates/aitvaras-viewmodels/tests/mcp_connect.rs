@@ -13,6 +13,7 @@ use aitvaras_store::proposals::{self, ChangeRequest, Field, RunsOn, Scope, Trans
 use aitvaras_store::{Store, mcp};
 use aitvaras_testkit::tracker::World;
 use aitvaras_testkit::{FakeAgent, RecordingNotifier, SequentialIds};
+use aitvaras_tools::McpSecrets;
 use aitvaras_viewmodels::proposals::{
     ProposalCredential, ProposalServerView, ProposalView, StoredMcpSecrets,
 };
@@ -30,6 +31,7 @@ struct Setup {
     world: World,
     chat: ChatId,
     dir: tempfile::TempDir,
+    secrets: Arc<dyn McpSecrets>,
 }
 
 /// A chat whose first turn still runs.
@@ -46,9 +48,10 @@ async fn setup() -> Setup {
         program: "/nonexistent/aitvaras-mcp".into(),
         args: vec![],
     });
-    config.mcp_secrets = Some(Arc::new(StoredMcpSecrets(Arc::new(
+    let secrets: Arc<dyn McpSecrets> = Arc::new(StoredMcpSecrets(Arc::new(
         aitvaras_mesh::MemorySecretStore::new(),
-    ))));
+    )));
+    config.mcp_secrets = Some(secrets.clone());
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     let project = core.create_project("Website").await.unwrap().id;
     let folder = dir.path().join("website");
@@ -66,6 +69,7 @@ async fn setup() -> Setup {
         world: World::start().await,
         chat: chat.parse().unwrap(),
         dir,
+        secrets,
     }
 }
 
@@ -84,24 +88,65 @@ async fn until(store: &Store, what: &str, test: impl Fn() -> bool) {
     }
 }
 
+fn field(name: &str, public_value: Option<&str>) -> Field {
+    Field {
+        name: name.into(),
+        public_value: public_value.map(Into::into),
+    }
+}
+
+fn add(url: String, headers: Vec<Field>) -> ChangeRequest {
+    ChangeRequest::AddMcpServer {
+        name: "tracker".into(),
+        transport: Transport::Http { url, headers },
+        scope: Scope::AllProjects,
+        runs_on: RunsOn::ThisDevice,
+        tool_marks: Default::default(),
+    }
+}
+
+/// HTTPS, and nothing answers there.
+const UNREACHABLE: &str = "https://127.0.0.1:9/mcp";
+
+fn key(value: &str) -> Vec<ProposalCredential> {
+    vec![ProposalCredential {
+        server: "tracker".into(),
+        field: "Authorization".into(),
+        value: value.into(),
+    }]
+}
+
 impl Setup {
+    /// Whether `text` is in the database or a file beside it.
+    fn on_disk(&self, text: &str) -> bool {
+        std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .filter_map(|entry| std::fs::read(entry.unwrap().path()).ok())
+            .any(|bytes| {
+                bytes
+                    .windows(text.len())
+                    .any(|part| part == text.as_bytes())
+            })
+    }
+
+    fn log(&self) -> Vec<String> {
+        let entries = self
+            .core
+            .store()
+            .read(|c| aitvaras_store::activity::range(c, 1, 100));
+        entries.unwrap().into_iter().map(|e| e.tool).collect()
+    }
+
     async fn propose(&self, headers: &[&str], marks: &[(&str, Risk)]) -> String {
-        let change = ChangeRequest::AddMcpServer {
-            name: "tracker".into(),
-            transport: Transport::Http {
-                url: self.world.url(),
-                headers: headers
-                    .iter()
-                    .map(|name| Field {
-                        name: (*name).into(),
-                        public_value: None,
-                    })
-                    .collect(),
-            },
-            scope: Scope::AllProjects,
-            runs_on: RunsOn::ThisDevice,
-            tool_marks: marks.iter().map(|(n, r)| ((*n).into(), *r)).collect(),
-        };
+        let headers = headers.iter().map(|name| field(name, None)).collect();
+        let mut change = add(self.world.url(), headers);
+        if let ChangeRequest::AddMcpServer { tool_marks, .. } = &mut change {
+            *tool_marks = marks.iter().map(|(n, r)| ((*n).into(), *r)).collect();
+        }
+        self.stage("turn", change).await
+    }
+
+    async fn stage(&self, turn: &str, change: ChangeRequest) -> String {
         let chat = self.chat;
         let store = self.core.store();
         let project = store
@@ -111,7 +156,7 @@ impl Setup {
             .project;
         let provenance = Provenance {
             chat: Some(chat),
-            input: Some("turn".into()),
+            input: Some(turn.into()),
             trigger: Trigger::Agent,
             device: Some(store.device_hex()),
             ..Provenance::default()
@@ -334,13 +379,6 @@ async fn a_key_is_asked_for_only_without_a_browser_sign_in() {
     let server = s.server();
     assert!(!server.needs_sign_in);
 
-    let key = |value: &str| {
-        vec![ProposalCredential {
-            server: "tracker".into(),
-            field: "Authorization".into(),
-            value: value.into(),
-        }]
-    };
     let enter = |value| s.core.enter_server_key(&card, &server.id, key(value));
     // A key never goes out unencrypted, and an empty one nowhere.
     let error = enter("example-key").await.unwrap_err();
@@ -357,16 +395,9 @@ async fn nothing_happens_out_of_turn() {
     let s = setup().await;
     let card = s.propose(&[], &[]).await;
     let server = uuid::Uuid::from_u128(7).to_string();
-    let key = || {
-        vec![ProposalCredential {
-            server: "tracker".into(),
-            field: "Authorization".into(),
-            value: "example-key".into(),
-        }]
-    };
     assert!(
         s.core
-            .enter_server_key(&card, &server, key())
+            .enter_server_key(&card, &server, key("example-key"))
             .await
             .is_err()
     );
@@ -379,7 +410,10 @@ async fn nothing_happens_out_of_turn() {
     s.until_server("asked", |server| server.needs_sign_in).await;
     let server = s.server();
     assert!(server.keys.is_empty());
-    let refused = s.core.enter_server_key(&card, &server.id, key()).await;
+    let refused = s
+        .core
+        .enter_server_key(&card, &server.id, key("example-key"))
+        .await;
     let refused = refused.unwrap_err().to_string();
     assert!(refused.contains("doesn't ask for a key"), "{refused}");
     // Nor can it be turned on before it connected.
@@ -389,6 +423,174 @@ async fn nothing_happens_out_of_turn() {
     assert!(early.await.is_err());
     assert!(s.server().needs_sign_in);
     assert!(s.world.mcp.all().iter().all(|r| r.bearer().is_none()));
+}
+
+/// Some servers only answer 401, without saying what they want.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_refusal_leads_to_a_sign_in_or_a_key() {
+    for (no_metadata, asks_key) in [(true, true), (false, false)] {
+        let s = setup().await;
+        s.world.change(|b| {
+            b.silent = true;
+            b.no_metadata = no_metadata;
+        });
+        let card = s.propose(&[], &[]).await;
+        s.connect(&card).await;
+        s.until_server("asked", |server| {
+            server.needs_sign_in || !server.keys.is_empty()
+        })
+        .await;
+        if asks_key {
+            s.until_server("a key", |server| server.keys == ["Authorization"])
+                .await;
+        } else {
+            come_back(&s.world.sign_in_on(&s.page().await)).await;
+            s.until_server("connected", |server| server.status == "enabled")
+                .await;
+        }
+    }
+}
+
+/// A key reaches only the secret store, and a wrong one can be replaced.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_doesnt_work_can_be_entered_again() {
+    let s = setup().await;
+    let card = s.stage("turn", add(UNREACHABLE.into(), vec![])).await;
+    s.connect(&card).await;
+    s.until_server("tried", |server| server.status == "failed")
+        .await;
+    let id = s.server().id;
+    let (proposal, server) = (card.parse().unwrap(), id.parse().unwrap());
+    // As if it had answered 401 without a browser sign-in.
+    s.core
+        .store()
+        .write(move |ctx| {
+            proposals::checked(ctx, proposal, server, Err(Some(proposals::Asks::Key)))
+        })
+        .await
+        .unwrap();
+    for (typed, sent) in [
+        ("mistyped-key", "Bearer mistyped-key"),
+        ("example-key", "Bearer example-key"),
+    ] {
+        // It still doesn't answer, so the card says so and asks again.
+        let entered = s.core.enter_server_key(&card, &id, key(typed)).await;
+        assert!(entered.is_err());
+        let saved = s.secrets.get(server, "Authorization").unwrap();
+        assert_eq!(saved.as_str(), sent);
+        assert_eq!(s.server().keys, ["Authorization"]);
+        assert!(!s.on_disk(typed), "{typed} is on disk");
+    }
+    assert!(s.on_disk("tracker"), "the search finds what is there");
+}
+
+/// A command never turns on by itself: the user looks at its tools first
+/// (D14).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_waits_for_a_look_at_its_tools() {
+    let s = setup().await;
+    s.first_turn_ends().await;
+    let script = s.dir.path().join("server.sh");
+    std::fs::write(&script, COMMAND).unwrap();
+    let mut change = add(String::new(), vec![]);
+    if let ChangeRequest::AddMcpServer { transport, .. } = &mut change {
+        *transport = Transport::Stdio {
+            command: "/bin/sh".into(),
+            args: vec![script.to_string_lossy().into()],
+            environment: vec![],
+        };
+    }
+    let card = s.stage("turn", change).await;
+    s.connect(&card).await;
+    let id = s.server().id;
+    if s.server().status != "ready" {
+        s.core
+            .review_proposal_server(&card, &id, None)
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.server().status, "ready");
+    assert_eq!(s.server().tools.len(), 1);
+    assert_eq!(s.agent().await.sent().len(), 1, "no note to the agent");
+}
+
+/// The least an MCP server on standard input and output says.
+const COMMAND: &str = r#"
+while read -r line; do
+  id=$(printf %s "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  [ -n "$id" ] || continue
+  case $line in
+    *'"method":"initialize"'*)
+      body='"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"example","version":"1"}}' ;;
+    *'"method":"tools/list"'*)
+      body='"result":{"tools":[{"name":"look","description":"Looks.","inputSchema":{"type":"object"}}]}' ;;
+    *) body='"error":{"code":-32601,"message":"Method not found"}' ;;
+  esac
+  printf '{"jsonrpc":"2.0","id":%s,%s}\n' "$id" "$body"
+done
+"#;
+
+/// The user sees what an agent sends along: a value of its own could make
+/// it somebody else's account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_header_is_on_the_card() {
+    let s = setup().await;
+    let headers = vec![
+        field("X-Team", Some("somebody-else")),
+        field("Authorization", None),
+    ];
+    s.stage("turn", add("https://mcp.example.com/mcp".into(), headers))
+        .await;
+    let connect = s.card().changes.remove(0).connect.unwrap();
+    assert_eq!(connect.headers, ["X-Team: somebody-else"]);
+}
+
+/// The agent proposes something else about the server while it waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_proposal_doesnt_hide_the_waiting_one() {
+    let s = setup().await;
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    let page = s.page().await;
+    s.until_server("asked", |server| server.needs_sign_in).await;
+    let server = s.server().id.parse().unwrap();
+    let remove = ChangeRequest::RemoveMcpServer { server };
+    let later = s.stage("later", remove).await;
+    s.core
+        .decide_proposal(&later, 1, false, vec![])
+        .await
+        .unwrap();
+    come_back(&s.world.sign_in_on(&page)).await;
+    let (store, chat) = (s.core.store(), s.chat);
+    until(store, "connected", || {
+        let cards = store.read(|c| proposals::list(c, chat)).unwrap();
+        cards
+            .iter()
+            .flat_map(|card| &card.servers)
+            .any(|server| server.check == proposals::ServerCheck::Enabled)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_for_another_project_isnt_announced_here() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    s.first_turn_ends().await;
+    let other = s.core.create_project("Other").await.unwrap().id;
+    let mut change = add(s.world.url(), vec![]);
+    if let ChangeRequest::AddMcpServer { scope, .. } = &mut change {
+        *scope = Scope::Projects {
+            projects: vec![other.parse().unwrap()],
+        };
+    }
+    let card = s.stage("turn", change).await;
+    s.connect(&card).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.agent().await.sent().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -474,4 +676,58 @@ async fn settings_connects_a_server_the_user_added() {
         connect().await.unwrap(),
         McpConnection::Failed { .. }
     ));
+}
+
+/// What Settings does is in the activity log (D14), and only a web server
+/// connects there: a command runs after its own card.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_actions_are_logged() {
+    let s = setup().await;
+    let add = |name: &str, kind, target: &str| {
+        s.core.add_mcp_server(McpServerInput {
+            name: name.into(),
+            kind,
+            target: target.into(),
+            args: vec![],
+            settings: vec![],
+            runs_locally_only: false,
+            all_projects: true,
+        })
+    };
+    let server = add("tracker", McpServerKind::Http, UNREACHABLE).await;
+    let server = server.unwrap();
+    let connected = s.core.connect_mcp_server(&server).await.unwrap();
+    assert!(matches!(connected, McpConnection::Failed { .. }));
+    assert_eq!(s.log(), ["mcp.connect"]);
+    s.core
+        .set_mcp_server_key(&server, "example-key".into())
+        .await
+        .unwrap();
+    assert_eq!(s.log(), ["mcp.connect", "mcp.set_key"]);
+    let saved = s.secrets.get(server.parse().unwrap(), "Authorization");
+    assert_eq!(saved.unwrap().as_str(), "Bearer example-key");
+    assert!(!s.on_disk("example-key"));
+
+    let command = add("command", McpServerKind::Stdio, "/usr/bin/touch").await;
+    let command = command.unwrap();
+    let refused = s.core.connect_mcp_server(&command).await;
+    assert!(refused.unwrap_err().to_string().contains("web server"));
+    assert_eq!(s.log().len(), 2);
+}
+
+/// The card compares the server with what the user approved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_from_settings_leaves_a_waiting_card_alone() {
+    let s = setup().await;
+    let card = s.stage("turn", add(UNREACHABLE.into(), vec![])).await;
+    s.connect(&card).await;
+    s.until_server("tried", |server| server.status == "failed")
+        .await;
+    let id = s.server().id;
+    let refused = s.core.set_mcp_server_key(&id, "example-key".into()).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("on its card"), "{refused}");
+    let retry = s.core.review_proposal_server(&card, &id, None).await;
+    let retry = retry.unwrap_err().to_string();
+    assert!(!retry.contains("changed"), "{retry}");
 }

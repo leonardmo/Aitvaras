@@ -122,7 +122,7 @@ private struct ConnectProposal: View {
     private var card: some View {
         ConnectCard(
             name: connect.name, address: connect.address, place: "\(connect.scope), on \(connect.location)",
-            warning: proposal.changes.first?.warning, step: step, device: device, error: error, busy: busy,
+            warning: proposal.changes.first?.warning, headers: connect.headers, step: step, device: device, error: error, busy: busy,
             actions: actions)
             .onChange(of: step) { error = nil }
     }
