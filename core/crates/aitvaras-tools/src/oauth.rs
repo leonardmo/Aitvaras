@@ -671,6 +671,15 @@ impl SignIns {
         UpstreamError::SignIn
     }
 
+    /// The server works without a sign-in, or has a key instead: whatever it
+    /// said about one before no longer counts.
+    pub(crate) fn not_needed(&self, server: Uuid) {
+        if !lock(&self.flows).contains_key(&server) {
+            self.states
+                .send_if_modified(|states| states.remove(&server).is_some());
+        }
+    }
+
     pub(crate) fn connected(&self, server: Uuid) {
         let account = self.account_of(server);
         // Another connection with a sign-in that grants too little changes

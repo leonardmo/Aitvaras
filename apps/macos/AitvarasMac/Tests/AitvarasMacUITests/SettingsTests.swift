@@ -166,6 +166,11 @@ final class SettingsTests: XCTestCase {
             state(.signedIn)
             XCTAssertFalse(asked())
         }
+        // It has no sign-in, and then its key works.
+        state(.needed)
+        state(.failed)
+        settings.show([])
+        XCTAssertFalse(asked())
         state(.needed)
         settings.putOffSignIn(server)
         XCTAssertFalse(asked())

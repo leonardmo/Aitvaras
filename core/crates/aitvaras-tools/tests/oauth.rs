@@ -484,6 +484,7 @@ async fn a_server_without_a_browser_sign_in_says_so() {
     // One that refuses this app doesn't either, but a busy one does.
     for (status, wanted) in [
         ("403 Forbidden", SignInError::Unsupported),
+        ("408 Request Timeout", SignInError::Unreachable),
         ("429 Too Many Requests", SignInError::Unreachable),
         ("503 Service Unavailable", SignInError::Unreachable),
     ] {

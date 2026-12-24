@@ -211,6 +211,19 @@ impl Setup {
             .clone()
     }
 
+    /// Waits until no server says anything about a sign-in.
+    async fn no_sign_ins(&self) {
+        let (sender, mut states) = tokio::sync::watch::channel(vec![signed_out()]);
+        let _sub = self.core.subscribe_mcp_sign_ins(Arc::new(Latest(sender)));
+        let gone = tokio::time::timeout(
+            Duration::from_secs(5),
+            states.wait_for(|all| all.is_empty()),
+        )
+        .await
+        .is_ok();
+        assert!(gone, "{:?}", states.borrow());
+    }
+
     async fn agent(&self) -> Arc<FakeAgent> {
         self.launcher.latest().await
     }
@@ -232,6 +245,17 @@ impl Setup {
         })
         .await;
         agent.sent()[1].clone()
+    }
+}
+
+/// Stands for "nothing heard yet".
+fn signed_out() -> McpSignIn {
+    McpSignIn {
+        server_id: String::new(),
+        status: McpSignInStatus::Needed,
+        host: None,
+        url: None,
+        problem: None,
     }
 }
 
@@ -908,4 +932,94 @@ async fn trying_again_finds_out_that_it_takes_a_key() {
         .await;
     s.until_server("a key", |server| server.keys == ["Authorization"])
         .await;
+}
+
+/// Once a server works without a sign-in, or has a key, nothing asks for one
+/// any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_working_server_no_longer_asks_for_a_sign_in() {
+    let s = setup().await;
+    s.world.change(|b| b.no_metadata = true);
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.until_server("a key", |server| !server.keys.is_empty())
+        .await;
+    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::Failed)
+        .await;
+    // The in-tree server has no HTTPS for a key, so it stops asking instead.
+    s.world.change(|b| b.valid = vec![String::new()]);
+    let id = s.server().id;
+    s.core
+        .review_proposal_server(&card, &id, None)
+        .await
+        .unwrap();
+    assert_eq!(s.server().status, "enabled");
+    s.no_sign_ins().await;
+
+    // With a key it counts as soon as the server is tried again.
+    let input = McpServerInput {
+        name: "keyed".into(),
+        kind: McpServerKind::Http,
+        target: s.world.url(),
+        args: vec![],
+        settings: vec![],
+        runs_locally_only: false,
+        all_projects: true,
+    };
+    s.world.change(|b| b.valid.clear());
+    let server = s.core.add_mcp_server(input).await.unwrap();
+    let connected = s.core.connect_mcp_server(&server).await.unwrap();
+    assert_eq!(connected, McpConnection::NeedsKey);
+    let id: uuid::Uuid = server.parse().unwrap();
+    let store = s.core.store();
+    let definition = aitvaras_model::McpServerDefinition {
+        name: "keyed".into(),
+        transport: aitvaras_model::McpTransport::Http {
+            url: UNREACHABLE.into(),
+            headers: vec![aitvaras_model::Setting {
+                name: "Authorization".into(),
+                value: aitvaras_model::SettingValue::Secret,
+            }],
+        },
+        runs_locally_only: false,
+    };
+    store
+        .write(move |ctx| ctx.put_mcp_server(Some(id), &definition, true))
+        .await
+        .unwrap();
+    s.core
+        .set_mcp_server_key(&server, "example-key".into())
+        .await
+        .unwrap();
+    let tried = s.core.connect_mcp_server(&server).await.unwrap();
+    assert!(matches!(tried, McpConnection::Failed { .. }), "{tried:?}");
+    s.no_sign_ins().await;
+}
+
+/// A key never goes out unencrypted, whatever the definition says.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_key_for_a_plain_server() {
+    let s = setup().await;
+    let definition = aitvaras_model::McpServerDefinition {
+        name: "plain".into(),
+        transport: aitvaras_model::McpTransport::Http {
+            url: s.world.url(),
+            headers: vec![aitvaras_model::Setting {
+                name: "X-Api-Key".into(),
+                value: aitvaras_model::SettingValue::Secret,
+            }],
+        },
+        runs_locally_only: false,
+    };
+    let store = s.core.store();
+    let id = store
+        .write(move |ctx| ctx.put_mcp_server(None, &definition, true))
+        .await
+        .unwrap();
+    let entered = s
+        .core
+        .set_mcp_server_key(&id.to_string(), "example-key".into())
+        .await;
+    assert!(entered.unwrap_err().to_string().contains("HTTPS"));
+    assert!(s.secrets.get(id, "X-Api-Key").is_none());
 }
