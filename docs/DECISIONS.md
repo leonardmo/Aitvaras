@@ -587,10 +587,46 @@ command comes with something they can judge.
     user's own builds run from. A tool whose cache can't be moved this way
     isn't covered: its build runs outside, or the project points the
     cache into itself.
-  - **A new host** gets a card the first time instead of a bare refusal:
-    Allow once, Always allow in this project (it joins the project's host
-    list), or Deny. Lockdown and background jobs never ask and keep their
-    list.
+  - **A new host is opened for one command at a time.** The proxy can't
+    tell which command a connection comes from, so it never opens a host
+    for a launch while it runs. The agent asks with the gateway's tool
+    `run_with_hosts`, naming the command and its hosts, and Aitvaras runs
+    that command itself: in the launch's sandbox, but with a proxy of its
+    own that also lets the named hosts through, and ends with the command.
+    The launch's sandbox reaches only its own proxy's port, so no other
+    command can use the host; a redirect or a script that goes to a host
+    not named is refused. The command gets neither the CLI's sign-in files,
+    nor the provider's hosts, nor the gateway.
+    - **In Auto the reviewer decides** (D33), about command and hosts
+      together. An ordinary download or GET runs without a card. Without a
+      reviewer, or when it fails or blocks, it is a card.
+    - **With web access off (D36)** every call is a card in Auto too: a
+      download reads a page as well as the page tool does.
+    - **Never without a card,** by fixed rules, whatever the reviewer
+      would say: what D30 flags as running a download or sending data (a
+      substitution or variable as the host counts as that), an address that
+      looks like it carries data (`address.rs`) or whose query the shell or
+      curl (`--url-query`) fills in, and D30's fixed list.
+    - **In Ask, and in Full access inside the sandbox, every call is a
+      card:** Allow once, Always allow this host, or Deny. Always allow adds
+      the host to the project's list, which every launch in the project
+      reaches from the next message on, and which Settings → Permissions
+      shows and removes. It allows no command: the next one still asks. A
+      card in Auto doesn't offer it, as with every block (D33).
+    - **Only public hosts.** A host is one full public name, over HTTPS: no
+      address, port, wildcard or name of a private network. The proxy looks
+      a chosen name up itself and connects only if every address is public
+      and none is this device's or in its networks.
+    - Lockdown and background jobs don't have the tool and keep their list.
+    - **Not covered:** files. What a running command reads from the project,
+      another command can write meanwhile, so an approved upload of a file
+      sends what is in it then. A process an ended command left behind has
+      no network, unless a later proxy happens to get the same port. The
+      user's own public address, as the internet sees their router, counts
+      as public: the device can't know it. On
+      macOS such a command's `curl` gets the system's certificate
+      authorities as a file, because the service it would ask isn't
+      reachable from the sandbox.
   - **Localhost:** the machine's own TCP ports, for dev servers, local
     databases and tests that start them; Aitvaras's own sockets stay
     closed. On Linux each launch gets its own network namespace with only
@@ -645,9 +681,9 @@ command comes with something they can judge.
 - **Network goes through a proxy.** Each launch gets its own `CONNECT`
   proxy on loopback, and the sandbox reaches nothing else (no DNS, no UDP,
   no other port). It tunnels to the provider's hosts plus the preset's;
-  any other host gets the card above, or in Lockdown and background jobs a
-  403. Traffic stays end-to-end TLS. Its host list can change while the
-  launch runs, so an allowed host works at once. Known gaps: a command can
+  any other host gets a 403 that names `run_with_hosts` (above). Traffic
+  stays end-to-end TLS. Its host list is fixed when it starts, and its
+  tunnels end with it. Known gaps: a command can
   also reach the provider's hosts (the CLI needs them); Landlock filters
   the proxy's port, not its address; and on Linux a denied folder's file
   names can be listed, never its contents (Landlock rules cover whole
@@ -901,6 +937,12 @@ reviewer judges intent, and a short fixed list (D30) always asks.
     page itself, outside the sandbox (D36). Codex can also search and open
     pages on its provider's side, without asking Aitvaras. A page fetched by a command (`curl`) is a
     command: the reviewer judges it, and the sandbox limits its hosts.
+- **A command that needs a new host** (`run_with_hosts`, D31) is judged
+  together with the hosts it names. Ordinary downloads and GETs pass, also
+  from a host the user didn't name. Sending the user's data to a host they
+  didn't name, public paste, file sharing and tunnel services, running what
+  was downloaded, and a script or variable that hides what goes out are a
+  card. An Allow opens the hosts for that one command and creates no grant.
 - **It reads the whole call or none of it.** A call longer than 60,000 bytes
   isn't cut or reviewed: it becomes a card that says "Too long to check
   automatically. Please look at it yourself.", not that the reviewer stopped
@@ -1301,7 +1343,8 @@ Agents read any public web page through one read-only gateway tool,
   the tool at once, the CLIs' from the next message. It is on by default,
   User-only, and independent of the local-only switch (D4). The Auto reviewer
   never has web tools. It doesn't cover
-  commands: the sandbox does.
+  commands: the sandbox does, and a command that asks for another host
+  (`run_with_hosts`, D31) is then always a card.
 - **Limits:** 30 seconds, 5 MB, text only. Pages that need scripts or a login
   can't be read. A device in another network or subnet of the user's counts
   as a public site if it has a public address, a name and a valid

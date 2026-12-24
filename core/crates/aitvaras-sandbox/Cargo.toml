@@ -29,6 +29,8 @@ print_stderr = "warn"
 testing = []
 
 [dependencies]
+# This device's own networks, which no name an agent chose may lead to.
+if-addrs = "0.16"
 serde.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

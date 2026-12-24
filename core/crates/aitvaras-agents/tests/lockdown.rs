@@ -40,6 +40,8 @@ fn claude_cli() -> Arc<Sink> {
                 // Aitvaras's own server, but never in Lockdown (D31).
                 tool("t4", "mcp__aitvaras__run_outside_sandbox"),
                 ask("r4", "t4", "mcp__aitvaras__run_outside_sandbox"),
+                tool("t5", "mcp__aitvaras__run_with_hosts"),
+                ask("r5", "t5", "mcp__aitvaras__run_with_hosts"),
             ]
         }
         _ => vec![],
@@ -96,7 +98,8 @@ async fn claude_lockdown_declines_outside_tools() {
         vec![
             ("r1".to_owned(), "deny".to_owned()),
             ("r3".to_owned(), "deny".to_owned()),
-            ("r4".to_owned(), "deny".to_owned())
+            ("r4".to_owned(), "deny".to_owned()),
+            ("r5".to_owned(), "deny".to_owned())
         ]
     );
     agent.shutdown().await;
@@ -156,6 +159,7 @@ async fn codex_lockdown_declines_shell_edits_permissions_and_leaving_the_sandbox
                     "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": {} } } })
             };
             out.push(mcp(103, "run_outside_sandbox"));
+            out.push(mcp(105, "run_with_hosts"));
             out.push(mcp(104, "memory_search"));
             out.push(json!({ "method": "item/completed", "params": { "threadId": "t1", "turnId": "turn1",
                 "item": { "id": "i1", "type": "commandExecution", "status": "declined", "command": "ls" } } }));
@@ -202,6 +206,7 @@ async fn codex_lockdown_declines_shell_edits_permissions_and_leaving_the_sandbox
             json!({ "decision": "decline" }),
             json!({ "decision": "decline" }),
             json!({ "permissions": {}, "scope": "turn" }),
+            json!({ "action": "decline", "content": null }),
             json!({ "action": "decline", "content": null }),
         ]
     );

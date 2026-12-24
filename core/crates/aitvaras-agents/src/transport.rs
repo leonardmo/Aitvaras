@@ -165,8 +165,16 @@ impl Prepared {
                 let bin = patch_commands(&temp_dir, &spec.program)?;
                 *path = format!("{}:{path}", bin.display());
             }
+            if sandbox.hosts.has_chosen()
+                && !env.iter().any(|(key, _)| key == CURL_ROOTS)
+                && let Some(roots) = system_roots()
+            {
+                let file = temp_dir.join("roots.pem");
+                std::fs::write(&file, roots).map_err(TransportError::Spawn)?;
+                env.push((CURL_ROOTS.to_owned(), file.display().to_string()));
+            }
             policy.network = Network::Off;
-            if !sandbox.hosts.entries().is_empty() || sandbox.gateway.is_some() {
+            if !sandbox.hosts.is_empty() || sandbox.gateway.is_some() {
                 let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())
                     .map_err(SandboxError::Proxy)?;
                 policy.network = Network::Proxy {
@@ -210,6 +218,30 @@ impl Prepared {
             placeholders,
         })
     }
+}
+
+/// Where curl finds the certificate authorities it trusts.
+const CURL_ROOTS: &str = "CURL_CA_BUNDLE";
+
+/// The certificate authorities macOS trusts, for its `curl`. That one knows
+/// fewer by itself and asks a system service about the rest, which the
+/// sandbox doesn't open, so it would refuse some public sites (D31). `None`
+/// on Linux, where curl has the system's whole list.
+fn system_roots() -> Option<&'static [u8]> {
+    static ROOTS: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    ROOTS
+        .get_or_init(|| {
+            let found = std::process::Command::new("/usr/bin/security")
+                .args(["find-certificate", "-a", "-p"])
+                .arg("/System/Library/Keychains/SystemRootCertificates.keychain")
+                .output()
+                .ok()?;
+            (found.status.success() && !found.stdout.is_empty()).then_some(found.stdout)
+        })
+        .as_deref()
 }
 
 /// The `bin` folders of the plugins Claude Code has in `cwd`, whose

@@ -77,6 +77,16 @@ pub fn is_open_page(tool: &str) -> bool {
     own_tool_name(tool) == OPEN_PAGE_TOOL
 }
 
+/// The gateway's tool that runs one command with access to named hosts
+/// (D31).
+pub const RUN_WITH_HOSTS_TOOL: &str = "run_with_hosts";
+
+/// Whether an agent's tool call is [`RUN_WITH_HOSTS_TOOL`], under whatever
+/// name the agent shows it.
+pub fn is_run_with_hosts(tool: &str) -> bool {
+    own_tool_name(tool) == RUN_WITH_HOSTS_TOOL
+}
+
 fn own_tool_name(name: &str) -> &str {
     let name = ["claude.", "codex."]
         .iter()
@@ -195,6 +205,9 @@ pub enum Screening {
     Ordinary,
     /// It must judge the call; without a reviewer the user does.
     Suspicious,
+    /// A fixed rule stops it in Auto: the user decides, with this reason on
+    /// the card, and the reviewer isn't asked.
+    Blocked(String),
     /// No answer could make this call right, so nobody is asked and it
     /// doesn't run. The reason is for the agent.
     Refused(String),

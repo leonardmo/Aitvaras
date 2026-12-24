@@ -5,15 +5,16 @@
 # notices when one stops finding them. Run it after a CLI update and before a
 # release. Spends a little usage, on the cheapest models.
 #
-# Usage: scripts/live-gateway.sh [claude|codex|all] [runs] [tools|setup|web]
+# Usage: scripts/live-gateway.sh [claude|codex|all] [runs] [tools|setup|web|hosts]
 #
 # tools (default): the agents find and call the tools. setup: asked to connect
 # a service, they propose it in Aitvaras and don't send the user to their own
 # CLI's setup; each run's answers stay in its log to read. web: they read a
-# public page with Aitvaras's tool, and not at all with web access off.
+# public page with Aitvaras's tool, and not at all with web access off. hosts: they download from a host the sandbox
+# keeps closed, through run_with_hosts and without a card.
 #
 # Claude Code uses the recording profile (docs/TESTING.md, "Re-recording agent
-# fixtures"). Codex uses it too for setup and web, and its own login for tools.
+# fixtures"). Codex uses it too for the others, and its own login for tools.
 set -uo pipefail
 cd "$(dirname "$0")/../core" || exit 1
 which="${1:-all}" runs="${2:-1}" part="${3:-tools}"
@@ -22,8 +23,8 @@ case "$which" in all) agents="claude codex" ;; claude|codex) agents="$which" ;;
 [[ "$runs" =~ ^[1-9][0-9]?$ ]] || { echo "runs must be 1 to 99" >&2; exit 2; }
 
 case "$part" in tools) does=uses_aitvarass_tools ;; setup) does=sets_servers_up_in_aitvaras ;;
-    web) does=reads_a_web_page ;;
-    *) echo "unknown part: $part (tools, setup or web)" >&2; exit 2 ;; esac
+    web) does=reads_a_web_page ;; hosts) does=downloads_from_another_host ;;
+    *) echo "unknown part: $part (tools, setup, web or hosts)" >&2; exit 2 ;; esac
 
 record=crates/aitvaras-testkit/src/record.rs
 model() { sed -n "s/^pub const $1: &str = \"\(.*\)\";/\1/p" "$record"; }

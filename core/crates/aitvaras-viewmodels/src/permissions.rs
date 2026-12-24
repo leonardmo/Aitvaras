@@ -48,6 +48,10 @@ pub(crate) fn load(store: &Store) -> Result<Vec<GrantRow>, StoreError> {
                         "Conversations across this project, including future chats".into()
                     } else if let Some(pair) = grant.tool.strip_prefix("aitvaras_message_chat/") {
                         format!("Conversation: {}", pair.replace('/', " ↔ "))
+                    } else if let hosts = aitvaras_tools::network::hosts_in(&grant.tool)
+                        && !hosts.is_empty()
+                    {
+                        format!("Network access for every command: {}", hosts.join(", "))
                     } else {
                         grant.tool.clone()
                     },

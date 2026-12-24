@@ -65,6 +65,9 @@ pub struct LaunchContext {
     /// ([`LaunchContext::new`]), so it can't disagree with the preset its
     /// adapter runs in.
     may_leave_sandbox: bool,
+    /// How `run_with_hosts` runs its commands; `None` for a launch without
+    /// the tool.
+    commands: Option<crate::network::Commands>,
     pub(crate) title_input: Option<String>,
     /// The Auto reviewer for the launch's calls; `None` without one.
     pub(crate) reviewer: Option<CallReviewer>,
@@ -92,9 +95,21 @@ impl LaunchContext {
             profile: spec.profile.name.clone(),
             state,
             may_leave_sandbox: may_leave_sandbox(spec),
+            commands: None,
             title_input: None,
             reviewer: None,
         }
+    }
+
+    /// Gives the launch `run_with_hosts` (D31), unless it never leaves its
+    /// sandbox: Lockdown and background jobs keep their hosts.
+    pub fn with_commands(mut self, commands: Option<crate::network::Commands>) -> Self {
+        self.commands = commands.filter(|_| self.may_leave_sandbox);
+        self
+    }
+
+    pub(crate) fn commands(&self) -> Option<&crate::network::Commands> {
+        self.commands.as_ref()
     }
 
     /// The Auto reviewer for the launch's calls (D33).
