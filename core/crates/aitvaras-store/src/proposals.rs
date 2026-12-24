@@ -130,6 +130,25 @@ impl Transport {
         }
     }
 
+    /// The card shows the address as it will be reached: a reader of the raw
+    /// text could take a look-alike letter or a line break for another host.
+    fn show_real_address(&mut self) -> Result<(), StoreError> {
+        let Self::Http { url, .. } = self else {
+            return Ok(());
+        };
+        let refused = StoreError::Refused("Use a plain web address for the server.");
+        if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(refused);
+        }
+        match url::Url::parse(url) {
+            Ok(real) if real.username().is_empty() && real.password().is_none() => {
+                *url = real.into();
+                Ok(())
+            }
+            _ => Err(refused),
+        }
+    }
+
     /// Every text of it the card shows.
     fn shown(&self) -> impl Iterator<Item = &str> {
         let (target, args) = match self {
@@ -805,6 +824,7 @@ pub fn stage(
                         "Use plain text without hidden characters for the server.",
                     ));
                 }
+                transport.show_real_address()?;
                 format!("mcp:{name}")
             }
         };

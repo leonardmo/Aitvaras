@@ -494,6 +494,22 @@ fn a_server_with_hidden_characters_is_refused() {
         (http(good, "eu"), true),
         (http(good, "e\u{202e}u"), false),
         (http("https://mcp.example.org/\u{200b}", "eu"), false),
+        (
+            http("https://mcp.example.com\n\n.evil.example/mcp", "eu"),
+            false,
+        ),
+        (
+            http("https://mcp.example.com\t.evil.example/mcp", "eu"),
+            false,
+        ),
+        (
+            http("https://mcp.example.com .evil.example/mcp", "eu"),
+            false,
+        ),
+        (
+            http("https://mcp.example.com@evil.example/mcp", "eu"),
+            false,
+        ),
         (stdio("tool", "one\ntwo"), true),
         (stdio("to\u{2066}ol", "one"), false),
         (stdio("tool", "one\u{ad}two"), false),
@@ -510,5 +526,47 @@ fn a_server_with_hidden_characters_is_refused() {
         };
         let staged = stage(&store, chat, &format!("turn-{n}"), vec![change]);
         assert_eq!(staged.is_ok(), fine, "{n}: {staged:?}");
+    }
+}
+
+/// A look-alike letter, or a backslash a browser reads as a slash: the card
+/// shows the host that is really reached.
+#[test]
+fn the_card_shows_the_real_address() {
+    let (_dir, store, chat) = fixture();
+    for (n, (written, shown)) in [
+        (
+            "https://mcp.\u{435}xample.com/mcp",
+            "https://mcp.xn--xample-2of.com/mcp",
+        ),
+        (
+            "https://evil.example\\.mcp.example.com/",
+            "https://evil.example/.mcp.example.com/",
+        ),
+        ("HTTPS://MCP.Example.com", "https://mcp.example.com/"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let change = ChangeRequest::AddMcpServer {
+            name: format!("example{n}"),
+            transport: Transport::Http {
+                url: written.into(),
+                headers: vec![],
+            },
+            tool_marks: Default::default(),
+            runs_on: proposals::RunsOn::EveryDevice,
+            scope: Scope::AllProjects,
+        };
+        let id = stage(&store, chat, &format!("turn-{n}"), vec![change]).unwrap();
+        let card = store.read(|c| proposals::get(c, id)).unwrap().unwrap();
+        assert_eq!(card.diff[0].connect.as_ref().unwrap().address, shown);
+        assert!(card.diff[0].after.starts_with(shown), "{:?}", card.diff);
+        decide(&store, id, 1, true).unwrap();
+        let servers = store.read(mcp::list_mcp_servers).unwrap();
+        let saved = servers.iter().any(|server| {
+            matches!(&server.definition.transport, McpTransport::Http { url, .. } if url == shown)
+        });
+        assert!(saved, "{shown} is what is reached");
     }
 }

@@ -674,7 +674,8 @@ impl ScreenHost {
                 server,
                 keys,
             } => {
-                core.enter_server_key(&proposal, &server, keys).await?;
+                core.enter_server_key_for(&proposal, &server, keys, Some(&from))
+                    .await?;
                 Reply::Done
             }
             Action::DecideWorker { creator, id, edit } => {

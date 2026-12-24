@@ -103,8 +103,8 @@ impl WriteCtx<'_> {
         Ok(id)
     }
 
-    /// Gives a hosted server a secret `Authorization` header. `save` puts
-    /// the key into the secret store.
+    /// The user's key for a hosted server: for the secret header it has, or
+    /// as `Authorization`. `save` puts it into this device's secret store.
     pub fn add_mcp_key(
         &mut self,
         id: Uuid,
@@ -121,6 +121,26 @@ impl WriteCtx<'_> {
             return Err(StoreError::Refused(
                 "Finish connecting this server on its card in the chat.",
             ));
+        }
+        // A server set up on another device already says what it takes; only
+        // the value is missing here.
+        let mut secret = headers
+            .iter()
+            .filter(|header| header.value == SettingValue::Secret);
+        if let Some(header) = secret.next() {
+            if secret.next().is_some() {
+                return Err(StoreError::Refused(
+                    "This server takes several keys. Remove it and ask in a chat to connect it \
+                     again.",
+                ));
+            }
+            let name = header.name.clone();
+            if record.definition.is_unencrypted() {
+                return Err(StoreError::Refused(
+                    "A server with credentials needs HTTPS.",
+                ));
+            }
+            return save(&name);
         }
         headers.retain(|header| !header.name.trim().eq_ignore_ascii_case(HEADER));
         headers.push(Setting {

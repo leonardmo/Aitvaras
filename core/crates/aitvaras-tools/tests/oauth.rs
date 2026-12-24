@@ -481,6 +481,18 @@ async fn a_server_without_a_browser_sign_in_says_so() {
         s.gateway.sign_in(&server).await,
         Err(SignInError::Unsupported)
     );
+    // One that refuses this app doesn't either, but a busy one does.
+    for (status, wanted) in [
+        ("403 Forbidden", SignInError::Unsupported),
+        ("429 Too Many Requests", SignInError::Unreachable),
+        ("503 Service Unavailable", SignInError::Unreachable),
+    ] {
+        w.change(|b| {
+            b.metadata = json!({});
+            b.register_status = Some(status);
+        });
+        assert_eq!(s.gateway.sign_in(&server).await, Err(wanted), "{status}");
+    }
     // A key of the user's own is never mixed with a sign-in.
     let keyed = s
         .add(

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aitvaras_chat::ChatError;
+use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
     ChatId, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput,
 };
@@ -26,7 +27,7 @@ use zeroize::Zeroizing;
 use super::{Core, CoreError};
 use crate::mcp_sign_in::{run_for_user, user_action};
 use crate::proposals::{
-    ProposalCredential, ServerStep, bearer, is_credential, review_server, save_credential,
+    ProposalCredential, ServerStep, header_value, is_credential, review_server, save_credential,
 };
 
 /// What came of trying a server from Settings.
@@ -121,10 +122,11 @@ impl Tool for KeyAction {
         let (server, key, secrets) = (self.server, self.key.clone(), self.secrets.clone());
         self.store
             .write(move |ctx| {
-                if !is_credential(&key) {
-                    return Err(StoreError::Refused("Enter the server's key."));
-                }
                 ctx.add_mcp_key(server, |header| {
+                    let key = header_value(header, key.to_string());
+                    if !is_credential(&key) {
+                        return Err(StoreError::Refused("Enter the server's key."));
+                    }
                     save_credential(secrets.as_ref(), server, header, &key)
                 })
             })
@@ -208,11 +210,25 @@ impl Core {
         server: &str,
         keys: Vec<ProposalCredential>,
     ) -> Result<(), CoreError> {
+        self.enter_server_key_for(proposal, server, keys, None)
+            .await
+    }
+
+    pub(crate) async fn enter_server_key_for(
+        self: &Arc<Self>,
+        proposal: &str,
+        server: &str,
+        keys: Vec<ProposalCredential>,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let approved = self.load_proposal(proposal).await?;
         let id = approved.id;
         let server = super::mcp_server_id(server)?;
         let gateway = self.running_gateway()?;
-        let step = ServerStep::keys(keys);
+        let step = ServerStep::Keys {
+            values: ServerStep::key_values(keys),
+            from: requested_by.map(|device| device.to_hex().chars().take(12).collect()),
+        };
         review_server(self, gateway.clone(), approved, server, step).await?;
         self.check_proposed(gateway, id, server).await
     }
@@ -261,7 +277,10 @@ impl Core {
                     _ => started.map(|()| McpConnection::SignIn),
                 }
             }
-            Err(UpstreamError::Key) => Ok(McpConnection::NeedsKey),
+            // Set up on another device, whose key isn't here.
+            Err(UpstreamError::Key | UpstreamError::MissingSecret(_)) => {
+                Ok(McpConnection::NeedsKey)
+            }
             Err(error) => Ok(McpConnection::Failed {
                 problem: error.to_string(),
             }),
@@ -277,7 +296,7 @@ impl Core {
             store: self.store.clone(),
             secrets: self.mcp_secrets.clone(),
             server: record.id,
-            key: bearer(key),
+            key: Zeroizing::new(key),
         });
         run_for_user(self, action).await
     }

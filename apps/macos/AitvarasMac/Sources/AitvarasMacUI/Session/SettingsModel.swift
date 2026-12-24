@@ -163,21 +163,23 @@ public final class SettingsModel {
         signIns = Dictionary(all.map { ($0.serverId, $0) }, uniquingKeysWith: { _, last in last })
         for signIn in all {
             switch signIn.status {
-            case .again:
+            // `needed` too: after a restart, or on a Mac that never had one,
+            // nothing says that it ended, but the tools don't work either.
+            case .again, .needed:
                 ended.insert(signIn.serverId)
             case .signedIn:
                 ended.remove(signIn.serverId)
                 putOff.remove(signIn.serverId)
                 // Settings asked for it: say what it came to.
                 if connections[signIn.serverId] == .signIn { connect(signIn.serverId) }
-            case .needed, .waiting, .failed:
+            case .waiting, .failed:
                 break
             }
         }
         ended.formIntersection(signIns.keys)
     }
 
-    /// The servers on in `project` whose sign-in ended.
+    /// The servers on in `project` whose sign-in ended or is missing here.
     func endedSignIns(in project: String) -> [McpServerRow] {
         mcpServers.rows.filter { server in
             ended.contains(server.id) && !putOff.contains(server.id)
@@ -210,6 +212,8 @@ public final class SettingsModel {
     }
 
     func signOut(_ server: String) {
+        // They know: no card in the chats.
+        putOff.insert(server)
         connections[server] = nil
         attempt(server) { [core] in try await core.signOutOfMcpServer(serverId: server) }
     }

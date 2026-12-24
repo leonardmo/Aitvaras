@@ -168,7 +168,8 @@ is tracked in #123.
 "Connect <service>" in a chat, or Add Server in Settings > MCP servers.
 
 1. **One card** shows the name, the whole address, the projects and the
-   devices, and every header value the agent chose. Connect approves exactly
+   devices, and every header value the agent chose. The address is the one
+   really reached: look-alike letters show as `xn--…`. Connect approves exactly
    that; Not Now rejects it. The agent can't put a key field on it.
 2. **Aitvaras tries the server.** If it wants a sign-in, the card shows the
    host of the sign-in page in large type and which server gets the access,
@@ -188,8 +189,8 @@ is tracked in #123.
    start a chat the user stopped; there, the tools are ready for the next
    message.
 
-- **When a sign-in ends,** the tools return an error that says so, and chats on
-  this Mac whose project uses the server show a card with Sign In Again.
+- **When a sign-in ends or is missing on this Mac,** the tools return an error
+  that says so, and chats whose project uses the server show a card to sign in.
 - **In Settings,** each hosted server has a line for this Mac: Connect, Sign In,
   the key, Try Again or Sign Out. Every device signs in for itself. Connecting
   and saving a key are in the activity log. A server whose card still waits in

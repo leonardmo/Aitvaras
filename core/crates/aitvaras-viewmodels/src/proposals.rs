@@ -740,7 +740,11 @@ pub(crate) enum ServerStep {
     Check,
     TurnOn(BTreeMap<String, Risk>),
     /// The key's headers, by name.
-    Keys(BTreeMap<String, Zeroizing<String>>),
+    Keys {
+        values: BTreeMap<String, Zeroizing<String>>,
+        /// The device the user entered it on, if not this one.
+        from: Option<String>,
+    },
 }
 
 impl ServerStep {
@@ -757,20 +761,20 @@ impl ServerStep {
             .map(Self::TurnOn)
     }
 
-    pub(crate) fn keys(keys: Vec<ProposalCredential>) -> Self {
-        let value = |field: &str, value: String| {
-            if field.eq_ignore_ascii_case("authorization") {
-                bearer(value)
-            } else {
-                Zeroizing::new(Zeroizing::new(value).trim().to_owned())
-            }
-        };
-        Self::Keys(
-            keys.into_iter()
-                .filter(|key| !key.value.trim().is_empty())
-                .map(|key| (key.field.clone(), value(&key.field, key.value)))
-                .collect(),
-        )
+    pub(crate) fn key_values(keys: Vec<ProposalCredential>) -> BTreeMap<String, Zeroizing<String>> {
+        keys.into_iter()
+            .filter(|key| !key.value.trim().is_empty())
+            .map(|key| (key.field.clone(), header_value(&key.field, key.value)))
+            .collect()
+    }
+}
+
+/// What the user typed, as `header` takes it.
+pub(crate) fn header_value(header: &str, value: String) -> Zeroizing<String> {
+    if header.trim().eq_ignore_ascii_case("authorization") {
+        bearer(value)
+    } else {
+        Zeroizing::new(Zeroizing::new(value).trim().to_owned())
     }
 }
 
@@ -837,7 +841,7 @@ impl Tool for ServerAction {
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
         let proposal = self.proposal.id;
         let server = self.server;
-        if let ServerStep::Keys(keys) = &self.step {
+        if let ServerStep::Keys { values: keys, .. } = &self.step {
             let (keys, secrets) = (keys.clone(), self.secrets.clone());
             self.store
                 .write(move |ctx| {
@@ -942,9 +946,14 @@ pub(crate) async fn review_server(
 ) -> Result<(), CoreError> {
     let invalid = |message: String| CoreError::Invalid { message };
     let title = match &step {
-        ServerStep::Check => "Check approved MCP server",
-        ServerStep::TurnOn(_) => "Turn on approved MCP server",
-        ServerStep::Keys(_) => "Save the key of an approved MCP server",
+        ServerStep::Check => "Check approved MCP server".to_owned(),
+        ServerStep::TurnOn(_) => "Turn on approved MCP server".to_owned(),
+        ServerStep::Keys { from, .. } => format!(
+            "Save the key of an approved MCP server{}",
+            from.as_ref()
+                .map(|device| format!(" from device {device}"))
+                .unwrap_or_default()
+        ),
     };
     let mut provenance = proposal.provenance.clone();
     provenance.trigger = Trigger::User;
@@ -957,8 +966,8 @@ pub(crate) async fn review_server(
     };
     let definition = definition(
         &call.tool,
-        title,
-        title,
+        &title,
+        &title,
         Risk::ReversibleWrite,
         json!({"type": "object"}),
     );
