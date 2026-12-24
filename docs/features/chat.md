@@ -609,7 +609,8 @@ issues from that app that are still wanted.
   - **Silence** under 2 minutes looks like work: no time, no hint. From then
     on the animation stops, the panel turns orange and counts: "No sign of life
     for 2:14". The only button is **Stop and continue**: it ends the turn and
-    its agent process, which may hang, and goes on in the same session.
+    its agent process, which may hang, and goes on in the same session. A
+    message the agent never took is sent again instead.
   - Anything the CLI sends is a sign of life, also what the chat doesn't show.
     The next one turns the panel back to normal by itself.
   - **Not silence:** a running command (from 10 seconds on, its running time
