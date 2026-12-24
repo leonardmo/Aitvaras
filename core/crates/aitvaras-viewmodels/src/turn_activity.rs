@@ -637,13 +637,12 @@ impl Turn<'_> {
                     for check in &call.checks {
                         let mut check = check.clone();
                         // Claude's shell stays where a command went.
-                        if check.folder.is_none() {
-                            check.folder.clone_from(&folder);
-                        }
+                        check.folder = turn_facts::within(folder.as_deref(), check.folder);
                         turn_facts::add(&mut checks, check);
                     }
-                    if call.moved_to.is_some() {
-                        folder.clone_from(&call.moved_to);
+                    // After a failure it is back where it was.
+                    if call.state == ToolRowState::Succeeded {
+                        folder = turn_facts::within(folder.as_deref(), call.moved_to.clone());
                     }
                     let ran = !matches!(
                         call.state,
@@ -1824,10 +1823,24 @@ mod tests {
         };
         let claude = [
             user(),
-            tool("Bash", "failed", "cd /repo && cargo test"),
+            tool("Bash", "succeeded", "cd web"),
+            tool("Bash", "failed", "cargo test"),
             tool("Bash", "succeeded", "cargo test"),
         ];
         assert_eq!(shown(&claude), [("cargo test".into(), Some(true))]);
+        // The shell didn't stay in `web`, so this is another one's result.
+        let claude = [
+            user(),
+            tool("Bash", "failed", "cd web && cargo test"),
+            tool("Bash", "succeeded", "cargo test"),
+        ];
+        assert_eq!(
+            shown(&claude),
+            [
+                ("cargo test in web".into(), Some(false)),
+                ("cargo test".into(), Some(true))
+            ]
+        );
         let codex = |state: &str, cwd: &str| {
             let mut call = tool("Bash", state, "cargo test");
             call["input"]["cwd"] = json!(cwd);

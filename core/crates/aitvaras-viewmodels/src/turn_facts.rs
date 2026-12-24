@@ -208,7 +208,7 @@ pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<Check> {
         .enumerate()
         .filter(|(_, part)| is_check(part))
         .map(|(index, part)| Check {
-            folder: folder(&parts[..index]).or_else(|| input["cwd"].as_str().map(str::to_owned)),
+            folder: within(input["cwd"].as_str(), folder(&parts[..index])),
             result: CheckResult {
                 command: part
                     .split_whitespace()
@@ -230,6 +230,14 @@ pub(crate) fn checks(input: &Value, succeeded: Option<bool>) -> Vec<Check> {
             },
         })
         .collect()
+}
+
+/// Where `to` leads from `base`.
+pub(crate) fn within(base: Option<&str>, to: Option<String>) -> Option<String> {
+    match (base, to) {
+        (Some(base), Some(to)) if !to.starts_with(['/', '~', '$']) => Some(format!("{base}/{to}")),
+        (base, to) => to.or_else(|| base.map(str::to_owned)),
+    }
 }
 
 /// Where the parts before a check went.
@@ -311,7 +319,7 @@ fn only_moves(parts: &[&str]) -> bool {
 }
 
 /// The command a call runs, out of the `bash -lc '…'` Codex wraps around
-/// each. `None` for a call without one, or one that can't be read.
+/// each, with what follows it (`| tail`). `None` for a call without one, or one that can't be read.
 fn command(input: &Value) -> Option<String> {
     let is_shell = |shell: &str, flag: &str| {
         let shell = shell.rsplit('/').next().unwrap_or(shell);
@@ -323,7 +331,8 @@ fn command(input: &Value) -> Option<String> {
             let mut words = command.splitn(3, ' ');
             match (words.next(), words.next(), words.next()) {
                 (Some(shell), Some(flag), Some(rest)) if is_shell(shell, flag) => {
-                    first_word(rest.trim())
+                    let (script, after) = first_word(rest.trim())?;
+                    Some(format!("{script}{after}"))
                 }
                 _ => Some(command.to_owned()),
             }
@@ -339,9 +348,10 @@ fn command(input: &Value) -> Option<String> {
     }
 }
 
-/// The first word of a shell line, without its quotes and escapes.
-fn first_word(line: &str) -> Option<String> {
-    let (mut word, mut quote) = (String::new(), None);
+/// The first word of a shell line, without its quotes and escapes, and what
+/// follows it.
+fn first_word(line: &str) -> Option<(String, String)> {
+    let (mut word, mut after, mut quote) = (String::new(), String::new(), None);
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         match (quote, c) {
@@ -355,17 +365,19 @@ fn first_word(line: &str) -> Option<String> {
             }
             (None, '\\') => word.extend(chars.next()),
             (None, '\'' | '"') => quote = Some(c),
-            (None, c) if c.is_whitespace() => break,
+            (None, c) if c.is_whitespace() || matches!(c, '|' | ';' | '&' | '<' | '>') => {
+                after = std::iter::once(c).chain(chars.by_ref()).collect();
+            }
             (_, c) => word.push(c),
         }
     }
-    quote.is_none().then_some(word)
+    quote.is_none().then_some((word, after))
 }
 
 /// Where a command leaves the shell it ran in. Codex starts each command in
-/// a new one, in the folder the call names.
+/// a new one, in the folder the call names, and so does the background.
 pub(crate) fn moves_to(input: &Value) -> Option<String> {
-    if input["cwd"].is_string() {
+    if input["cwd"].is_string() || input["run_in_background"] == true {
         return None;
     }
     let command = command(input)?;
@@ -422,6 +434,18 @@ mod tests {
         assert_eq!(
             ran(r"zsh -lc 'cargo test -- '\''a b'\'''", false),
             one("cargo test -- 'a b'", Some(false))
+        );
+        for unknown in [
+            "bash -lc 'npm test' 2>&1 | tail -20",
+            "bash -c 'npm test'|tail",
+            "bash -c 'npm test' || true",
+            "bash -c 'npm test'; true",
+        ] {
+            assert_eq!(ran(unknown, true), one("npm test", None), "{unknown}");
+        }
+        assert_eq!(
+            ran("bash -c 'npm test' 2>&1", true),
+            one("npm test", Some(true))
         );
         let words = json!({"command": ["bash", "-lc", "cargo test 2>&1"]});
         assert_eq!(checks(&words, Some(false))[0].result.passed, Some(false));
