@@ -105,17 +105,7 @@ pub struct Op {
 impl Op {
     fn change(&self) -> Change {
         match (self.kind, self.field.as_str()) {
-            (
-                EntityKind::ToolMark,
-                field::MESH_ID
-                | field::PAIRED_MS
-                | field::REVOKED_MS
-                | field::KNOWN
-                | field::REPLACED_BY
-                | field::ADDRS
-                | field::SIGNED
-                | field::REMOVED_BY,
-            ) => Change::Devices,
+            (EntityKind::ToolMark, name) if field::OF_DEVICES.contains(&name) => Change::Devices,
             (
                 EntityKind::ToolMark,
                 field::SETTING | field::SETTING_PROJECT | field::SETTING_VALUE,
@@ -128,6 +118,17 @@ impl Op {
 
 /// Field names. Kept in one place so a typo can't create a second field.
 pub(crate) mod field {
+    /// The fields of device records ([`crate::devices`]).
+    pub const OF_DEVICES: [&str; 8] = [
+        MESH_ID,
+        PAIRED_MS,
+        REVOKED_MS,
+        KNOWN,
+        REPLACED_BY,
+        ADDRS,
+        SIGNED,
+        REMOVED_BY,
+    ];
     pub const DELETED: &str = "deleted";
     pub const NAME: &str = "name";
     pub const CREATED_MS: &str = "createdMs";

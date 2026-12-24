@@ -1447,6 +1447,24 @@ impl AitvarasCore {
             .await
     }
 
+    /// The app went off the screen for a while (`true`) or is back on it.
+    /// While it's away, only what can become a notification reaches this
+    /// device, with as few packets as possible.
+    pub fn set_resting(&self, resting: bool) {
+        self.core.set_resting(resting);
+    }
+
+    /// Finds out now which devices are there and what changed on them: after
+    /// a sleep or a change of network. Takes about 12 s at most.
+    pub async fn look_for_devices(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.look_for_devices().await;
+            Ok(())
+        })
+        .await
+    }
+
     /// This device's id, once it connects to others. Pairing changes it
     /// when this device was removed and comes back.
     pub fn device_id(&self) -> Option<String> {

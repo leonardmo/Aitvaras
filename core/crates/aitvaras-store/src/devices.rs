@@ -89,6 +89,30 @@ pub fn standing(conn: &Connection, mesh_id: &str) -> Result<Standing, StoreError
     })
 }
 
+/// A digest of everything recorded about devices: who was introduced,
+/// approved or removed, and where each is reached. It changes with every
+/// such record, also one another device sent.
+pub fn digest(conn: &Connection) -> Result<[u8; 32], StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT entity, field, value FROM registers WHERE kind = 'toolMark' \
+         ORDER BY entity, field",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut hasher = Sha256::new();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if !field::OF_DEVICES.contains(&name.as_str()) {
+            continue;
+        }
+        let (entity, value): (Vec<u8>, String) = (row.get(0)?, row.get(2)?);
+        for part in [entity.as_slice(), name.as_bytes(), value.as_bytes()] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        }
+    }
+    Ok(hasher.finalize().into())
+}
+
 /// Every removed device, by mesh ID.
 pub fn removed(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let mut statement = conn.prepare_cached(

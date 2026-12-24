@@ -39,8 +39,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.aitvaras.android.BuildConfig
 import app.aitvaras.android.R
+import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.device.Trust
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.CardInputs
@@ -209,7 +211,24 @@ private fun RegistryPage(session: Session, title: String, pages: List<SettingsPa
 
 private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, change: (SettingRow, String) -> Unit) {
     for ((group, inside) in rows.groupBy { it.group }) item(key = "group $group") {
-        Group(title = group) { for (row in inside) key(row.id) { SettingControlRow(row, enabled) { json -> change(row, json) } } }
+        Group(title = group) { for (row in inside) key(row.id) {
+            SettingControlRow(row, enabled) { json -> change(row, json) }
+            if (row.id == Session.STAY_CONNECTED && SettingValues.bool(row.valueJson) == true) BatterySaving()
+        } }
+    }
+}
+
+/** Below "Stay connected": what helps on a phone that stops apps while it sleeps. Gone once it's allowed. */
+@Composable
+private fun BatterySaving() {
+    val activity = LocalActivity.current ?: return
+    var allowed by remember { mutableStateOf(StayConnected.isUnrestricted(activity)) }
+    LifecycleResumeEffect(Unit) {
+        allowed = StayConnected.isUnrestricted(activity)
+        onPauseOrDispose {}
+    }
+    if (!allowed) ListRow("Battery saving", "Some phones stop apps while they sleep. If news comes late, let Aitvaras go on.") {
+        LineButton("Allow") { StayConnected.askUnrestricted(activity) }
     }
 }
 

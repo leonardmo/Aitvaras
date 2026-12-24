@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::{DeviceId, MeshError};
 
@@ -56,6 +57,24 @@ pub trait Mesh: Send + Sync + fmt::Debug {
     fn is_checked(&self, _to: &DeviceId) -> bool {
         false
     }
+
+    /// This device rests (a phone whose app isn't on screen) or is in use
+    /// again. Every connected device is told, and keeps the connection up
+    /// with far fewer packets while it rests. An older one doesn't know
+    /// this and goes on as before.
+    fn set_resting(&self, _resting: bool) {}
+
+    /// The devices that said they rest. What can wait for them should:
+    /// every packet wakes a phone. A device that isn't connected is not
+    /// among them.
+    fn resting(&self) -> watch::Receiver<BTreeSet<DeviceId>> {
+        watch::channel(BTreeSet::new()).1
+    }
+
+    /// Asks every connected device whether it's still there, and ends the
+    /// connections that don't answer. For after a sleep or a change of
+    /// network, when a connection can be dead without a sign of it.
+    async fn check_connections(&self) {}
 
     /// Signs `message` with this device's key, for data other devices pass
     /// on. `None` when this mesh has no key (some test meshes).

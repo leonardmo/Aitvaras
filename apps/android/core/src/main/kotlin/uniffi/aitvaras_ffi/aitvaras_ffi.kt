@@ -1149,6 +1149,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_listed_servers(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_look_for_devices(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_memories_in_project(
@@ -1252,6 +1254,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_storage(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_worktree_root(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_resting(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting(
     ): Int
@@ -1586,6 +1590,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_listed_servers(`ptr`: Long,`chat`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_look_for_devices(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_mark_chat_seen(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_memories_in_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,
@@ -1690,6 +1696,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_worktree_root(`ptr`: Long,`projectId`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_resting(`ptr`: Long,`resting`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_setting(`ptr`: Long,`settingId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`valueJson`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_shutdown(`ptr`: Long,
@@ -2202,6 +2210,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_listed_servers() and 0xFFFF) != 52258) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_look_for_devices() and 0xFFFF) != 19449) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen() and 0xFFFF) != 64076) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2356,6 +2367,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_worktree_root() and 0xFFFF) != 15659) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_resting() and 0xFFFF) != 36660) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() and 0xFFFF) != 34927) {
@@ -3688,6 +3702,12 @@ public interface AitvarasCoreInterface {
     suspend fun `listedServers`(`chat`: kotlin.String): List<kotlin.String>
     
     /**
+     * Finds out now which devices are there and what changed on them: after
+     * a sleep or a change of network. Takes about 12 s at most.
+     */
+    suspend fun `lookForDevices`()
+    
+    /**
      * The user looked at the chat.
      */
     suspend fun `markChatSeen`(`chatId`: kotlin.String)
@@ -3904,6 +3924,13 @@ public interface AitvarasCoreInterface {
     suspend fun `setProjectStorage`(`projectId`: kotlin.String, `storage`: ProjectStorage)
     
     suspend fun `setProjectWorktreeRoot`(`projectId`: kotlin.String, `folder`: kotlin.String?)
+    
+    /**
+     * The app went off the screen for a while (`true`) or is back on it.
+     * While it's away, only what can become a notification reaches this
+     * device, with as few packets as possible.
+     */
+    fun `setResting`(`resting`: kotlin.Boolean)
     
     /**
      * Changes a setting, or with `value_json` `None` resets it. It passes
@@ -5332,6 +5359,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Finds out now which devices are there and what changed on them: after
+     * a sleep or a change of network. Takes about 12 s at most.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `lookForDevices`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_look_for_devices(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * The user looked at the chat.
      */
     @Throws(CoreException::class)
@@ -6628,6 +6681,24 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         CoreExceptionExternalErrorHandler,
     )
     }
+
+    
+    /**
+     * The app went off the screen for a while (`true`) or is back on it.
+     * While it's away, only what can become a notification reaches this
+     * device, with as few packets as possible.
+     */override fun `setResting`(`resting`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_set_resting(
+        it,
+        
+        FfiConverterBoolean.lower(`resting`),_status)
+}
+    }
+    
+    
 
     
     /**

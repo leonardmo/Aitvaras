@@ -5,7 +5,7 @@
 //! the same connection. Each request is one bidirectional stream: a kind
 //! byte and the body, then the reply, delimited by the stream's end.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +31,9 @@ use crate::{
 const KIND_REQUEST: u8 = 0;
 const KIND_ONE_WAY: u8 = 1;
 const KIND_PAIR: u8 = 2;
+/// One more byte: 1 when the sender rests, 0 when it's in use again. An
+/// older version resets the stream, as for every kind it doesn't know.
+const KIND_REST: u8 = 3;
 
 const CLOSE_NOT_PAIRED: u32 = 1;
 const CLOSE_PAIRING_FAILED: u32 = 2;
@@ -42,6 +45,8 @@ const CLOSE_DUPLICATE: u32 = 6;
 const CLOSE_REMOVED: u32 = 7;
 /// The user removed this device; the reason names the device it was done on.
 const CLOSE_DISMISSED: u32 = 8;
+/// The other device didn't answer any more.
+const CLOSE_SILENT: u32 = 9;
 /// The longest such name, in characters: it fits one packet.
 const MAX_FAREWELL: usize = 64;
 
@@ -53,8 +58,15 @@ const PAIRING_TIMEOUT: Duration = Duration::from_secs(10);
 /// right after the handshake, so this is short: an unpaired connection
 /// that sends nothing holds a pairing slot only this long.
 const PROOF_WAIT: Duration = Duration::from_secs(3);
-const IDLE_TIMEOUT_MS: u32 = 15_000;
-const KEEP_ALIVE: Duration = Duration::from_secs(5);
+/// When QUIC itself gives up on a silent connection. Only a backstop:
+/// [`keep`] ends a dead one long before. An older version still
+/// brings its own 15 s, and the smaller of the two counts.
+const IDLE_TIMEOUT_MS: u32 = 10 * 60 * 1000;
+/// How long [`Mesh::check_connections`] waits for each device.
+const CHECK_WITHIN: Duration = Duration::from_secs(4);
+/// How long an older connection is asked whether it's still there before
+/// the new one counts.
+const SETTLE_WITHIN: Duration = Duration::from_secs(15);
 const MAX_STREAMS: u32 = 32;
 const INBOX: usize = 256;
 const MAX_PAIRING_CONNECTIONS: usize = 8;
@@ -95,6 +107,34 @@ pub struct QuicConfig {
     pub fixed_port: bool,
     /// Handshakes in flight at once; more are refused.
     pub max_handshakes: usize,
+    /// How connections are kept up. Tests shorten it.
+    pub pace: Pace,
+}
+
+/// How often a quiet connection is checked, and how long the other device
+/// may take to answer.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    /// While both devices are in use.
+    pub every: Duration,
+    pub within: Duration,
+    /// While the other device rests. Its own timers stand still while it
+    /// sleeps, so it can't check; each check wakes it.
+    pub resting_every: Duration,
+    pub resting_within: Duration,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Pace {
+            every: Duration::from_secs(5),
+            within: Duration::from_secs(10),
+            // Below the two minutes after which some routers forget a
+            // silent UDP connection.
+            resting_every: Duration::from_secs(110),
+            resting_within: Duration::from_secs(45),
+        }
+    }
 }
 
 impl QuicConfig {
@@ -105,6 +145,7 @@ impl QuicConfig {
             on_demand: false,
             fixed_port: false,
             max_handshakes: 32,
+            pace: Pace::default(),
         }
     }
 
@@ -250,6 +291,11 @@ struct Inner {
     /// Unpinned connections running the pairing exchange at once.
     pairing_slots: Arc<Semaphore>,
     farewell: watch::Sender<Farewell>,
+    pace: Pace,
+    /// Whether this device rests ([`Mesh::set_resting`]).
+    rests: watch::Sender<bool>,
+    /// The connected devices that said they rest.
+    resting: watch::Sender<BTreeSet<DeviceId>>,
     counters: Counters,
 }
 
@@ -273,13 +319,16 @@ fn setup_err(e: impl fmt::Display) -> MeshError {
 fn transport_config() -> TransportConfig {
     let mut t = TransportConfig::default();
     t.max_idle_timeout(Some(VarInt::from_u32(IDLE_TIMEOUT_MS).into()));
-    t.keep_alive_interval(Some(KEEP_ALIVE));
+    // `keep` does it, at a pace that can change.
+    t.keep_alive_interval(None);
     t.max_concurrent_bidi_streams(VarInt::from_u32(MAX_STREAMS));
     t.max_concurrent_uni_streams(VarInt::from_u32(0));
     let window = u32::try_from(MAX_MESSAGE_BYTES + 64 * 1024).unwrap_or(u32::MAX);
     t.stream_receive_window(VarInt::from_u32(window));
     t.receive_window(VarInt::from_u32(window.saturating_mul(4)));
-    t.datagram_receive_buffer_size(None);
+    // Only for `probe`. A device that doesn't take them is an older version,
+    // which keeps the connection up itself.
+    t.datagram_receive_buffer_size(Some(1024));
     t
 }
 
@@ -389,6 +438,9 @@ impl QuicMesh {
             handshakes: Arc::new(Semaphore::new(config.max_handshakes.max(1))),
             pairing_slots: Arc::new(Semaphore::new(MAX_PAIRING_CONNECTIONS)),
             farewell: watch::channel(None).0,
+            pace: config.pace,
+            rests: watch::channel(false).0,
+            resting: watch::channel(BTreeSet::new()).0,
             counters: Counters::default(),
         });
         if config.listen || config.on_demand {
@@ -743,12 +795,14 @@ impl QuicMesh {
         }
         // A device that's offline fails at once, unless it connected in
         // since: `connection` checks for that first.
-        timeout(deadline, async {
+        let mut asked = None;
+        let answer = timeout(deadline, async {
             let Link {
                 conn,
                 check,
                 requests,
             } = inner.connection(to).await?;
+            asked = Some(conn.clone());
             let _open = requests.begin();
             let (mut send, mut recv) =
                 conn.open_bi().await.map_err(|e| connection_error(to, &e))?;
@@ -776,8 +830,22 @@ impl QuicMesh {
                 })?;
             Ok((reply, check))
         })
-        .await
-        .map_err(|_| MeshError::Timeout)?
+        .await;
+        answer.unwrap_or_else(|_| {
+            // Slow, or gone without a word: a device that crashed can't say
+            // so, and while this one rests nothing else would find out. The
+            // next request then gets a new connection.
+            if let Some(conn) = asked {
+                // A resting device may take long to wake.
+                let within = if inner.resting.borrow().contains(&to) {
+                    inner.pace.resting_within
+                } else {
+                    inner.pace.within
+                };
+                tokio::spawn(async move { ask(&conn, within).await });
+            }
+            Err(MeshError::Timeout)
+        })
     }
 
     #[doc(hidden)]
@@ -821,6 +889,28 @@ impl Mesh for QuicMesh {
             certificate: identity.certificate_der(),
             signature: identity.sign(message)?,
         })
+    }
+
+    fn set_resting(&self, resting: bool) {
+        self.inner
+            .rests
+            .send_if_modified(|now| std::mem::replace(now, resting) != resting);
+    }
+
+    fn resting(&self) -> watch::Receiver<BTreeSet<DeviceId>> {
+        self.inner.resting.subscribe()
+    }
+
+    async fn check_connections(&self) {
+        let open: Vec<Connection> = match self.inner.open.lock() {
+            Ok(open) => open.iter().map(|(_, conn)| conn.clone()).collect(),
+            Err(_) => return,
+        };
+        let mut asked = tokio::task::JoinSet::new();
+        for conn in open {
+            asked.spawn(async move { ask(&conn, CHECK_WITHIN).await });
+        }
+        while asked.join_next().await.is_some() {}
     }
 
     async fn request_with_check(
@@ -1142,6 +1232,13 @@ impl Inner {
         }
         let link = Link::new(conn);
         tokio::spawn(self.clone().serve(link.clone(), me, peer));
+        tokio::spawn(keep(
+            link.conn.clone(),
+            peer,
+            self.pace,
+            self.rests.subscribe(),
+            self.resting.subscribe(),
+        ));
         let new = |asking| Used {
             link: link.clone(),
             opener: initiator,
@@ -1192,8 +1289,7 @@ impl Inner {
         new: Link,
         settled: watch::Sender<()>,
     ) {
-        let idle = Duration::from_millis(IDLE_TIMEOUT_MS.into());
-        if !timeout(idle, answers(&old.link.conn))
+        if !timeout(SETTLE_WITHIN, answers(&old.link.conn))
             .await
             .unwrap_or(false)
         {
@@ -1336,7 +1432,31 @@ impl Inner {
         }
         if let Ok(mut open) = self.open.lock() {
             open.retain(|(_, c)| c.stable_id() != conn.stable_id());
+            if !open.iter().any(|(id, _)| *id == peer) {
+                self.note_rest(peer, false);
+            }
         }
+    }
+
+    /// What `peer` said over `conn`. It says so on each of its connections,
+    /// so the latest word counts, until its last connection ends.
+    fn said_rest(&self, conn: &Connection, peer: DeviceId, rests: bool) {
+        let Ok(open) = self.open.lock() else { return };
+        if open.iter().any(|(_, c)| c.stable_id() == conn.stable_id()) {
+            self.note_rest(peer, rests);
+        }
+    }
+
+    /// Only with `open` locked, so nothing is noted for a device that just
+    /// went.
+    fn note_rest(&self, peer: DeviceId, rests: bool) {
+        self.resting.send_if_modified(|resting| {
+            if rests {
+                resting.insert(peer)
+            } else {
+                resting.remove(&peer)
+            }
+        });
     }
 
     async fn serve_stream(
@@ -1397,6 +1517,10 @@ impl Inner {
                 }
                 send_reply(&mut send, &[]).await;
             }
+            KIND_REST if matches!(body, [0 | 1]) => {
+                self.said_rest(&conn, peer, body == [1]);
+                send_reply(&mut send, &[]).await;
+            }
             // Re-pairing a device this one still pins (it removed us on its
             // side, or lost our proof): same exchange, same window rules.
             KIND_PAIR if self.pairing.is_open() => {
@@ -1426,6 +1550,109 @@ async fn answers(conn: &Connection) -> bool {
     let _ = send.finish();
     let _ = recv.read_to_end(0).await;
     conn.close_reason().is_none()
+}
+
+/// Frames of the other device so far, each proof that it's there: unlike
+/// packets, only ones that decrypted count.
+fn heard(conn: &Connection) -> u64 {
+    let rx = conn.stats().frame_rx;
+    rx.acks + rx.stream + rx.datagram
+}
+
+/// Asks whether the device is still there, below the streams: also when
+/// they are all taken by slow requests.
+async fn probe(conn: &Connection, within: Duration) -> bool {
+    let before = heard(conn);
+    if conn.send_datagram(vec![0].into()).is_err() {
+        // An older version.
+        return timeout(within, answers(conn)).await.unwrap_or(false);
+    }
+    let until = Instant::now() + within;
+    while heard(conn) == before {
+        if conn.close_reason().is_some() || Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    true
+}
+
+/// Ends the connection when no answer comes in time.
+async fn ask(conn: &Connection, within: Duration) {
+    if !probe(conn, within).await {
+        conn.close(VarInt::from_u32(CLOSE_SILENT), b"");
+    }
+}
+
+/// Keeps one connection up until it ends, and ends it when the other device
+/// is gone. While both are in use, either asks after a few quiet seconds.
+/// While one rests, only the other asks, and rarely: a sleeping phone's
+/// timers stand still, so it couldn't keep its own word.
+async fn keep(
+    conn: Connection,
+    peer: DeviceId,
+    pace: Pace,
+    mut rests: watch::Receiver<bool>,
+    mut resting: watch::Receiver<BTreeSet<DeviceId>>,
+) {
+    // An older version asks by itself, and its shorter idle timeout counts.
+    let asks = conn.max_datagram_size().is_some();
+    // What the other device heard about this one over this connection. Told
+    // on each, also that it's in use: an older connection may have said it
+    // rests.
+    let mut told = None;
+    // Since when nothing came. Counted through every wake-up below, or a
+    // device that sends often could keep a dead one's from being noticed.
+    let (mut since, mut before) = (Instant::now(), heard(&conn));
+    loop {
+        let mine = *rests.borrow_and_update();
+        if told != Some(mine) {
+            match timeout(pace.within, tell_rest(&conn, mine)).await {
+                Ok(()) => told = Some(mine),
+                // Gone, or busy: then it's told on the next try.
+                Err(_) => ask(&conn, pace.within).await,
+            }
+            if conn.close_reason().is_some() {
+                return;
+            }
+            continue;
+        }
+        let theirs = resting.borrow_and_update().contains(&peer);
+        let (every, within) = match (theirs, mine) {
+            (true, _) => (Some(pace.resting_every), pace.resting_within),
+            (false, true) => (None, pace.within),
+            (false, false) => (Some(pace.every), pace.within),
+        };
+        let quiet = async {
+            match every.filter(|_| asks) {
+                Some(every) => tokio::time::sleep_until(since + every).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            // What a probe carries says nothing; it only must not pile up.
+            read = conn.read_datagram() => if read.is_err() { return },
+            changed = rests.changed() => if changed.is_err() { return },
+            changed = resting.changed() => if changed.is_err() { return },
+            () = quiet => {
+                if heard(&conn) == before {
+                    ask(&conn, within).await;
+                }
+                (since, before) = (Instant::now(), heard(&conn));
+            }
+        }
+    }
+}
+
+/// Tells the other device whether this one rests. An older version resets
+/// the stream; that is an answer too.
+async fn tell_rest(conn: &Connection, rests: bool) {
+    let Ok((mut send, mut recv)) = conn.open_bi().await else {
+        return;
+    };
+    let _ = send.write_all(&[KIND_REST, u8::from(rests)]).await;
+    let _ = send.finish();
+    let _ = recv.read_to_end(0).await;
 }
 
 /// IPv6 hosts usually own a whole /64 (privacy addresses), so they count
@@ -1488,6 +1715,53 @@ async fn send_reply(send: &mut quinn::SendStream, reply: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A claim to rest that isn't exactly one is refused and changes
+    /// nothing, and a claim over a connection that ended isn't kept.
+    #[tokio::test]
+    async fn a_malformed_or_late_claim_to_rest_counts_for_nothing() {
+        let any: SocketAddr = ([127, 0, 0, 1], 0).into();
+        let start = |config| {
+            let id = DeviceIdentity::generate().expect("identity");
+            QuicMesh::start(id, TrustStore::new(), config)
+        };
+        let (server, _rx) = start(QuicConfig::listener(any)).await.expect("server");
+        let (phone, _rx_p) = start(QuicConfig::outgoing_only(any)).await.expect("phone");
+        let link = server.open_pairing(vec![server.local_addr().expect("addr")]);
+        phone.pair(&link).await.expect("pair");
+        let conn = phone
+            .inner
+            .cached(&server.local_id())
+            .expect("connected")
+            .conn;
+        let say = async |frame: &[u8]| {
+            let (mut send, mut recv) = conn.open_bi().await.expect("stream");
+            send.write_all(frame).await.expect("write");
+            send.finish().expect("finish");
+            recv.read_to_end(0).await.is_ok()
+        };
+        for frame in [&[KIND_REST][..], &[KIND_REST, 2], &[KIND_REST, 1, 1]] {
+            assert!(!say(frame).await, "{frame:?} was taken");
+            assert!(server.resting().borrow().is_empty(), "{frame:?} counted");
+        }
+        assert!(say(&[KIND_REST, 1]).await);
+        assert!(server.resting().borrow().contains(&phone.local_id()));
+
+        let theirs = server
+            .inner
+            .cached(&phone.local_id())
+            .expect("connected")
+            .conn;
+        server.revoke(&phone.local_id());
+        let mut resting = server.resting();
+        timeout(CONNECT_TIMEOUT, resting.wait_for(BTreeSet::is_empty))
+            .await
+            .expect("forgotten with its connection")
+            .expect("open");
+        server.inner.said_rest(&theirs, phone.local_id(), true);
+        assert!(server.resting().borrow().is_empty(), "came too late");
+        server.close().await;
+    }
 
     #[test]
     fn per_ip_handshake_slots_are_capped_and_released() {
@@ -1719,6 +1993,10 @@ mod tests {
                 b.trust().hold_pairings();
             }
             let conn = handshake(&b, &a).await;
+            // `b` dialed here, so `a` counts the connection already and
+            // says first whether it rests. A joiner does that only once
+            // it's paired.
+            drop(conn.accept_bi().await.expect("says whether it rests"));
             b.replace_identity(DeviceIdentity::generate().expect("identity"))
                 .expect("new key");
             // As if the proof was checked before the window closed.

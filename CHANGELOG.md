@@ -11,6 +11,8 @@ Notable changes per release. The format follows
 
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
+  It stays connected in the background, so a chat that needs you can say so.
+  Settings switches that off.
 - Connect a hosted MCP server from one card in the chat, or with Add Server in
   Settings: sign in in the browser, see its tools, and the agent carries on. A
   key is asked for only if the server has no browser sign-in, and a sign-in

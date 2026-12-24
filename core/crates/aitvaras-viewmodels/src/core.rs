@@ -1396,6 +1396,34 @@ impl Core {
         Ok(me)
     }
 
+    /// The app went off the screen for a while (`true`) or is back. While
+    /// it's away this device only hears what can become a notification, and
+    /// its devices send it as little as they can. Does nothing before
+    /// [`Core::connect_devices`].
+    pub fn set_resting(&self, resting: bool) {
+        let Some(mesh) = self.link.get() else { return };
+        if mesh.client.set_resting(resting) && !resting {
+            let (client, mirrorer) = (mesh.client.clone(), mesh.mirrorer.clone());
+            self.runtime.spawn(async move {
+                client.wake_up().await;
+                mirrorer.kick();
+            });
+        }
+    }
+
+    /// Finds out now which devices are there and what changed on them, for
+    /// after a sleep or a change of network. Returns when they answered,
+    /// after about 12 s at the latest.
+    pub async fn look_for_devices(&self) {
+        let Some(mesh) = self.link.get() else { return };
+        let (client, mirrorer) = (mesh.client.clone(), mesh.mirrorer.clone());
+        let look = self.runtime.spawn(async move {
+            client.look_now().await;
+            mirrorer.kick();
+        });
+        let _ = look.await;
+    }
+
     /// This device's key from `secrets`, made on first use. Finishes a
     /// change of keys that broke off, and remembers `secrets` for the next
     /// one. `peers_file` is the one [`MeshSetup`] gets.
