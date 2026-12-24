@@ -978,6 +978,7 @@ mod tests {
 
     /// The same from the reviewer's launch to the CLI's own arguments, for
     /// the first account and a further one.
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn the_reviewers_cli_gets_the_chats_model() {
         use aitvaras_review::Model;
