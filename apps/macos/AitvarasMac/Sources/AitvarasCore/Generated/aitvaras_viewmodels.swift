@@ -4930,6 +4930,10 @@ public struct AgentAccount: Equatable, Hashable {
     public var name: String
     public var state: SignInState
     /**
+     * Why the last check couldn't tell ([`CliRow::problem`]).
+     */
+    public var problem: String?
+    /**
      * The CLI's version, once read.
      */
     public var version: String?
@@ -4948,6 +4952,9 @@ public struct AgentAccount: Equatable, Hashable {
          * The user's name for it; empty when they gave none.
          */name: String, state: SignInState, 
         /**
+         * Why the last check couldn't tell ([`CliRow::problem`]).
+         */problem: String?, 
+        /**
          * The CLI's version, once read.
          */version: String?, 
         /**
@@ -4958,6 +4965,7 @@ public struct AgentAccount: Equatable, Hashable {
         self.title = title
         self.name = name
         self.state = state
+        self.problem = problem
         self.version = version
         self.models = models
     }
@@ -4983,6 +4991,7 @@ public struct FfiConverterTypeAgentAccount: FfiConverterRustBuffer {
                 title: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 state: FfiConverterTypeSignInState.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf), 
                 version: FfiConverterOptionString.read(from: &buf), 
                 models: FfiConverterSequenceTypeChatModel.read(from: &buf)
         )
@@ -4994,6 +5003,7 @@ public struct FfiConverterTypeAgentAccount: FfiConverterRustBuffer {
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterTypeSignInState.write(value.state, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
         FfiConverterOptionString.write(value.version, into: &buf)
         FfiConverterSequenceTypeChatModel.write(value.models, into: &buf)
     }
@@ -6392,13 +6402,25 @@ public struct CliRow: Equatable, Hashable {
     public var cli: SignInCli
     public var title: String
     public var state: SignInState
+    /**
+     * Why the last check couldn't tell, in words for the user; the state is
+     * [`SignInState::Unknown`] then. Not a state of its own: an older device
+     * can't read one it doesn't know.
+     */
+    public var problem: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(cli: SignInCli, title: String, state: SignInState) {
+    public init(cli: SignInCli, title: String, state: SignInState, 
+        /**
+         * Why the last check couldn't tell, in words for the user; the state is
+         * [`SignInState::Unknown`] then. Not a state of its own: an older device
+         * can't read one it doesn't know.
+         */problem: String?) {
         self.cli = cli
         self.title = title
         self.state = state
+        self.problem = problem
     }
 
     
@@ -6419,7 +6441,8 @@ public struct FfiConverterTypeCliRow: FfiConverterRustBuffer {
             try CliRow(
                 cli: FfiConverterTypeSignInCli.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
-                state: FfiConverterTypeSignInState.read(from: &buf)
+                state: FfiConverterTypeSignInState.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -6427,6 +6450,7 @@ public struct FfiConverterTypeCliRow: FfiConverterRustBuffer {
         FfiConverterTypeSignInCli.write(value.cli, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterTypeSignInState.write(value.state, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
     }
 }
 
@@ -18306,7 +18330,7 @@ public enum SignInState: Equatable, Hashable {
      */
     case apiKey
     /**
-     * Not checked yet, or the check didn't answer.
+     * Not checked yet, or the check failed: the row's `problem` says which.
      */
     case unknown
 

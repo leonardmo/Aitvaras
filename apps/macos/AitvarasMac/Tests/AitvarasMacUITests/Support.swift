@@ -85,22 +85,26 @@ final class ListHarness {
 final class StandInCLIs {
     private let saved: [(name: String, value: String?)]
     private let calls: URL
+    private let bin: URL
 
     init(in directory: URL) throws {
         let home = directory.appendingPathComponent("home", isDirectory: true)
-        let bin = home.appendingPathComponent("bin", isDirectory: true)
+        bin = home.appendingPathComponent("bin", isDirectory: true)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         calls = home.appendingPathComponent("calls")
-        for cli in ["claude", "codex"] {
-            let url = bin.appendingPathComponent(cli)
-            try "#!/bin/sh\necho \"\(cli) $*\" >> \"$HOME/calls\"\nexit 1\n"
-                .write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-        }
         let environment = ProcessInfo.processInfo.environment
         saved = ["PATH", "HOME"].map { ($0, environment[$0]) }
+        for cli in ["claude", "codex"] { try answer(cli, "exit 1") }
         setenv("PATH", "\(bin.path):/usr/bin:/bin", 1)
         setenv("HOME", home.path, 1)
+    }
+
+    /// What `cli` does from now on: `script` after its call is logged.
+    func answer(_ cli: String, _ script: String) throws {
+        let url = bin.appendingPathComponent(cli)
+        try "#!/bin/sh\necho \"\(cli) $*\" >> \"$HOME/calls\"\n\(script)\n"
+            .write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
 
     /// Every call so far, one per line.

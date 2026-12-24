@@ -1937,6 +1937,12 @@ impl Core {
         self.logins.cancel(login, &self.store.device_hex()).await
     }
 
+    /// Asks the CLIs again after a check that couldn't tell. The rows show
+    /// the answer.
+    pub fn retry_sign_in_check(&self) {
+        self.logins.retry(&self.runtime);
+    }
+
     /// This device's accounts, with each sign-in asked for now. A CLI that
     /// doesn't answer `within` this time shows its last known state.
     pub async fn check_accounts(
@@ -4850,6 +4856,10 @@ impl RemoteDevice {
             code: code.to_owned(),
         })
         .await
+    }
+
+    pub async fn retry_sign_in_check(&self) -> Result<(), CoreError> {
+        self.done(Action::RetrySignInCheck).await
     }
 
     pub async fn cancel_login(&self, login: &str) -> Result<(), CoreError> {

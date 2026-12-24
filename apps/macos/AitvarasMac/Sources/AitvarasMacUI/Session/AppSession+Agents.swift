@@ -49,13 +49,21 @@ extension AppSession {
         }
         // Its row says whether it is signed in already.
         for _ in 0..<100 {
-            if let added = accounts(on: place)?.first(where: { !before.contains($0.id) }), added.state != .unknown {
+            if let added = accounts(on: place)?.first(where: { !before.contains($0.id) }),
+                added.state != .unknown || added.problem != nil
+            {
                 if added.state == .signedOut { signIn(agent.signIn, account: added.id, on: place) }
                 break
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
         return true
+    }
+
+    /// Asks the CLIs on `place` again after a check that couldn't tell.
+    func checkSignIns(on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.checkSignIns() }
     }
 
     func renameAgent(_ account: AgentAccount, to name: String, on place: Place) {

@@ -240,9 +240,9 @@ final class DevicesTests: XCTestCase {
         let codex = SignInSpot(place: .mac, cli: .codex, account: "codex")
         func shown(
             _ spot: SignInSpot, _ logins: [LoginRow], state: SignInState = .signedOut,
-            problem: SignInProblem? = nil
+            unchecked: String? = nil, problem: SignInProblem? = nil
         ) -> AccountSignIn {
-            AccountSignIn(spot, state: state, logins: logins, problem: problem)
+            AccountSignIn(spot, state: state, unchecked: unchecked, logins: logins, problem: problem)
         }
         func login(_ id: String, _ stage: LoginStage, account: String? = nil, message: String? = nil) -> LoginRow {
             var row = row(id, stage)
@@ -281,6 +281,14 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(shown(first, broken, problem: refused).problem, "The browser said no.")
         XCTAssertEqual(
             shown(work, failed, problem: SignInProblem(text: "Not reachable", after: "e")).problem, "Not reachable")
+        // The device can't tell: its reason, and Try Again checks again. A
+        // sign-in in progress goes first.
+        let unchecked = AccountSignIn(problem: "No folder.", checksAgain: true)
+        XCTAssertEqual(shown(work, [], state: .unknown, unchecked: "No folder."), unchecked)
+        XCTAssertEqual(shown(work, failed, state: .unknown, unchecked: "No folder."), unchecked)
+        XCTAssertEqual(
+            shown(first, [open], state: .unknown, unchecked: "No folder."), AccountSignIn(login: open))
+        XCTAssertFalse(shown(work, failed).checksAgain)
         // The answer was only late: the sign-in came through, and what
         // became of it counts.
         let late = SignInProblem(text: "Not reachable")

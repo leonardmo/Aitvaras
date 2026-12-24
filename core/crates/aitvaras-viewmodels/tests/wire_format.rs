@@ -413,6 +413,9 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::RetrySignInCheck,
+        },
+        AppMessage::Action {
             action: Action::SetAccess {
                 device: "cd".repeat(32),
                 allowed: true,
@@ -640,6 +643,7 @@ fn remote_messages_as_json() {
                 title: "Codex (Work)".into(),
                 name: "Work".into(),
                 state: SignInState::SignedIn,
+                problem: None,
                 version: Some("1.2.3".into()),
                 models: vec![],
             }],
@@ -656,6 +660,7 @@ fn remote_messages_as_json() {
                 cli: SignInCli::Codex,
                 title: "Codex".into(),
                 state: SignInState::SignedOut,
+                problem: None,
             }],
             logins: vec![LoginRow {
                 account: None,

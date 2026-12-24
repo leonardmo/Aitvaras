@@ -58,7 +58,9 @@ first step:
    Continue) on the right.
 3. A line in the row says what went wrong: it failed or expired (Sign In…
    becomes Try Again), the device didn't answer, or the browser couldn't reach
-   this Mac (the code field opens). Signed in is the row's usual state.
+   this Mac (the code field opens). When the device couldn't tell whether the
+   account is signed in, the line says why and Try Again checks again;
+   "Checking…" shows only while a check runs. Signed in is the row's usual state.
 
 **No history.** The row shows the sign-in in progress or why the last one
 failed. One that was cancelled or worked leaves nothing behind.
