@@ -1193,6 +1193,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setProjectFolder(projectId: String, folder: String?) async throws 
     
     /**
+     * Sets the project's icon on every device; `None` lets Aitvaras pick.
+     */
+    func setProjectGlyph(projectId: String, glyph: String?) async throws 
+    
+    /**
      * Sets what every agent in the project is told (replicated).
      */
     func setProjectInstructions(projectId: String, instructions: String) async throws 
@@ -2922,6 +2927,25 @@ open func setProjectFolder(projectId: String, folder: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_folder(
                         self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(folder)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets the project's icon on every device; `None` lets Aitvaras pick.
+     */
+open func setProjectGlyph(projectId: String, glyph: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_glyph(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(glyph)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7170,6 +7194,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_folder() != 5555) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_glyph() != 4091) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_instructions() != 21939) {

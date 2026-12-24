@@ -9773,6 +9773,15 @@ public struct ProjectRow: Equatable, Hashable {
      * The projects whose files its chats may read, besides its own.
      */
     public var links: [ProjectLink]
+    /**
+     * Its icon, a name of the design set. Empty from an older peer: the
+     * app shows a folder.
+     */
+    public var glyph: String
+    /**
+     * The user chose the icon; otherwise Aitvaras picked it.
+     */
+    public var glyphChosen: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9800,7 +9809,14 @@ public struct ProjectRow: Equatable, Hashable {
          */instructions: String = "", 
         /**
          * The projects whose files its chats may read, besides its own.
-         */links: [ProjectLink] = []) {
+         */links: [ProjectLink] = [], 
+        /**
+         * Its icon, a name of the design set. Empty from an older peer: the
+         * app shows a folder.
+         */glyph: String = "", 
+        /**
+         * The user chose the icon; otherwise Aitvaras picked it.
+         */glyphChosen: Bool = false) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
@@ -9811,6 +9827,8 @@ public struct ProjectRow: Equatable, Hashable {
         self.mirrors = mirrors
         self.instructions = instructions
         self.links = links
+        self.glyph = glyph
+        self.glyphChosen = glyphChosen
     }
 
     
@@ -9838,7 +9856,9 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 runsOn: FfiConverterOptionTypeNewChatsRunOn.read(from: &buf), 
                 mirrors: FfiConverterOptionTypeProjectMirrors.read(from: &buf), 
                 instructions: FfiConverterString.read(from: &buf), 
-                links: FfiConverterSequenceTypeProjectLink.read(from: &buf)
+                links: FfiConverterSequenceTypeProjectLink.read(from: &buf), 
+                glyph: FfiConverterString.read(from: &buf), 
+                glyphChosen: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -9853,6 +9873,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterOptionTypeProjectMirrors.write(value.mirrors, into: &buf)
         FfiConverterString.write(value.instructions, into: &buf)
         FfiConverterSequenceTypeProjectLink.write(value.links, into: &buf)
+        FfiConverterString.write(value.glyph, into: &buf)
+        FfiConverterBool.write(value.glyphChosen, into: &buf)
     }
 }
 

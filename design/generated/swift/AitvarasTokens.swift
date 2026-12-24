@@ -357,6 +357,8 @@ public enum AitvarasTokens {
             public static let content = SwiftUI.Color.token(light: (1, 1, 1, 1), dark: (0.0863, 0.0863, 0.0941, 1))
             /// Tint over the backdrop where the platform has no sidebar material (web, Android without blur).
             public static let sidebarTint = SwiftUI.Color.token(light: (0.9647, 0.9647, 0.9725, 0.62), dark: (0.1176, 0.1176, 0.1255, 0.58))
+            /// A project's box in the sidebar, over the sidebar material: just enough to hold its chats together.
+            public static let sidebarBox = SwiftUI.Color.token(light: (1, 1, 1, 0.6), dark: (0, 0, 0, 0.22))
             /// Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text.
             public static let glass = SwiftUI.Color.token(light: (1, 1, 1, 0.62), dark: (0.1725, 0.1725, 0.1882, 0.58))
             /// Specular rim on the lit (top) edge of glass.

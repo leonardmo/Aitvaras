@@ -3589,6 +3589,27 @@ impl Core {
         Ok(())
     }
 
+    /// Sets the project's icon on every device; `None` lets Aitvaras pick.
+    pub async fn set_project_glyph(
+        &self,
+        project: &str,
+        glyph: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let glyph = match glyph {
+            None => "",
+            Some(name) => {
+                aitvaras_tools::glyphs::known(name).ok_or_else(|| CoreError::Invalid {
+                    message: "That icon isn't in the set.".into(),
+                })?
+            }
+        };
+        self.store
+            .write(move |ctx| ctx.set_project_glyph(project, glyph))
+            .await?;
+        Ok(())
+    }
+
     /// Sets what every agent in the project is told, from the next turn.
     pub async fn set_project_instructions(
         &self,

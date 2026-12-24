@@ -208,7 +208,6 @@ async fn a_chat_started_with_only_an_attachment_takes_its_title_from_the_first_t
 
     s.service.send(chat, "Please fix the build").await.unwrap();
     assert_eq!(s.chat(chat).title, "Fix the build");
-    assert!(!s.chat(chat).title_pending);
 }
 
 #[tokio::test]

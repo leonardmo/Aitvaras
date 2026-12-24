@@ -11820,6 +11820,17 @@ data class ProjectRow (
      * The projects whose files its chats may read, besides its own.
      */
     var `links`: List<ProjectLink> = listOf() 
+    , 
+    /**
+     * Its icon, a name of the design set. Empty from an older peer: the
+     * app shows a folder.
+     */
+    var `glyph`: kotlin.String = "" 
+    , 
+    /**
+     * The user chose the icon; otherwise Aitvaras picked it.
+     */
+    var `glyphChosen`: kotlin.Boolean = false 
     
 ){
     
@@ -11846,6 +11857,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalTypeProjectMirrors.read(buf),
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeProjectLink.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -11859,7 +11872,9 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalTypeNewChatsRunOn.allocationSize(value.`runsOn`) +
             FfiConverterOptionalTypeProjectMirrors.allocationSize(value.`mirrors`) +
             FfiConverterString.allocationSize(value.`instructions`) +
-            FfiConverterSequenceTypeProjectLink.allocationSize(value.`links`)
+            FfiConverterSequenceTypeProjectLink.allocationSize(value.`links`) +
+            FfiConverterString.allocationSize(value.`glyph`) +
+            FfiConverterBoolean.allocationSize(value.`glyphChosen`)
     )
 
     override fun write(value: ProjectRow, buf: ByteBuffer) {
@@ -11873,6 +11888,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalTypeProjectMirrors.write(value.`mirrors`, buf)
             FfiConverterString.write(value.`instructions`, buf)
             FfiConverterSequenceTypeProjectLink.write(value.`links`, buf)
+            FfiConverterString.write(value.`glyph`, buf)
+            FfiConverterBoolean.write(value.`glyphChosen`, buf)
     }
 }
 
