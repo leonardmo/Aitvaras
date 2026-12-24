@@ -2195,23 +2195,29 @@ async fn a_name_or_glyph_the_user_set_meanwhile_stays() {
     }
 }
 
+/// Stop included: it must not start another run.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_first_turn_leaves_the_name_to_the_next() {
-    let launcher = Arc::new(FakeLauncher::default());
-    let (s, chat) = unnamed(&launcher, ANSWER).await;
-    launcher
-        .latest()
-        .emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
-    s.finish_turn(chat, None).await;
-    assert!(s.chat(chat).title_pending);
-    assert!(launcher.name_prompts.lock().unwrap().is_empty());
+async fn a_failed_or_stopped_first_turn_leaves_the_name_to_the_next() {
+    for outcome in [
+        TurnOutcome::UsageLimit { resets_at: None },
+        TurnOutcome::Interrupted,
+    ] {
+        let launcher = Arc::new(FakeLauncher::default());
+        let (s, chat) = unnamed(&launcher, ANSWER).await;
+        launcher.latest().emit(turn_ended(outcome));
+        s.finish_turn(chat, None).await;
+        // The run would start right after the turn's end.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(s.chat(chat).title_pending);
+        assert!(launcher.name_prompts.lock().unwrap().is_empty());
 
-    s.service.send(chat, "go on").await.unwrap();
-    launcher.latest().end_turn();
-    s.finish_turn(chat, None).await;
-    s.wait_until("the name", |s| (!s.chat(chat).title_pending).then_some(()))
-        .await;
-    assert_eq!(s.chat(chat).title, "Recipe");
+        s.service.send(chat, "go on").await.unwrap();
+        launcher.latest().end_turn();
+        s.finish_turn(chat, None).await;
+        s.wait_until("the name", |s| (!s.chat(chat).title_pending).then_some(()))
+            .await;
+        assert_eq!(s.chat(chat).title, "Recipe");
+    }
 }
 
 /// Waits for the question; asking changes nothing in the store.
@@ -2254,10 +2260,15 @@ async fn a_rename_sent_while_the_chat_is_being_named_wins() {
         })
         .await;
     launcher.release_review();
-    s.wait_until("the late name's log entry", |s| {
-        s.all_entries().into_iter().find(|e| e.tool == "chat.name")
-    })
-    .await;
+    let late = s
+        .wait_until("the late name's log entry", |s| {
+            s.all_entries().into_iter().find(|e| e.tool == "chat.name")
+        })
+        .await;
+    assert!(!matches!(
+        late.outcome,
+        aitvaras_model::Outcome::Succeeded { .. }
+    ));
     assert_ne!(s.chat(chat).title, "Basil recipe");
     let renamed = s
         .store

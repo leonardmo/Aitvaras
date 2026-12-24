@@ -283,7 +283,7 @@ impl aitvaras_model::Tool for EditLabel {
         &self,
         _: serde_json::Value,
     ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
-        use aitvaras_store::chats;
+        use aitvaras_store::{StoreError, chats};
 
         let chat = self.chat;
         let edit = self.edit.clone();
@@ -292,10 +292,12 @@ impl aitvaras_model::Tool for EditLabel {
             .write(move |ctx| match edit {
                 LabelEdit::Rename(title) => chats::rename(ctx, chat, &title),
                 LabelEdit::Name(name) => {
-                    // Not when the user or the agent was faster.
-                    if chats::name_pending(ctx, chat, &name.title, name.glyph)?
-                        && let Some(glyph) = name.project_glyph
-                    {
+                    // The user or the agent was faster: nothing changes, and
+                    // the activity log says so.
+                    if !chats::name_pending(ctx, chat, &name.title, name.glyph)? {
+                        return Err(StoreError::Refused("the chat got a name meanwhile"));
+                    }
+                    if let Some(glyph) = name.project_glyph {
                         glyphs::pick_for_project(ctx, chat, glyph)?;
                     }
                     Ok(())

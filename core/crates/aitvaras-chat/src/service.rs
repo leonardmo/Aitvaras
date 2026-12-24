@@ -269,7 +269,8 @@ struct Session {
     flag_reviews: Arc<tokio::sync::Semaphore>,
     /// Held while the chat gets the name its agent didn't give it.
     naming: tokio::sync::Mutex<()>,
-    /// Ends that run: the chat was deleted or the app quits.
+    /// Ends that run: the chat was deleted, moved or got another agent, or
+    /// the app quits.
     naming_ended: CancellationToken,
     /// The agent was asked to name the chat. Asking again would start it
     /// anew for the call's grant, so [`ChatService::name_if_pending`] does
@@ -1983,6 +1984,7 @@ impl ChatService {
             let session = lock(&self.sessions).remove(&chat);
             if let Some(session) = session {
                 session.flag_reviews.close();
+                session.naming_ended.cancel();
                 let _launching = session.launching.lock().await;
                 self.detach(&session).await;
             }
@@ -3049,7 +3051,8 @@ impl ChatService {
                     }
                 }
                 self.store.announce(Change::Chat(chat));
-                if at_end {
+                // Not after Stop, which must not start another run.
+                if matches!(outcome, TurnOutcome::Completed) {
                     self.name_if_pending(session);
                 }
                 // Kicks the queue, which waits while the compaction runs.
