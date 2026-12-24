@@ -905,6 +905,39 @@ async fn devices_with_a_screen_tell_about_new_and_removed_ones() {
     assert_eq!(server.said(), Vec::<String>::new());
 }
 
+/// A phone that rests is told at once of a device that waits for its yes,
+/// and where a device is reached now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_hears_at_once_who_waits_and_where_others_are() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    mac.says("New device: \u{201c}Server\u{201d}").await;
+    mac.core.set_resting(true);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    // Another device's: the server keeps its own up to date itself.
+    let other = "ab".repeat(32);
+    let addr: std::net::SocketAddr = "192.0.2.7:4711".parse().unwrap();
+    let id = other.clone();
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.record_addrs(&id, &[addr]))
+        .await
+        .unwrap();
+    // Nothing here syncs for the Mac, which would hide it.
+    eventually(async || {
+        let known = |conn: &_| devices::addresses(conn, &other);
+        mac.core.store().read(known).unwrap() == [addr]
+    })
+    .await;
+
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let waits = "\u{201c}Phone\u{201d} waits for your OK";
+    eventually(async || mac.said().iter().any(|t| t == waits)).await;
+}
+
 #[derive(Default)]
 struct Groups(std::sync::Mutex<Vec<GroupView>>);
 

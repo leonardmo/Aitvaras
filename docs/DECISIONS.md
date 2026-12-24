@@ -211,12 +211,12 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   whose app isn't on screen says that it rests. From then on only the other
   device checks, about every two minutes (a sleeping phone's own timers
   stand still), and it sends only what can become a notification, and at
-  once that a device was added or removed. The rest waits until the phone
-  is in use again or asks by itself, about every 15 minutes. A device can
-  say this only of itself, over its own connection. It opens nothing and
-  keeps nothing open: removing a resting device cuts it off at once. A
-  device on an older version doesn't know it and goes on checking every few
-  seconds.
+  once what changes about the user's devices: one waits for a yes, was let
+  in or removed, or is reached elsewhere. The rest waits until the phone is
+  in use again or asks by itself, about every 15 minutes. A device can say
+  this only of itself, over its own connection. It opens nothing and keeps
+  nothing open: removing a resting device cuts it off at once. A device on
+  an older version doesn't know it and goes on checking every few seconds.
 - **No push service.** A phone hears from its devices over its own
   connection. Google's push service would need a secret server key: a relay
   run by the maintainer (against D4), or a Google project per user. It may

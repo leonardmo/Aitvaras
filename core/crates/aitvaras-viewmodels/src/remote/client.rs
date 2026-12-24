@@ -133,18 +133,6 @@ pub struct RemoteClient {
     nudge: watch::Sender<u64>,
 }
 
-/// The devices that count and those that were removed, as this one knows
-/// them: what a resting device has to hear of at once.
-type Standings = (Vec<String>, Vec<String>);
-
-fn standings(conn: &rusqlite::Connection) -> Result<Standings, aitvaras_store::StoreError> {
-    let mut paired = devices::paired(conn)?;
-    let mut removed = devices::removed(conn)?;
-    paired.sort_unstable();
-    removed.sort_unstable();
-    Ok((paired, removed))
-}
-
 impl std::fmt::Debug for RemoteClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteClient").finish_non_exhaustive()
@@ -691,33 +679,28 @@ impl RemoteClient {
 
     async fn background(self: Arc<Self>, mut changes: broadcast::Receiver<Change>) {
         // What each device was last told of the others.
-        let mut told: HashMap<DeviceId, Standings> = HashMap::new();
+        let mut told: HashMap<DeviceId, [u8; 32]> = HashMap::new();
+        let mut resting = self.mesh.resting();
         loop {
             let store = self.store.clone();
-            let now = tokio::task::spawn_blocking(move || store.read(standings).ok()).await;
+            let now = tokio::task::spawn_blocking(move || store.read(devices::digest).ok()).await;
             let now = now.unwrap_or_default();
             for device in self.paired() {
                 // A resting device syncs by itself, rarely and once it's in
-                // use again. It's only asked after it connected, and when a
-                // device was added or removed.
-                let link = self.link(&device);
-                let answered = matches!(link, Some(DeviceLink::Online | DeviceLink::UpdateNeeded));
-                if answered
-                    && now.is_some()
+                // use again. It's only asked after it connected, and when
+                // something about the devices changed: one waits for the
+                // user's yes, was let in or removed, or moved.
+                if now.is_some()
                     && told.get(&device) == now.as_ref()
+                    && self.link(&device) != Some(DeviceLink::Offline)
                     && self.mesh.resting().borrow().contains(&device)
                 {
                     continue;
                 }
-                self.check(device).await;
-                match (self.link(&device), &now) {
-                    (Some(DeviceLink::Online | DeviceLink::UpdateNeeded), Some(now)) => {
-                        told.insert(device, now.clone());
-                    }
-                    _ => {
-                        told.remove(&device);
-                    }
-                }
+                match (self.check(device).await, now) {
+                    (true, Some(now)) => told.insert(device, now),
+                    _ => told.remove(&device),
+                };
                 if self.link(&device) == Some(DeviceLink::Online) {
                     self.deliver_kept(device).await;
                 }
@@ -730,6 +713,12 @@ impl RemoteClient {
             tokio::select! {
                 () = tick => {}
                 () = self.kick.notified() => {}
+                // One whose connection ended rests no more; it's asked again
+                // once it's back, since it may have been updated.
+                Ok(()) = resting.changed() => {
+                    let resting = resting.borrow_and_update();
+                    told.retain(|device, _| resting.contains(device));
+                }
                 change = changes.recv() => match change {
                     Ok(Change::Projects | Change::Grants | Change::McpServers | Change::Devices)
                     | Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -744,7 +733,8 @@ impl RemoteClient {
     }
 
     /// Versions, status (for the name) and a sync round with `device`.
-    async fn check(&self, device: DeviceId) {
+    /// Whether it now has all this one could tell it.
+    async fn check(&self, device: DeviceId) -> bool {
         let client = PeerClient::new(self.mesh.clone(), device, SYNC_DEADLINE);
         let compat = match client.hello_with_protocol(&self.app_version).await {
             Ok((version, compat, theirs)) => {
@@ -760,17 +750,17 @@ impl RemoteClient {
             }
             Err(e) => {
                 let _ = self.unreachable(&device, &e);
-                return;
+                return false;
             }
         };
         if compat == Compatibility::UpdateNeeded {
             self.set_link(&device, DeviceLink::UpdateNeeded);
-            return;
+            return true;
         }
         let report = client.status().await;
         if let Err(e @ ProtocolError::NotAccepted) = &report {
             let _ = self.unreachable(&device, e);
-            return;
+            return false;
         }
         if let Ok(report) = &report {
             self.remember_report(device, report);
@@ -796,9 +786,13 @@ impl RemoteClient {
             });
         }
         match client.sync(&self.store).await {
-            Ok(_) => self.set_link(&device, DeviceLink::Online),
+            Ok(_) => {
+                self.set_link(&device, DeviceLink::Online);
+                true
+            }
             Err(e) => {
                 let _ = self.unreachable(&device, &e);
+                false
             }
         }
     }

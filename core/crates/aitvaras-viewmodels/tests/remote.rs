@@ -158,6 +158,8 @@ enum Intercept {
     },
     /// Hands the first start of a chat to the test instead of the core.
     TakeStart(Mutex<Option<tokio::sync::oneshot::Sender<aitvaras_mesh::Incoming>>>),
+    /// While set, sync requests fail.
+    FailSync(Arc<std::sync::atomic::AtomicBool>),
     /// Keeps a copy of every request.
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
 }
@@ -241,6 +243,14 @@ async fn peer_with(
                     };
                     let reply = Envelope { protocol, body };
                     incoming.reply(serde_json::to_vec(&reply).unwrap());
+                } else if let Intercept::FailSync(fail) = &intercept
+                    && body.contains("\"syncPu")
+                    && fail.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let failed = Response::Error {
+                        message: "disk full".into(),
+                    };
+                    incoming.reply(Envelope::new(failed).encode());
                 } else if matches!(intercept, Intercept::Before17)
                     && (body.contains("\"startChatWithModel\"")
                         || body.contains("\"startChatWithOptions\"")
@@ -4328,11 +4338,84 @@ async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
         .collect();
     assert!(sent.is_empty(), "{sent:#?}");
 
+    // Connected anew, it may have been updated: it's asked once.
+    phone.mesh.set_resting(false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    phone.mesh.set_resting(true);
+    eventually("asked for its version", || {
+        let requests = requests.lock().unwrap();
+        requests
+            .iter()
+            .any(|body| String::from_utf8_lossy(body).contains("\"hello\""))
+    })
+    .await;
+
     let gone = device(3).to_hex();
     server.core.unpair(&gone).await.unwrap();
     eventually("the phone knows that it's gone", || {
         let standing = |c: &_| aitvaras_store::devices::standing(c, &gone);
         phone.core.store().read(standing).unwrap() == aitvaras_store::devices::Standing::Removed
+    })
+    .await;
+}
+
+/// A removal the resting device couldn't take is told again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_is_told_again_what_it_failed_to_take() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let mac = peer(&net, 3, false, None, window).await;
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let phone = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("phone")),
+        Vec::new(),
+        Intercept::FailSync(fail.clone()),
+    )
+    .await;
+    for other in [&mac, &phone] {
+        let link = server.mesh.open_pairing().encode();
+        other.core.pair(&link).await.unwrap();
+    }
+    approving::let_in(&mac.core, &phone.core).await;
+    phone.core.set_resting(true);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let gone = device(3).to_hex();
+    server.core.unpair(&gone).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    // The next round, whatever starts it.
+    server.core.create_project("Garden").await.unwrap();
+    eventually("the phone knows that it's gone", || {
+        let standing = |c: &_| aitvaras_store::devices::standing(c, &gone);
+        phone.core.store().read(standing).unwrap() == aitvaras_store::devices::Standing::Removed
+    })
+    .await;
+}
+
+/// What the user changed just before locking the phone doesn't wait for its
+/// next look.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_change_before_resting_still_goes_out() {
+    let (server, phone, _net) = pair(None, Duration::from_secs(60)).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let web = aitvaras_model::settings::id::WEB_ACCESS;
+    phone
+        .core
+        .set_setting(web, None, Some("false"), None)
+        .await
+        .unwrap();
+    phone.core.set_resting(true);
+    eventually("the server knows", || {
+        let read = |c: &_| aitvaras_store::settings::value(c, web, None);
+        server.core.store().read(read).unwrap() == serde_json::json!(false)
     })
     .await;
 }
