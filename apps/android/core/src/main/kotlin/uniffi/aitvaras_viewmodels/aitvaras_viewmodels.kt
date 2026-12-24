@@ -8152,6 +8152,11 @@ data class AgentAccount (
     var `state`: SignInState
     , 
     /**
+     * Why the last check couldn't tell ([`CliRow::problem`]).
+     */
+    var `problem`: kotlin.String?
+    , 
+    /**
      * The CLI's version, once read.
      */
     var `version`: kotlin.String?
@@ -8182,6 +8187,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterString.read(buf),
             FfiConverterTypeSignInState.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterSequenceTypeChatModel.read(buf),
         )
     }
@@ -8192,6 +8198,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterTypeSignInState.allocationSize(value.`state`) +
+            FfiConverterOptionalString.allocationSize(value.`problem`) +
             FfiConverterOptionalString.allocationSize(value.`version`) +
             FfiConverterSequenceTypeChatModel.allocationSize(value.`models`)
     )
@@ -8202,6 +8209,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`name`, buf)
             FfiConverterTypeSignInState.write(value.`state`, buf)
+            FfiConverterOptionalString.write(value.`problem`, buf)
             FfiConverterOptionalString.write(value.`version`, buf)
             FfiConverterSequenceTypeChatModel.write(value.`models`, buf)
     }
@@ -9264,6 +9272,13 @@ data class CliRow (
     var `title`: kotlin.String
     , 
     var `state`: SignInState
+    , 
+    /**
+     * Why the last check couldn't tell, in words for the user; the state is
+     * [`SignInState::Unknown`] then. Not a state of its own: an older device
+     * can't read one it doesn't know.
+     */
+    var `problem`: kotlin.String?
     
 ){
     
@@ -9283,19 +9298,22 @@ public object FfiConverterTypeCliRow: FfiConverterRustBuffer<CliRow> {
             FfiConverterTypeSignInCli.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeSignInState.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: CliRow) = (
             FfiConverterTypeSignInCli.allocationSize(value.`cli`) +
             FfiConverterString.allocationSize(value.`title`) +
-            FfiConverterTypeSignInState.allocationSize(value.`state`)
+            FfiConverterTypeSignInState.allocationSize(value.`state`) +
+            FfiConverterOptionalString.allocationSize(value.`problem`)
     )
 
     override fun write(value: CliRow, buf: ByteBuffer) {
             FfiConverterTypeSignInCli.write(value.`cli`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterTypeSignInState.write(value.`state`, buf)
+            FfiConverterOptionalString.write(value.`problem`, buf)
     }
 }
 
@@ -19049,7 +19067,7 @@ enum class SignInState {
      */
     API_KEY,
     /**
-     * Not checked yet, or the check didn't answer.
+     * Not checked yet, or the check failed: the row's `problem` says which.
      */
     UNKNOWN;
 

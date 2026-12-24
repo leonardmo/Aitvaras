@@ -622,6 +622,9 @@ pub enum Action {
     CancelLogin {
         login: String,
     },
+    /// Checks the sign-ins again after a check that couldn't tell. Asked
+    /// only of a device that reported such a problem, so it knows this.
+    RetrySignInCheck,
     /// What moving the chat to `to` would do.
     PreviewMove {
         chat: String,

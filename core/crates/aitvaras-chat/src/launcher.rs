@@ -115,13 +115,14 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         })
     }
 
-    /// How to start the Auto reviewer (D33) for a chat whose agent is
-    /// `kind`: a one-shot run of the same agent, account and model, so a
-    /// review goes only where the chat already goes. Each call of the
+    /// How to start the Auto reviewer (D33) for a chat on `backend` that
+    /// runs `model` (empty: the CLI's default): a one-shot run of the same
+    /// agent, account and model, so a review goes only where the chat
+    /// already goes. Each call of the
     /// returned launch is a fresh run, not yet started
     /// ([`aitvaras_review::agent::Launch`]). `None` where this launcher has
     /// no reviewer: Auto falls back to D30's rules there.
-    fn reviewer(&self, _backend: &Backend) -> Option<aitvaras_review::agent::Launch> {
+    fn reviewer(&self, _backend: &Backend, _model: &str) -> Option<aitvaras_review::agent::Launch> {
         None
     }
 
@@ -346,9 +347,10 @@ impl Launcher for CliLauncher {
             .await
     }
 
-    fn reviewer(&self, backend: &Backend) -> Option<aitvaras_review::agent::Launch> {
+    fn reviewer(&self, backend: &Backend, model: &str) -> Option<aitvaras_review::agent::Launch> {
         let kind = backend.kind;
-        let launcher = Arc::new(self.for_account(kind, backend.account()).ok()?);
+        let launcher = self.for_account(kind, backend.account()).ok()?;
+        let launcher = Arc::new(launcher.on_model(model));
         Some(Box::new(move || {
             let launcher = Arc::clone(&launcher);
             Box::pin(async move {
@@ -361,6 +363,15 @@ impl Launcher for CliLauncher {
 }
 
 impl CliLauncher {
+    /// This launcher with a chat's model, checked as for the chat's own
+    /// launch.
+    fn on_model(mut self, model: &str) -> Self {
+        if aitvaras_agents::models::safe_value(model) {
+            self.model = Some(model.to_owned());
+        }
+        self
+    }
+
     /// This launcher for one account: its own CLI home, made if missing.
     fn for_account(&self, kind: AgentKind, account: Option<&str>) -> Result<Self, LaunchError> {
         let mut launcher = self.clone();
@@ -948,6 +959,66 @@ mod tests {
         assert_eq!(launcher.review_spec().unwrap().cwd, spec.cwd);
         std::fs::write(spec.cwd.join("left-behind"), "").unwrap();
         assert!(launcher.review_spec().is_err());
+    }
+
+    /// The reviewer and the naming run use the chat's model (D33), never one
+    /// the CLI could read as an option.
+    #[test]
+    fn a_review_runs_on_the_chats_model() {
+        let launcher = CliLauncher::from_environment();
+        let spec = |model: &str| launcher.clone().on_model(model).review_spec().unwrap();
+        let own = spec("the-chats-model");
+        assert_eq!(own.model.as_deref(), Some("the-chats-model"));
+        let args = claude::arguments(&own, &SessionStart::New);
+        assert!(args.windows(2).any(|w| w == ["--model", "the-chats-model"]));
+        for model in ["", "--dangerously-skip-permissions", "a b"] {
+            assert_eq!(spec(model).model, None, "{model:?}");
+        }
+    }
+
+    /// The same from the reviewer's launch to the CLI's own arguments, for
+    /// the first account and a further one.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_reviewers_cli_gets_the_chats_model() {
+        use aitvaras_review::Model;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, home] = ["bin", "home"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let claude = bin.join("claude");
+        std::fs::write(
+            &claude,
+            "#!/bin/sh\necho \"$@\" > \"$CLAUDE_CONFIG_DIR/got\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.clone());
+        launcher.parent_env = vec![
+            ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+        ];
+        for (backend, cli_home) in [
+            ("claude", home.join(launch::CLAUDE_HOME)),
+            (
+                "claude@a1",
+                launch::account_home(&home, AgentKind::Claude, "a1").unwrap(),
+            ),
+        ] {
+            let backend = Backend::parse(backend).unwrap();
+            let run = launcher.reviewer(&backend, "the-chats-model").unwrap();
+            // The script ends without a word, so there is no answer.
+            let asked = aitvaras_review::agent::OneShot::new(run);
+            assert!(asked.ask("Say yes.".to_owned()).await.is_err());
+            let got = std::fs::read_to_string(cli_home.join("got")).unwrap();
+            assert!(got.contains("--model the-chats-model"), "{got}");
+        }
     }
 
     #[test]

@@ -184,8 +184,8 @@ issues from that app that are still wanted.
   title and a glyph name (`design/components/shell-and-sidebar.md`).
   - **An agent can skip the call,** so after a turn that left the chat
     unnamed Aitvaras names it, by what it turned out to be about: it asks the
-    chat's own agent once more, in a run without tools that gets only the
-    messages as data. Without a usable answer (offline, a limit, a small local
+    chat's own agent once more, on the chat's model, in a run without tools
+    that gets only the messages as data. Without a usable answer (offline, a limit, a small local
     model) the words used most name the chat, with no model at all. This is
     the only separate run for titles, and a chat that has a name never
     causes one.

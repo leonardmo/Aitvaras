@@ -21,7 +21,7 @@ struct AgentsGroup: View {
         Group {
             SettingsGroup(title: "Agents") {
                 ForEach(accounts, id: \.id) { account in
-                    row(account.title, hint(account), account.agent.signIn, account.id, account.state) {
+                    row(account.title, hint(account), account.agent.signIn, account.id, account.state, account.problem) {
                         Menu {
                             Button("Rename…") { renaming = account }
                             Button("Remove…", role: .destructive) { removing = account }
@@ -44,7 +44,8 @@ struct AgentsGroup: View {
             }
             if let gitHub, gitHub.state != .missing {
                 SettingsGroup(title: "GitHub") {
-                    row(gitHub.title, "For pull requests and private repositories.", .gitHub, nil, gitHub.state) {}
+                    row(gitHub.title, "For pull requests and private repositories.", .gitHub, nil, gitHub.state,
+                        gitHub.problem) {}
                 }
             }
         }
@@ -71,16 +72,17 @@ struct AgentsGroup: View {
 
     private func row(
         _ title: String, _ hint: String, _ cli: SignInCli, _ account: String?, _ state: SignInState,
-        @ViewBuilder options: () -> some View
+        _ unchecked: String?, @ViewBuilder options: () -> some View
     ) -> some View {
         let spot = SignInSpot(place: place, cli: cli, account: account)
-        let signIn = AccountSignIn(spot, state: state, logins: logins, problem: session.signInProblems[spot])
+        let signIn = AccountSignIn(spot, state: state, unchecked: unchecked, logins: logins, problem: session.signInProblems[spot])
         let card = signIn.login.flatMap { device?.card(forLogin: $0.id) }
         return AccountRow(
             title: title, hint: hint, state: state, signIn: signIn, starting: session.signInsStarting.contains(spot),
             device: session.name(of: place), relayProblem: signIn.login.flatMap { device?.relays.problems[$0.id] },
             actions: SignInActions(
                 start: { session.signIn(cli, account: account, on: place) },
+                checkAgain: { session.checkSignIns(on: place) },
                 cancel: { session.cancelSignIn($0, at: spot) },
                 openBrowser: { login in Task { await session.openSignIn(login, on: place) } },
                 openCodePage: { session.openCodePage($0) },
