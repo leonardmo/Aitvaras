@@ -1678,7 +1678,10 @@ async fn a_turn_in_trouble_shows_in_its_panel_and_the_list() {
     core.set_chat_agent(&chat, ChatAgent::ClaudeCode, "", "")
         .await
         .unwrap();
-    let switched = || list.get(&chat).is_some_and(|c| c.agent_title.contains("Claude"));
+    let switched = || {
+        list.get(&chat)
+            .is_some_and(|c| c.agent_title.contains("Claude"))
+    };
     list.deliveries.until(switched).await;
     agent.emit(AgentEvent::Retrying {
         cause: RetryCause::Network,
