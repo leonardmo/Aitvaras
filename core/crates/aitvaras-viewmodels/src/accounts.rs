@@ -67,6 +67,9 @@ pub struct AgentAccount {
     /// The user's name for it; empty when they gave none.
     pub name: String,
     pub state: SignInState,
+    /// Why the last check couldn't tell ([`CliRow::problem`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
     /// The CLI's version, once read.
     pub version: Option<String>,
     /// The models it offers, once read.
@@ -105,11 +108,13 @@ pub(crate) fn load(
             .as_ref()
             .and_then(|read| serde_json::from_str(&read.models).ok())
             .unwrap_or_default();
+        let checked = logins.account_check(&account.id);
         rows.push(AgentAccount {
             agent: ChatAgent::of(backend.kind),
             title: aitvaras_chat::backend_title(conn, &backend)?,
             name: account.name,
-            state: logins.account_state(&account.id),
+            state: checked.state,
+            problem: checked.problem,
             version: read
                 .map(|read| read.version)
                 .filter(|version| !version.is_empty()),

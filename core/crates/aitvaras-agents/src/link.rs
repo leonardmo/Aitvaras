@@ -13,6 +13,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::error::AgentError;
 use crate::event::AgentEvent;
@@ -39,6 +40,9 @@ pub(crate) trait Protocol: Send + 'static {
         None
     }
     fn on_frame(&mut self, frame: Value, out: &mut Out);
+    /// Whether the frame shows that the agent gets on: not an answer to
+    /// what Aitvaras asked, nor a retry.
+    fn is_sign(&self, frame: &Value) -> bool;
     /// The CLI closed its output.
     fn on_closed(&mut self, out: &mut Out);
 }
@@ -52,6 +56,7 @@ pub(crate) struct Link<P> {
     events_tx: mpsc::UnboundedSender<AgentEvent>,
     events_rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
     reader: JoinHandle<()>,
+    last_sign: Arc<Mutex<Option<Instant>>>,
     exited: AtomicBool,
 }
 
@@ -75,11 +80,13 @@ impl<P: Protocol> Link<P> {
         let state = Arc::new(Mutex::new(protocol));
         let waiters: Arc<Mutex<Waiters>> = Arc::default();
         let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let last_sign = Arc::default();
         let reader = tokio::spawn(read_loop(
             Arc::clone(&transport),
             Arc::clone(&state),
             Arc::clone(&waiters),
             events_tx.clone(),
+            Arc::clone(&last_sign),
         ));
         Self {
             transport,
@@ -88,6 +95,7 @@ impl<P: Protocol> Link<P> {
             events_tx,
             events_rx: tokio::sync::Mutex::new(events_rx),
             reader,
+            last_sign,
             exited: AtomicBool::new(false),
         }
     }
@@ -143,6 +151,10 @@ impl<P: Protocol> Link<P> {
         Some(event)
     }
 
+    pub fn last_sign(&self) -> Option<Instant> {
+        *lock(&self.last_sign)
+    }
+
     pub async fn close(&self) {
         self.transport.close().await;
     }
@@ -159,6 +171,7 @@ async fn read_loop<P: Protocol>(
     state: Arc<Mutex<P>>,
     waiters: Arc<Mutex<Waiters>>,
     events: mpsc::UnboundedSender<AgentEvent>,
+    last_sign: Arc<Mutex<Option<Instant>>>,
 ) {
     let mut garbage = 0;
     loop {
@@ -176,6 +189,9 @@ async fn read_loop<P: Protocol>(
             }
             continue;
         };
+        if lock(&state).is_sign(&frame) {
+            *lock(&last_sign) = Some(Instant::now());
+        }
         let mut out = Out::default();
         let advisory = lock(&state).advisory(&frame);
         if let Some(reply) = advisory {

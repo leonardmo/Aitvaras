@@ -89,7 +89,7 @@ pub use demo::DemoAction;
 pub use error::CoreError;
 pub use folders::{FolderEntry, FolderListing};
 pub use links::ProjectLink;
-pub use logins::{CliRow, LoginRow, LoginStage, SignInCli, SignInState};
+pub use logins::{Checked, CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
     McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
@@ -126,7 +126,8 @@ pub use transcript::{
     TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
-    ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
+    ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, StuckKind, TurnActivity,
+    TurnPhase, TurnStuck,
 };
 pub use turn_facts::{CheckResult, FileChange};
 pub use turn_flow::{

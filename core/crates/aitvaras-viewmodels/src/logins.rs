@@ -33,6 +33,8 @@ use crate::error::CoreError;
 pub const LOGIN_TOOL: &str = "agent.login";
 /// How long a login may take from the request to the callback.
 pub const LOGIN_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// How long a CLI's own status command may take.
+const CHECK_WITHIN: Duration = Duration::from_secs(15);
 /// How long a CLI's own sign-out may take.
 pub(crate) const SIGN_OUT_WITHIN: Duration = Duration::from_secs(15);
 /// How long an account's last sign-in stays listed after it ended, so its
@@ -84,7 +86,7 @@ pub enum SignInState {
     /// Signed in with an API key instead of a subscription login. Aitvaras
     /// uses API keys only when the user added one (D13).
     ApiKey,
-    /// Not checked yet, or the check didn't answer.
+    /// Not checked yet, or the check failed: the row's `problem` says which.
     Unknown,
 }
 
@@ -95,6 +97,40 @@ pub struct CliRow {
     pub cli: SignInCli,
     pub title: String,
     pub state: SignInState,
+    /// Why the last check couldn't tell, in words for the user; the state is
+    /// [`SignInState::Unknown`] then. Not a state of its own: an older device
+    /// can't read one it doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// What a check found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checked {
+    pub state: SignInState,
+    /// Why it couldn't tell, in words for the user.
+    pub problem: Option<String>,
+}
+
+impl Checked {
+    fn failed(why: &str) -> Self {
+        Checked {
+            state: SignInState::Unknown,
+            problem: Some(format!(
+                "The sign-in couldn't be checked: {}.",
+                why.trim_end_matches('.')
+            )),
+        }
+    }
+}
+
+impl From<SignInState> for Checked {
+    fn from(state: SignInState) -> Self {
+        Checked {
+            state,
+            problem: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,8 +223,9 @@ pub trait LoginRunner: Send + Sync + std::fmt::Debug {
     fn prepare(&self, _cli: LoginCli, _account: Option<&str>) -> Result<(), String> {
         Ok(())
     }
-    /// Whether the CLI is installed and that account signed in.
-    async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState;
+    /// Whether the CLI is installed and that account signed in, or why that
+    /// can't be told.
+    async fn check(&self, cli: LoginCli, account: Option<&str>) -> Checked;
     /// Runs the CLI's own sign-out for the account.
     async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> SignOut;
 }
@@ -213,6 +250,8 @@ pub struct InstalledLogins {
     parent_env: Vec<(String, String)>,
     home: Option<PathBuf>,
     keep_first: bool,
+    /// [`CHECK_WITHIN`], shorter in a test.
+    check_within: Duration,
 }
 
 impl InstalledLogins {
@@ -221,6 +260,7 @@ impl InstalledLogins {
             parent_env: std::env::vars().collect(),
             home: std::env::var_os("HOME").map(PathBuf::from),
             keep_first: false,
+            check_within: CHECK_WITHIN,
         }
     }
 
@@ -230,6 +270,7 @@ impl InstalledLogins {
             parent_env,
             home,
             keep_first: false,
+            check_within: CHECK_WITHIN,
         }
     }
 
@@ -343,21 +384,21 @@ impl LoginRunner for InstalledLogins {
         }
     }
 
-    async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState {
+    async fn check(&self, cli: LoginCli, account: Option<&str>) -> Checked {
         let Some(program) = self.program(cli) else {
-            return SignInState::Missing;
+            return SignInState::Missing.into();
         };
         let env = match self.env(cli, account) {
             Ok(env) => env,
             // Its Sign In says why it has no home.
-            Err(_) if self.never_used(cli, account) => return SignInState::SignedOut,
-            Err(_) => return SignInState::Unknown,
+            Err(_) if self.never_used(cli, account) => return SignInState::SignedOut.into(),
+            Err(why) => return Checked::failed(&why),
         };
-        if cli
-            .agent()
-            .is_some_and(|kind| aitvaras_agents::cli_home::clean_for(kind, &env).is_err())
+        // The CLI never runs on a home that couldn't be cleaned (#396).
+        if let Some(kind) = cli.agent()
+            && let Err(error) = aitvaras_agents::cli_home::clean_for(kind, &env)
         {
-            return SignInState::Unknown;
+            return Checked::failed(&error.to_string());
         }
         let mut command = tokio::process::Command::new(program);
         default_signals(command.as_std_mut());
@@ -370,8 +411,12 @@ impl LoginRunner for InstalledLogins {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .output();
-        let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(15), output).await else {
-            return SignInState::Unknown;
+        let output = match tokio::time::timeout(self.check_within, output).await {
+            Ok(Ok(output)) => output,
+            Ok(Err(error)) => {
+                return Checked::failed(&format!("{} didn't start: {error}", cli.title()));
+            }
+            Err(_) => return Checked::failed(&format!("{} didn't answer", cli.title())),
         };
         // The same classifiers as the agent setup check, so an API key is
         // never shown as a subscription login (D13).
@@ -388,15 +433,19 @@ impl LoginRunner for InstalledLogins {
                     SignInState::SignedIn
                 } else {
                     SignInState::SignedOut
-                };
+                }
+                .into();
             }
         };
         match setup {
-            SetupState::Ready { .. } => SignInState::SignedIn,
-            SetupState::ApiKey { .. } => SignInState::ApiKey,
-            SetupState::SignedOut { .. } => SignInState::SignedOut,
-            SetupState::Missing => SignInState::Missing,
-            _ => SignInState::Unknown,
+            SetupState::Ready { .. } => SignInState::SignedIn.into(),
+            SetupState::ApiKey { .. } => SignInState::ApiKey.into(),
+            SetupState::SignedOut { .. } => SignInState::SignedOut.into(),
+            SetupState::Missing => SignInState::Missing.into(),
+            SetupState::Unusable { reason } => Checked::failed(&reason),
+            SetupState::Incompatible { .. } => {
+                Checked::failed(&format!("{} is too old", cli.title()))
+            }
         }
     }
 }
@@ -421,7 +470,7 @@ struct Entry {
 
 struct Inner {
     /// Per account id, as last checked.
-    accounts: HashMap<String, SignInState>,
+    accounts: HashMap<String, Checked>,
     entries: HashMap<String, Entry>,
     order: Vec<String>,
     clis: Vec<CliRow>,
@@ -487,6 +536,7 @@ impl Logins {
                 cli: *cli,
                 title: cli.login().title().to_owned(),
                 state: SignInState::Unknown,
+                problem: None,
             })
             .collect();
         Arc::new(Logins {
@@ -547,13 +597,13 @@ impl Logins {
             .collect()
     }
 
-    /// An account's sign-in state, as last checked.
-    pub(crate) fn account_state(&self, id: &str) -> SignInState {
+    /// An account's sign-in, as last checked.
+    pub(crate) fn account_check(&self, id: &str) -> Checked {
         self.lock()
             .accounts
             .get(id)
-            .copied()
-            .unwrap_or(SignInState::Unknown)
+            .cloned()
+            .unwrap_or(SignInState::Unknown.into())
     }
 
     pub(crate) fn installed(&self, cli: LoginCli) -> bool {
@@ -642,12 +692,12 @@ impl Logins {
         for (cli, own) in asked {
             let runner = self.runner.clone();
             checks.spawn(async move {
-                let state = runner.check(cli.login(), own.as_deref()).await;
-                (cli, own, state)
+                let found = runner.check(cli.login(), own.as_deref()).await;
+                (cli, own, found)
             });
         }
         while let Some(done) = checks.join_next().await {
-            let Ok((cli, own, state)) = done else {
+            let Ok((cli, own, found)) = done else {
                 continue;
             };
             let mut inner = self.lock();
@@ -659,13 +709,14 @@ impl Logins {
             if own.is_none()
                 && let Some(row) = inner.clis.iter_mut().find(|row| row.cli == cli)
             {
-                row.state = state;
+                row.state = found.state;
+                row.problem = found.problem.clone();
             }
             for backend in &known {
                 if backend.account() == own.as_deref()
                     && crate::accounts::sign_in_cli(backend) == cli
                 {
-                    inner.accounts.insert(backend.name(), state);
+                    inner.accounts.insert(backend.name(), found.clone());
                 }
             }
             drop(inner);
@@ -678,6 +729,27 @@ impl Logins {
         inner.checked = Some(Instant::now());
         drop(inner);
         self.bump();
+    }
+
+    /// Checks again after a check that couldn't tell: those rows say they are
+    /// being checked until it answers. Nothing to do when none failed, so
+    /// asking twice runs it once.
+    pub(crate) fn retry(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
+        let mut failed = false;
+        {
+            let mut inner = self.lock();
+            for row in &mut inner.clis {
+                failed |= row.problem.take().is_some();
+            }
+            for account in inner.accounts.values_mut() {
+                failed |= account.problem.take().is_some();
+            }
+        }
+        if failed {
+            self.bump();
+            let logins = self.clone();
+            runtime.spawn(async move { logins.refresh(true).await });
+        }
     }
 
     /// Records a request from `owner`; the login starts when its card is
@@ -775,9 +847,10 @@ impl Logins {
                     && let Some(row) = inner.clis.iter_mut().find(|row| row.cli == cli)
                 {
                     row.state = SignInState::Unknown;
+                    row.problem = None;
                 }
                 if let Some(state) = account.and_then(|id| inner.accounts.get_mut(&id)) {
-                    *state = SignInState::Unknown;
+                    *state = SignInState::Unknown.into();
                 }
             }
         }
@@ -1137,15 +1210,15 @@ mod tests {
             ("gh", "", 1),
         ]);
         assert_eq!(
-            logins.check(LoginCli::Codex, None).await,
+            logins.check(LoginCli::Codex, None).await.state,
             SignInState::ApiKey
         );
         assert_eq!(
-            logins.check(LoginCli::ClaudeCode, None).await,
+            logins.check(LoginCli::ClaudeCode, None).await.state,
             SignInState::ApiKey
         );
         assert_eq!(
-            logins.check(LoginCli::GitHub, None).await,
+            logins.check(LoginCli::GitHub, None).await.state,
             SignInState::SignedOut
         );
     }
@@ -1164,7 +1237,7 @@ mod tests {
         .unwrap();
         assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
         assert_eq!(
-            logins.check(LoginCli::Codex, None).await,
+            logins.check(LoginCli::Codex, None).await.state,
             SignInState::SignedIn
         );
     }
@@ -1191,7 +1264,7 @@ mod tests {
             SignOut::Done
         );
         plant();
-        let check = logins.check(LoginCli::ClaudeCode, account).await;
+        let check = logins.check(LoginCli::ClaudeCode, account).await.state;
         assert_eq!(check, SignInState::SignedIn);
         std::fs::write(&state, "{").unwrap();
         assert_ne!(
@@ -1199,7 +1272,9 @@ mod tests {
             SignOut::Done
         );
         let check = logins.check(LoginCli::ClaudeCode, account).await;
-        assert_eq!(check, SignInState::Unknown);
+        assert_eq!(check.state, SignInState::Unknown);
+        let why = check.problem.unwrap();
+        assert!(why.contains(".claude.json can't be checked"), "{why}");
 
         // The other CLI doesn't care.
         let text = dir.path().to_string_lossy().into_owned();
@@ -1219,7 +1294,7 @@ mod tests {
         let home = env.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR").unwrap();
         std::fs::create_dir_all(&home.1).unwrap();
         std::fs::write(std::path::Path::new(&home.1).join(".claude.json"), "{").unwrap();
-        let check = logins.check(LoginCli::Codex, None).await;
+        let check = logins.check(LoginCli::Codex, None).await.state;
         assert_eq!(check, SignInState::SignedIn);
         assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
     }
@@ -1239,7 +1314,112 @@ mod tests {
             "{left:?}"
         );
         let check = logins.check(LoginCli::Codex, account).await;
-        assert_eq!(check, SignInState::Unknown);
+        assert_eq!(check.state, SignInState::Unknown);
+        let why = check.problem.unwrap();
+        assert!(why.contains("a link is in its place"), "{why}");
+    }
+
+    /// A folder that can't be cleaned ends the check with the reason, never
+    /// as "not checked yet", and never by running the CLI on it. Once it is
+    /// repaired, asking again settles it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_check_that_fails_says_why_until_it_is_asked_again() {
+        // All three, so none of the machine's own is asked.
+        let (dir, _) = fake_clis(&[("claude", "", 0), ("codex", "", 0), ("gh", "", 1)]);
+        let text = dir.path().to_string_lossy().into_owned();
+        let parent = vec![("PATH".into(), text.clone()), ("HOME".into(), text)];
+        let runner = InstalledLogins::with_env(parent, Some(dir.path().to_owned()));
+        let ran = dir.path().join("ran");
+        std::fs::write(
+            dir.path().join("claude"),
+            format!(
+                "#!/bin/sh\necho x >> '{}'\necho '{{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}}'\n",
+                ran.display()
+            ),
+        )
+        .unwrap();
+        let env = runner.env(LoginCli::ClaudeCode, None).unwrap();
+        let home = env.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR").unwrap();
+        std::fs::create_dir_all(&home.1).unwrap();
+        let state = std::path::Path::new(&home.1).join(".claude.json");
+        std::fs::write(&state, "{").unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let logins = logins_with(store.path(), Arc::new(runner));
+        logins
+            .store
+            .write(|ctx| aitvaras_store::accounts::add(ctx, "claude", "", "a1"))
+            .await
+            .unwrap();
+        let claude = || logins.clis()[0].clone();
+        assert_eq!(logins.account_check("claude").problem, None, "not checked");
+        let runtime = tokio::runtime::Handle::current();
+        logins.retry(&runtime);
+        assert!(logins.lock().checked.is_none(), "nothing failed yet");
+
+        logins.refresh(true).await;
+        let failed = logins.account_check("claude");
+        assert_eq!(failed.state, SignInState::Unknown);
+        let why = failed.problem.unwrap();
+        assert!(
+            why.starts_with("The sign-in couldn't be checked: "),
+            "{why}"
+        );
+        assert!(why.contains(".claude.json"), "{why}");
+        assert_eq!(claude().problem, Some(why));
+        assert!(!ran.exists(), "the CLI ran on a home that isn't clean");
+
+        std::fs::write(&state, "{}").unwrap();
+        logins.retry(&runtime);
+        let mut changed = logins.watch();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while logins.account_check("claude").state != SignInState::SignedIn {
+                changed.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(logins.account_check("claude").problem, None);
+        assert_eq!(
+            (claude().state, claude().problem),
+            (SignInState::SignedIn, None)
+        );
+    }
+
+    /// Output nobody can read, and a program that can't start.
+    #[tokio::test]
+    async fn an_unreadable_answer_ends_the_check_with_a_reason() {
+        let (dir, logins) = fake_clis(&[("claude", "nonsense", 0), ("codex", "", 0)]);
+        std::fs::write(dir.path().join("codex"), "#!/nowhere/sh\n").unwrap();
+        for (cli, says) in [
+            (LoginCli::ClaudeCode, "can't be read"),
+            (LoginCli::Codex, "didn't start"),
+        ] {
+            let check = logins.check(cli, None).await;
+            assert_eq!(check.state, SignInState::Unknown);
+            assert!(check.problem.as_ref().unwrap().contains(says), "{check:?}");
+        }
+    }
+
+    /// A CLI that hangs on its status command. The stand-in ends by itself.
+    #[tokio::test]
+    async fn a_cli_that_never_answers_ends_the_check_with_a_reason() {
+        let (dir, mut logins) = fake_clis(&[("codex", "", 0)]);
+        std::fs::write(dir.path().join("codex"), "#!/bin/sh\nexec /bin/sleep 5\n").unwrap();
+        logins.check_within = Duration::from_millis(200);
+        let check = logins.check(LoginCli::Codex, None).await;
+        assert_eq!(check.state, SignInState::Unknown);
+        let why = check.problem.unwrap();
+        assert!(why.contains("didn't answer"), "{why}");
+    }
+
+    /// Rows of an older device have no reason, and one without a problem
+    /// looks to it as before.
+    #[test]
+    fn a_row_reads_with_and_without_a_reason() {
+        let old = r#"{"cli":"codex","title":"Codex","state":"unknown"}"#;
+        let row: CliRow = serde_json::from_str(old).unwrap();
+        assert_eq!(row.problem, None);
+        assert_eq!(serde_json::to_string(&row).unwrap(), old);
     }
 
     /// An isolated profile must not sign the user's own CLI out.
@@ -1279,7 +1459,7 @@ mod tests {
     async fn a_status_on_stderr_counts() {
         let (_dir, logins) = fake_clis(&[("codex", "Logged in using ChatGPT' >&2; printf '", 0)]);
         assert_eq!(
-            logins.check(LoginCli::Codex, None).await,
+            logins.check(LoginCli::Codex, None).await.state,
             SignInState::SignedIn
         );
     }
@@ -1293,7 +1473,7 @@ mod tests {
             0,
         )]);
         assert_eq!(
-            logins.check(LoginCli::ClaudeCode, None).await,
+            logins.check(LoginCli::ClaudeCode, None).await.state,
             SignInState::SignedIn
         );
     }
@@ -1306,15 +1486,15 @@ mod tests {
             ("gh", "", 0),
         ]);
         assert_eq!(
-            logins.check(LoginCli::ClaudeCode, None).await,
+            logins.check(LoginCli::ClaudeCode, None).await.state,
             SignInState::SignedOut
         );
         assert_eq!(
-            logins.check(LoginCli::Codex, None).await,
+            logins.check(LoginCli::Codex, None).await.state,
             SignInState::SignedIn
         );
         assert_eq!(
-            logins.check(LoginCli::GitHub, None).await,
+            logins.check(LoginCli::GitHub, None).await.state,
             SignInState::SignedIn
         );
     }
@@ -1387,7 +1567,7 @@ mod tests {
                 scratch,
             })
         }
-        async fn check(&self, cli: LoginCli, _account: Option<&str>) -> SignInState {
+        async fn check(&self, cli: LoginCli, _account: Option<&str>) -> Checked {
             use std::sync::atomic::Ordering::SeqCst;
             let signed_in = self.signed_in.load(SeqCst);
             if cli == LoginCli::ClaudeCode && self.hangs.load(SeqCst) {
@@ -1402,13 +1582,14 @@ mod tests {
             } else {
                 SignInState::SignedOut
             }
+            .into()
         }
         async fn sign_out(&self, _cli: LoginCli, _account: Option<&str>) -> SignOut {
             SignOut::Failed("not here".to_owned())
         }
     }
 
-    fn slow_logins(dir: &std::path::Path, runner: Arc<Slow>) -> Arc<Logins> {
+    fn logins_with(dir: &std::path::Path, runner: Arc<dyn LoginRunner>) -> Arc<Logins> {
         let store = Store::open(aitvaras_store::StoreConfig {
             path: dir.join("core.sqlite"),
             clock: aitvaras_testkit::ManualClock::new(),
@@ -1437,7 +1618,7 @@ mod tests {
             go_on: Mutex::new(Some(go_on)),
             ..Slow::default()
         });
-        let logins = slow_logins(dir.path(), runner.clone());
+        let logins = logins_with(dir.path(), runner.clone());
         logins
             .request(SignInCli::Codex, None, "me".into(), "l1".into())
             .unwrap();
@@ -1469,7 +1650,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runner = Arc::new(Slow::default());
         runner.slow_check.store(true, SeqCst);
-        let logins = slow_logins(dir.path(), runner.clone());
+        let logins = logins_with(dir.path(), runner.clone());
         let older = tokio::spawn({
             let logins = logins.clone();
             async move { logins.refresh(true).await }
@@ -1495,7 +1676,7 @@ mod tests {
         let runner = Arc::new(Slow::default());
         runner.signed_in.store(true, SeqCst);
         runner.hangs.store(true, SeqCst);
-        let logins = slow_logins(dir.path(), runner.clone());
+        let logins = logins_with(dir.path(), runner.clone());
         let state = |cli| {
             let rows = logins.clis();
             rows.into_iter().find(|row| row.cli == cli).unwrap().state
@@ -1518,20 +1699,20 @@ mod tests {
         runner
             .signed_in
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let logins = slow_logins(dir.path(), runner);
+        let logins = logins_with(dir.path(), runner);
         let store = logins.store.clone();
         store
             .write(|ctx| accounts::add(ctx, "codex", "", "a1"))
             .await
             .unwrap();
         logins.refresh(true).await;
-        assert_eq!(logins.account_state("codex"), SignInState::SignedIn);
+        assert_eq!(logins.account_check("codex").state, SignInState::SignedIn);
         store
             .write(|ctx| accounts::remove(ctx, "codex"))
             .await
             .unwrap();
         logins.refresh(true).await;
-        assert_eq!(logins.account_state("codex"), SignInState::Unknown);
+        assert_eq!(logins.account_check("codex").state, SignInState::Unknown);
     }
 
     /// An account's sign-ins are no list of attempts (0.3.0 finding 1): a
@@ -1539,7 +1720,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_sign_in_replaces_the_accounts_ended_one() {
         let dir = tempfile::tempdir().unwrap();
-        let logins = slow_logins(dir.path(), Arc::new(Slow::default()));
+        let logins = logins_with(dir.path(), Arc::new(Slow::default()));
         let ask = |cli, account: Option<&str>, owner: &str, id: &str| {
             let account = account.map(|id| Account {
                 id: id.to_owned(),
@@ -1587,21 +1768,21 @@ mod tests {
     #[tokio::test]
     async fn an_account_that_just_signed_in_never_shows_as_signed_out() {
         let dir = tempfile::tempdir().unwrap();
-        let logins = slow_logins(dir.path(), Arc::new(Slow::default()));
+        let logins = logins_with(dir.path(), Arc::new(Slow::default()));
         logins
             .store
             .write(|ctx| aitvaras_store::accounts::add(ctx, "codex", "", "a1"))
             .await
             .unwrap();
         logins.refresh(true).await;
-        assert_eq!(logins.account_state("codex"), SignInState::SignedOut);
+        assert_eq!(logins.account_check("codex").state, SignInState::SignedOut);
         let ask = |id: &str| logins.request(SignInCli::Codex, None, "me".into(), id.into());
         ask("l1").unwrap();
         logins.end("l1", LoginStage::Failed, None);
-        assert_eq!(logins.account_state("codex"), SignInState::SignedOut);
+        assert_eq!(logins.account_check("codex").state, SignInState::SignedOut);
         ask("l2").unwrap();
         logins.end("l2", LoginStage::SignedIn, None);
-        assert_eq!(logins.account_state("codex"), SignInState::Unknown);
+        assert_eq!(logins.account_check("codex").state, SignInState::Unknown);
         let states: Vec<_> = logins.clis().iter().map(|row| row.state).collect();
         assert_eq!(
             states,
@@ -1617,7 +1798,7 @@ mod tests {
     #[tokio::test]
     async fn a_further_accounts_sign_in_leaves_the_first_ones_state() {
         let dir = tempfile::tempdir().unwrap();
-        let logins = slow_logins(dir.path(), Arc::new(Slow::default()));
+        let logins = logins_with(dir.path(), Arc::new(Slow::default()));
         logins
             .store
             .write(|ctx| {
@@ -1637,8 +1818,11 @@ mod tests {
             .request(SignInCli::Codex, Some(work), "me".into(), "l1".into())
             .unwrap();
         logins.end("l1", LoginStage::SignedIn, None);
-        assert_eq!(logins.account_state("codex@work"), SignInState::Unknown);
-        assert_eq!(logins.account_state("codex"), SignInState::SignedOut);
+        assert_eq!(
+            logins.account_check("codex@work").state,
+            SignInState::Unknown
+        );
+        assert_eq!(logins.account_check("codex").state, SignInState::SignedOut);
         assert!(
             logins
                 .clis()
@@ -1654,7 +1838,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runner = Arc::new(Slow::default());
         runner.slow_check.store(true, SeqCst);
-        let logins = slow_logins(dir.path(), runner.clone());
+        let logins = logins_with(dir.path(), runner.clone());
         logins
             .store
             .write(|ctx| {
@@ -1673,11 +1857,14 @@ mod tests {
         let _ = runner.reached.acquire().await.unwrap();
         logins.end("l1", LoginStage::SignedIn, None);
         older.await.unwrap();
-        assert_ne!(logins.account_state("codex"), SignInState::SignedOut);
+        assert_ne!(logins.account_check("codex").state, SignInState::SignedOut);
         // The other account's answer still counts.
-        assert_eq!(logins.account_state("codex@a2"), SignInState::SignedOut);
+        assert_eq!(
+            logins.account_check("codex@a2").state,
+            SignInState::SignedOut
+        );
         runner.signed_in.store(true, SeqCst);
         logins.refresh(true).await;
-        assert_eq!(logins.account_state("codex"), SignInState::SignedIn);
+        assert_eq!(logins.account_check("codex").state, SignInState::SignedIn);
     }
 }

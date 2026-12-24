@@ -54,7 +54,7 @@ struct TurnSummary: View {
     private var head: some View {
         HStack(spacing: Tokens.Space.sm) {
             StateDot(state: activity.phase.dot)
-            Text(model.title).fontWeight(Tokens.FontWeight.semibold)
+            Text(model.title(at: model.clock())).fontWeight(Tokens.FontWeight.semibold)
             Spacer(minLength: Tokens.Space.sm)
             Text(meta)
                 .monospacedDigit()

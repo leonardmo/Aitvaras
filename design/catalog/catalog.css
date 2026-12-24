@@ -112,6 +112,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* A glyph dot has no inner layout: the glyph SVG fills the dot exactly and
    is centered by its own geometry. */
 .badge > .dot-glyph, .steps .mark > .dot-glyph { grid-area: 1 / 1; }
+.badge.stuck { background: linear-gradient(135deg, var(--gradient-stuck)); color: var(--palette-neutral-ink); }
 .badge.failed { background: var(--color-state-failed); color: #fff; }
 .badge.stopped { background: var(--color-state-stopped); color: #fff; }
 .badge.finished { background: linear-gradient(135deg, var(--gradient-finished)); }

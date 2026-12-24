@@ -770,6 +770,16 @@ pub fn set_session(ctx: &mut WriteCtx<'_>, id: ChatId, session: &str) -> Result<
     Ok(())
 }
 
+/// Forgets the CLI's session, so the next message starts a new one.
+pub fn forget_session(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    require(ctx, id)?;
+    ctx.conn().execute(
+        "UPDATE chats SET session = NULL WHERE id = ?1",
+        [id.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}
+
 pub fn mark_seen(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
     let changed = ctx.conn().execute(
         "UPDATE chats SET unseen = 0 WHERE id = ?1 AND unseen != 0",

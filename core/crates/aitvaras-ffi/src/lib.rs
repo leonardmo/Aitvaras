@@ -730,6 +730,11 @@ impl AitvarasCore {
             .await
     }
 
+    /// Asks the agents' CLIs again after a check that couldn't tell.
+    pub fn retry_sign_in_check(&self) {
+        self.core.retry_sign_in_check();
+    }
+
     pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.cancel_login(&login).await })
@@ -2019,6 +2024,12 @@ impl RemoteCore {
         let r = self.remote.clone();
         self.run(async move { r.paste_login_code(&login, &code).await })
             .await
+    }
+
+    /// Asks that device's CLIs again after a check that couldn't tell.
+    pub async fn retry_sign_in_check(&self) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.retry_sign_in_check().await }).await
     }
 
     pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {

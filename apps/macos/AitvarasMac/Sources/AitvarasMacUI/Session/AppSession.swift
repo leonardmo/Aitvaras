@@ -1057,6 +1057,7 @@ public final class AppSession {
             editMemory: { [weak self] row in self?.openMemoryEditor(row) },
             openMemory: { [weak self] in self?.select(.memory) },
             openFile: target.isMac ? { NSWorkspace.shared.open(URL(fileURLWithPath: $0)) } : nil,
+            stopAndContinue: { [weak self] in await self?.turn(.stopAndContinue) },
             allowProposalAgain: { [weak self] id, revision in
                 self?.run(target) { try await $0.allowProposalAgain(id: id, revision: revision) }
             })

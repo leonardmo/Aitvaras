@@ -29,6 +29,11 @@ Notable changes per release. The format follows
   running a download come to you. The host is open for that one command only,
   unless you choose "Always allow this host".
 - **Web access** in Settings, Chats turns web search and page reading off.
+- The activity panel shows what the agent is thinking about, and its last steps
+  with their results when it says nothing.
+- Mac: a chat shows when its agent doesn't get on: no sign of life for two
+  minutes, no network, or a provider that doesn't answer. **Stop and continue**
+  restarts a silent agent where it was.
 
 ### Changed
 

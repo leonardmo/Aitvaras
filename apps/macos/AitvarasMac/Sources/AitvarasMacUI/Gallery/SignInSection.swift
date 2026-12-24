@@ -23,6 +23,8 @@ struct SignInSection: View {
                 relayProblem: "Port 49152 is taken on this Mac.")
             row("Claude Code (Work)", .signedOut, AccountSignIn(problem: "The sign-in took too long. Start it again."))
             row("Codex", .signedOut, AccountSignIn(problem: "Home server didn't answer."))
+            row("Codex (Work)", .unknown,
+                AccountSignIn(problem: "The sign-in couldn't be checked: Codex didn't answer.", checksAgain: true))
         }
     }
 

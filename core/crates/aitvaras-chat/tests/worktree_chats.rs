@@ -786,6 +786,41 @@ async fn a_turn_that_plants_or_changes_a_hook_in_the_tree_says_so() {
     assert_eq!(hook_notices(&s, chat).len(), 2);
 }
 
+/// The notice about the hook comes after the stop, and the turn goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_turn_that_changed_a_hook_is_continued() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    use_husky(&g.repo);
+    let chat = start(&s, &g, false).await;
+    s.wait_until("the message", |_| {
+        (fake.launched() == 1 && !fake.latest().sent().is_empty()).then_some(())
+    })
+    .await;
+    fake.latest()
+        .emit(aitvaras_agents::AgentEvent::SessionStarted {
+            session: "native-1".into(),
+        });
+    std::fs::write(g.repo.join(".husky/_/pre-commit"), "#!/bin/sh\n").unwrap();
+    s.service
+        .set_quiet_after(std::time::Duration::from_millis(200));
+    fake.latest().emit(aitvaras_agents::AgentEvent::TextDelta {
+        item: None,
+        text: "a".into(),
+    });
+    s.wait_until("silence", |s| s.service.live(chat).stuck.map(|_| ()))
+        .await;
+    s.service.stop_and_continue(chat).await.unwrap();
+    s.wait_until("the new agent's message", |_| {
+        (fake.launched() == 2 && !fake.latest().sent().is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(hook_notices(&s, chat).len(), 1);
+    assert_eq!(fake.latest().sent()[0], aitvaras_chat::CONTINUE_TEXT);
+    assert!(!s.chat(chat).automation_paused);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hook_planted_in_a_worktree_is_named_too() {
     let fake = Arc::new(FakeLauncher::default());

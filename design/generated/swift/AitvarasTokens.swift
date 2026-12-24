@@ -120,6 +120,11 @@ public enum AitvarasTokens {
             .init(color: SwiftUI.Color.token(1, 0.6039, 0.4627, 1), location: 0),
             .init(color: SwiftUI.Color.token(0.9333, 0.3765, 0.3333, 1), location: 1),
         ])
+        /// A running turn that doesn't get on: nothing heard, no network, or the provider doesn't answer. Orange, between needs-you amber and failed red.
+        public static let stuck = SwiftUI.Gradient(stops: [
+            .init(color: SwiftUI.Color.token(1, 0.6353, 0.3608, 1), location: 0),
+            .init(color: SwiftUI.Color.token(0.9098, 0.4392, 0.1647, 1), location: 1),
+        ])
         public static let gaugeHigh = SwiftUI.Gradient(stops: [
             .init(color: SwiftUI.Color.token(0.9412, 0.3843, 0.651, 1), location: 0),
             .init(color: SwiftUI.Color.token(0.8941, 0.1804, 0.4667, 1), location: 0.5),

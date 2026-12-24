@@ -43,7 +43,7 @@ impl Wait {
     /// The old agent writes the summary now. Its turn can also end without
     /// a turn-end event (its CLI didn't start, Stop before it attached, a
     /// restart): the chat is then Failed or Stopped, and nothing is.
-    fn summarizing(&self, status: ChatStatus) -> bool {
+    pub(super) fn summarizing(&self, status: ChatStatus) -> bool {
         self.summarizing_from.is_some()
             && self.summary.is_none()
             && self.failed.is_none()
@@ -66,7 +66,7 @@ impl Wait {
         self
     }
 
-    fn read(conn: &Connection, chat: ChatId) -> Result<Option<Self>, StoreError> {
+    pub(super) fn read(conn: &Connection, chat: ChatId) -> Result<Option<Self>, StoreError> {
         Ok(backends::wait(conn, chat)?.map(|json| serde_json::from_str(&json).unwrap_or_default()))
     }
 

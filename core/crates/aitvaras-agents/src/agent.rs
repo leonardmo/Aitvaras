@@ -103,6 +103,11 @@ pub trait Agent: Send + Sync {
     /// The next event, or `None` after the CLI exited and every event was
     /// delivered.
     async fn next_event(&self) -> Option<AgentEvent>;
+    /// When the CLI last sent anything but news of a retry, also what no
+    /// event carries (a subagent's steps). `None`: unknown.
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        None
+    }
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError>;
     async fn interrupt(&self) -> Result<(), AgentError>;
     /// Native compaction. Agents without it return

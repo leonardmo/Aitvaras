@@ -363,6 +363,8 @@ pub struct FakeLauncher {
     pub name: Arc<Mutex<String>>,
     /// The prompt each of those runs got.
     pub name_prompts: Arc<Mutex<Vec<String>>>,
+    /// The model each review or naming run was asked for.
+    pub review_models: Mutex<Vec<String>>,
     /// The agent of every such run and every review.
     pub runs: Arc<Mutex<Vec<Arc<FakeAgent>>>>,
     /// Once set ([`FakeLauncher::hold_reviews`]), each review run waits
@@ -485,7 +487,9 @@ impl Launcher for FakeLauncher {
     fn reviewer(
         &self,
         _backend: &aitvaras_chat::Backend,
+        model: &str,
     ) -> Option<aitvaras_review::agent::Launch> {
+        self.review_models.lock().unwrap().push(model.to_owned());
         let says = self.review.lock().unwrap().clone();
         if says == Says::NoReviewer {
             return None;

@@ -77,6 +77,7 @@ text, optional metadata in secondary text (age). Selected: `surface.selection`.
 | State | Indicator |
 |---|---|
 | Running | flowing running gradient in the dot (seamless loop) |
+| Not responding | orange dot (`gradient.stuck`) with an ellipsis dot glyph (regular dot size), nothing moves: a running turn without a sign of life, a network or its provider |
 | Needs you | amber dot, and the row's amber background: three strong flashes on entry, then a slow drift and breathing, with grain against banding |
 | Finished, unseen | static green dot |
 | Failed | red dot with an exclamation dot glyph (regular dot size) |

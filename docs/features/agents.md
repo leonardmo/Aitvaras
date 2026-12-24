@@ -170,6 +170,10 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   login, which has no accounts here.
 - **Sign-in state** comes from the CLI's own status command, read like the
   agent setup check: an API-key login shows as "API key", not as signed in.
+  A check that can't tell (the CLI's folder can't be cleaned, the CLI doesn't
+  answer) ends with the reason in the row and Try Again, which checks again.
+  It never shows as signed out, and the CLI never runs on a folder that isn't
+  clean (#396).
 - **In the account's row** (`design/components/devices-and-sign-in.md`): the
   approval, the link, the code and what went wrong. A device lists a
   sign-in in progress and how each account's last one ended, never a history.
