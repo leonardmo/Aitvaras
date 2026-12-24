@@ -90,7 +90,7 @@ Titles keep full contrast in every state, including on the amber row.
 
 | Mark | Meaning |
 |---|---|
-| pencil | an unsent draft |
+| pencil on a line | an unsent draft |
 | the device's glyph | runs on another device |
 | copy | a copy of another device's chat; the row dims while that device is offline |
 | two arrows | moving |

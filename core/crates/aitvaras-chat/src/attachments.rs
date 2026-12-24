@@ -21,8 +21,8 @@
 //!   which file and which limit before anything is sent.
 //! - **Cleanup:** deleting a chat deletes its folder; staged files that
 //!   were never sent are removed when discarded, and at startup unless a
-//!   draft has them. Archived
-//!   chats keep theirs, as they keep their transcript.
+//!   draft has them. Archived chats keep theirs, as they keep their
+//!   transcript.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

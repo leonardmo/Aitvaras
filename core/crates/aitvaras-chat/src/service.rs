@@ -70,6 +70,7 @@ pub struct StartOptions {
     /// The effort; `None` takes the project's last choice.
     pub effort: Option<String>,
 }
+
 /// A message not sent yet (chat.md, "Drafts").
 #[derive(Clone, PartialEq, Eq)]
 pub struct Draft {
@@ -88,6 +89,7 @@ impl std::fmt::Debug for Draft {
             .finish_non_exhaustive()
     }
 }
+
 mod flow;
 mod models;
 mod switch;

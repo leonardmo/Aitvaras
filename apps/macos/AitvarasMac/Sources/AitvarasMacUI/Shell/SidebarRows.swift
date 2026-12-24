@@ -137,7 +137,7 @@ struct ChatRowLabel: View {
             Spacer(minLength: 0)
             Group {
                 if marks.draft {
-                    mark("pencil", "Has an unsent draft")
+                    mark("pencil.line", "Has an unsent draft")
                 }
                 if chat.state == .moving {
                     mark("arrow.left.arrow.right", "Moving to another device")
