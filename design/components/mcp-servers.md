@@ -19,4 +19,6 @@ Settings under "All devices", since a server is set up once for all of them.
   header values the agent chose in a mono well, Not Now and Connect. Sign-in: the page's host in `text.title2`,
   Cancel and Sign In. A key: one masked field per header. Connected: quiet,
   with the tools found.
+- **A project's own list** (`ListedServersCard`): the names, where they come from,
+  Not Now and Review. Review puts one card per server in the chat.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).

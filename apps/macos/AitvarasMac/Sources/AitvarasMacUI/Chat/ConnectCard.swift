@@ -102,46 +102,18 @@ struct ConnectCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: AitvarasTokens.Space.md) {
-                tile
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: step.title(name))
-                        .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(verbatim: place)
-                        .font(.system(size: AitvarasTokens.Text.footnote))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let count { WaitingCount(text: count) }
-            }
-            .padding(.vertical, 14)
+            CardHead(symbol: "network", title: step.title(name), subtitle: place, tone: step.tone, count: count)
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 if step == .ask { well }
                 ConnectSteps(name: name, address: address, step: step, device: device, error: error, busy: busy, actions: actions)
             }
-            .padding(.bottom, 14)
+            .padding(.horizontal, AitvarasTokens.Space.lg)
+            .padding(.bottom, AitvarasTokens.Space.lg)
         }
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
-        .padding(.horizontal, AitvarasTokens.Space.lg)
         .background { CardSurface(tone: step.tone) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(step.tone == .quiet ? step.title(name) : "Needs you: \(step.title(name))")
-    }
-
-    private var tile: some View {
-        let waits = step.tone != .quiet
-        let fill = waits
-            ? AnyShapeStyle(LinearGradient(
-                gradient: AitvarasTokens.Gradient.needsYou, startPoint: .topLeading, endPoint: .bottomTrailing))
-            : AnyShapeStyle(AitvarasTokens.Color.Fill.secondary)
-        return Image(systemName: "network")
-            .font(.system(size: 17))
-            .foregroundStyle(waits ? AitvarasTokens.Palette.Neutral.ink : AitvarasTokens.Color.Text.primary)
-            .frame(width: 36, height: 36)
-            .background(fill, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
-            .accessibilityHidden(true)
     }
 
     /// The whole address, wrapped rather than cut: it says who gets the data.

@@ -164,7 +164,7 @@ impl Transport {
             .chain(values)
     }
 
-    fn definition(&self, name: &str) -> McpServerDefinition {
+    pub fn definition(&self, name: &str) -> McpServerDefinition {
         let fields = self
             .fields()
             .iter()
@@ -620,7 +620,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
     })
 }
 
-fn credential_field(name: &str) -> bool {
+pub fn credential_field(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.split(['_', '-']).any(|word| {
         matches!(
@@ -676,13 +676,114 @@ pub fn stage(
     chat: ChatId,
     project: ProjectId,
     provenance: Provenance,
-    mut requests: Vec<ChangeRequest>,
+    requests: Vec<ChangeRequest>,
 ) -> Result<Uuid, StoreError> {
     if provenance.trigger != aitvaras_model::Trigger::Agent || provenance.chat != Some(chat) {
         return Err(StoreError::Refused(
             "A proposal must belong to its own chat.",
         ));
     }
+    stage_from(ctx, chat, project, provenance, requests)
+}
+
+/// What a proposed server may contain: secrets only as fields the user fills
+/// in, and nothing that hides on the card. Writes a web address the way it
+/// will be reached.
+pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreError> {
+    if transport.fields().iter().any(|field| {
+        if let Some(value) = &field.public_value
+            && (credential_field(&field.name) || value.chars().any(char::is_control))
+        {
+            return true;
+        }
+
+        field.name.is_empty()
+            || !field
+                .name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    }) {
+        return Err(StoreError::Refused(
+            "Check the field names and use secure fields for credentials.",
+        ));
+    }
+    // The user approves what the card shows.
+    if transport.shown().chain([name]).any(|text| {
+        text.contains("\u{fe0f}\u{fe0f}")
+            || text
+                .chars()
+                .any(|c| (c.is_control() && c != '\n' && c != '\t') || hides(c))
+    }) {
+        return Err(StoreError::Refused(
+            "Use plain text without hidden characters for the server.",
+        ));
+    }
+    transport.show_real_address()
+}
+
+/// A card for each server the user asked to see from their project's own
+/// list. Approving one works like any other proposal. Returns how many there
+/// are: a server this chat already turned down gets none. If none is left,
+/// it's refused, and the offer stays.
+pub fn stage_listed(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    project: ProjectId,
+    device: String,
+    servers: Vec<ChangeRequest>,
+) -> Result<usize, StoreError> {
+    // All of them or none: the offer comes only once.
+    if unresolved(ctx.conn(), chat)? + servers.len() > MAX_UNRESOLVED {
+        return Err(StoreError::Refused(
+            "This chat has too many open cards. Answer those first.",
+        ));
+    }
+    let mut staged = 0;
+    let mut refused = None;
+    for server in servers {
+        let provenance = Provenance {
+            chat: Some(chat),
+            input: Some(format!("list:{}", ctx.ids().new_uuid())),
+            device: Some(device.clone()),
+            trigger: aitvaras_model::Trigger::User,
+            ..Provenance::default()
+        };
+        match stage_from(ctx, chat, project, provenance, vec![server]) {
+            Ok(_) => staged += 1,
+            Err(error @ StoreError::Refused(_)) => refused = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    match refused {
+        Some(error) if staged == 0 => Err(error),
+        _ => Ok(staged),
+    }
+}
+
+/// Whether the user already answered the offer for this folder's list.
+pub fn list_offered(conn: &Connection, folder: &str) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM repo_server_offers WHERE folder = ?1)",
+        [folder],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn set_list_offered(ctx: &mut WriteCtx<'_>, folder: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT OR IGNORE INTO repo_server_offers (folder) VALUES (?1)",
+        [folder],
+    )?;
+    Ok(())
+}
+
+fn stage_from(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    project: ProjectId,
+    provenance: Provenance,
+    mut requests: Vec<ChangeRequest>,
+) -> Result<Uuid, StoreError> {
     let turn = provenance
         .input
         .as_deref()
@@ -799,35 +900,7 @@ pub fn stage(
                         return Err(StoreError::Refused("Choose between 1 and 32 projects."));
                     }
                 }
-                if transport.fields().iter().any(|field| {
-                    if let Some(value) = &field.public_value
-                        && (credential_field(&field.name) || value.chars().any(char::is_control))
-                    {
-                        return true;
-                    }
-
-                    field.name.is_empty()
-                        || !field
-                            .name
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-                }) {
-                    return Err(StoreError::Refused(
-                        "Check the field names and use secure fields for credentials.",
-                    ));
-                }
-                // The user approves what the card shows.
-                if transport.shown().chain([name.as_str()]).any(|text| {
-                    text.contains("\u{fe0f}\u{fe0f}")
-                        || text
-                            .chars()
-                            .any(|c| (c.is_control() && c != '\n' && c != '\t') || hides(c))
-                }) {
-                    return Err(StoreError::Refused(
-                        "Use plain text without hidden characters for the server.",
-                    ));
-                }
-                transport.show_real_address()?;
+                check_server(name, transport)?;
                 format!("mcp:{name}")
             }
         };
@@ -870,12 +943,7 @@ pub fn stage(
         }
     }
     drop(prior);
-    let pending: u32 = ctx.conn().query_row(
-        &format!("SELECT count(*) FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED})"),
-        [chat.as_bytes().as_slice()],
-        |row| row.get(0),
-    )?;
-    if pending >= 10 {
+    if unresolved(ctx.conn(), chat)? >= MAX_UNRESOLVED {
         return Err(StoreError::Refused(
             "This chat already has ten pending proposals.",
         ));
@@ -936,11 +1004,6 @@ pub fn shown(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreErro
             WHERE json_extract(server.value, '$.hosted')
               AND json_extract(server.value, '$.enabled_after') IS NOT NULL
               AND NOT EXISTS (
-                SELECT 1 FROM local_mcp_definition AS local
-                WHERE lower(hex(local.server)) = replace(json_extract(server.value, '$.id'), '-', '')
-                  AND local.deleted = 1
-              )
-              AND NOT EXISTS (
                 SELECT 1 FROM transcript AS t
                 WHERE t.chat = ?1 AND t.seq > json_extract(server.value, '$.enabled_after')
                   AND json_extract(t.row, '$.row') = 'user'
@@ -948,7 +1011,20 @@ pub fn shown(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreErro
          )) ORDER BY p.rowid"
     ))?;
     let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    let mut shown = Vec::new();
+    for row in rows {
+        let proposal: Proposal = serde_json::from_str(&row?)?;
+        // Nothing to tell about servers that were removed since.
+        let mut gone = !proposal.servers.is_empty();
+        for server in &proposal.servers {
+            gone &= server.check == ServerCheck::Enabled
+                && crate::mcp::get_mcp_server(conn, server.id)?.is_none();
+        }
+        if !gone {
+            shown.push(proposal);
+        }
+    }
+    Ok(shown)
 }
 
 /// Every open proposal and the newest decided ones.
@@ -974,6 +1050,18 @@ fn require_stable_chat(conn: &Connection, proposal: &Proposal) -> Result<(), Sto
         return Err(StoreError::Refused("The proposal's chat is moving."));
     }
     Ok(())
+}
+
+/// Most open proposals a chat holds.
+const MAX_UNRESOLVED: usize = 10;
+
+fn unresolved(conn: &Connection, chat: ChatId) -> Result<usize, StoreError> {
+    let count: i64 = conn.query_row(
+        &format!("SELECT count(*) FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED})"),
+        [chat.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
 pub fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {

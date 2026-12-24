@@ -880,6 +880,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func answerHandover(chatId: String, choice: HandoverChoice) async throws  -> ReturnedMessage?
     
+    /**
+     * Review gives each its own card in the chat; how many there are.
+     */
+    func answerListedServers(chat: String, review: Bool) async throws  -> UInt32
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -1026,6 +1031,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * This device's folders (the folder picker for a local project).
      */
     func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
+    
+    /**
+     * The servers the chat's project lists in its `.mcp.json`, while the
+     * user hasn't answered the offer to look at them.
+     */
+    func listedServers(chat: String) async throws  -> [String]
     
     /**
      * The user looked at the chat.
@@ -1627,6 +1638,25 @@ open func answerHandover(chatId: String, choice: HandoverChoice)async throws  ->
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionTypeReturnedMessage.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Review gives each its own card in the chat; how many there are.
+     */
+open func answerListedServers(chat: String, review: Bool)async throws  -> UInt32  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_listed_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chat),FfiConverterBool.lower(review)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_u32,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_u32,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_u32,
+            liftFunc: FfiConverterUInt32.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2236,6 +2266,26 @@ open func listFolder(path: String?, hidden: Bool)async throws  -> FolderListing 
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeFolderListing_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The servers the chat's project lists in its `.mcp.json`, while the
+     * user hasn't answered the offer to look at them.
+     */
+open func listedServers(chat: String)async throws  -> [String]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_listed_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chat)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -7051,6 +7101,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_handover() != 21589) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_listed_servers() != 53401) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan() != 21418) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7154,6 +7207,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder() != 33367) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_listed_servers() != 52258) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen() != 64076) {
