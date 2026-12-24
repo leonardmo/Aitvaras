@@ -13,7 +13,9 @@ use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::{Change, turns};
 use tokio::time::Instant;
 
+use super::switch::{HandoverAnswer, Wait};
 use super::{ChatError, ChatService, Live, Session, lock};
+use crate::handover::Choice;
 
 /// Silence shorter than this is normal.
 pub const QUIET_AFTER: Duration = Duration::from_secs(120);
@@ -166,6 +168,15 @@ impl Pulse {
     }
 }
 
+/// While it lives, another click on Stop and continue does nothing.
+struct Stopping<'a>(&'a Session);
+
+impl Drop for Stopping<'_> {
+    fn drop(&mut self) {
+        self.0.stopping.store(false, Ordering::SeqCst);
+    }
+}
+
 /// The turn waits for the user, the reviewer or a compaction, not for news.
 fn busy(live: &Live) -> bool {
     !live.open_requests.is_empty() || !live.reviewing_tools.is_empty() || live.compacting
@@ -264,27 +275,60 @@ impl ChatService {
         let Some(session) = session.filter(|session| lock(&session.live).stuck.is_some()) else {
             return Ok(());
         };
-        let was_paused = self.record(chat).await?.automation_paused;
+        if session.stopping.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        // Also when the caller goes away halfway.
+        let _done = Stopping(&session);
+        self.stop_then_go_on(&session).await
+    }
+
+    async fn stop_then_go_on(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), ChatError> {
+        let chat = session.chat;
+        let before = self.record(chat).await?;
+        let status = before.status;
+        let summarizes = self
+            .read(move |store| store.read(|conn| Wait::read(conn, chat)))
+            .await?
+            .is_some_and(|wait| wait.summarizing(status));
+        // Ours counts one. Any more is the user's own Stop, which wins.
+        let ours = before.stop_revision + 1;
         let opened = {
             let state = session.state.lock().await;
             state.edit_turn.as_ref().map(|turn| turn.first_seq)
         };
-        let went_on = self.end_and_go_on(&session, opened).await;
+        self.end_with_process(session).await?;
+        if self.record(chat).await?.stop_revision > ours {
+            return Ok(());
+        }
+        // The old agent's summary for the new one: asks for it again. The
+        // user's waiting message stays behind it.
+        if summarizes {
+            return self
+                .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+                .await
+                .map(|_| ());
+        }
+        let went_on = self.go_on(session, opened).await;
         // Stop pauses the chat's automation and queue; this one goes on.
-        if !was_paused {
+        if !before.automation_paused {
             self.store
-                .write(move |ctx| turns::pause_automation(ctx, chat, false))
+                .write(move |ctx| {
+                    let stopped = chats::get(ctx.conn(), chat)?
+                        .is_none_or(|record| record.stop_revision > ours);
+                    if stopped {
+                        return Ok(());
+                    }
+                    turns::pause_automation(ctx, chat, false)
+                })
                 .await?;
             self.kick_queue(chat);
         }
         went_on
     }
 
-    async fn end_and_go_on(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        opened: Option<u64>,
-    ) -> Result<(), ChatError> {
+    /// Ends the turn and its process, whether the CLI answers or not.
+    async fn end_with_process(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), ChatError> {
         let chat = session.chat;
         // A hung CLI may never answer the interrupt. Its process ends below,
         // and with it this wait.
@@ -318,6 +362,21 @@ impl ChatService {
                 )
                 .await;
             }
+        }
+        Ok(())
+    }
+
+    /// Continues the turn that was just stopped, or sends its message again.
+    async fn go_on(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        opened: Option<u64>,
+    ) -> Result<(), ChatError> {
+        let chat = session.chat;
+        if session.untouched.load(Ordering::SeqCst) {
+            self.store
+                .write(move |ctx| chats::forget_session(ctx, chat))
+                .await?;
         }
         let has_session = self.record(chat).await?.session.is_some();
         let row = |json: &str| serde_json::from_str::<Row>(json).ok();
@@ -446,6 +505,14 @@ mod tests {
         // It may also fail, without a Compacted.
         pulse.event(&AgentEvent::Compacting { running: false }, at(900));
         assert!(pulse.stuck(false, AFTER, at(1_020)).is_some());
+        // Codex says only this.
+        pulse.event(&AgentEvent::Compacting { running: true }, at(1_100));
+        let done = AgentEvent::Compacted {
+            trigger: aitvaras_agents::CompactTrigger::Auto,
+            tokens_before: None,
+        };
+        pulse.event(&done, at(1_200));
+        assert!(pulse.stuck(false, AFTER, at(1_320)).is_some());
 
         assert!(!busy(&Live::default()));
         assert!(busy(&Live {

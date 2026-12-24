@@ -3412,6 +3412,62 @@ async fn a_message_the_silent_agent_never_took_is_sent_again() {
     assert_eq!(fake.starts.lock().unwrap()[2], resumed);
 }
 
+/// Claude Code names its session before it has a conversation. One that
+/// hangs there has nothing to resume.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_without_a_conversation_is_not_resumed() {
+    let fake = Arc::new(FakeLauncher::default());
+    fake.no_ack.store(true, Ordering::SeqCst);
+    let s = setup(fake.clone()).await;
+    s.service.set_quiet_after(Duration::from_millis(200));
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "work")
+        .await
+        .unwrap();
+    until_sent(&s, &fake, 1).await;
+    fake.latest().emit(AgentEvent::SessionStarted {
+        session: "native-1".into(),
+    });
+    s.wait_until("the session", |s| s.chat(chat).session).await;
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    s.service.stop_and_continue(chat).await.unwrap();
+    until_sent(&s, &fake, 2).await;
+    assert_eq!(fake.latest().sent()[0], "work");
+    assert_eq!(fake.starts.lock().unwrap()[1], SessionStart::New);
+}
+
+/// The user's own Stop wins over a Stop and continue that still waits for
+/// the hung CLI. A second click on the button changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_stop_and_continue_stays_a_stop() {
+    for stop in [true, false] {
+        let (s, fake, chat) = quiet_chat(Duration::from_millis(200)).await;
+        let agent = fake.latest();
+        agent.hangs_interrupt.store(true, Ordering::SeqCst);
+        until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+        let service = s.service.clone();
+        let click = tokio::spawn(async move { service.stop_and_continue(chat).await });
+        s.wait_until("the interrupt", |_| {
+            agent.interrupted.load(Ordering::SeqCst).then_some(())
+        })
+        .await;
+        if stop {
+            s.service.stop(chat).await.unwrap();
+        } else {
+            s.service.stop_and_continue(chat).await.unwrap();
+        }
+        click.await.unwrap().unwrap();
+        if stop {
+            assert_eq!(fake.launched(), 1);
+            assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+        } else {
+            until_sent(&s, &fake, 2).await;
+        }
+        assert_eq!(s.chat(chat).automation_paused, stop);
+    }
+}
+
 /// The turn finishes while it is stopped: nothing is left to continue, and
 /// the chat's automation goes on. One the user stopped stays paused.
 #[tokio::test(flavor = "multi_thread")]

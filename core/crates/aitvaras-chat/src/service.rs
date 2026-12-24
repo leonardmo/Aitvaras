@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -231,6 +231,11 @@ struct Session {
     /// The model and effort the running agent was started with. A turn
     /// after they changed starts the agent again, resuming (#282).
     launched_model: Mutex<Option<(String, String)>>,
+    /// The process began a new CLI session and took no message yet. The CLI
+    /// may have named the session, but has no conversation to resume.
+    untouched: AtomicBool,
+    /// Stop and continue is at work.
+    stopping: AtomicBool,
     /// The project instructions the running agent was started with. A turn
     /// after they changed starts it again, resuming.
     launched_instructions: Mutex<String>,
@@ -282,7 +287,7 @@ struct Session {
     /// The agent was asked to name the chat. Asking again would start it
     /// anew for the call's grant, so [`ChatService::name_if_pending`] does
     /// the rest.
-    title_offered: std::sync::atomic::AtomicBool,
+    title_offered: AtomicBool,
     /// The stored wake-ups the running CLI process set, which it fires
     /// itself. Cleared when another process starts: that one never fires
     /// them, so the core does.
@@ -2446,6 +2451,9 @@ impl ChatService {
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
         *lock(&session.launched_model) = Some(record.running_model());
+        session
+            .untouched
+            .store(record.session.is_none(), Ordering::SeqCst);
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
         *lock(&session.cwd) = Some(launch_cwd.clone());
@@ -2705,6 +2713,7 @@ impl ChatService {
             ..
         } = &event
         {
+            session.untouched.store(false, Ordering::SeqCst);
             self.acknowledge(session, *input).await;
             self.catch_up_acknowledged(session, *input).await;
         }
@@ -3835,6 +3844,8 @@ impl ChatService {
             agent: Mutex::new(None),
             launched: Mutex::new(None),
             launched_model: Mutex::new(None),
+            untouched: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
             launched_instructions: Mutex::default(),
             launched_hosts: Mutex::default(),
             tools: Mutex::new(None),
@@ -3857,7 +3868,7 @@ impl ChatService {
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
             naming_ended: CancellationToken::new(),
-            title_offered: std::sync::atomic::AtomicBool::new(false),
+            title_offered: AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),
             caught_up: Mutex::new(None),
             catch_up_sent: Mutex::new(None),
