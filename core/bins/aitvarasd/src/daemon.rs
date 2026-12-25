@@ -312,20 +312,23 @@ pub async fn look_for_update(updater: &Arc<Updater>, core: &Core, tool: Arc<Upda
     if !wishes.check {
         return;
     }
-    // While a chat works, it waits for the next check.
-    if wishes.automatic && updater.wants_pi() && core.idle().unwrap_or(false) {
-        match core
-            .update_on_its_own(AddPiTool::new(updater.clone()))
-            .await
-        {
-            Ok(added) => tracing::info!(added, "the Pi this version ships with was missing"),
-            Err(e) => tracing::warn!(error = %e, "Pi is missing and couldn't be added"),
-        }
-    }
     let found = match updater.check().await {
         Ok(Some(release)) => release,
         Ok(None) => {
             tracing::debug!("up to date");
+            // A newer release would bring its own Pi, and need the room.
+            // While a chat works, it waits for the next check.
+            if wishes.automatic && updater.wants_pi() && core.idle().unwrap_or(false) {
+                match core
+                    .update_on_its_own(AddPiTool::new(updater.clone()))
+                    .await
+                {
+                    Ok(added) => {
+                        tracing::info!(added, "the Pi this version ships with was missing")
+                    }
+                    Err(e) => tracing::warn!(error = %e, "Pi is missing and couldn't be added"),
+                }
+            }
             return;
         }
         Err(e) => {

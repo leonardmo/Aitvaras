@@ -532,8 +532,7 @@ async fn the_background_check_does_what_the_user_set() {
         .await
         .expect("core");
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-    // A release from before Pi, whose own files the feed doesn't have: adding
-    // Pi fails, and the update must still go on.
+    // It lacks its Pi, but the newer release brings one: only that is fetched.
     let updater = Updater::of_version(
         InstallKind::Archive,
         Some(key.public()),
@@ -570,7 +569,7 @@ async fn the_background_check_does_what_the_user_set() {
     let db = rusqlite::Connection::open(dir.path().join("core.sqlite")).expect("db");
     let count = "SELECT count(*) FROM activity WHERE tool = 'device.update'";
     let logged: i64 = db.query_row(count, [], |row| row.get(0)).expect("count");
-    assert_eq!(logged, 2, "Pi's failure and the update");
+    assert_eq!(logged, 1, "the update alone");
 }
 
 /// Files of a stand-in Pi, below its folder in the archive.
@@ -781,7 +780,7 @@ async fn a_missing_pi_is_added_only_where_updates_install_on_their_own() {
     let at = |name: &str| format!("download/v{NEWER}/{name}");
     feed.put(&at(SIGNATURE_NAME), key.sign(&own));
     feed.put(&at(MANIFEST_NAME), own);
-    feed.put(&at(&file_name(NEWER)), archive);
+    feed.put(&at(&file_name(NEWER)), archive.clone());
     let dir = tempfile::tempdir().expect("dir");
     let exe = installed(dir.path(), RUNNING);
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
@@ -819,13 +818,24 @@ async fn a_missing_pi_is_added_only_where_updates_install_on_their_own() {
         assert_eq!(logged(), i64::from(wanted), "{automatic} {keep}");
     }
 
+    // A download that breaks off is tried again at the next check.
+    std::fs::remove_dir_all(dir.path().join("lib")).expect("remove");
+    feed.put_cut(&at(&file_name(NEWER)), archive.clone());
+    let tool = UpdateTool::new(updater.clone());
+    aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+    assert_eq!((bundled_with(&exe), logged()), (None, 2));
+    feed.put(&at(&file_name(NEWER)), archive);
+    let tool = UpdateTool::new(updater.clone());
+    aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+    assert!(bundled_with(&exe).is_some());
+
     // Where Pi can't be put in place, it is tried once, not at every check.
     std::fs::remove_dir_all(dir.path().join("lib")).expect("remove");
     std::fs::write(dir.path().join("lib"), "in the way").expect("write");
     for _ in 0..2 {
         let tool = UpdateTool::new(updater.clone());
         aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
-        assert_eq!(logged(), 2);
+        assert_eq!(logged(), 4);
     }
     core.shutdown().await;
 }
