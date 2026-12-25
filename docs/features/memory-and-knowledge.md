@@ -76,6 +76,9 @@ searching.
   similar memory or in an error. They can't change or trash one either, not
   even in the chat that saved it: the tool says only that there is no such
   memory. Agents on local models can do all of it; the first build has none.
+- **A local chat with web access** starts without them, like a cloud one, and
+  asks the user once per chat when it needs one
+  ([local-models.md](local-models.md), "Web access").
 - **Only the user** can take the flag off, at any time.
 
 ### Staying small

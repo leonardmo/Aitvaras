@@ -74,8 +74,7 @@ also builds with Xcode 26. Both `-skipMacroValidation` and
 - **Policy (D14).** Every side effect, on every device, passes the core's
   policy (`read` / `reversibleWrite` / `confirmable`) on the peer that
   executes it, and is written to the activity log with provenance. Nothing
-  bypasses it, including remote capability calls. The one exception, a
-  harness the user added that doesn't ask, is in D14.
+  bypasses it, including remote capability calls.
 - **Proposals (D16).** Agents never change configuration directly. Settings,
   MCP servers, services, triggers and permissions change through a proposal
   the user approves.

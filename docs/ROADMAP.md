@@ -59,12 +59,12 @@ Order decided as it starts:
   delegation cards, the waiting count, share sheet and overlay
   entry ([features/dispatcher.md](features/dispatcher.md)).
 - **Local models** ([features/local-models.md](features/local-models.md)): the
-  user's own model servers, Goose for coding chats, web search, the local-only
-  switch; then llama.cpp installed by Aitvaras, the `inference` capability
-  and the built-in agent.
+  user's own model servers, Pi for coding chats, web search, the local-only
+  switch, then llama.cpp and a recommended model installed with one click. Later the
+  `inference` capability, the built-in agent and harnesses the user adds.
 - **Local-only projects** ([features/projects.md](features/projects.md), "Linked
   projects"; linking itself came right after 0.1.0, #225).
-- **Copilot and opencode.**
+- **Copilot.**
 - **Accounts:** Apple Calendar/Reminders/Mail, Microsoft 365, Google
   Workspace, CalDAV, mail triage.
 - **Mac app:** overlay, the rest of notifications, voice conversation and

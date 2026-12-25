@@ -373,7 +373,9 @@ issues from that app that are still wanted.
     Hour, which extends from the later of now and the current end.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
-    In chats Aitvaras started it stays inside.
+    In chats Aitvaras started it stays inside, and with a local model too,
+    unless the user makes that separate choice
+    ([local-models.md](local-models.md), "Full access").
 - **Queue.** While a turn runs, Send queues the message, pinned above the
   composer with "Send now".
   - "Send now" stops the running turn and sends that message as the next

@@ -373,7 +373,7 @@ format (UUIDv7) and ownership and version fields from the start.
 - Aitvaras knows a list of agents:
   - **The built-in agent:** a small agent loop in the core that works with any
     model.
-  - **External agents:** Claude Code, Codex, GitHub Copilot, Goose for local
+  - **External agents:** Claude Code, Codex, GitHub Copilot, Pi for local
     coding, others.
 - **For each job the user picks the backend:** chat, voice, mail triage,
   memory consolidation, scheduled work. If the chosen backend isn't available
@@ -381,17 +381,21 @@ format (UUIDv7) and ownership and version fields from the start.
 - **The built-in agent is not a coding harness.** It's for assistant work,
   voice, background jobs, devices without CLI agents, and local-only mode.
   Building a second coding harness stays rejected.
-- **Local coding uses an open-source harness** as an external agent, through
-  one ACP adapter with a small launch profile per harness. Goose is the tested
-  default, because it starts in Aitvaras's sandbox (D31) and asks before every
-  call; opencode comes second. The user can add any other ACP harness. It is
-  labelled untested, since ACP doesn't make a harness ask, and has the same
-  modes: limits would make it useless (D14 has the exception). It can't power
-  the Aitvaras chat without tool lockdown.
-- **External agents run over their most complete native interface:**
+- **Local coding uses an open-source harness** as an external agent. Pi is the
+  default and ships with Aitvaras. It was compared with Goose on the same tasks
+  and planted instructions: equal quality with a strong model, more control and
+  fewer tokens with Pi. Pi has no approvals of its own, so Aitvaras
+  adds a gate that asks the core before every call.
+- **Aitvaras's own agent interface sets the features.** Each harness it ships
+  gets a full adapter over that harness's most complete native interface:
   - Claude Code: stream-json plus its control protocol.
   - Codex: `app-server`.
-  - Copilot, Goose, opencode and any other harness: ACP.
+  - Pi: its RPC mode.
+  - Copilot: ACP, which is its native interface.
+- **ACP is otherwise only for harnesses the user adds** (#521, later). They get
+  the same modes, because limits would make them useless. ACP doesn't make a
+  harness ask, so how D14 treats one that doesn't is decided with that issue.
+  They can't power the Aitvaras chat without tool lockdown.
 - **Every chat feature has a generic version that works with every agent.** A
   native version is only an upgrade. When it fails, Aitvaras falls back to the
   generic version with a quiet note in the chat.
@@ -461,13 +465,9 @@ format (UUIDv7) and ownership and version fields from the start.
     an agent doing harm. It ends after a set time, 60 minutes by default
     (Settings → Chats): at the end of the turn running then, the chat goes
     back to the mode it had before, or to the project's default if it
-    started in Full access.
+    started in Full access. With a local model it stops the questions but
+    keeps the sandbox (D31).
   - Plan is not a mode but a separate toggle (#133).
-- **One exception: a harness the user added** (D12). The policy decides
-  every call it asks about. It may not ask about its own tools, and then a call
-  has no card, and no log entry if it isn't reported. What still holds:
-  the sandbox in Ask and Auto (D31), the policy for every gateway tool, and a
-  label that says so where the harness is added and in its chats.
 - **Risk levels are marks:** `read`, `reversibleWrite` (a change) and
   `confirmable` (critical). Aitvaras's own tools declare theirs. For an MCP
   tool it's the user's mark, starting from the server's annotations: an
@@ -573,7 +573,7 @@ command comes with something they can judge.
 
 ### D31: Every agent runs in Aitvaras's sandbox ✅
 - **One sandbox, for every provider.** Every agent process Aitvaras starts
-  runs in Aitvaras's own OS sandbox: Claude Code, Codex, Goose, opencode, the
+  runs in Aitvaras's own OS sandbox: Claude Code, Codex, Pi, the
   built-in agent's tools and any later CLI, on local and cloud models
   alike. Seatbelt on macOS; Landlock plus seccomp on Linux (no extra
   install, kernel 6.7 or later; an older kernel refuses the launch instead
@@ -597,9 +597,9 @@ command comes with something they can judge.
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started or with a local model | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
-  | Full access in a chat the user started | no sandbox | everything |
+  | Full access with a cloud model in a chat the user started; with a local model only after a separate choice | no sandbox | everything |
 
   - **Package registries** on a fixed list: npm, PyPI, crates.io, the Go
     module proxy, RubyGems, Maven Central and Homebrew's bottles, so
@@ -762,9 +762,12 @@ command comes with something they can judge.
   skills, memory file, rules, workflows, output styles, hook scripts and
   `loop.md` (Claude Code), and its config, `AGENTS.md`,
   `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
-  `.env` and `environments.toml` (Codex; #363), and its whole `config` and
-  `.agents` folders (Goose, which also has separate homes inside and outside
-  the sandbox), in every account's home.
+  `.env` and `environments.toml` (Codex; #363), in every account's home.
+  Pi's folder is new for every launch, and its settings, model list, MCP servers,
+  sign-in file and instructions in it are read-only. It loads no extension
+  but Aitvaras's gate and its own MCP support, and has separate sessions inside and
+  outside the sandbox
+  ([features/local-models.md](features/local-models.md)).
   The skills folders stay
   read-only as a whole (#184), although the CLIs write part of them by
   themselves (Claude Code syncs the account's skills into
@@ -906,20 +909,20 @@ command comes with something they can judge.
   sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
   that needs those uses Aitvaras's tools through the gateway, with their
   approvals.
-- **Leaving it is visible.** An agent can ask to run one command outside
-  the sandbox (`run_outside_sandbox`): that always shows a card with its
-  warnings (D30), in every mode, Full access included, can't be granted
-  for later, and is logged. Full access turns the sandbox off for a whole
-  chat, only in chats the user started, and the chat header says so. It
-  applies at the next turn, shown as pending until then, and ends after
-  its set time (D14); the reviewer keeps warning while it lasts (D33).
-  Back from Full access waits for a running
-  turn and ends the idle process outside the sandbox at once, so the
-  header never says "inside" while one lives. Background jobs and the
-  Aitvaras chat never leave it: the gateway decides from the launch's
-  preset, and in Lockdown the adapters decline the tool by name too, and
-  Claude Code gets a deny rule for it, which no allow rule in the user's
-  or the project's settings overrides.
+- **Leaving it is visible.** An agent can ask to run one command outside the
+  sandbox (`run_outside_sandbox`): that always shows a card with its warnings
+  (D30), in every mode, Full access included, can't be granted for later, and is
+  logged. Full access turns the sandbox off for a whole chat, only in chats the
+  user started, and the chat header says so. With a local model Full access
+  stays inside; leaving is a separate choice of the user's with a warning,
+  because weaker models make more mistakes. It applies at the next turn, shown
+  as pending until then, and ends after its set time (D14); the reviewer keeps
+  warning while it lasts (D33). Back from Full access waits for a running turn
+  and ends the idle process outside the sandbox at once, so the header never
+  says "inside" while one lives. Background jobs and the Aitvaras chat never
+  leave it: the gateway decides from the launch's preset, and in Lockdown the
+  adapters decline the tool by name too, and Claude Code gets a deny rule for
+  it, which no allow rule in the user's or the project's settings overrides.
 - Building it is security-relevant (AGENTS.md).
 
 ### D33: Auto: the action reviewer 🔍
@@ -931,7 +934,7 @@ Auto stacks three layers: the sandbox decides what is possible (D31), a
 reviewer judges intent, and a short fixed list (D30) always asks.
 - **One reviewer, in Aitvaras, for every agent.** The CLIs' own auto modes
   aren't used. The reviewer is part of the policy (D14) and behaves the
-  same for Claude Code, Codex, Goose, opencode and the built-in agent, with one
+  same for Claude Code, Codex, Pi and the built-in agent, with one
   activity log.
 - **What it sees:** the user's messages in this chat, the project's
   description, folders and git remotes from Aitvaras's project settings,
@@ -1028,8 +1031,9 @@ with a local fallback.
   their own machine. A paired device passes on its own answer. Everything else
   is cloud.
 - **Engines:** Aitvaras first connects to model servers the user already runs
-  (Ollama, LM Studio, llama.cpp, any OpenAI-compatible address). The one it
-  installs itself later is llama.cpp's server, the same on Mac and Linux; MLX
+  (Ollama, LM Studio, llama.cpp, any OpenAI-compatible address). For the
+  release it also installs one, with a recommended model, in one click:
+  llama.cpp's server, the same on Mac and Linux. MLX
   on the Mac only if its speed justifies a second engine. Android uses LiteRT
   or llama.cpp.
 - A harness reaches its model only through an address the core gives its
@@ -1103,7 +1107,9 @@ user's own files and is never copied into memory.
   undone. Unused ones are archived, never
   deleted; trashed ones are erased after 30 days.
 - **Sensitive memories** are saved but restricted to local models, unless
-  the user lifts it.
+  the user lifts it. A chat with a local model and web access starts without
+  them and asks the user once when it needs them, because one could end up in
+  a search or an address.
 - **Synced** through the op log (D8), the same on every device. Search
   indexes are rebuilt locally on each one.
 
@@ -1274,7 +1280,7 @@ background process, or a job that runs on a schedule or a trigger.
     to the system installer; store builds update through the store.
   - **iOS:** App Store or TestFlight only.
   - **Windows/Linux desktop:** decided in M4.
-- **A harness that ships with Aitvaras** (Goose, D12) is pinned to a version we
+- **A harness that ships with Aitvaras** (Pi, D12) is pinned to a version we
   tested and updates only with Aitvaras.
 - **Mixed versions** follow D9.
 - **Version numbers:** one Semantic Versioning number per release, the
