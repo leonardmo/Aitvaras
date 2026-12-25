@@ -868,8 +868,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func addMemory(input: NewMemoryInput) async throws  -> String
     
     /**
-     * Adds a model server by its address; its host stands in for an empty
-     * name.
+     * Adds a model server by its address; its host and port stand in for an
+     * empty name.
      */
     func addModelServer(name: String, address: String) async throws 
     
@@ -1638,8 +1638,8 @@ open func addMemory(input: NewMemoryInput)async throws  -> String  {
 }
     
     /**
-     * Adds a model server by its address; its host stands in for an empty
-     * name.
+     * Adds a model server by its address; its host and port stand in for an
+     * empty name.
      */
 open func addModelServer(name: String, address: String)async throws   {
     return
@@ -7346,7 +7346,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory() != 9859) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() != 57862) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() != 15313) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() != 9462) {

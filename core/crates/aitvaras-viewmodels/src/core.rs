@@ -2144,12 +2144,20 @@ impl Core {
         }))
     }
 
-    /// Adds a server the user entered; its host's name stands in for an
-    /// empty one. Agents don't call this: their changes are proposals (D16).
+    /// Adds a server the user entered; its host and port stand in for an
+    /// empty name. Agents don't call this: their changes are proposals (D16).
     pub async fn add_model_server(&self, name: &str, address: &str) -> Result<(), CoreError> {
+        // Read before anything is logged: a login or a key somebody typed
+        // into it isn't part of an address.
+        let address =
+            aitvaras_model::model_server::ServerAddress::parse(address).map_err(|error| {
+                CoreError::Invalid {
+                    message: error.to_string(),
+                }
+            })?;
         self.change_model_servers(crate::model_servers::Change::Add {
             name: name.to_owned(),
-            address: address.to_owned(),
+            address: address.to_string(),
         })
         .await
     }

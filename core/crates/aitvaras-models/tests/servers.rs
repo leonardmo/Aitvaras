@@ -528,3 +528,62 @@ async fn a_fresh_list_isnt_read_again() {
     device.servers.refresh(true).await.unwrap();
     assert_eq!(server.asked().len(), 2 * once);
 }
+
+/// Attack: a confirmed server that stops saying which of its models run
+/// elsewhere, or another program on its port.
+#[tokio::test]
+async fn the_users_word_is_for_the_kind_of_server_they_saw() {
+    let server = FakeModelServer::start().await;
+    let mut elsewhere = ollama_model("mine:latest", 262_144);
+    elsewhere["remote_host"] = json!("https://ollama.com:443");
+    server.ollama(
+        &json!([elsewhere, ollama_model("x:4b", 262_144)]),
+        &json!([]),
+    );
+    server.plain(&["mine:latest", "x:4b"]);
+    let home = Home::new(&server);
+    let device = Device::new(home.clone());
+    let id = device.add("Box", &home.name("http")).await;
+    device.servers.confirm(id).await.unwrap();
+    let as_ollama = [("mine:latest".to_owned(), false), ("x:4b".to_owned(), true)];
+    assert_eq!(local(&device.only().await), as_ollama);
+
+    server.answer("/api/tags", 500, "");
+    let cloud = [
+        ("mine:latest".to_owned(), false),
+        ("x:4b".to_owned(), false),
+    ];
+    assert_eq!(local(&device.only().await), cloud);
+
+    // It answers like two kinds: what either says still counts, also after
+    // the user confirms it as it is.
+    server.ollama(&json!([ollama_model("x:4b", 262_144)]), &json!([]));
+    studio(&server);
+    server.plain(&["mine:latest", "x:4b"]);
+    let mut elsewhere = ollama_model("mine:latest", 262_144);
+    elsewhere["remote_host"] = json!("https://ollama.com:443");
+    server.answer_json("/api/tags", &json!({"models": [elsewhere]}));
+    device.servers.confirm(id).await.unwrap();
+    assert_eq!(local(&device.only().await), as_ollama);
+}
+
+/// The test above this one's `ollama_reports_…` in a process that is told
+/// to use a proxy: nothing may go there.
+#[tokio::test]
+async fn a_proxy_in_the_environment_isnt_used() {
+    let proxy = FakeModelServer::start().await;
+    let mut run = tokio::process::Command::new(std::env::current_exe().unwrap());
+    run.args([
+        "--exact",
+        "ollama_reports_its_models_and_the_context_it_really_uses",
+    ])
+    .env_remove("NO_PROXY")
+    .env_remove("no_proxy");
+    for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+        run.env(name, proxy.address());
+    }
+    let run = run.kill_on_drop(true).output().await.unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
+    assert!(proxy.asked().is_empty(), "{:?}", proxy.asked());
+}

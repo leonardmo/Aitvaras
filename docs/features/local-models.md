@@ -345,6 +345,9 @@ Built in the core (#508); the apps show them with #511.
   then the model shows as "known once it runs", never with its maximum.
 - **Requests go to the exact address that was checked,** without a proxy or a
   redirect, so a name can't lead elsewhere in between.
+- **The user's word is for the server they saw:** its kind and its network. If
+  another kind of server answers there later, it counts as cloud until the user
+  confirms that one.
 - **"Another network" is told by the hardware there.** The user's word for a
   server is stored with the network it was given in: on a Mac the router's
   network card, on Linux the server's own card (the router's for a server
@@ -352,7 +355,8 @@ Built in the core (#508); the apps show them with #511.
   can be read, the server can't be confirmed. Limits: on a Mac, another
   machine that takes the server's address in the same network counts as the
   server, because macOS hides the cards of other machines from self-signed
-  apps; a VPN that gives this device the same address as another one looks the
+  apps; routers that share one address in pairs (VRRP and the like) can't be told
+  apart, so a server there can't be confirmed; a VPN that gives this device the same address as another one looks the
   same; and a network card's address can be copied.
 - **A name with any public address is public,** also when it leads home too.
 

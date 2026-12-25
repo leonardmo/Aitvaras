@@ -2106,7 +2106,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory() and 0xFFFF) != 9859) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() and 0xFFFF) != 57862) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() and 0xFFFF) != 15313) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() and 0xFFFF) != 9462) {
@@ -3556,8 +3556,8 @@ public interface AitvarasCoreInterface {
     suspend fun `addMemory`(`input`: NewMemoryInput): kotlin.String
     
     /**
-     * Adds a model server by its address; its host stands in for an empty
-     * name.
+     * Adds a model server by its address; its host and port stand in for an
+     * empty name.
      */
     suspend fun `addModelServer`(`name`: kotlin.String, `address`: kotlin.String)
     
@@ -4402,8 +4402,8 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
-     * Adds a model server by its address; its host stands in for an empty
-     * name.
+     * Adds a model server by its address; its host and port stand in for an
+     * empty name.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")

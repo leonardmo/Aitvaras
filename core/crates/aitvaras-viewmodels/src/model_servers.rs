@@ -96,7 +96,7 @@ pub struct ModelServerRow {
     pub problem: Option<String>,
     /// What it answered as; `None` while it doesn't.
     pub kind: Option<ModelServerKind>,
-    /// `None` until it was reached.
+    /// `None` while it doesn't answer.
     pub trust: Option<ModelServerTrust>,
     /// The user can say that it is their own machine.
     pub can_confirm: bool,

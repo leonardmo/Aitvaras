@@ -1074,8 +1074,8 @@ impl AitvarasCore {
         ScreenSubscription::new(self.core.subscribe_model_servers(listener), &self.runtime)
     }
 
-    /// Adds a model server by its address; its host stands in for an empty
-    /// name.
+    /// Adds a model server by its address; its host and port stand in for an
+    /// empty name.
     pub async fn add_model_server(&self, name: String, address: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.add_model_server(&name, &address).await })

@@ -11,13 +11,14 @@ use crate::mcp::is_private;
 /// The longest address, in bytes.
 const MAX_ADDRESS: usize = 500;
 
-/// A model server's address, without a trailing `/` or `/v1`.
+/// A model server's address: a scheme, a host and a port. It never holds a
+/// key or a login, so it can be stored, logged and shown.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ServerAddress(Url);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidAddress {
-    #[error("Enter an address like http://127.0.0.1:11434, without a login, ? or #.")]
+    #[error("Enter an address like http://127.0.0.1:11434, without a login, a path or a key.")]
     Malformed,
     #[error("A server on the internet needs https://.")]
     Unencrypted,
@@ -48,10 +49,18 @@ impl ServerAddress {
         if !plain {
             return Err(InvalidAddress::Malformed);
         }
-        let path = url.path().trim_end_matches('/');
-        let path = path.strip_suffix("/v1").unwrap_or(path).to_owned();
-        url.set_path(path.trim_end_matches('/'));
+        // `/v1` is where every such server has its models. Another path can
+        // hold a gateway's key.
+        if !matches!(url.path().trim_end_matches('/'), "" | "/v1") {
+            return Err(InvalidAddress::Malformed);
+        }
+        url.set_path("");
         let address = ServerAddress(url);
+        // A name grows when it is written in ASCII, and this form is read
+        // again.
+        if address.to_string().len() > MAX_ADDRESS {
+            return Err(InvalidAddress::Malformed);
+        }
         if let Some(ip) = address.ip() {
             if ip.is_unspecified() || ip.is_multicast() {
                 return Err(InvalidAddress::Malformed);
@@ -110,7 +119,6 @@ mod tests {
             ("http://127.1:8080", "http://127.0.0.1:8080"),
             ("http://[::1]:8080/", "http://[::1]:8080"),
             ("HTTP://Box.Example:8000/v1", "http://box.example:8000"),
-            ("https://example.org/llm/v1", "https://example.org/llm"),
             ("http://192.168.1.20", "http://192.168.1.20"),
         ] {
             let address = ServerAddress::parse(entered).unwrap();
@@ -136,6 +144,10 @@ mod tests {
             ("file:///etc/hosts", Malformed),
             ("unix:///tmp/x", Malformed),
             ("http://127.0.0.1/a b", Malformed),
+            // A gateway's key can be part of its path.
+            ("https://box.example/s3cr3t/v1", Malformed),
+            ("https://box.example/v1/s3cr3t", Malformed),
+            ("https://box.example/api", Malformed),
             ("http://127.0.0.1/\u{202e}x y", Malformed),
             ("http://8.8.8.8:11434", Unencrypted),
             ("http://[::ffff:8.8.8.8]", Unencrypted),
@@ -143,5 +155,10 @@ mod tests {
             assert_eq!(ServerAddress::parse(entered), Err(error), "{entered}");
         }
         assert!(ServerAddress::parse("https://8.8.8.8").is_ok());
+        // It grows when it is written in ASCII; what is kept has to be read
+        // again.
+        let long = format!("http://{}example", "\u{e9}.".repeat(150));
+        assert!(long.len() < MAX_ADDRESS);
+        assert_eq!(ServerAddress::parse(&long), Err(Malformed));
     }
 }

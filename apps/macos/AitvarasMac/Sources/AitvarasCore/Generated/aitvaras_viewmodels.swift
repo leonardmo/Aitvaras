@@ -9589,7 +9589,7 @@ public struct ModelServerRow: Equatable, Hashable {
      */
     public var kind: ModelServerKind?
     /**
-     * `None` until it was reached.
+     * `None` while it doesn't answer.
      */
     public var trust: ModelServerTrust?
     /**
@@ -9611,7 +9611,7 @@ public struct ModelServerRow: Equatable, Hashable {
          * What it answered as; `None` while it doesn't.
          */kind: ModelServerKind?, 
         /**
-         * `None` until it was reached.
+         * `None` while it doesn't answer.
          */trust: ModelServerTrust?, 
         /**
          * The user can say that it is their own machine.

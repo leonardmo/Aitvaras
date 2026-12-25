@@ -25,16 +25,31 @@ pub enum Trust {
     Public,
 }
 
+const AT: &str = " at ";
+
+/// What the user's word for a server is stored as: for this kind of server
+/// in this place. Another program that takes its port later, or one that
+/// stops saying which models run elsewhere, isn't what they saw. `None`
+/// where there is nothing to confirm.
+pub fn confirmation(place: &Place, kind: ServerKind) -> Option<String> {
+    Some(format!("{}{AT}{}", kind.key(), place.key()?))
+}
+
 impl Trust {
-    pub fn of(place: &Place, confirmed: Option<&str>) -> Trust {
+    /// `confirmed` is what [`confirmation`] gave when the user confirmed.
+    pub fn of(place: &Place, kind: ServerKind, confirmed: Option<&str>) -> Trust {
         if *place == Place::Public {
             return Trust::Public;
         }
-        match confirmed {
-            Some(confirmed) if place.key() == Some(confirmed) => Trust::Confirmed,
+        if confirmed.is_some() && confirmed == confirmation(place, kind).as_deref() {
+            return Trust::Confirmed;
+        }
+        let was_at = confirmed.and_then(|confirmed| confirmed.split_once(AT));
+        match was_at {
             _ if *place == Place::Loopback => Trust::ThisDevice,
-            Some(_) => Trust::Elsewhere,
-            None => Trust::Unconfirmed,
+            Some((_, was_at)) if place.key() != Some(was_at) => Trust::Elsewhere,
+            // Another kind of server than the user saw there, or no word.
+            _ => Trust::Unconfirmed,
         }
     }
 
@@ -117,37 +132,47 @@ mod tests {
     #[test]
     fn a_model_is_cloud_unless_something_vouches_for_it() {
         use ServerKind::{LlamaCpp, LmStudio, Ollama, Other};
-        let here = Trust::of(&Place::Loopback, None);
+        let here = |kind| Trust::of(&Place::Loopback, kind, None);
         for (kind, local) in [
             (Ollama, true),
             (LlamaCpp, true),
             (LmStudio, false),
             (Other, false),
         ] {
-            assert_eq!(here.is_local(kind, &model("x:4b")), local, "{kind:?}");
-            assert_eq!(here.confirmable(kind), !local, "{kind:?}");
+            assert_eq!(here(kind).is_local(kind, &model("x:4b")), local, "{kind:?}");
+            assert_eq!(here(kind).confirmable(kind), !local, "{kind:?}");
         }
-        let confirmed = Trust::of(&Place::Loopback, Some("loopback"));
-        assert!(confirmed.is_local(LmStudio, &model("x")));
+        let word = confirmation(&Place::Loopback, LmStudio);
+        let here = |kind| Trust::of(&Place::Loopback, kind, word.as_deref());
+        assert!(here(LmStudio).is_local(LmStudio, &model("x")));
+        // Another program on the same port.
+        assert!(!here(Other).is_local(Other, &model("x")));
 
         let home = Place::Private(Some("card a".into()));
-        assert!(!Trust::of(&home, None).is_local(Ollama, &model("x")));
-        assert!(Trust::of(&home, Some("card a")).is_local(Other, &model("x")));
+        let word = confirmation(&home, Other);
+        assert!(!Trust::of(&home, Ollama, None).is_local(Ollama, &model("x")));
+        assert!(Trust::of(&home, Other, word.as_deref()).is_local(Other, &model("x")));
+        let changed = Trust::of(&home, Ollama, word.as_deref());
+        assert_eq!(changed, Trust::Unconfirmed);
+        assert_eq!(confirmation(&Place::Private(None), Ollama), None);
     }
 
     /// Attack: the same address in another network, or one that can't be
     /// told from it.
     #[test]
     fn the_users_word_stays_with_the_network_it_was_for() {
+        let kind = ServerKind::Ollama;
+        let word = confirmation(&Place::Private(Some("card a".into())), kind);
+        let word = word.as_deref();
         for elsewhere in [Place::Private(Some("card b".into())), Place::Private(None)] {
-            let trust = Trust::of(&elsewhere, Some("card a"));
+            let trust = Trust::of(&elsewhere, kind, word);
             assert_eq!(trust, Trust::Elsewhere);
-            assert!(!trust.is_local(ServerKind::Ollama, &model("x")));
+            assert!(!trust.is_local(kind, &model("x")));
         }
         // A name that led to the network and now leads here is this device.
-        let here = Trust::of(&Place::Loopback, Some("card a"));
+        let here = Trust::of(&Place::Loopback, ServerKind::Other, word);
         assert!(!here.is_local(ServerKind::Other, &model("x")));
-        let public = Trust::of(&Place::Public, Some("card a"));
+        let public = Trust::of(&Place::Public, kind, word);
         assert_eq!(public, Trust::Public);
         assert!(!public.is_local(ServerKind::Ollama, &model("x")));
         assert!(!public.confirmable(ServerKind::Other));

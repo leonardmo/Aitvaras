@@ -79,9 +79,16 @@ async fn a_server_is_added_shown_and_removed() {
     assert_eq!(row.models[0].coding, ModelFit::Yes);
     assert_eq!(row.models[1].coding, ModelFit::KnownWhenRunning);
 
-    // The same server twice, or something that isn't an address.
-    for (name, address) in [("Other", server.address()), ("Other", "nope://x".into())] {
-        let refused = h.core.add_model_server(name, &address).await;
+    // The same server twice, or something that isn't an address. A key or a
+    // login typed into one reaches neither the log nor the database.
+    for address in [
+        server.address(),
+        "nope://x".into(),
+        "https://alex:S3CR3T@box.example".into(),
+        "https://box.example/v1?key=S3CR3T".into(),
+        "https://box.example/S3CR3T/v1".into(),
+    ] {
+        let refused = h.core.add_model_server("Other", &address).await;
         assert!(
             matches!(refused, Err(CoreError::Invalid { .. })),
             "{refused:?}"
@@ -95,10 +102,19 @@ async fn a_server_is_added_shown_and_removed() {
         h.core.remove_model_server(&row.id).await,
         Err(CoreError::NotFound { .. })
     ));
+    let leaked = h.core.search_activity("S3CR3T".into(), 10).await;
+    assert!(leaked.unwrap().hits.is_empty());
+    for file in std::fs::read_dir(h.dir.path()).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(!bytes.windows(6).any(|w| w == b"S3CR3T"), "{path:?}");
+        }
+    }
     let log = h.core.search_activity("model server".into(), 10).await;
     let log: Vec<_> = log.unwrap().hits.into_iter().map(|h| h.summary).collect();
     assert!(
-        log.contains(&format!("Add the model server {}/v1/", server.address())),
+        log.contains(&format!("Add the model server {}", server.address())),
         "{log:?}"
     );
     assert!(

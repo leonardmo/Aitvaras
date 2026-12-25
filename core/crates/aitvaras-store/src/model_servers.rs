@@ -19,8 +19,8 @@ pub struct ModelServer {
     pub id: Uuid,
     pub name: String,
     pub address: ServerAddress,
-    /// Where the server was when the user confirmed that it is their own
-    /// machine. It holds only there.
+    /// What the server was, and where, when the user confirmed that it is
+    /// their own machine. It holds only for that.
     pub confirmed: Option<String>,
 }
 
@@ -62,10 +62,12 @@ pub fn get(conn: &Connection, id: Uuid) -> Result<Option<ModelServer>, StoreErro
     .transpose()
 }
 
-/// A name a card and a list can show; the address's host for an empty one.
+/// A name a card and a list can show; for an empty one the address's host
+/// and port.
 pub fn checked_name(name: &str, address: &ServerAddress) -> Result<String, StoreError> {
+    let address = address.to_string();
     let name = match name.trim() {
-        "" => address.host(),
+        "" => address.split_once("://").map_or("", |(_, host)| host),
         name => name,
     };
     if name.chars().any(|c| c.is_control() || hides(c)) {

@@ -2,7 +2,7 @@
 //!
 //! A server is asked in every known way at once, each time anew: another
 //! program may have taken its port since. If it answers like two of them,
-//! none is believed and only its plain list counts.
+//! only its plain list counts, and what either says runs elsewhere.
 
 use std::time::Duration;
 
@@ -38,6 +38,16 @@ impl ServerKind {
     /// For LM Studio we don't know how it marks them.
     pub fn says_where(self) -> bool {
         matches!(self, ServerKind::Ollama | ServerKind::LlamaCpp)
+    }
+
+    /// Its name in the store, which never changes.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            ServerKind::Ollama => "ollama",
+            ServerKind::LlamaCpp => "llama.cpp",
+            ServerKind::LmStudio => "lm studio",
+            ServerKind::Other => "other",
+        }
     }
 }
 
@@ -158,10 +168,24 @@ pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, 
     if known.len() == 1 {
         return Ok(tidy(known.remove(0)));
     }
+    let elsewhere: Vec<String> = known
+        .into_iter()
+        .flat_map(|found| found.models)
+        .filter(|model| model.remote)
+        .map(|model| model.id)
+        .collect();
     match plain {
         Answer::Read(list) => Ok(tidy(Found {
             kind: ServerKind::Other,
-            models: list.data.into_iter().map(PlainModel::model).collect(),
+            models: list
+                .data
+                .into_iter()
+                .map(PlainModel::model)
+                .map(|model| Model {
+                    remote: elsewhere.contains(&model.id),
+                    ..model
+                })
+                .collect(),
         })),
         Answer::Denied(error) => Err(error),
         Answer::No => Err(ProbeError::NoList),

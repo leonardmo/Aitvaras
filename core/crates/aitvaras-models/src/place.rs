@@ -296,6 +296,16 @@ fn linux_neighbor(text: &str) -> Option<String> {
     card(neighbors.first()?.get("lladdr")?.as_str()?)
 }
 
+/// Cards a pair of routers shares (VRRP, HSRP, GLBP): the same ones in every
+/// network that has such a pair.
+const SHARED: &[&[u8]] = &[
+    &[0x00, 0x00, 0x5e, 0x00, 0x01],
+    &[0x00, 0x00, 0x5e, 0x00, 0x02],
+    &[0x00, 0x00, 0x0c, 0x07, 0xac],
+    &[0x00, 0x00, 0x0c, 0x9f],
+    &[0x00, 0x07, 0xb4],
+];
+
 /// The one network card named in an answer, written the same way each
 /// time (`0a:1b:…`). `None` for none, several, or one that says nothing.
 fn card(text: &str) -> Option<String> {
@@ -313,7 +323,8 @@ fn card(text: &str) -> Option<String> {
         });
     let card = cards.next()?;
     let one = cards.all(|other| other == card);
-    (one && card != [0; 6] && card != [0xff; 6])
+    let shared = SHARED.iter().any(|shared| card.starts_with(shared));
+    (one && !shared && card != [0; 6] && card != [0xff; 6])
         .then(|| card.map(|part| format!("{part:02x}")).join(":"))
 }
 
@@ -363,6 +374,12 @@ mod tests {
             "ff:ff:ff:ff:ff:ff",
             "a:0:5e:0:53",
             "a:0:5e:0:53:1 a:0:5e:0:53:2",
+            // Router pairs use the same ones everywhere.
+            "0:0:5e:0:1:1",
+            "0:0:5e:0:2:1",
+            "0:0:c:7:ac:1",
+            "0:0:c:9f:f0:1",
+            "0:7:b4:0:1:1",
         ] {
             assert_eq!(card(nothing), None, "{nothing}");
         }

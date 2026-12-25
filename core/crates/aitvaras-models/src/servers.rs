@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::place::{self, Network, Place, Unreachable};
 use crate::probe::{self, Found, ProbeError};
-use crate::trust::Trust;
+use crate::trust::{Trust, confirmation};
 
 /// A list this fresh isn't read again.
 const FRESH: Duration = Duration::from_secs(5);
@@ -36,9 +36,12 @@ pub struct Listed {
 }
 
 impl Listed {
+    /// `None` while it doesn't answer.
     pub fn trust(&self) -> Option<Trust> {
-        let place = self.state.as_ref()?.place.as_ref()?;
-        Some(Trust::of(place, self.server.confirmed.as_deref()))
+        let state = self.state.as_ref()?;
+        let kind = state.found.as_ref().ok()?.kind;
+        let confirmed = self.server.confirmed.as_deref();
+        Some(Trust::of(state.place.as_ref()?, kind, confirmed))
     }
 }
 
@@ -47,6 +50,8 @@ impl Listed {
 pub enum Refused {
     #[error(transparent)]
     Unreachable(#[from] Unreachable),
+    #[error(transparent)]
+    NoModels(#[from] ProbeError),
     #[error("This server is on the internet, so its models always count as cloud.")]
     Public,
     #[error(
@@ -156,8 +161,8 @@ impl ModelServers {
     }
 
     /// Takes the user's word that this server is their own machine and
-    /// passes nothing on. It is for where the server is now, so it has to
-    /// be running.
+    /// passes nothing on. It is for what the server is and where it is now,
+    /// so it has to be running.
     pub async fn confirm(&self, id: Uuid) -> Result<(), Refused> {
         let server = self
             .stored()
@@ -165,16 +170,14 @@ impl ModelServers {
             .into_iter()
             .find(|server| server.id == id)
             .ok_or(StoreError::NotFound("model server"))?;
-        let place = place::reach(self.network.as_ref(), &server.address)
-            .await?
-            .place;
-        let key = match (&place, place.key()) {
-            (_, Some(key)) => key.to_owned(),
-            (Place::Public, None) => return Err(Refused::Public),
-            (_, None) => return Err(Refused::Unknown),
-        };
+        let reached = place::reach(self.network.as_ref(), &server.address).await?;
+        if reached.place == Place::Public {
+            return Err(Refused::Public);
+        }
+        let kind = probe::probe(&server.address, &reached).await?.kind;
+        let word = confirmation(&reached.place, kind).ok_or(Refused::Unknown)?;
         self.store
-            .write(move |ctx| model_servers::set_confirmed(ctx, id, Some(&key)))
+            .write(move |ctx| model_servers::set_confirmed(ctx, id, Some(&word)))
             .await?;
         Ok(())
     }

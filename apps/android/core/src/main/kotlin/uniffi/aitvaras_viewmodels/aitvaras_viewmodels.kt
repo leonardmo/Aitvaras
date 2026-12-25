@@ -11884,7 +11884,7 @@ data class ModelServerRow (
     var `kind`: ModelServerKind?
     , 
     /**
-     * `None` until it was reached.
+     * `None` while it doesn't answer.
      */
     var `trust`: ModelServerTrust?
     , 
