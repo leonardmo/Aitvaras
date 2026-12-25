@@ -143,6 +143,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0036_pi_chats",
         include_str!("../migrations/0036_pi_chats.sql"),
     ),
+    (
+        "0037_model_servers",
+        include_str!("../migrations/0037_model_servers.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

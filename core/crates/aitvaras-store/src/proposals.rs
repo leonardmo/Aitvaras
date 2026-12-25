@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use aitvaras_model::model_server::ServerAddress;
 use aitvaras_model::settings::{self as registry, SettingKind};
 use aitvaras_model::{
     ChatId, McpServerDefinition, McpTransport, ProjectId, Provenance, Risk, Setting, SettingValue,
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::chats::ChatStatus;
-use crate::{Change, StoreError, WriteCtx, chats, links, mcp, ops, settings};
+use crate::{Change, StoreError, WriteCtx, chats, links, mcp, model_servers, ops, settings};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -43,6 +44,16 @@ pub enum ChangeRequest {
         message: String,
     },
     RemoveMcpServer {
+        server: Uuid,
+    },
+    /// A model server the user runs, on this device's list (#508). That it
+    /// is their own machine is only for them to say: no request does.
+    AddModelServer {
+        #[serde(default)]
+        name: String,
+        address: String,
+    },
+    RemoveModelServer {
         server: Uuid,
     },
     SetMcpProjectEnabled {
@@ -287,6 +298,10 @@ pub enum Decision {
     ReviewAgain,
 }
 
+fn model_address(address: &str) -> Result<ServerAddress, StoreError> {
+    ServerAddress::parse(address).map_err(|error| StoreError::Invalid(error.to_string()))
+}
+
 fn display(value: &Value) -> String {
     match value {
         Value::String(text) if text.is_empty() => "Agent default".into(),
@@ -422,6 +437,37 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 warning: None,
                 snapshot: json!(target),
                 applicable: target.is_some() && chats::folder(conn, *project)?.is_some(),
+            }
+        }
+        ChangeRequest::AddModelServer { name, address } => {
+            let parsed = model_address(address)?;
+            let conflict = model_servers::conflict(conn, name, &parsed)?;
+            Diff {
+                connect: None,
+                label: format!("Model server {name}"),
+                before: conflict.map_or(absent, |_| "Already in use".into()),
+                after: format!("{parsed}\nOn this device"),
+                warning: Some("Chats on its models send their text to this address.".into()),
+                snapshot: json!(conflict),
+                applicable: conflict.is_none(),
+            }
+        }
+        ChangeRequest::RemoveModelServer { server } => {
+            let record = model_servers::get(conn, *server)?;
+            Diff {
+                connect: None,
+                label: "Model server".into(),
+                before: record.as_ref().map_or(absent.clone(), |server| {
+                    format!("{}\n{}", server.name, server.address)
+                }),
+                after: absent,
+                warning: None,
+                snapshot: json!(
+                    record
+                        .as_ref()
+                        .map(|server| (&server.name, server.address.to_string()))
+                ),
+                applicable: record.is_some(),
             }
         }
         ChangeRequest::RemoveMcpServer { server } => {
@@ -866,6 +912,16 @@ fn stage_from(
                 }
                 format!("chat:{target}")
             }
+            ChangeRequest::AddModelServer { name, address } => {
+                // The card shows the address as it will be reached.
+                let parsed = model_address(address)?;
+                *name = model_servers::checked_name(name, &parsed)?;
+                *address = parsed.to_string();
+                format!("model-server:{address}")
+            }
+            ChangeRequest::RemoveModelServer { server } => {
+                format!("model-server-existing:{server}")
+            }
             ChangeRequest::RemoveMcpServer { server }
             | ChangeRequest::SetMcpProjectEnabled { server, .. } => {
                 format!("mcp-existing:{server}")
@@ -1188,6 +1244,12 @@ fn apply(
         }
         // Not a stored change: the core starts it once this is committed.
         ChangeRequest::StartChat { .. } => {}
+        ChangeRequest::AddModelServer { name, address } => {
+            model_servers::add(ctx, name, &model_address(address)?)?;
+        }
+        ChangeRequest::RemoveModelServer { server } => {
+            model_servers::remove(ctx, *server)?;
+        }
         ChangeRequest::RemoveMcpServer { server } => {
             ctx.delete_mcp_server(*server)?;
         }
@@ -1536,7 +1598,7 @@ pub fn waiting_for(conn: &Connection, server: Uuid) -> Result<Option<Proposal>, 
 /// the user reads isn't what is there: Unicode's default-ignorable ones,
 /// the direction marks and the line separators. All but U+FE0F, which many
 /// emoji carry; two of those in a row are refused where this is used.
-fn hides(c: char) -> bool {
+pub(crate) fn hides(c: char) -> bool {
     matches!(
         c,
         '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
