@@ -218,14 +218,20 @@ async fn full_access_keeps_the_sandbox_until_the_user_leaves_it() {
     assert!(fake.modes.lock().unwrap().last().unwrap().sandboxed());
 }
 
-/// A switch between Pi and another agent in Full access ends it: the agent
+/// A switch between Pi and another agent in Full access ends it, with or
+/// without a time limit: the agent
 /// outside stops and the next one starts in the sandbox and asks.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_switch_never_carries_full_access_over() {
-    for (from, to) in [(CLAUDE, PI), (PI, CLAUDE)] {
+    for (from, to, open) in [
+        (CLAUDE, PI, false),
+        (PI, CLAUDE, false),
+        (CLAUDE, PI, true),
+        (PI, CLAUDE, true),
+    ] {
         let (s, fake, chat) = start(from, Some(Mode::Ask)).await;
         end(&s, chat, &fake.latest(), "one").await;
-        s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+        s.service.set_full_access(chat, open).await.unwrap();
         if from == PI {
             s.service.set_leaves_sandbox(chat, true).await.unwrap();
         }
@@ -245,7 +251,7 @@ async fn a_switch_never_carries_full_access_over() {
         end(&s, chat, &next, "two").await;
 
         // And back in an idle chat.
-        s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+        s.service.set_full_access(chat, open).await.unwrap();
         s.service.set_agent(chat, from, "m-1", "").await.unwrap();
         assert_eq!(s.chat(chat).mode, Mode::Ask);
         s.service.send(chat, "back").await.unwrap();

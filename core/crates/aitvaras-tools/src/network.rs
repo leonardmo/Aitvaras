@@ -461,6 +461,16 @@ mod tests {
         assert!(hosts_in("network.host.localhost,*.example.org").is_empty());
     }
 
+    /// Attack: Full access picked while such a card waits. It asks in every
+    /// mode, so the card isn't answered with the ordinary ones.
+    #[test]
+    fn its_card_stays_when_full_access_starts() {
+        for mode in [Mode::Ask, Mode::Auto, Mode::FullAccess] {
+            let tool = call("true", json!(["a.example.org"]), mode).unwrap();
+            assert!(tool.asks_in_full_access(), "{mode:?}");
+        }
+    }
+
     /// Only Auto leaves a call to the reviewer; no grant covers one.
     #[test]
     fn each_call_asks_outside_auto() {

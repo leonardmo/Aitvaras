@@ -50,6 +50,11 @@ pub struct ProjectRow {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub glyph_chosen: bool,
+    /// How long Full access lasts when the user picks it with a limit, from
+    /// the settings of the device that has the row. Absent on older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub full_access_minutes: Option<u32>,
 }
 
 /// A project as the project page creates it: everything at once, so a
@@ -186,6 +191,7 @@ impl From<&Project> for ProjectRow {
             is_general: project.id == ProjectId::GENERAL,
             folder: None,
             mode: Some(ChatMode::Auto),
+            full_access_minutes: None,
             storage: Some(ProjectStorage::LinkedFolder),
             runs_on: Some(NewChatsRunOn::ThisDevice),
             mirrors: Some(ProjectMirrors::AllDevices),
@@ -243,6 +249,7 @@ impl Screen for ProjectsScreen {
         _changes: &[Change],
     ) -> Result<(Vec<ProjectRow>, Vec<ProjectsPatch>), StoreError> {
         let mut rows: Vec<ProjectRow> = store.read(|conn| {
+            let minutes = u32::try_from(chats::full_access_ms(conn)? / 60_000).ok();
             ops::list_projects(conn)?
                 .iter()
                 .map(|project| {
@@ -258,6 +265,7 @@ impl Screen for ProjectsScreen {
                         links: crate::links::of(conn, project.id)?,
                         glyph: glyph.name.to_owned(),
                         glyph_chosen: glyph.chosen,
+                        full_access_minutes: minutes,
                         ..ProjectRow::from(project)
                     })
                 })

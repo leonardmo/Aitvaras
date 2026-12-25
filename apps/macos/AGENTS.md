@@ -50,4 +50,5 @@ every app").
   draws, and a resize re-measures only the window's rows.
   `ScrollRuleTests` and `TranscriptScrollTests` check the rule pixel-exact
   and count measurements. Keep them green.
-- Approval cards are never auto-accepted and never time out (D14).
+- Approval cards never time out, and the app never answers one by itself. Only
+  the core does, for the ordinary ones, when the user picks Full access (D14).

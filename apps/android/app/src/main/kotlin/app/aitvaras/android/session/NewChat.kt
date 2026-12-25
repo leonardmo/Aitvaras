@@ -29,6 +29,11 @@ class NewChat(private val session: Session, project: ProjectRow) {
         private set
     var effort by mutableStateOf("")
     var mode by mutableStateOf(ChatMode.ASK)
+        private set
+
+    /** Full access until the user turns it off, instead of for its usual time. */
+    var fullAccessOpen by mutableStateOf(false)
+        private set
     val starting get() = session.startingChat
 
     /** What is left of the limits on the device it would run on. */
@@ -87,7 +92,17 @@ class NewChat(private val session: Session, project: ProjectRow) {
         account = defaults.account
         model = defaults.model
         effort = defaults.effort
-        mode = defaults.mode
+        choose(defaults.mode)
+    }
+
+    private var modeBefore = ChatMode.AUTO
+
+    fun endFullAccess() = choose(modeBefore)
+
+    fun choose(mode: ChatMode, open: Boolean = false) {
+        if (this.mode != ChatMode.FULL_ACCESS) modeBefore = this.mode
+        this.mode = mode
+        fullAccessOpen = open
     }
 
     fun choose(agent: ChatAgent) {
@@ -111,12 +126,15 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val chosen = Chosen(project.id, agent, model, effort, mode)
         val account = account
         val ownFolder = worktree
+        val open = fullAccessOpen
         val files = attachments.ready.map { it.id }
         if (!canStart) return
         session.startingChat = true
         session.act {
             try {
                 val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account, ownFolder, files)
+                // It started with the usual limit, which stays if this fails.
+                if (open) session.act { target.core.setFullAccess(id, true) }
                 attachments.sent(files.toSet())
                 if (draft.trim() == text) draft = ""
                 // Not over what the user went to meanwhile.

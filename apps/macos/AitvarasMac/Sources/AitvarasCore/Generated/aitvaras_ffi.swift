@@ -1039,6 +1039,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func editMemory(memoryId: String, input: MemoryEditInput) async throws 
     
+    /**
+     * End Now: the chat goes back to the mode it had before Full access.
+     */
+    func endFullAccess(chatId: String) async throws 
+    
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
     /**
@@ -1222,8 +1227,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setChatGlyph(chatId: String, glyph: String) async throws 
     
     /**
-     * Sets the chat's mode (Ask, Auto, Full access); it applies from the
-     * next turn, and new chats in its project start in it.
+     * Sets the chat's mode (Ask, Auto, Full access); it counts from the
+     * agent's next call, and new chats in its project start in it.
      */
     func setChatMode(chatId: String, mode: ChatMode) async throws 
     
@@ -1238,6 +1243,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * check first.
      */
     func setDeviceAccess(device: String, allowed: Bool) async throws 
+    
+    /**
+     * Full access in the chat for the usual time, or (`open`) until the
+     * user turns it off.
+     */
+    func setFullAccess(chatId: String, `open`: Bool) async throws 
     
     func setMcpServerKey(serverId: String, key: String) async throws 
     
@@ -2332,6 +2343,25 @@ open func editMemory(memoryId: String, input: MemoryEditInput)async throws   {
         )
 }
     
+    /**
+     * End Now: the chat goes back to the mode it had before Full access.
+     */
+open func endFullAccess(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_end_full_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func enterServerKey(proposal: String, server: String, keys: [ProposalCredential])async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -3119,8 +3149,8 @@ open func setChatGlyph(chatId: String, glyph: String)async throws   {
 }
     
     /**
-     * Sets the chat's mode (Ask, Auto, Full access); it applies from the
-     * next turn, and new chats in its project start in it.
+     * Sets the chat's mode (Ask, Auto, Full access); it counts from the
+     * agent's next call, and new chats in its project start in it.
      */
 open func setChatMode(chatId: String, mode: ChatMode)async throws   {
     return
@@ -3168,6 +3198,26 @@ open func setDeviceAccess(device: String, allowed: Bool)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_device_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(allowed)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Full access in the chat for the usual time, or (`open`) until the
+     * user turns it off.
+     */
+open func setFullAccess(chatId: String, `open`: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_full_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(`open`)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5254,6 +5304,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func deny(cardId: String, reason: String?) async throws 
     
+    /**
+     * End Now, on the device that runs the chat.
+     */
+    func endFullAccess(chatId: String) async throws 
+    
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
     func id()  -> String
@@ -5323,6 +5378,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * Sets a chat's model and effort there, from its next turn.
      */
     func setChatModel(chatId: String, model: String, effort: String) async throws 
+    
+    /**
+     * Full access there, for the usual time or until the user turns it off.
+     */
+    func setFullAccess(chatId: String, `open`: Bool) async throws 
     
     /**
      * Sets the project's folder on that device.
@@ -5676,6 +5736,25 @@ open func deny(cardId: String, reason: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_deny(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterOptionString.lower(reason)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * End Now, on the device that runs the chat.
+     */
+open func endFullAccess(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6047,6 +6126,25 @@ open func setChatModel(chatId: String, model: String, effort: String)async throw
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_model(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(model),FfiConverterString.lower(effort)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Full access there, for the usual time or until the user turns it off.
+     */
+open func setFullAccess(chatId: String, `open`: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_full_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(`open`)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7487,6 +7585,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() != 41384) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() != 54311) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() != 39959) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7622,13 +7723,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_glyph() != 29262) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() != 51981) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() != 65071) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_model() != 36381) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access() != 16750) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_full_access() != 5467) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key() != 32159) {
@@ -7847,6 +7951,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_deny() != 131) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() != 26968) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() != 26702) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7911,6 +8018,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_model() != 44448) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_full_access() != 50889) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder() != 49248) {

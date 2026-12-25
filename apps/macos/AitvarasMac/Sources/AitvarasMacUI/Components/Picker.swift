@@ -207,6 +207,8 @@ struct PickerOption: Identifiable {
 struct PickerList: View {
     let title: String
     let options: [PickerOption]
+    /// The option Return takes before any arrow key.
+    var startsAt: String?
     @State private var highlighted: String?
     @FocusState private var focused: Bool
 
@@ -241,7 +243,10 @@ struct PickerList: View {
             option.action()
             return .handled
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            highlighted = startsAt
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

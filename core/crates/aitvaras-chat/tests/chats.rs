@@ -3014,11 +3014,18 @@ async fn the_sweep_ends_an_idle_agent_outside_and_spares_a_running_turn() {
     assert!(!outside.shut_down.load(Ordering::SeqCst));
     outside.end_turn();
     s.finish_turn(chat, None).await;
+    // It ends just after the turn, which is no store change.
+    for _ in 0..2000 {
+        if s.service.sandbox(&s.chat(chat)) == (true, None) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (true, None));
     assert!(
         outside.shut_down.load(Ordering::SeqCst),
         "ends with its turn"
     );
-    assert_eq!(s.service.sandbox(&s.chat(chat)), (true, None));
 
     // Idle when its time is up.
     let fake = Arc::new(FakeLauncher::default());
