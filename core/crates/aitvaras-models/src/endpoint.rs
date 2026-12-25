@@ -22,6 +22,7 @@ use hyper::body::{Body, Frame, Incoming};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -43,6 +44,8 @@ const MAX_REQUEST: usize = 64 * 1024 * 1024;
 const SILENCE: Duration = Duration::from_secs(30 * 60);
 /// How long a model may take to load.
 const LOADING: Duration = Duration::from_secs(10 * 60);
+/// How often a model is loaded for one request before it is given up.
+const LOADS: usize = 3;
 /// How long a request may take to arrive.
 const ARRIVING: Duration = Duration::from_secs(60);
 /// Requests of one launch at once, waiting ones included: each is held in
@@ -430,7 +433,12 @@ impl Route {
     /// may come back with less context.
     async fn still(&self) -> Result<Checked, NoModel> {
         let mut now = self.same().await?;
-        if now.context().is_none() && now.model.running == Some(false) {
+        // More than once: another chat's model may take its place at once
+        // where only one fits.
+        for _ in 0..LOADS {
+            if now.context().is_some() || now.model.running != Some(false) {
+                break;
+            }
             now.load().await?;
             now = self.same().await?;
         }
@@ -481,10 +489,13 @@ fn request_for(model: &str, body: &[u8]) -> Result<String, &'static str> {
         }
     }
     let mut own = vec![("model", json!(model)), ("messages", json!(messages))];
-    if let Some(Value::Array(tools)) = read("tools") {
-        let tools: Option<Vec<Value>> = tools.iter().map(tool).collect();
-        let tools = tools.ok_or("The harness runs the tools, so they can only be functions.")?;
-        own.push(("tools", json!(tools)));
+    if let Some(tools) = given.get("tools").filter(|tools| tools.get() != "null") {
+        let tools: Option<Vec<Tool>> = serde_json::from_str(tools.get()).ok();
+        let tools = tools
+            .filter(|tools| tools.iter().all(Tool::is_function))
+            .ok_or("The harness runs the tools, so they can only be functions.")?;
+        let tools = serde_json::value::to_raw_value(&tools);
+        on.insert("tools", tools.map_err(|_| "The request can't be written.")?);
     }
     if let Some(Value::Object(mut switches)) = read("chat_template_kwargs") {
         switches
@@ -500,10 +511,19 @@ fn request_for(model: &str, body: &[u8]) -> Result<String, &'static str> {
 }
 
 /// A tool the harness runs itself. Some servers run others for the model,
-/// also at an address the request names.
-fn tool(given: &Value) -> Option<Value> {
-    let function = given["function"].as_object()?;
-    (given["type"] == "function").then(|| json!({"type": "function", "function": function}))
+/// also at an address the request names. The function goes on as it was
+/// written: models fill in its parameters in their order.
+#[derive(Deserialize, Serialize)]
+struct Tool {
+    #[serde(rename = "type")]
+    kind: String,
+    function: Box<RawValue>,
+}
+
+impl Tool {
+    fn is_function(&self) -> bool {
+        self.kind == "function" && self.function.get().starts_with('{')
+    }
 }
 
 /// The message as it goes on, if it holds everything itself. Some servers
@@ -663,6 +683,15 @@ mod tests {
         let template = json!({"chat_template": "x", "enable_thinking": true, "thinking": "x"});
         let on = with("chat_template_kwargs", template).unwrap();
         assert_eq!(on["chat_template_kwargs"], json!({"enable_thinking": true}));
+    }
+
+    /// A model names the path before it writes the file, if the tool says so.
+    #[test]
+    fn a_tools_parameters_keep_their_order() {
+        let tools = r#"[{"type":"function","function":{"name":"write","parameters":{"properties":{"path":{},"content":{}}}}}]"#;
+        let body = format!(r#"{{"model":"small","messages":[],"tools":{tools}}}"#);
+        let sent = request_for("small", body.as_bytes()).unwrap();
+        assert!(sent.contains(tools), "{sent}");
     }
 
     /// Attack: a second `model`, which another reader could take instead.

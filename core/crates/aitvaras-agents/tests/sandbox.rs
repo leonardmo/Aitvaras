@@ -2269,12 +2269,13 @@ async fn prepared_answers(mut prepared: Prepared, port: u16, request: &str) {
     let transport = ProcessTransport::start(prepared).expect("start");
     assert_eq!(ask(port, request).await, request);
     transport.close().await;
+    // Only a refusal counts: another error is this test's own problem.
     let closed = async {
-        while tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .is_ok()
-        {
-            tokio::task::yield_now().await;
+        loop {
+            match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return,
+                _ => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            }
         }
     };
     let closed = tokio::time::timeout(std::time::Duration::from_secs(20), closed);

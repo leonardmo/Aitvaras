@@ -1,7 +1,7 @@
 //! A model server for tests: answers like Ollama, LM Studio, llama.cpp or
 //! anything else, on a loopback port of its own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,6 +24,14 @@ pub enum Chats {
     Hang,
 }
 
+struct OnLoad(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for OnLoad {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnLoad")
+    }
+}
+
 #[derive(Debug, Default)]
 struct Chatting {
     how: Mutex<Chats>,
@@ -31,8 +39,9 @@ struct Chatting {
     bodies: Mutex<Vec<Value>>,
     /// Chats that hung and whose client is gone.
     left: Left,
-    /// What runs once a model was loaded.
-    loads: Mutex<Option<Value>>,
+    /// What runs after each model that is loaded.
+    loads: Mutex<VecDeque<Value>>,
+    on_load: Mutex<Option<OnLoad>>,
 }
 
 #[derive(Debug)]
@@ -111,9 +120,15 @@ impl FakeModelServer {
             .clone()
     }
 
-    /// Once a model is loaded as Ollama does it, `running` runs.
+    /// Once a model is loaded as Ollama does it, `running` runs. Called
+    /// again, it is for the load after that.
     pub fn loads(&self, running: &Value) {
-        *lock(&self.chats.loads) = Some(running.clone());
+        lock(&self.chats.loads).push_back(running.clone());
+    }
+
+    /// Runs when the next model is loaded.
+    pub fn on_load(&self, then: impl FnOnce() + Send + 'static) {
+        *lock(&self.chats.on_load) = Some(OnLoad(Box::new(then)));
     }
 
     /// How chats go from now on.
@@ -228,11 +243,14 @@ async fn answer(
     if (method, path) == ("POST", "/v1/chat/completions") {
         return chat(stream, &body, &chats).await;
     }
-    if path == "/api/generate"
-        && let Some(running) = lock(&chats.loads).take()
-    {
-        let running = json!({ "models": running }).to_string();
-        lock(&routes).insert("/api/ps".to_owned(), (200, running));
+    if path == "/api/generate" {
+        if let Some(OnLoad(then)) = lock(&chats.on_load).take() {
+            then();
+        }
+        if let Some(running) = lock(&chats.loads).pop_front() {
+            let running = json!({ "models": running }).to_string();
+            lock(&routes).insert("/api/ps".to_owned(), (200, running));
+        }
     }
     let (status, body) = routes
         .lock()

@@ -477,6 +477,48 @@ async fn a_model_with_less_context_than_before_gets_nothing() {
     assert_eq!(launch.status(&hello(SMALL)).await, 200);
 }
 
+/// The server has room for one model, and another chat's takes it as soon
+/// as this one is loaded.
+#[tokio::test]
+async fn a_model_that_is_pushed_out_is_loaded_again() {
+    let device = Device::new().await;
+    let launch = device.launch().await;
+    let nothing = json!({"models": []});
+    device.server.answer_json("/api/ps", &nothing);
+    device
+        .server
+        .answer_json("/api/generate", &json!({"done": true}));
+    let other = json!([running("big:30b", 40_000)]);
+    device.server.loads(&other);
+    device.server.loads(&json!([running(SMALL, 40_000)]));
+    assert_eq!(launch.status(&hello(SMALL)).await, 200);
+    // It never stays: the request fails, and nothing is sent.
+    device.server.answer_json("/api/ps", &nothing);
+    device.server.loads(&other);
+    assert_eq!(launch.status(&hello(SMALL)).await, 502);
+    assert_eq!(device.server.chatted().len(), 1);
+}
+
+/// Attack: the device joins another network while the model loads.
+#[tokio::test]
+async fn a_model_loaded_in_another_network_gets_nothing() {
+    let device = Device::unconfirmed().await;
+    let launch = device.launch().await;
+    device.server.answer_json("/api/ps", &json!({"models": []}));
+    device
+        .server
+        .answer_json("/api/generate", &json!({"done": true}));
+    let home = device.home.clone();
+    device
+        .server
+        .on_load(move || *home.card.lock().unwrap() = "card b".into());
+    device.server.loads(&json!([running(SMALL, 40_000)]));
+    assert_eq!(launch.status(&hello(SMALL)).await, 502);
+    let loaded = "POST /api/generate".to_owned();
+    assert!(device.server.asked().contains(&loaded));
+    assert!(device.server.chatted().is_empty());
+}
+
 /// Attack: while a launch runs, the device joins another network where
 /// something answers at the same address, or the server's model moves to
 /// the cloud. Nothing is sent there.
