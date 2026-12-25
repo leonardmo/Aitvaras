@@ -114,6 +114,8 @@ pub enum NoModel {
     ModelGone(String),
     #[error("The model server doesn't say how much context the model has.")]
     UnknownContext,
+    #[error("The model server unloaded the model again. It may have no room for it right now.")]
+    PushedOut,
     #[error("The model runs with {has} tokens of context, and this needs {needs}.")]
     SmallContext { has: u64, needs: u64 },
     #[error("The model server isn't where it was when this began.")]
@@ -240,19 +242,69 @@ impl Checked {
     }
 }
 
+/// What a launch was given: where the server was, and whether its model
+/// counted as local.
+#[derive(Clone, Copy)]
+struct Given<'a> {
+    place: &'a Place,
+    local: bool,
+}
+
+/// [`check`], and that nothing a launch was given has changed.
+async fn check_same(
+    servers: &ModelServers,
+    wanted: &Wanted,
+    given: Option<Given<'_>>,
+) -> Result<Checked, NoModel> {
+    let now = check(servers, wanted).await?;
+    if let Some(given) = given {
+        if now.reached.place != *given.place {
+            return Err(NoModel::Moved);
+        }
+        if given.local && !now.local {
+            return Err(NoModel::NoLongerLocal);
+        }
+    }
+    Ok(now)
+}
+
+/// The model with the context it runs with, loaded first where only that
+/// tells. More than once: another chat's model may take its place at once
+/// where the server has room for one. The caller has the model's turn.
+async fn running(
+    servers: &ModelServers,
+    wanted: &Wanted,
+    given: Option<Given<'_>>,
+) -> Result<(Checked, u64), NoModel> {
+    let mut now = check_same(servers, wanted, given).await?;
+    for _ in 0..LOADS {
+        if now.context().is_some() || now.model.running != Some(false) {
+            break;
+        }
+        now.load().await?;
+        now = check_same(servers, wanted, given).await?;
+    }
+    match now.context() {
+        Some(has) => Ok((now, has)),
+        None if now.model.running == Some(false) => Err(NoModel::PushedOut),
+        None => Err(NoModel::UnknownContext),
+    }
+}
+
 impl ModelServers {
     /// Makes one model ready for one launch, loading it if its context isn't
     /// known otherwise. The caller decides what a model that isn't
     /// [`ModelRoute::local`] may be used for.
     pub async fn route(self: &Arc<Self>, wanted: Wanted) -> Result<ModelRoute, NoModel> {
-        let mut found = check(self, &wanted).await?;
+        let found = check(self, &wanted).await?;
         let queue = self.queue(found.reached.at, &wanted.model);
-        if found.context().is_none() && found.model.running == Some(false) {
-            let _turn = queue.turn(wanted.priority).await;
-            found.load().await?;
-            found = check(self, &wanted).await?;
-        }
-        let has = found.context().ok_or(NoModel::UnknownContext)?;
+        let (found, has) = match found.context() {
+            Some(has) => (found, has),
+            None => {
+                let _turn = queue.turn(wanted.priority).await;
+                running(self, &wanted, None).await?
+            }
+        };
         let needs = wanted.min_context_tokens;
         if has < needs {
             return Err(NoModel::SmallContext { has, needs });
@@ -432,31 +484,14 @@ impl Route {
     /// given. A model that was unloaded meanwhile is loaded again first: it
     /// may come back with less context.
     async fn still(&self) -> Result<Checked, NoModel> {
-        let mut now = self.same().await?;
-        // More than once: another chat's model may take its place at once
-        // where only one fits.
-        for _ in 0..LOADS {
-            if now.context().is_some() || now.model.running != Some(false) {
-                break;
-            }
-            now.load().await?;
-            now = self.same().await?;
-        }
-        let has = now.context().ok_or(NoModel::UnknownContext)?;
+        let given = Given {
+            place: &self.place,
+            local: self.local,
+        };
+        let (now, has) = running(&self.servers, &self.wanted, Some(given)).await?;
         let needs = self.context_tokens;
         if has < needs {
             return Err(NoModel::SmallContext { has, needs });
-        }
-        Ok(now)
-    }
-
-    async fn same(&self) -> Result<Checked, NoModel> {
-        let now = check(&self.servers, &self.wanted).await?;
-        if now.reached.place != self.place {
-            return Err(NoModel::Moved);
-        }
-        if self.local && !now.local {
-            return Err(NoModel::NoLongerLocal);
         }
         Ok(now)
     }

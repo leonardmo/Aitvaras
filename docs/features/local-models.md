@@ -391,7 +391,10 @@ Built in the core (#509).
   networks that can't be told from others ("Model servers") count as the same
   here; a model there counts as cloud anyway.
 - **A model that isn't loaded is loaded before the launch,** because only then
-  its server says how much context it really has.
+  its server says how much context it really has. One that was unloaded since is
+  loaded and measured again before the next request. Where the server has room
+  for one model only, another chat's can push it out at once, so it tries three
+  times. A context that can't be read fails the request.
 - **One request per model at a time,** across all chats. Stop, or the end of
   the launch, ends the request at the server too and frees the model. A
   launch can have four more requests waiting.

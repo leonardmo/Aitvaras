@@ -411,11 +411,15 @@ async fn the_context_is_known_before_the_launch() {
     device
         .server
         .answer_json("/api/generate", &json!({"done": true}));
+    let gone = device.route(SMALL).await;
+    assert!(matches!(gone, Err(NoModel::PushedOut)), "{gone:?}");
+    run(json!([{"name": SMALL}]));
     let unknown = device.route(SMALL).await;
     assert!(
         matches!(unknown, Err(NoModel::UnknownContext)),
         "{unknown:?}"
     );
+    run(json!([]));
     device.server.loads(&json!([running(SMALL, 33_000)]));
     assert_eq!(device.route(SMALL).await.unwrap().context_tokens(), 33_000);
     run(json!([running(SMALL, 4_096)]));
@@ -492,10 +496,18 @@ async fn a_model_that_is_pushed_out_is_loaded_again() {
     device.server.loads(&other);
     device.server.loads(&json!([running(SMALL, 40_000)]));
     assert_eq!(launch.status(&hello(SMALL)).await, 200);
-    // It never stays: the request fails, and nothing is sent.
+    // The same when a launch starts.
     device.server.answer_json("/api/ps", &nothing);
     device.server.loads(&other);
-    assert_eq!(launch.status(&hello(SMALL)).await, 502);
+    device.server.loads(&json!([running(SMALL, 40_000)]));
+    assert_eq!(device.route(SMALL).await.unwrap().context_tokens(), 40_000);
+    // It never stays: the request fails and says why, and nothing is sent.
+    device.server.answer_json("/api/ps", &nothing);
+    device.server.loads(&other);
+    let failed = launch.post(&hello(SMALL)).send().await.unwrap();
+    assert_eq!(failed.status(), 502);
+    let why = failed.text().await.unwrap();
+    assert!(why.contains("unloaded the model again"), "{why}");
     assert_eq!(device.server.chatted().len(), 1);
 }
 
