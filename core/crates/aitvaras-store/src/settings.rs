@@ -232,6 +232,7 @@ impl WriteCtx<'_> {
     /// (agent, model, effort or mode). New chats there start with it unless
     /// the project fixes one. Per device. The app calls it for a chat it
     /// started on another device; one that runs here remembers its own.
+    /// An empty mode forgets a Full access remembered there.
     pub fn remember_choice(
         &mut self,
         project: ProjectId,
@@ -240,6 +241,10 @@ impl WriteCtx<'_> {
     ) -> Result<(), StoreError> {
         let def = def_for(setting, None)?;
         if def.id == id::CHATS_MODE {
+            // Full access without a limit there: for that chat alone.
+            if value.is_empty() {
+                return chats::forget_full_access(self, project, "");
+            }
             // Any mode, also Full access: only synced settings can't name it.
             let mode = Mode::parse(value).ok_or_else(|| {
                 StoreError::Invalid(format!("{value:?} isn't a value for {setting:?}"))

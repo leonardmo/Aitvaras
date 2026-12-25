@@ -15,7 +15,8 @@ in `components/`.
   border on large surfaces (the composer shows focus by its caret).
 - **Radii.** `radius.sm` (8) for controls and rows, `radius.lg` (16) for cards,
   panels and the composer, capsules for chips, pills and dots. Anything smaller
-  is derived (inline code uses half of sm); nested shapes are concentric.
+  is derived (inline code uses half of sm); nested shapes are concentric. Phones
+  have rounder tokens of their own (`components/android.md`).
 - **Dark mode** separates layers clearly: content, cards and sidebars must be
   told apart at a glance.
 

@@ -168,6 +168,8 @@ harnesses the user adds. Claude Code and Codex stay as they are.
   sandbox.
 - What asks in every mode still asks: a new host for a command and a command
   outside the sandbox (D31), proposals, and the few other hard rules.
+- It lasts as long as the user picks, counts from the next call and can go on
+  until they turn it off, as with every agent (`chat.md`, "Modes").
 - **Leaving the sandbox is a separate choice** in the same menu, with a warning
   that says what the agent can then reach. Only the user can make it, in a chat
   they started, and the chat header says so. It is offered only
@@ -389,7 +391,8 @@ Built (#508, the apps with #511). How it looks:
 - **Ollama on this device is found without setup.** While the list doesn't have
   it, Aitvaras looks at `127.0.0.1:11434`, Ollama's usual address, at start and
   every few minutes. The first time an Ollama answers there it is added, which
-  is in the activity log. That happens once: when the user removes it, it stays
+  is in the activity log. It is called "Ollama", or by its address where
+  another server has that name. That happens once: when the user removes it, it stays
   away. Nothing else is searched for, on this device or in the network, and
   being in the list vouches for nothing; what counts as local is decided as for
   every server.

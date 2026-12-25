@@ -9,6 +9,38 @@ on-device agents (#110) is decided.
 The screens are in the design catalog: `make catalog`, then **Android** at the
 top. The first one is a working model of the app.
 
+## Different from the Mac on purpose
+
+The full list of what looks different for the same part, each with its token
+and its reason. A difference that isn't here is a mistake or isn't built yet,
+and then it has an issue.
+
+| Part | Mac | Phone | Why |
+|---|---|---|---|
+| Buttons, choices, command boxes and other wells | `radius.sm` (8) | `radius.smTouch` (14) | A button is 48 dp high there, not 28 pt. The same corner on a taller shape looks sharp. |
+| The large buttons for pairing: Scan Code, Paste Link, Pair, Show Code…, Stop Waiting and the ones beside them | regular buttons | a capsule 56 dp high | Pairing shows one step at a time with little else on the page. |
+| Unpair… and Delete Project…, alone on a page's backdrop | a menu's entry, a regular button | as wide as the groups, `radius.lgTouch` on glass | Red text is too weak on the bare backdrop, so the button looks like one more group. |
+| Small buttons in a row | `radius.sm` | capsule (`radius.full`) | They are the only small shape in a row of large ones; round, they read as a button without a border. |
+| Rows that can be pressed (chats, projects, menus) and segmented controls | `radius.sm` | `radius.lg` (16) | They are 48 to 56 dp high, not 30 pt. |
+| The working pill | a capsule | `radius.lgTouch` (20) | Its last sentence may take several lines, which a capsule can't hold. |
+| Cards, message bubbles, groups in Settings | `radius.lg` (16) | `radius.lgTouch` (20) | They stand 12 to 20 dp from a screen that has round corners itself. |
+| The icon tile of a card | `radius.sm`, 36 pt | `radius.tileTouch` (12), 40 dp | It goes with the card's rounder corner. |
+| Popovers and menus | `radius.lg` | a sheet: `radius.sheetTouch` (36); a dialog: `radius.dialogTouch` (28) | The sheet is 8 dp from the edges, so its corners follow the screen's. The dialog has Android's own corner. |
+| Plain buttons | primary text, a fill on hover | `text.link` | There is no hover that could show that a word can be pressed. |
+| Button labels | `fontWeight.medium` | `fontWeight.semibold` | At arm's length and in sunlight, and a plain button has nothing but its label. |
+| State dots | `icon.badge` (9), chat glyphs `icon.badgeSm` (7) | `icon.badgeTouch` (11), chat glyphs too | A phone is glanced at. One size, because its rows have the room. |
+| Marks in the step list | `icon.stepMark` (12) | `icon.stepMarkTouch` (16) | The rows' text is larger, and the check has to stay readable. |
+| Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
+| Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
+
+- **State dots of another size:** only the one on the large tile that heads a
+  device's page, `icon.badgeLargeTouch` (16). The running mark in the step list
+  is a step mark, and a count is a badge with a number, not a dot.
+- **The same as on the Mac:** code blocks and the open activity panel keep
+  `radius.lg`, what is inside the panel keeps `radius.sm`, and nested shapes are concentric: a file in the composer, the
+  chosen segment, the choices in the Attach sheet.
+- What only a phone has (dock, start page, sheets) is described below.
+
 ## Shape
 
 - **The Mac's window, folded onto one screen.** The sidebar is the back layer:
@@ -151,8 +183,11 @@ The one entry for everything the user wants done.
 - **The model or the mode opens one sheet** with everything the chat is set to:
   device, agent, model, effort and permissions, all at once. Nothing in it opens
   another list, except models and devices beyond the first three. In Full access
-  the mode icon is the risk chip with the minutes left, and the sheet says when
-  it ends and has **Add an Hour**.
+  the mode icon is the risk chip with the minutes left, or with ∞ without a
+  time limit. Tapping Full access in the sheet shows its two lengths under it,
+  "For an hour" and "Until I turn it off"; nothing changes before one is
+  tapped. While it is on, the sheet says when it ends and has **Add an Hour**
+  and **No Time Limit**, or "No time limit" and **End Now**.
 - **Local models** are the last choice next to the agents. Their tiles stand
   under the name of their server, with the context or "Not running" as the
   second line; one that can't run a chat is greyed with the reason, and a server

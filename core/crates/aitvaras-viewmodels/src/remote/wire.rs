@@ -487,6 +487,16 @@ pub enum Action {
         chat: String,
         mode: ChatMode,
     },
+    /// Full access in a chat for the usual time, or until the user turns it
+    /// off.
+    SetFullAccess {
+        chat: String,
+        open: bool,
+    },
+    /// The chat goes back to its mode before Full access.
+    EndFullAccess {
+        chat: String,
+    },
     /// Full access in a chat lasts an hour longer.
     AddFullAccessHour {
         chat: String,

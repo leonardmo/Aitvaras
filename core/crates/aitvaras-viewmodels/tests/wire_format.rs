@@ -525,6 +525,15 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::SetFullAccess {
+                chat: "c".into(),
+                open: true,
+            },
+        },
+        AppMessage::Action {
+            action: Action::EndFullAccess { chat: "c".into() },
+        },
+        AppMessage::Action {
             action: Action::SetChatModel {
                 chat: "c".into(),
                 model: "big-1".into(),

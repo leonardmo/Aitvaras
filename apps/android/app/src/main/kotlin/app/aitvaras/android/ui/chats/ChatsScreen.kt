@@ -149,7 +149,7 @@ private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, new
                 folder.name, Modifier.weight(1f), color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = TypeRole.Row.style(T.FontWeight.semibold),
             )
-            if (!open) folder.loudest?.let { StateDot(it, size = 11.dp) }
+            if (!open) folder.loudest?.let { StateDot(it) }
         }
         if (folder.id.isNotEmpty()) IconAction(R.drawable.sym_add, "New chat in ${folder.name}", tint = T.Color.Text.secondary(), size = 19.dp, onClick = new)
     }

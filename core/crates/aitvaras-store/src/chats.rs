@@ -83,7 +83,7 @@ pub struct ChatRecord {
     pub rows: u64,
     /// Grows with every transcript write.
     pub rev: u64,
-    /// Ask, Auto or Full access (D14); applies from the next turn.
+    /// Ask, Auto or Full access (D14); counts from the agent's next call.
     pub mode: Mode,
     /// The user started this chat. Only then may Full access run without
     /// Aitvaras's sandbox (D31).
@@ -99,16 +99,15 @@ pub struct ChatRecord {
     /// `ran`'s model and effort while a switch waits.
     pub ran_model: String,
     pub ran_effort: String,
-    /// When Full access ends (unix ms); `None` outside Full access. A Full
-    /// access chat without one counts as ended.
+    /// When Full access ends (unix ms); `None` outside Full access and
+    /// without a time limit. A Full access chat with neither counts as ended.
     pub full_access_until_ms: Option<u64>,
+    /// The user chose Full access until they turn it off.
+    pub full_access_open: bool,
     /// The mode the chat goes back to when Full access ends.
     pub mode_before: Option<Mode>,
     /// `None`: for an agent this version doesn't know.
     pub full_access_for: Option<FullAccessFor>,
-    /// A mode the user chose during a turn that can't take it (it moves the
-    /// sandbox): it applies once the turn has ended.
-    pub mode_next: Option<Mode>,
 }
 
 impl ChatRecord {
@@ -189,6 +188,7 @@ impl ChatRecord {
     /// The chat is in Full access and its time is up (or was never set).
     pub fn full_access_ended(&self, now_ms: u64) -> bool {
         self.mode == Mode::FullAccess
+            && !self.full_access_open
             && self
                 .full_access_until_ms
                 .is_none_or(|until| now_ms >= until)
@@ -278,7 +278,7 @@ pub struct StoredRow {
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
      mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision, \
-     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, mode_next, full_access_for";
+     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, full_access_open, full_access_for";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -318,10 +318,7 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
             .get::<_, Option<String>>(25)?
             .as_deref()
             .and_then(Mode::parse),
-        mode_next: row
-            .get::<_, Option<String>>(26)?
-            .as_deref()
-            .and_then(Mode::parse),
+        full_access_open: row.get::<_, i64>(26)? != 0,
         full_access_for: FullAccessFor::parse(row.get::<_, Option<String>>(27)?.as_deref()),
     })
 }
@@ -348,15 +345,19 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
         ],
     )?;
     if mode == Mode::FullAccess {
-        let back = match crate::settings::value(
+        // The mode the project's new chats start in otherwise.
+        let usual = match start_mode(ctx.conn(), chat.project, &chat.agent)? {
+            Mode::FullAccess => last_before_full(ctx.conn(), chat.project, &chat.agent)?,
+            mode => Some(mode),
+        };
+        let fixed = crate::settings::value(
             ctx.conn(),
             aitvaras_model::settings::id::PROJECT_MODE,
             Some(chat.project),
-        )?
-        .as_str()
-        .and_then(Mode::parse)
-        {
-            Some(Mode::Ask) => Mode::Ask,
+        )?;
+        let back = match (usual, fixed.as_str().and_then(Mode::parse)) {
+            (Some(mode), _) => mode,
+            (None, Some(Mode::Ask)) => Mode::Ask,
             _ => Mode::Auto,
         };
         start_full_access(ctx, chat.id, back)?;
@@ -579,21 +580,70 @@ pub fn start_mode(conn: &Connection, project: ProjectId, agent: &str) -> Result<
     if let Some(fixed) = crate::settings::fixed_mode(conn, project)? {
         return Ok(fixed);
     }
-    let last: Option<String> = conn
+    Ok(last_mode_for(conn, project, agent)?.unwrap_or(Mode::Ask))
+}
+
+fn modes_table(agent: &str) -> &'static str {
+    if is_pi(agent) {
+        "project_pi_modes"
+    } else {
+        "project_modes"
+    }
+}
+
+/// The last mode other than Full access that the user chose in the project
+/// for a chat on `agent`.
+fn last_before_full(
+    conn: &Connection,
+    project: ProjectId,
+    agent: &str,
+) -> Result<Option<Mode>, StoreError> {
+    let table = modes_table(agent);
+    let text: Option<Option<String>> = conn
         .query_row(
-            "SELECT mode FROM project_pi_modes WHERE project = ?1",
+            &format!(
+                "SELECT CASE mode WHEN 'fullAccess' THEN before_full ELSE mode END \
+                 FROM {table} WHERE project = ?1"
+            ),
             params![project.as_bytes().as_slice()],
             |row| row.get(0),
         )
         .optional()?;
-    Ok(last.as_deref().and_then(Mode::parse).unwrap_or(Mode::Ask))
+    Ok(text.flatten().as_deref().and_then(Mode::parse))
 }
 
-/// The last mode the user chose in the project on this device, if any.
-pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, StoreError> {
+/// The project's new chats no longer start in Full access because one was:
+/// they start in what the user had chosen there before, if anything.
+pub(crate) fn forget_full_access(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    agent: &str,
+) -> Result<(), StoreError> {
+    if last_mode_for(ctx.conn(), project, agent)? != Some(Mode::FullAccess) {
+        return Ok(());
+    }
+    if let Some(before) = last_before_full(ctx.conn(), project, agent)? {
+        return remember_mode(ctx, project, agent, before);
+    }
+    let table = modes_table(agent);
+    ctx.conn().execute(
+        &format!("DELETE FROM {table} WHERE project = ?1"),
+        params![project.as_bytes().as_slice()],
+    )?;
+    ctx.changed(Change::Projects);
+    Ok(())
+}
+
+/// The last mode the user chose in the project for a chat on `agent`.
+fn last_mode_for(
+    conn: &Connection,
+    project: ProjectId,
+    agent: &str,
+) -> Result<Option<Mode>, StoreError> {
+    let table = modes_table(agent);
     let text: Option<String> = conn
         .query_row(
-            "SELECT mode FROM project_modes WHERE project = ?1",
+            &format!("SELECT mode FROM {table} WHERE project = ?1"),
             params![project.as_bytes().as_slice()],
             |row| row.get(0),
         )
@@ -601,24 +651,76 @@ pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, 
     Ok(text.as_deref().and_then(Mode::parse))
 }
 
-/// The user chose `mode` for a chat. It applies from the next turn, and
-/// new chats in the chat's project start in it.
+/// The last mode the user chose in the project on this device, if any.
+pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, StoreError> {
+    last_mode_for(conn, project, "")
+}
+
+/// The user chose `mode` for a chat. New chats in the chat's project start
+/// in it.
 ///
 /// Into Full access, it ends after `chats.fullAccessMinutes` and the chat
 /// goes back to the mode it had; choosing Full access again keeps the end.
+/// [`set_full_access`] chooses how long it lasts.
 pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), StoreError> {
+    let chat = apply_mode(ctx, id, mode)?;
+    remember_mode(ctx, chat.project, &chat.agent, mode)
+}
+
+/// The user chose Full access with its usual end, or (`open`) until they
+/// turn it off. In a chat already in Full access only its end changes:
+/// what it was chosen for, and whether Pi left the sandbox, stay.
+///
+/// Without a limit it is for this chat alone: the project doesn't remember
+/// it for new ones, and forgets a Full access it remembered (the hour this
+/// chat had before, or started with).
+pub fn set_full_access(ctx: &mut WriteCtx<'_>, id: ChatId, open: bool) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    let runs = chat.mode == Mode::FullAccess && !chat.full_access_ended(ctx.now_ms());
+    if !runs {
+        if open {
+            apply_mode(ctx, id, Mode::FullAccess)?;
+        } else {
+            set_mode(ctx, id, Mode::FullAccess)?;
+        }
+    }
+    let key = id.as_bytes().as_slice();
+    if open {
+        ctx.conn().execute(
+            "UPDATE chats SET full_access_open = 1, full_access_until_ms = NULL WHERE id = ?1",
+            [key],
+        )?;
+        forget_full_access(ctx, chat.project, &chat.agent)?;
+    } else if !runs || chat.full_access_open {
+        // A new choice gets its whole time, also where an ended one is
+        // still being put away.
+        let until = ctx.now_ms() + full_access_ms(ctx.conn())?;
+        ctx.conn().execute(
+            "UPDATE chats SET full_access_open = 0, full_access_until_ms = ?2 WHERE id = ?1",
+            params![key, until as i64],
+        )?;
+    }
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
+/// Sets a chat's mode without the project remembering it; returns the chat
+/// as it was.
+fn apply_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<ChatRecord, StoreError> {
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
     ctx.conn().execute(
-        "UPDATE chats SET mode = ?2, mode_next = NULL WHERE id = ?1",
+        "UPDATE chats SET mode = ?2 WHERE id = ?1",
         params![id.as_bytes().as_slice(), mode.as_str()],
     )?;
     if mode != Mode::FullAccess {
         ctx.conn().execute(
             "UPDATE chats SET full_access_until_ms = NULL, mode_before = NULL, \
-             full_access_for = NULL WHERE id = ?1",
+             full_access_open = 0, full_access_for = NULL WHERE id = ?1",
             [id.as_bytes().as_slice()],
         )?;
-    } else if chat.mode != Mode::FullAccess || chat.full_access_until_ms.is_none() {
+    } else if chat.mode != Mode::FullAccess
+        || (chat.full_access_until_ms.is_none() && !chat.full_access_open)
+    {
         let back = if chat.mode == Mode::FullAccess {
             chat.mode_after_full_access()
         } else {
@@ -630,9 +732,8 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
         // For the agent picked now, and always without leaving Pi's sandbox.
         full_access_for(ctx, id, FullAccessFor::of(&chat.agent))?;
     }
-    remember_mode(ctx, chat.project, &chat.agent, mode)?;
     ctx.changed(Change::Chats);
-    Ok(())
+    Ok(chat)
 }
 
 /// The user chose `mode` for a chat of the project, here or on another
@@ -643,64 +744,17 @@ pub(crate) fn remember_mode(
     agent: &str,
     mode: Mode,
 ) -> Result<(), StoreError> {
-    let table = if is_pi(agent) {
-        "project_pi_modes"
-    } else {
-        "project_modes"
-    };
+    let table = modes_table(agent);
     ctx.conn().execute(
         &format!(
             "INSERT INTO {table} (project, mode) VALUES (?1, ?2) \
-             ON CONFLICT (project) DO UPDATE SET mode = excluded.mode"
+             ON CONFLICT (project) DO UPDATE SET \
+             before_full = CASE WHEN mode = 'fullAccess' THEN before_full ELSE mode END, \
+             mode = excluded.mode"
         ),
         params![project.as_bytes().as_slice(), mode.as_str()],
     )?;
     ctx.changed(Change::Projects);
-    Ok(())
-}
-
-/// The user chose `mode` during a turn that can't take it: it waits for
-/// the turn's end ([`set_mode`] applies and clears it). `None`, or the
-/// chat's own mode, drops a waiting one.
-pub fn set_mode_next(
-    ctx: &mut WriteCtx<'_>,
-    id: ChatId,
-    mode: Option<Mode>,
-) -> Result<(), StoreError> {
-    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
-    let next = mode.filter(|mode| *mode != chat.mode);
-    ctx.conn().execute(
-        "UPDATE chats SET mode_next = ?2 WHERE id = ?1",
-        params![id.as_bytes().as_slice(), next.map(Mode::as_str)],
-    )?;
-    ctx.changed(Change::Chats);
-    Ok(())
-}
-
-/// At startup: no Full access that waits survives a restart, whatever
-/// state its chat is left in.
-pub fn drop_all_waiting_full_access(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
-    let dropped = ctx.conn().execute(
-        "UPDATE chats SET mode_next = NULL WHERE mode_next = ?1",
-        params![Mode::FullAccess.as_str()],
-    )?;
-    if dropped > 0 {
-        ctx.changed(Change::Chats);
-    }
-    Ok(())
-}
-
-/// Drops a Full access that waits ([`set_mode_next`]): its turn ended in a
-/// way that doesn't apply it, so no app says it comes next. Another
-/// waiting mode stays.
-pub fn drop_waiting_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
-    let dropped = ctx.conn().execute(
-        "UPDATE chats SET mode_next = NULL WHERE id = ?1 AND mode_next = ?2",
-        params![id.as_bytes().as_slice(), Mode::FullAccess.as_str()],
-    )?;
-    if dropped > 0 {
-        ctx.changed(Change::Chats);
-    }
     Ok(())
 }
 
@@ -790,7 +844,7 @@ fn leave_full_access(ctx: &mut WriteCtx<'_>, chat: &ChatRecord) -> Result<Mode, 
     let back = chat.mode_after_full_access();
     ctx.conn().execute(
         "UPDATE chats SET mode = ?2, full_access_until_ms = NULL, mode_before = NULL, \
-         full_access_for = NULL WHERE id = ?1",
+         full_access_open = 0, full_access_for = NULL WHERE id = ?1",
         params![chat.id.as_bytes().as_slice(), back.as_str()],
     )?;
     ctx.changed(Change::Chats);
@@ -798,12 +852,15 @@ fn leave_full_access(ctx: &mut WriteCtx<'_>, chat: &ChatRecord) -> Result<Mode, 
 }
 
 /// Add an Hour: Full access lasts an hour longer, counted from now if its
-/// time is already up. Refused outside Full access.
+/// time is already up. Refused outside Full access and without a limit.
 pub fn extend_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<u64, StoreError> {
     const HOUR_MS: u64 = 60 * 60_000;
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
     if chat.mode != Mode::FullAccess {
         return Err(StoreError::Refused("the chat isn't in Full access"));
+    }
+    if chat.full_access_open {
+        return Err(StoreError::Refused("Full access has no time limit here"));
     }
     let now = ctx.now_ms();
     let until = chat.full_access_until_ms.unwrap_or(now).max(now) + HOUR_MS;
@@ -826,10 +883,21 @@ pub fn end_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<Option<Mode
     leave_full_access(ctx, &chat).map(Some)
 }
 
+/// The user turned Full access off: the chat goes back to its earlier mode,
+/// as when its time is up. Does nothing outside Full access.
+pub fn turn_off_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    if chat.mode == Mode::FullAccess {
+        leave_full_access(ctx, &chat)?;
+    }
+    Ok(())
+}
+
 /// The soonest time a Full access chat's time is up, to wake for it.
 pub fn next_full_access_end(conn: &Connection) -> Result<Option<u64>, StoreError> {
     let next: Option<i64> = conn.query_row(
-        "SELECT MIN(full_access_until_ms) FROM chats WHERE mode = 'fullAccess' AND arriving IS NULL",
+        "SELECT MIN(full_access_until_ms) FROM chats \
+         WHERE mode = 'fullAccess' AND full_access_open = 0 AND arriving IS NULL",
         [],
         |row| row.get(0),
     )?;
@@ -839,8 +907,8 @@ pub fn next_full_access_end(conn: &Connection) -> Result<Option<u64>, StoreError
 /// Chats whose Full access has ended, for the sweep that ends it.
 pub fn full_access_ended(conn: &Connection, now_ms: u64) -> Result<Vec<ChatId>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id FROM chats WHERE mode = 'fullAccess' AND arriving IS NULL \
-         AND (full_access_until_ms IS NULL OR full_access_until_ms <= ?1)",
+        "SELECT id FROM chats WHERE mode = 'fullAccess' AND full_access_open = 0 \
+         AND arriving IS NULL AND (full_access_until_ms IS NULL OR full_access_until_ms <= ?1)",
     )?;
     let ids = statement
         .query_map([now_ms as i64], |row| row.get::<_, Vec<u8>>(0))?

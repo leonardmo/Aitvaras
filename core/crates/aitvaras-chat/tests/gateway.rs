@@ -591,6 +591,77 @@ async fn a_launch_in_an_earlier_mode_loses_its_token() {
     assert_eq!(t.published.load(Ordering::SeqCst), 1);
 }
 
+/// Full access ended during a turn outside the sandbox: a call through the
+/// gateway asks as the agent's own do, reads and what a grant covers too,
+/// until the turn ends. The next turn, inside again, doesn't ask for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_left_outside_asks_about_gateway_calls() {
+    let t = tools().await;
+    // The project allows the tool.
+    t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_publish");
+    let card = t.s.pending_card().await;
+    t.s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    pending.await.unwrap();
+    assert_eq!(text(&call(&client, "aitvaras_publish").await), "published");
+
+    let chat = t.chat(Mode::FullAccess).await;
+    let client = t.connect(1).await;
+    assert_ne!(call(&client, "aitvaras_devices").await.is_error, Some(true));
+    for mode in [Mode::Auto, Mode::Ask] {
+        t.s.service.set_mode(chat, mode).await.unwrap();
+        for tool in ["aitvaras_devices", "aitvaras_publish"] {
+            let pending = start_call(&client, tool);
+            let card = t.s.pending_card().await;
+            assert!(
+                t.s.engine
+                    .approve(card.id, ApprovalScope::Project)
+                    .await
+                    .is_err()
+            );
+            t.s.engine.deny(card.id, None).await.unwrap();
+            assert_eq!(pending.await.unwrap().is_error, Some(true), "{tool}");
+        }
+    }
+    assert_eq!(t.published.load(Ordering::SeqCst), 2);
+    t.launcher.agent(1).end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+    t.s.service.send(chat, "again").await.unwrap();
+    t.ready(2).await;
+    let client = t.connect(2).await;
+    assert_ne!(call(&client, "aitvaras_devices").await.is_error, Some(true));
+    assert_eq!(text(&call(&client, "aitvaras_publish").await), "published");
+}
+
+/// Full access ended while the agent was starting outside the sandbox: its
+/// calls through the gateway ask from the first one on.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_ended_while_the_agent_starts_asks_about_gateway_calls() {
+    let t = tools().await;
+    let slow = t.launcher.slow.lock().await;
+    let chat =
+        t.s.service
+            .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::FullAccess))
+            .await
+            .unwrap();
+    common::poll("the launch", || {
+        t.launcher.starting.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    t.s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    drop(slow);
+    t.ready(0).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_devices");
+    let card = t.s.pending_card().await;
+    t.s.engine.deny(card.id, None).await.unwrap();
+    assert_eq!(pending.await.unwrap().is_error, Some(true));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_chats_token_is_refused() {
     let t = tools().await;
@@ -668,8 +739,8 @@ async fn a_cli_that_cant_connect_says_so_once() {
     );
 }
 
-/// The agent acts by itself between the user's turns (a background task
-/// of its ended): that's under the mode the chat shows by then.
+/// A mode counts from the next call, during a turn and in one the agent
+/// starts itself between the user's turns (a background task of its ended).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_mode_holds_before_the_next_message() {
     for while_running in [false, true] {
@@ -682,8 +753,10 @@ async fn a_new_mode_holds_before_the_next_message() {
         assert_eq!(text(&call(&client, "aitvaras_draft").await), "published");
         if while_running {
             t.s.service.set_mode(chat, Mode::Ask).await.unwrap();
-            // This turn keeps its mode.
-            assert_eq!(text(&call(&client, "aitvaras_draft").await), "published");
+            let pending = start_call(&client, "aitvaras_draft");
+            let card = t.s.pending_card().await;
+            t.s.engine.deny(card.id, None).await.unwrap();
+            pending.await.unwrap();
         }
         agent.end_turn();
         t.status(chat, ChatStatus::Idle).await;

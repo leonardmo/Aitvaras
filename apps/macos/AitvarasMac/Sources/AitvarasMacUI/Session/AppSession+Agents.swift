@@ -46,9 +46,12 @@ extension AppSession {
         places(for: project).allSatisfy(needsAgent(on:))
     }
 
+    /// Whether this Mac's model servers decide if a new chat there can start.
+    var needsLocalModels: Bool { runsLocalModels(on: .mac) && accounts(on: .mac)?.isEmpty == true }
+
     func needsAgent(on place: Place) -> Bool {
         guard accounts(on: place)?.isEmpty == true else { return false }
-        return !(runsLocalModels(on: place) && LocalModels.any(in: modelServers(on: place)))
+        return !(runsLocalModels(on: place) && LocalModels.mayRun(on: modelServers(on: place)))
     }
 
     /// Adds an account of `agent` on `place` and starts its sign-in.

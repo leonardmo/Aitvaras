@@ -242,6 +242,20 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func setFullAccess(chat: String, open: Bool) async throws {
+        switch self {
+        case .mac(let c): try await c.setFullAccess(chatId: chat, open: open)
+        case .device(let r): try await r.setFullAccess(chatId: chat, open: open)
+        }
+    }
+
+    func endFullAccess(chat: String) async throws {
+        switch self {
+        case .mac(let c): try await c.endFullAccess(chatId: chat)
+        case .device(let r): try await r.endFullAccess(chatId: chat)
+        }
+    }
+
     func addFullAccessHour(chat: String) async throws {
         switch self {
         case .mac(let c): try await c.addFullAccessHour(chatId: chat)

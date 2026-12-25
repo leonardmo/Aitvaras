@@ -243,6 +243,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
         Screening::Usual
     }
 
+    /// Whether this call gets a card in Full access too, also when the user
+    /// picks Full access while its card is already open (D14). Never false
+    /// for a tool that always asks, unless it is one the mode itself runs.
+    fn asks_in_full_access(&self) -> bool {
+        self.definition().always_asks
+    }
+
     /// A trusted gateway tool that only records a draft for the user to
     /// review. Its scope never includes applying the draft.
     fn stages_proposal(&self) -> bool {

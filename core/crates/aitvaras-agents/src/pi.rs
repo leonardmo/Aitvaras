@@ -1154,7 +1154,9 @@ impl PiProtocol {
             return;
         }
         // The gateway asks for its own tools, so a call has one card.
-        if self.policy == PermissionPolicy::FullAccess || (gateway && self.gateway_decides) {
+        // Every other call goes on to Aitvaras, also in Full access: only the
+        // core knows the mode, which can change during a turn (D14).
+        if gateway && self.gateway_decides {
             let frame = self.decide(question, id, None);
             out.frames.push(frame);
             return;

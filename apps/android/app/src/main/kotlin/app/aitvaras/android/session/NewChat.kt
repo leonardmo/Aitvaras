@@ -29,11 +29,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
     var model by mutableStateOf("")
         private set
     var effort by mutableStateOf("")
-    var mode: ChatMode
-        get() = ownMode ?: usualMode
-        set(value) {
-            ownMode = value
-        }
+    val mode: ChatMode get() = ownMode ?: usualMode
 
     /** What the user chose here; it stays when the agent changes. */
     private var ownMode by mutableStateOf<ChatMode?>(null)
@@ -41,6 +37,10 @@ class NewChat(private val session: Session, project: ProjectRow) {
 
     /** No reviewer reads along on a local model, so its chats have a mode of their own to start in, that of the device. */
     private val usualMode get() = if (agent == ChatAgent.PI) device?.project(project.id)?.localMode ?: ChatMode.ASK else defaultMode
+
+    /** Full access until the user turns it off, instead of for its usual time. */
+    var fullAccessOpen by mutableStateOf(false)
+        private set
     val starting get() = session.startingChat
 
     /** What is left of the limits on the device it would run on. */
@@ -102,6 +102,23 @@ class NewChat(private val session: Session, project: ProjectRow) {
         // For a local model the mode is its own; the others' is in the project.
         defaultMode = if (agent == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
         ownMode = null
+        modeBefore = null
+        fullAccessOpen = false
+    }
+
+    /** What was chosen before Full access; null is the usual mode. */
+    private var modeBefore: ChatMode? = null
+
+    fun endFullAccess() {
+        // Where Full access is the usual one, ending it still ends it.
+        ownMode = modeBefore ?: if (usualMode != ChatMode.FULL_ACCESS) null else if (agent == ChatAgent.PI) ChatMode.ASK else ChatMode.AUTO
+        fullAccessOpen = false
+    }
+
+    fun choose(mode: ChatMode, open: Boolean = false) {
+        if (this.mode != ChatMode.FULL_ACCESS) modeBefore = ownMode
+        ownMode = mode
+        fullAccessOpen = open
     }
 
     fun choose(agent: ChatAgent) {
@@ -134,12 +151,15 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val chosen = Chosen(project.id, agent, shownModel, effort, mode)
         val account = account
         val ownFolder = worktree
+        val open = fullAccessOpen
         val files = attachments.ready.map { it.id }
         if (!canStart) return
         session.startingChat = true
         session.act {
             try {
                 val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account, ownFolder, files)
+                // It started with the usual limit, which stays if this fails.
+                if (open) session.act { target.core.setFullAccess(id, true) }
                 attachments.sent(files.toSet())
                 if (draft.trim() == text) draft = ""
                 // Not over what the user went to meanwhile.
@@ -147,7 +167,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
                     session.leaveNewChat()
                     session.open(target, id)
                 }
-                session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode)
+                // No time limit is for this chat alone.
+                session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
+                if (open && chosen.agent != ChatAgent.PI) session.forgetFullAccess(chosen.project)
             } finally {
                 session.startingChat = false
             }

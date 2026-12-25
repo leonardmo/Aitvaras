@@ -6472,10 +6472,16 @@ public struct ChatSummary: Equatable, Hashable {
     public var updatedMs: UInt64
     public var mode: ChatMode
     /**
-     * The agent runs inside Aitvaras's sandbox. False only in Full access
-     * in a chat the user started; the chat header says so (D31).
+     * The agent runs inside Aitvaras's sandbox now. False only in Full
+     * access in a chat the user started, and until the end of a turn that
+     * began in it; the chat header says so (D31).
      */
     public var sandboxed: Bool
+    /**
+     * Where the next turn runs, when that differs from the running one:
+     * the sandbox changes only between turns (D14).
+     */
+    public var sandboxNext: Bool?
     /**
      * The chat this one continues (Continue from mirror, D11).
      */
@@ -6504,13 +6510,14 @@ public struct ChatSummary: Equatable, Hashable {
      */
     public var effort: String
     /**
-     * When Full access ends (unix ms), in a chat in Full access.
+     * When Full access ends (unix ms), in a chat in Full access with a
+     * time limit.
      */
     public var fullAccessEndsMs: UInt64?
     /**
-     * A mode chosen during the running turn, which applies when it ends.
+     * The chat is in Full access until the user turns it off.
      */
-    public var pendingMode: ChatMode?
+    public var fullAccessOpen: Bool
     /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
@@ -6538,9 +6545,14 @@ public struct ChatSummary: Equatable, Hashable {
          * Bold title: something happened since the user last looked.
          */unseen: Bool, updatedMs: UInt64, mode: ChatMode, 
         /**
-         * The agent runs inside Aitvaras's sandbox. False only in Full access
-         * in a chat the user started; the chat header says so (D31).
+         * The agent runs inside Aitvaras's sandbox now. False only in Full
+         * access in a chat the user started, and until the end of a turn that
+         * began in it; the chat header says so (D31).
          */sandboxed: Bool, 
+        /**
+         * Where the next turn runs, when that differs from the running one:
+         * the sandbox changes only between turns (D14).
+         */sandboxNext: Bool? = nil, 
         /**
          * The chat this one continues (Continue from mirror, D11).
          */continuedFrom: ChatLink?, 
@@ -6563,11 +6575,12 @@ public struct ChatSummary: Equatable, Hashable {
          * The effort; empty: the model's default or none.
          */effort: String = "", 
         /**
-         * When Full access ends (unix ms), in a chat in Full access.
+         * When Full access ends (unix ms), in a chat in Full access with a
+         * time limit.
          */fullAccessEndsMs: UInt64? = nil, 
         /**
-         * A mode chosen during the running turn, which applies when it ends.
-         */pendingMode: ChatMode? = nil, 
+         * The chat is in Full access until the user turns it off.
+         */fullAccessOpen: Bool = false, 
         /**
          * A configuration proposal waits for the user, whatever the chat's
          * turn does. An older peer sends none.
@@ -6589,6 +6602,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.updatedMs = updatedMs
         self.mode = mode
         self.sandboxed = sandboxed
+        self.sandboxNext = sandboxNext
         self.continuedFrom = continuedFrom
         self.continuedAs = continuedAs
         self.worktree = worktree
@@ -6596,7 +6610,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.model = model
         self.effort = effort
         self.fullAccessEndsMs = fullAccessEndsMs
-        self.pendingMode = pendingMode
+        self.fullAccessOpen = fullAccessOpen
         self.proposalWaits = proposalWaits
         self.stuck = stuck
     }
@@ -6630,6 +6644,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 updatedMs: FfiConverterUInt64.read(from: &buf), 
                 mode: FfiConverterTypeChatMode.read(from: &buf), 
                 sandboxed: FfiConverterBool.read(from: &buf), 
+                sandboxNext: FfiConverterOptionBool.read(from: &buf), 
                 continuedFrom: FfiConverterOptionTypeChatLink.read(from: &buf), 
                 continuedAs: FfiConverterSequenceTypeChatLink.read(from: &buf), 
                 worktree: FfiConverterOptionTypeChatWorktree.read(from: &buf), 
@@ -6637,7 +6652,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
                 fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
-                pendingMode: FfiConverterOptionTypeChatMode.read(from: &buf), 
+                fullAccessOpen: FfiConverterBool.read(from: &buf), 
                 proposalWaits: FfiConverterBool.read(from: &buf), 
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf)
         )
@@ -6657,6 +6672,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.updatedMs, into: &buf)
         FfiConverterTypeChatMode.write(value.mode, into: &buf)
         FfiConverterBool.write(value.sandboxed, into: &buf)
+        FfiConverterOptionBool.write(value.sandboxNext, into: &buf)
         FfiConverterOptionTypeChatLink.write(value.continuedFrom, into: &buf)
         FfiConverterSequenceTypeChatLink.write(value.continuedAs, into: &buf)
         FfiConverterOptionTypeChatWorktree.write(value.worktree, into: &buf)
@@ -6664,7 +6680,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.model, into: &buf)
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
-        FfiConverterOptionTypeChatMode.write(value.pendingMode, into: &buf)
+        FfiConverterBool.write(value.fullAccessOpen, into: &buf)
         FfiConverterBool.write(value.proposalWaits, into: &buf)
         FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
     }
@@ -10620,6 +10636,11 @@ public struct ProjectRow: Equatable, Hashable {
      */
     public var glyphChosen: Bool
     /**
+     * How long Full access lasts when the user picks it with a limit, from
+     * the settings of the device that has the row. Absent on older peers.
+     */
+    public var fullAccessMinutes: UInt32?
+    /**
      * [`ProjectRow::mode`] for a chat on a local model, which has no
      * reviewer and so starts in Ask. Absent on older peers.
      */
@@ -10660,6 +10681,10 @@ public struct ProjectRow: Equatable, Hashable {
          * The user chose the icon; otherwise Aitvaras picked it.
          */glyphChosen: Bool = false, 
         /**
+         * How long Full access lasts when the user picks it with a limit, from
+         * the settings of the device that has the row. Absent on older peers.
+         */fullAccessMinutes: UInt32? = nil, 
+        /**
          * [`ProjectRow::mode`] for a chat on a local model, which has no
          * reviewer and so starts in Ask. Absent on older peers.
          */localMode: ChatMode? = nil) {
@@ -10675,6 +10700,7 @@ public struct ProjectRow: Equatable, Hashable {
         self.links = links
         self.glyph = glyph
         self.glyphChosen = glyphChosen
+        self.fullAccessMinutes = fullAccessMinutes
         self.localMode = localMode
     }
 
@@ -10706,6 +10732,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 links: FfiConverterSequenceTypeProjectLink.read(from: &buf), 
                 glyph: FfiConverterString.read(from: &buf), 
                 glyphChosen: FfiConverterBool.read(from: &buf), 
+                fullAccessMinutes: FfiConverterOptionUInt32.read(from: &buf), 
                 localMode: FfiConverterOptionTypeChatMode.read(from: &buf)
         )
     }
@@ -10723,6 +10750,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterSequenceTypeProjectLink.write(value.links, into: &buf)
         FfiConverterString.write(value.glyph, into: &buf)
         FfiConverterBool.write(value.glyphChosen, into: &buf)
+        FfiConverterOptionUInt32.write(value.fullAccessMinutes, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.localMode, into: &buf)
     }
 }

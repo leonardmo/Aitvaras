@@ -15,8 +15,7 @@ struct AgentsGroup: View {
 
     private var device: PairedDevice? { place.deviceId.flatMap(session.device) }
     private var accounts: [AgentAccount] { session.accounts(on: place) ?? [] }
-    /// Nothing here can run a chat yet, a local model neither.
-    private var needsAgent: Bool { accounts.isEmpty && !LocalModels.any(in: session.modelServers(on: place)) }
+    private var needsAgent: Bool { session.needsAgent(on: place) }
     private var logins: [LoginRow] { session.logins(on: place) }
     private var gitHub: CliRow? { session.clis(on: place).first { $0.cli == .gitHub } }
 

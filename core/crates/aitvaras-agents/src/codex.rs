@@ -229,14 +229,15 @@ fn plugin_name(id: &str) -> &str {
     id.rsplit_once('@').map_or(id, |(name, _)| name)
 }
 
-/// Ask and Auto use `untrusted`: Codex asks Aitvaras for every command
+/// Every mode uses `untrusted`: Codex asks Aitvaras for every command
 /// no rule allows, so the mode lives only in Aitvaras, whose policy and
 /// reviewer decide (D14, D33, #251). Aitvaras's outer sandbox still
 /// enforces the project boundary.
 fn approval_policy(policy: PermissionPolicy, sandboxed: bool) -> &'static str {
     match policy {
-        PermissionPolicy::FullAccess => "never",
-        PermissionPolicy::Ask | PermissionPolicy::Auto => "untrusted",
+        PermissionPolicy::Ask | PermissionPolicy::Auto | PermissionPolicy::FullAccess => {
+            "untrusted"
+        }
         PermissionPolicy::Plan if sandboxed => "untrusted",
         PermissionPolicy::Plan | PermissionPolicy::Lockdown => "on-request",
     }

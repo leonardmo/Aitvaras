@@ -107,10 +107,7 @@ struct ComposerSection: View {
                     PickerOption(id: "old", symbol: "laptopcomputer", title: "Old laptop", detail: "Offline",
                                  enabled: false) {},
                 ]))
-                Self.panel(PickerList(title: "Permissions", options: [ChatMode.ask, .auto, .fullAccess].map {
-                    PickerOption(id: $0.title, symbol: $0.symbol, title: $0.title, detail: $0.explanation,
-                                 selected: $0 == .auto, risk: $0 == .fullAccess) {}
-                }))
+                Self.modes(ModeState(mode: .auto))
             }
             Self.panel(ModelColumns(
                 choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
@@ -122,6 +119,17 @@ struct ComposerSection: View {
                 choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
                 options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
                 usage: ["claude": calm], problems: ["codex": "Signed out"]) { _, _ in })
+        }
+        sample("Full access: its two lengths, with a limit, without one, and a turn that outlives it") {
+            HStack(alignment: .bottom, spacing: AitvarasTokens.Space.md) {
+                Self.modes(ModeState(mode: .auto), choosesLength: true)
+                Self.modes(ModeState(mode: .fullAccess, endsMs: 1), minutes: 42)
+            }
+            HStack(alignment: .bottom, spacing: AitvarasTokens.Space.md) {
+                Self.modes(ModeState(mode: .fullAccess, open: true, turnStays: true))
+                Self.modes(ModeState(mode: .ask, turnStays: false))
+            }
+            ModeChip(state: ModeState(mode: .fullAccess, open: true), pick: { _ in }, end: {})
         }
         sample("Switching the agent: the catch-up line, the card over budget, Summarize greyed and running") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
@@ -172,6 +180,12 @@ struct ComposerSection: View {
         HandoverView(
             from: .claudeCode, to: .codex, messages: 212, tokens: 80_000, budget: 50_000, overBudget: true,
             everything: true, card: card)
+    }
+
+    private static func modes(_ state: ModeState, minutes: Int? = nil, choosesLength: Bool = false) -> some View {
+        panel(ModePanel(
+            state: state, minutes: minutes, pick: { _ in }, addHour: {}, end: {}, close: {},
+            choosesLength: choosesLength))
     }
 
     /// A picker's panel as its popover shows it.

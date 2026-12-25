@@ -9542,10 +9542,17 @@ data class ChatSummary (
     var `mode`: ChatMode
     , 
     /**
-     * The agent runs inside Aitvaras's sandbox. False only in Full access
-     * in a chat the user started; the chat header says so (D31).
+     * The agent runs inside Aitvaras's sandbox now. False only in Full
+     * access in a chat the user started, and until the end of a turn that
+     * began in it; the chat header says so (D31).
      */
     var `sandboxed`: kotlin.Boolean
+    , 
+    /**
+     * Where the next turn runs, when that differs from the running one:
+     * the sandbox changes only between turns (D14).
+     */
+    var `sandboxNext`: kotlin.Boolean? = null 
     , 
     /**
      * The chat this one continues (Continue from mirror, D11).
@@ -9581,14 +9588,15 @@ data class ChatSummary (
     var `effort`: kotlin.String = "" 
     , 
     /**
-     * When Full access ends (unix ms), in a chat in Full access.
+     * When Full access ends (unix ms), in a chat in Full access with a
+     * time limit.
      */
     var `fullAccessEndsMs`: kotlin.ULong? = null 
     , 
     /**
-     * A mode chosen during the running turn, which applies when it ends.
+     * The chat is in Full access until the user turns it off.
      */
-    var `pendingMode`: ChatMode? = null 
+    var `fullAccessOpen`: kotlin.Boolean = false 
     , 
     /**
      * A configuration proposal waits for the user, whatever the chat's
@@ -9630,6 +9638,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterULong.read(buf),
             FfiConverterTypeChatMode.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalTypeChatLink.read(buf),
             FfiConverterSequenceTypeChatLink.read(buf),
             FfiConverterOptionalTypeChatWorktree.read(buf),
@@ -9637,7 +9646,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalULong.read(buf),
-            FfiConverterOptionalTypeChatMode.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeStuckKind.read(buf),
         )
@@ -9657,6 +9666,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterULong.allocationSize(value.`updatedMs`) +
             FfiConverterTypeChatMode.allocationSize(value.`mode`) +
             FfiConverterBoolean.allocationSize(value.`sandboxed`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`sandboxNext`) +
             FfiConverterOptionalTypeChatLink.allocationSize(value.`continuedFrom`) +
             FfiConverterSequenceTypeChatLink.allocationSize(value.`continuedAs`) +
             FfiConverterOptionalTypeChatWorktree.allocationSize(value.`worktree`) +
@@ -9664,7 +9674,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.allocationSize(value.`model`) +
             FfiConverterString.allocationSize(value.`effort`) +
             FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`) +
-            FfiConverterOptionalTypeChatMode.allocationSize(value.`pendingMode`) +
+            FfiConverterBoolean.allocationSize(value.`fullAccessOpen`) +
             FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
             FfiConverterOptionalTypeStuckKind.allocationSize(value.`stuck`)
     )
@@ -9683,6 +9693,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterULong.write(value.`updatedMs`, buf)
             FfiConverterTypeChatMode.write(value.`mode`, buf)
             FfiConverterBoolean.write(value.`sandboxed`, buf)
+            FfiConverterOptionalBoolean.write(value.`sandboxNext`, buf)
             FfiConverterOptionalTypeChatLink.write(value.`continuedFrom`, buf)
             FfiConverterSequenceTypeChatLink.write(value.`continuedAs`, buf)
             FfiConverterOptionalTypeChatWorktree.write(value.`worktree`, buf)
@@ -9690,7 +9701,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.write(value.`model`, buf)
             FfiConverterString.write(value.`effort`, buf)
             FfiConverterOptionalULong.write(value.`fullAccessEndsMs`, buf)
-            FfiConverterOptionalTypeChatMode.write(value.`pendingMode`, buf)
+            FfiConverterBoolean.write(value.`fullAccessOpen`, buf)
             FfiConverterBoolean.write(value.`proposalWaits`, buf)
             FfiConverterOptionalTypeStuckKind.write(value.`stuck`, buf)
     }
@@ -12670,6 +12681,12 @@ data class ProjectRow (
     var `glyphChosen`: kotlin.Boolean = false 
     , 
     /**
+     * How long Full access lasts when the user picks it with a limit, from
+     * the settings of the device that has the row. Absent on older peers.
+     */
+    var `fullAccessMinutes`: kotlin.UInt? = null 
+    , 
+    /**
      * [`ProjectRow::mode`] for a chat on a local model, which has no
      * reviewer and so starts in Ask. Absent on older peers.
      */
@@ -12702,6 +12719,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalTypeChatMode.read(buf),
         )
     }
@@ -12719,6 +12737,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.allocationSize(value.`links`) +
             FfiConverterString.allocationSize(value.`glyph`) +
             FfiConverterBoolean.allocationSize(value.`glyphChosen`) +
+            FfiConverterOptionalUInt.allocationSize(value.`fullAccessMinutes`) +
             FfiConverterOptionalTypeChatMode.allocationSize(value.`localMode`)
     )
 
@@ -12735,6 +12754,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.write(value.`links`, buf)
             FfiConverterString.write(value.`glyph`, buf)
             FfiConverterBoolean.write(value.`glyphChosen`, buf)
+            FfiConverterOptionalUInt.write(value.`fullAccessMinutes`, buf)
             FfiConverterOptionalTypeChatMode.write(value.`localMode`, buf)
     }
 }

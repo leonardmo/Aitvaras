@@ -40,6 +40,9 @@ Notable changes per release. The format follows
 - Mac: every chat keeps its own unsent message with its files, and so does a new
   chat in each project, also when the app closes or updates. A pencil in the
   sidebar marks chats with a draft. Drafts stay on the Mac.
+- **Full access without a time limit:** choose "Until I turn it off" instead of
+  "For an hour". It holds for that one chat, also after a restart, and ends with
+  one click. The Mac's sidebar marks chats in Full access.
 
 ### Changed
 
@@ -47,6 +50,10 @@ Notable changes per release. The format follows
   the agent does, and commands and in-between messages are in its details.
 - Mac: what needs you, configuration proposals included, is right below that
   panel, with "1 of 3" when several wait.
+- A chat's mode counts from the agent's next step, not from its next turn.
+  Choosing Full access also lets the ordinary requests that wait go through;
+  critical ones stay. Ending it while the agent works outside the sandbox makes
+  that turn ask about everything.
 - **Auto asks less:** Claude Code's web searches and visits to ordinary web
   pages run without a card or a review. An address that looks like it carries
   a secret or a lot of data, or that isn't a public website, still goes to the

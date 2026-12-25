@@ -11,8 +11,8 @@
 ## Design
 
 <!-- Only for changes to an app's UI, a component spec or the catalog (AGENTS.md, "One design, every app"); otherwise delete this section. When an app or the spec is left out, write the line that applies, outside this comment ("No visible change" covers the others):
-Not on Android: <#issue or the reason>
-Not on Mac: <#issue or the reason>
+Not on Android: <#issue if not built yet, or the spec section that says why it differs on purpose>
+Not on Mac: <the same>
 Spec unchanged: <the reason>
 No visible change: <what it is>
 -->

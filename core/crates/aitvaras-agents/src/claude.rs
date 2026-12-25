@@ -134,10 +134,7 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     if !deny.is_empty() {
         settings["permissions"]["deny"] = json!(deny);
     }
-    if matches!(
-        spec.policy,
-        PermissionPolicy::Ask | PermissionPolicy::Auto | PermissionPolicy::Plan
-    ) {
+    if spec.policy != PermissionPolicy::Lockdown {
         // Ask rules come before the mode and any allow rule, and a hook's
         // allow doesn't skip them: the user's saved rules, a skill's
         // `allowed-tools` and Claude Code's own read-only commands all
@@ -201,7 +198,7 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     args
 }
 
-/// The tools that always ask Aitvaras in Ask, Auto and Plan (D14).
+/// The tools that ask Aitvaras in every mode of a chat (D14).
 pub const ASK_TOOLS: &[&str] = &[
     "Bash",
     "Monitor",
@@ -214,10 +211,13 @@ pub const ASK_TOOLS: &[&str] = &[
 
 fn permission_mode(policy: PermissionPolicy) -> &'static str {
     match policy {
-        PermissionPolicy::FullAccess => "bypassPermissions",
         PermissionPolicy::Plan => "plan",
-        // Never `acceptEdits`: the mode lives only in Aitvaras (D14).
-        PermissionPolicy::Ask | PermissionPolicy::Auto | PermissionPolicy::Lockdown => "default",
+        // Never `acceptEdits` or `bypassPermissions`: the mode lives only in
+        // Aitvaras (D14), so it can change during a turn.
+        PermissionPolicy::Ask
+        | PermissionPolicy::Auto
+        | PermissionPolicy::FullAccess
+        | PermissionPolicy::Lockdown => "default",
     }
 }
 
@@ -717,7 +717,7 @@ impl Agent for ClaudeAdapter {
 
     async fn set_policy(&self, policy: PermissionPolicy) -> Result<(), AgentError> {
         // Lockdown is launch-wide both ways: leaving it would stop the
-        // adapter declining (and `bypassPermissions` stops the asking).
+        // adapter declining.
         if self.link.with(|p| p.lockdown) {
             return Err(AgentError::InvalidState("lockdown is set at launch"));
         }

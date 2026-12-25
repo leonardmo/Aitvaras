@@ -45,6 +45,7 @@ impl Engine {
                     input: json!({"days": days}),
                     project: None,
                     provenance: Provenance::default(),
+                    chat_mode: false,
                     mode: Mode::Ask,
                 },
                 Some(Box::new(on_approval)),

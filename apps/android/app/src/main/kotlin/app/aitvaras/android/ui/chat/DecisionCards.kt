@@ -177,7 +177,7 @@ private fun WellRow(label: String, hint: String, open: () -> Unit) = well { List
 private fun WellSwitch(label: String, hint: String, on: Boolean, change: (Boolean) -> Unit) = well { SwitchRow(label, hint, on, change = change) }
 
 @Composable
-private fun well(content: @Composable () -> Unit) = Box(Modifier.clip(RoundedCornerShape(14.dp)).background(T.Color.Surface.cardWell())) { content() }
+private fun well(content: @Composable () -> Unit) = Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.cardWell())) { content() }
 
 /** A change to settings, servers or permissions an agent asks for (D16). Nothing changes before Approve. */
 @Composable
@@ -228,7 +228,7 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
 /** A change of a value reads as one thing: what it is, then old and new. */
 @Composable
 private fun Changed(change: ProposalChangeView) = Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(T.Color.Surface.cardWell()).padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.cardWell()).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Text(change.label, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         SelectionContainer {
             FlowRow(
@@ -241,7 +241,7 @@ private fun Changed(change: ProposalChangeView) = Column(verticalArrangement = A
             }
         }
     }
-    change.warning?.let { Box(Modifier.clip(RoundedCornerShape(14.dp))) { RiskLine(R.drawable.sym_gpp_maybe, it, "Careful: $it") } }
+    change.warning?.let { Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch))) { RiskLine(R.drawable.sym_gpp_maybe, it, "Careful: $it") } }
 }
 
 @Composable
@@ -312,7 +312,7 @@ fun SecretField(name: String, value: String, change: (String) -> Unit) = BasicTe
     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
     decorationBox = { field ->
         Row(
-            Modifier.background(T.Color.Surface.cardWell(), RoundedCornerShape(14.dp)).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 14.dp),
+            Modifier.background(T.Color.Surface.cardWell(), RoundedCornerShape(T.Radius.smTouch)).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
         ) {
             Symbol(R.drawable.sym_lock, tint = T.Color.Text.secondary(), size = 18.dp)

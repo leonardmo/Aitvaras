@@ -615,6 +615,14 @@ impl ScreenHost {
                 core.set_chat_mode(&chat, mode).await?;
                 Reply::Done
             }
+            Action::SetFullAccess { chat, open } => {
+                core.set_full_access(&chat, open).await?;
+                Reply::Done
+            }
+            Action::EndFullAccess { chat } => {
+                core.end_full_access(&chat).await?;
+                Reply::Done
+            }
             Action::AddFullAccessHour { chat } => {
                 core.add_full_access_hour(&chat).await?;
                 Reply::Done
@@ -988,9 +996,19 @@ async fn device_screen(
     let ask_again = Arc::new(Notify::new());
     let _asking = AbortOnDrop(tokio::spawn({
         let (servers, again) = (servers.clone(), ask_again.clone());
+        let (store, viewer) = (store.clone(), viewer.clone());
         async move {
             loop {
-                let _ = servers.refresh(true).await;
+                // Nothing goes out for a device that would see none of it.
+                let may_use = store.clone();
+                let who = viewer.clone();
+                let may_use = tokio::task::spawn_blocking(move || {
+                    may_use.read(|conn| aitvaras_store::access::may_use(conn, &who))
+                })
+                .await;
+                if matches!(may_use, Ok(Ok(true))) {
+                    let _ = servers.refresh(true).await;
+                }
                 tokio::select! {
                     () = tokio::time::sleep(DEVICE_REFRESH) => {}
                     () = again.notified() => {}

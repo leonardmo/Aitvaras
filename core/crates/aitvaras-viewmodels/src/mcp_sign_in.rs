@@ -187,6 +187,7 @@ pub(crate) async fn run_for_user(core: &Core, action: Arc<dyn Tool>) -> Result<(
             device: Some(core.store().device_hex()),
             trigger: Trigger::User,
         },
+        chat_mode: false,
         mode: Mode::Auto,
     };
     let invocation = InvocationId::new(core.store().ids().as_ref());

@@ -112,3 +112,28 @@ async fn this_devices_ollama_is_added_by_itself_only_once() {
         assert_eq!(store.read(model_servers::list).unwrap().len(), 1);
     }
 }
+
+/// Another server that has the name, or a full list, doesn't make it look
+/// and log again at every start.
+#[test]
+fn a_found_ollama_gets_past_a_taken_name_but_not_a_full_list() {
+    let address = ServerAddress::parse("http://127.0.0.1:11434").unwrap();
+    let find = |store: &Store| {
+        let at = address.clone();
+        store.write_blocking(move |ctx| model_servers::add_found(ctx, "Ollama", &at))
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    add(&store, "Ollama", "https://192.0.2.7:11434").unwrap();
+    let found = find(&store).unwrap().unwrap();
+    assert_eq!(found.name, "127.0.0.1:11434");
+    assert!(!store.read(model_servers::seeks_ollama).unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    for port in 1..=MAX_SERVERS {
+        add(&store, "", &format!("https://192.0.2.7:{port}")).unwrap();
+    }
+    assert!(!store.read(model_servers::seeks_ollama).unwrap());
+    assert!(find(&store).unwrap().is_none());
+}

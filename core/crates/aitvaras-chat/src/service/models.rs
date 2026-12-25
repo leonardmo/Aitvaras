@@ -113,6 +113,10 @@ impl ChatService {
     ) -> Result<(String, String), ChatError> {
         let local = self.local(backend).filter(|_| !model.is_empty());
         let Some(local) = local else {
+            if let Some(local) = self.local(backend) {
+                // What runs, and what counts as local, may have changed.
+                local.refresh().await;
+            }
             let models = self.agent_models(backend.clone()).await?;
             if self.local(backend).is_some() && !models.iter().any(|info| info.default) {
                 // Never one in the cloud that nobody picked.

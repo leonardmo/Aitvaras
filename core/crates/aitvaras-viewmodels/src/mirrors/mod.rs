@@ -965,6 +965,7 @@ impl Mirrorer {
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
+            chat_mode: false,
             mode: Mode::Auto,
         };
         match core.engine().invoke(invocation, call).await {
@@ -1174,6 +1175,7 @@ pub(crate) async fn delete_chat(
             ..Provenance::default()
         },
         // Deleting can't be undone: it always asks.
+        chat_mode: false,
         mode: Mode::Ask,
     };
     let mut changes = store.subscribe();

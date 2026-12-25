@@ -88,7 +88,7 @@ val ChatMode.hint: String
     get() = when (this) {
         ChatMode.ASK -> "Asks before every change"
         ChatMode.AUTO -> "Works alone, asks when it’s risky"
-        ChatMode.FULL_ACCESS -> "Never asks, for 60 minutes"
+        ChatMode.FULL_ACCESS -> "Skips routine questions"
     }
 
 val ChatMode.symbol: Int
@@ -112,11 +112,7 @@ class RunSettings(
     val setModel: (ChatModel) -> Unit,
     val setEffort: (String) -> Unit,
     val setMode: (ChatMode) -> Unit,
-    /** The mode was chosen during the running turn and applies when it ends. */
-    val modeWaits: Boolean = false,
-    /** When a running chat's Full access ends, and how to make it last longer. */
-    val fullAccessEndsMs: Long? = null,
-    val addHour: () -> Unit = {},
+    val fullAccess: FullAccess = FullAccess(),
     /** Only the agent and its model, for a project's default. */
     val onlyAgent: Boolean = false,
     /** A model of one of the device's model servers, by its choice; it brings its agent along. */
@@ -127,9 +123,48 @@ class RunSettings(
     val addServer: (() -> Unit)? = null,
 )
 
+/** How long Full access lasts, and what changes that. */
+class FullAccess(
+    /** Until the user turns it off. */
+    val open: Boolean = false,
+    val endsMs: Long? = null,
+    /** What it lasts with a limit, by the setting on the chat's device. */
+    val minutes: Int = 60,
+    /** Where the running turn's process is, if the next one's will differ: the sandbox can't follow it. */
+    val turnSandboxed: Boolean? = null,
+    val start: (open: Boolean) -> Unit = {},
+    /** Only for a chat that exists: a new one has no clock yet. */
+    val addHour: (() -> Unit)? = null,
+    val end: () -> Unit = {},
+) {
+    /** "For an hour", "For 15 minutes". */
+    val length: String
+        get() = when {
+            minutes == 60 -> "For an hour"
+            minutes % 60 == 0 -> "For ${minutes / 60} hours"
+            else -> "For $minutes minutes"
+        }
+
+    /** What the running turn does otherwise than the mode says. */
+    val turnNote: String?
+        get() = when (turnSandboxed) {
+            true -> "This turn stays in the sandbox. The next one runs outside it."
+            false -> "This turn still runs outside the sandbox, so it asks about everything."
+            null -> null
+        }
+}
+
+private fun PairedDevice.fullAccessMinutes(project: String) = project(project)?.fullAccessMinutes?.toInt() ?: 60
+
 fun runSettings(session: Session, chat: NewChat) = RunSettings(
     chat.device, session.devices, chat.agent, chat.shownModel, chat.effort, chat.mode,
-    { chat.device = it }, { chat.choose(it) }, { chat.choose(it) }, { chat.effort = it }, { chat.mode = it },
+    { chat.device = it }, { chat.choose(it) }, { chat.choose(it) }, { chat.effort = it }, { chat.choose(it) },
+    fullAccess = FullAccess(
+        open = chat.fullAccessOpen,
+        minutes = chat.device?.fullAccessMinutes(chat.project.id) ?: 60,
+        start = { chat.choose(ChatMode.FULL_ACCESS, open = it) },
+        end = chat::endFullAccess,
+    ),
     setLocal = { chat.chooseLocal(it) }, local = LocalModels.of(chat.device, chat.agent, chat.shownModel),
     addServer = chat.device?.let { { session.showDevice(it) } },
 )
@@ -140,7 +175,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
     val row = chat.summary ?: return null
     val core = device.core
     return RunSettings(
-        device, (listOf(device) + session.moveTargets(device)).takeIf { it.size > 1 }.orEmpty(), row.agent, row.model, row.effort, row.pendingMode ?: row.mode,
+        device, (listOf(device) + session.moveTargets(device)).takeIf { it.size > 1 }.orEmpty(), row.agent, row.model, row.effort, row.mode,
         { if (it !== device) session.moving = MoveRequest(row, device, it) },
         {
             session.act {
@@ -167,9 +202,22 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
                 if (row.agent != ChatAgent.PI) session.remember(row.projectId, mode = it)
             }
         },
-        modeWaits = row.pendingMode != null,
-        fullAccessEndsMs = row.fullAccessEndsMs?.toLong(),
-        addHour = { session.act { core.addFullAccessHour(chat.id) } },
+        fullAccess = FullAccess(
+            open = row.fullAccessOpen,
+            endsMs = row.fullAccessEndsMs?.toLong(),
+            minutes = device.fullAccessMinutes(row.projectId),
+            turnSandboxed = row.sandboxed.takeIf { row.sandboxNext != null },
+            start = { open ->
+                session.act {
+                    core.setFullAccess(chat.id, open)
+                    // Without a limit it is for this chat alone.
+                    if (row.agent == ChatAgent.PI) return@act
+                    if (open) session.forgetFullAccess(row.projectId) else session.remember(row.projectId, mode = ChatMode.FULL_ACCESS)
+                }
+            },
+            addHour = { session.act { core.addFullAccessHour(chat.id) } },
+            end = { session.act { core.endFullAccess(chat.id) } },
+        ),
         setLocal = {
             session.act {
                 core.setChatAgent(chat.id, ChatAgent.PI, it, "")
@@ -187,7 +235,7 @@ fun minutesLeft(endsMs: Long, now: Long): Int = ((endsMs - now).coerceAtLeast(0)
 /** The minutes Full access has left, counting down; none while it isn't on or never ends. */
 @Composable
 private fun minutesLeft(settings: RunSettings): Int? {
-    val ends = settings.fullAccessEndsMs?.takeIf { settings.mode == ChatMode.FULL_ACCESS } ?: return null
+    val ends = settings.fullAccess.endsMs?.takeIf { settings.mode == ChatMode.FULL_ACCESS && !settings.fullAccess.open } ?: return null
     var now by remember(ends) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(ends) {
         while (now < ends) {
@@ -243,12 +291,13 @@ fun ModelChip(settings: RunSettings, open: () -> Unit) = Box(
     }
 }
 
-/** What it may do, as an icon; in Full access in red with the minutes left. */
+/** What it may do, as an icon; in Full access in red with the minutes left, or ∞. */
 @Composable
 fun ModeChip(settings: RunSettings, open: () -> Unit) {
     val risky = settings.mode == ChatMode.FULL_ACCESS
     val left = minutesLeft(settings)
-    val name = listOfNotNull("Permissions: ${settings.mode.title}", if (settings.modeWaits) "from the next turn" else null, left?.let { "$it minutes left" }).joinToString(", ")
+    val unlimited = risky && settings.fullAccess.open
+    val name = listOfNotNull("Permissions: ${settings.mode.title}", if (unlimited) "no time limit" else null, left?.let { "$it minutes left" }).joinToString(", ")
     Box(
         Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
             .clearAndSetSemantics {
@@ -262,8 +311,8 @@ fun ModeChip(settings: RunSettings, open: () -> Unit) {
             Modifier.background(if (risky) T.Color.Risk.fill() else T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Symbol(if (settings.modeWaits) R.drawable.sym_schedule else settings.mode.symbol, tint = ink, size = 17.dp)
-            if (left != null) Text("${left}m", color = ink, maxLines = 1, style = TypeRole.Footnote.style(T.FontWeight.medium).copy(fontFeatureSettings = "tnum"))
+            Symbol(settings.mode.symbol, tint = ink, size = 17.dp)
+            if (unlimited || left != null) Text(if (unlimited) "∞" else "${left}m", color = ink, maxLines = 1, style = TypeRole.Footnote.style(T.FontWeight.medium).copy(fontFeatureSettings = "tnum"))
         }
     }
 }
@@ -314,18 +363,41 @@ internal fun SettingsBody(settings: RunSettings) {
     else Models(settings, models)
     if (settings.onlyAgent) return
     SheetGroupTitle("Permissions")
-    OptionList(ChatMode.entries.map { Option(it, it.title, it.hint, it.symbol, it == ChatMode.FULL_ACCESS) }, settings.mode) { if (it != settings.mode) settings.setMode(it) }
-    if (settings.modeWaits) SheetLine { Text("${settings.mode.title} starts with the next turn.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) }
-    minutesLeft(settings)?.let {
+    val full = settings.fullAccess
+    // Full access asks for its length first: nothing changes before one is tapped.
+    var asksLength by remember(settings.mode) { mutableStateOf(false) }
+    OptionList(ChatMode.entries.map { Option(it, it.title, it.hint, it.symbol, it == ChatMode.FULL_ACCESS) }, settings.mode) {
+        if (it == settings.mode) return@OptionList
+        if (it == ChatMode.FULL_ACCESS) asksLength = !asksLength else settings.setMode(it)
+    }
+    if (asksLength && settings.mode != ChatMode.FULL_ACCESS) {
+        OptionList(
+            listOf(Option(false, full.length, "", R.drawable.sym_schedule, true), Option(true, "Until I turn it off", "", R.drawable.sym_all_inclusive, true)),
+            null as Boolean?,
+        ) { open -> open?.let(full.start) }
+    }
+    full.turnNote?.let { SheetLine { Text(it, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) } }
+    if (settings.mode != ChatMode.FULL_ACCESS) return
+    val left = minutesLeft(settings)
+    if (full.open || left == null) {
+        SheetLine {
+            Text(if (full.open) "No time limit" else full.length, Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
+            if (full.open) AitvarasButton("End Now") { full.end() } else AitvarasButton("No Time Limit") { full.start(true) }
+        }
+    } else {
         SheetLine {
             Text(
                 buildAnnotatedString {
                     append("Ends in ")
-                    withStyle(SpanStyle(fontWeight = T.FontWeight.semibold)) { append("$it min") }
+                    withStyle(SpanStyle(fontWeight = T.FontWeight.semibold)) { append("$left min") }
                 },
                 Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style(),
             )
-            AitvarasButton("Add an Hour") { settings.addHour() }
+            full.addHour?.let { add -> AitvarasButton("Add an Hour") { add() } }
+        }
+        SheetLine {
+            Spacer(Modifier.weight(1f))
+            AitvarasButton("No Time Limit") { full.start(true) }
         }
     }
 }

@@ -76,6 +76,12 @@ fn in_transcript(tool: &str, provenance: &Provenance) -> bool {
         .is_some_and(|rest| rest.starts_with('.'))
 }
 
+/// Whether the card offers "Always allow in this project": not for a call
+/// the reviewer stopped (D33), nor for one no grant covers.
+pub(crate) fn can_allow_for_project(card: &ApprovalCard) -> bool {
+    card.project.is_some() && card.blocked.is_none() && !card.once_only
+}
+
 /// Why the reviewer stopped the card's call.
 pub(crate) fn blocked(card: &ApprovalCard) -> Option<String> {
     card.blocked.clone().filter(|r| r != TOO_LONG_TO_REVIEW)
@@ -97,7 +103,7 @@ impl ApprovalCardView {
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),
-            can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
+            can_allow_for_project: can_allow_for_project(card),
             blocked: blocked(card),
             unreviewed: unreviewed(card),
             hosts: aitvaras_tools::network::hosts_in(&card.tool),
@@ -226,6 +232,7 @@ mod tests {
                 detail: String::new(),
                 warnings: Vec::new(),
                 blocked: None,
+                once_only: false,
                 provenance: Provenance::default(),
                 created_ms: 0,
                 state: aitvaras_model::CardState::Pending,

@@ -149,7 +149,8 @@ pub fn seeks_ollama(conn: &Connection) -> Result<bool, StoreError> {
         [OLLAMA_SEEN],
         |row| row.get(0),
     )?;
-    Ok(!seen && !list(conn)?.iter().any(|s| is_own_ollama(&s.address)))
+    let servers = list(conn)?;
+    Ok(!seen && servers.len() < MAX_SERVERS && !servers.iter().any(|s| is_own_ollama(&s.address)))
 }
 
 fn ollama_seen(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
@@ -167,10 +168,13 @@ pub fn add_found(
     name: &str,
     address: &ServerAddress,
 ) -> Result<Option<ModelServer>, StoreError> {
-    if !seeks_ollama(ctx.conn())? || conflict(ctx.conn(), name, address)?.is_some() {
+    if !seeks_ollama(ctx.conn())? {
         return Ok(None);
     }
     ollama_seen(ctx)?;
+    // Where the user calls another server that, its address is its name.
+    let taken = conflict(ctx.conn(), name, address)?.is_some();
+    let name = if taken { "" } else { name };
     add(ctx, name, address).map(Some)
 }
 

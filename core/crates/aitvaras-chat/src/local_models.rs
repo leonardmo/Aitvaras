@@ -104,13 +104,17 @@ impl LocalModels for ServerModels {
         models
     }
 
+    async fn refresh(&self) {
+        let _ = self.0.refresh(false).await;
+    }
+
     async fn offer(&self, model: &str) -> Offer {
         let offer = self.known_offer(model).await;
         if !matches!(offer, Offer::Gone(_)) {
             return offer;
         }
         // Nobody may have looked for a while: a model can be back since.
-        let _ = self.0.refresh(false).await;
+        self.refresh().await;
         self.known_offer(model).await
     }
 

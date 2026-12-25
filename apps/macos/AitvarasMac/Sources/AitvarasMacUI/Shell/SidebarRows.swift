@@ -139,6 +139,10 @@ struct ChatRowLabel: View {
                 if marks.draft {
                     mark("pencil.line", "Has an unsent draft")
                 }
+                if chat.mode == .fullAccess, !marks.copy {
+                    mark("exclamationmark.shield", fullAccess)
+                        .foregroundStyle(AitvarasTokens.Color.Risk.text)
+                }
                 if chat.state == .moving {
                     mark("arrow.left.arrow.right", "Moving to another device")
                 }
@@ -159,6 +163,12 @@ struct ChatRowLabel: View {
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }
         .opacity(marks.away ? 0.5 : 1)
+    }
+
+    private var fullAccess: String {
+        guard !chat.fullAccessOpen, let ends = chat.fullAccessEndsMs else { return "Full access, no time limit" }
+        let date = Date(timeIntervalSince1970: Double(ends) / 1000)
+        return "Full access until \(date.formatted(date: .omitted, time: .shortened))"
     }
 
     private func mark(_ symbol: String, _ help: String) -> some View {

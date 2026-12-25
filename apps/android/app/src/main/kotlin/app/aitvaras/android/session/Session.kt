@@ -447,6 +447,9 @@ class Session(
         for ((setting, value) in Choices.values(agent, model, effort, mode.takeUnless { agent == ChatAgent.PI })) core.rememberChatChoice(project, setting, value)
     }
 
+    /** Full access without a limit is for one chat: the next new one starts in the mode chosen before. */
+    suspend fun forgetFullAccess(project: String) = core.rememberChatChoice(project, "chats.mode", "")
+
     /** Runs an action and says so when it fails. A [quiet] one is nothing the user asked for, so nobody waits for an answer. */
     fun act(quiet: Boolean = false, work: suspend () -> Unit) {
         main.launch {

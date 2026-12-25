@@ -21,6 +21,13 @@ struct LocalModels {
         servers?.contains { $0.models.contains { $0.unusable == nil } } == true
     }
 
+    /// Whether a chat may run on one of them: also while the servers aren't
+    /// known, or one of them doesn't answer now.
+    static func mayRun(on servers: [ModelServerRow]?) -> Bool {
+        guard let servers else { return true }
+        return any(in: servers) || servers.contains { $0.checking || $0.problem != nil }
+    }
+
     /// Below the server's name when it lists no models.
     static func note(_ server: ModelServerRow) -> String? {
         if server.checking { return "Checking…" }

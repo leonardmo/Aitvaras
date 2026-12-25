@@ -20,9 +20,9 @@ use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::{LoginRunner, SignOut};
 use aitvaras_viewmodels::{
-    AgentSource, ChatAgent, ChatMode, Checked, Core, CoreConfig, CoreError, DeviceDetails,
-    DeviceLink, DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage,
-    MeshSetup, SignInCli, SignInState, WindowRequest,
+    AgentSource, ChatAgent, ChatMode, ChatSummary, Checked, Core, CoreConfig, CoreError,
+    DeviceDetails, DeviceLink, DeviceListener, DevicePatch, DeviceRow, DevicesListener,
+    DevicesPatch, LoginStage, MeshSetup, ProjectRow, SignInCli, SignInState, WindowRequest,
 };
 use async_trait::async_trait;
 use common::chat::{ChatsMirror, FakeLauncher, TranscriptMirror, message};
@@ -566,6 +566,79 @@ async fn chat_mode_is_set_and_remembered_on_the_device_running_the_chat() {
         })
         .await;
     assert_eq!(mac.launcher.launched(), 0);
+}
+
+/// Full access from another device: it counts in the running turn, whose
+/// process stays in the sandbox, and only a device with access sets it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn full_access_is_chosen_and_ended_from_another_device_with_access() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let projects = ProjectsMirror::new();
+    let chats = ChatsMirror::new();
+    let _projects = remote.subscribe_projects(projects.clone());
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat_in_mode(&general(), ChatAgent::ClaudeCode, "Hello", ChatMode::Ask)
+        .await
+        .unwrap();
+    server.launcher.latest().await;
+
+    remote.set_full_access(&chat, true).await.unwrap();
+    let open = |row: ChatSummary| {
+        row.mode == ChatMode::FullAccess
+            && row.full_access_open
+            && row.full_access_ends_ms.is_none()
+            && row.sandboxed
+            && row.sandbox_next == Some(false)
+    };
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(open))
+        .await;
+    // Without a limit it is for this chat alone.
+    let general_row = |rows: &[ProjectRow]| rows.iter().find(|row| row.is_general).cloned();
+    let row = general_row(&projects.rows.lock().unwrap()).unwrap();
+    assert_ne!(row.mode, Some(ChatMode::FullAccess));
+    assert_eq!(row.full_access_minutes, Some(60));
+
+    remote.set_full_access(&chat, false).await.unwrap();
+    chats
+        .deliveries
+        .until(|| {
+            chats
+                .get(&chat)
+                .is_some_and(|row| !row.full_access_open && row.full_access_ends_ms.is_some())
+        })
+        .await;
+    remote.end_full_access(&chat).await.unwrap();
+    chats
+        .deliveries
+        .until(|| {
+            chats
+                .get(&chat)
+                .is_some_and(|row| row.mode == ChatMode::Ask && row.sandbox_next.is_none())
+        })
+        .await;
+
+    // Attack: a device whose access was switched off.
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    for open in [true, false] {
+        assert!(remote.set_full_access(&chat, open).await.is_err());
+    }
+    let id = chat.parse::<aitvaras_model::ChatId>().unwrap();
+    let mode = server
+        .core
+        .store()
+        .read(move |conn| aitvaras_store::chats::get(conn, id))
+        .unwrap()
+        .unwrap()
+        .mode;
+    assert_eq!(mode, aitvaras_model::Mode::Ask);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -3603,6 +3676,17 @@ mod conversations {
     use uuid::Uuid;
 
     async fn call(peer: &Peer, source: ChatId, input: Value, approve: Option<bool>) -> CallResult {
+        call_in(peer, source, input, approve, None).await
+    }
+
+    /// `chat_mode`: as the gateway makes the call, in the chat's own mode.
+    async fn call_in(
+        peer: &Peer,
+        source: ChatId,
+        input: Value,
+        approve: Option<bool>,
+        chat_mode: Option<Mode>,
+    ) -> CallResult {
         let spec = LaunchSpec::new(peer.dir.path(), Profile::default_home("default"));
         let (_tx, state) = tokio::sync::watch::channel(CallState {
             mode: Mode::FullAccess,
@@ -3620,7 +3704,8 @@ mod conversations {
             tool: tool.definition().name.clone(),
             project: launch.project,
             input,
-            mode: Mode::FullAccess,
+            chat_mode: chat_mode.is_some(),
+            mode: chat_mode.unwrap_or(Mode::FullAccess),
             provenance: Provenance {
                 chat: Some(source),
                 trigger: Trigger::Agent,
@@ -3682,6 +3767,22 @@ mod conversations {
         eventually("accepted", || !agent.sent().is_empty()).await;
         chat.parse().unwrap()
     }
+    /// Full access ended during a turn outside the sandbox: the message asks,
+    /// and once allowed it goes out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_message_from_a_turn_left_outside_asks_and_goes_out() {
+        let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        let (a, b) = (chat(&mac).await, chat(&server).await);
+        mac.core
+            .engine()
+            .set_full_access(a, Some(aitvaras_policy::FullAccess::LeftOutside));
+        for text in ["Hi", "Connected by now, and it still asks"] {
+            let input = json!({ "chat": b, "kind": "info", "text": text });
+            let sent = call_in(&mac, a, input, Some(false), Some(Mode::Ask)).await;
+            assert!(status(&mac, a, queued(sent)).is_some());
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn conversation_retries_until_receipt_and_quotes_the_body() {
         let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
@@ -4917,8 +5018,10 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
             .await
             .is_err()
     );
-    // The open page was cut off with the access; a new one has no servers.
+    // The open page was cut off with the access; a new one has no servers,
+    // and none is asked for it.
     drop(page);
+    let asked = models.asked().len();
     *details.lock().unwrap() = None;
     let (tx, mut rx) = mpsc::unbounded_channel();
     let _device = remote.subscribe_device(Arc::new(DeviceFeed {
@@ -4927,6 +5030,7 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
     }));
     wait_on(&mut rx, || rows().is_some()).await;
     assert_eq!(rows(), Some(Vec::new()));
+    assert_eq!(models.asked().len(), asked);
     let log = server.core.search_activity("model server".into(), 10).await;
     let hits = log.unwrap().hits;
     // The refused confirmation is in the log too.

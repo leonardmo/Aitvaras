@@ -205,6 +205,9 @@ pub trait LocalModels: Send + Sync + std::fmt::Debug {
     /// default only if it counts as local.
     async fn list(&self) -> Vec<ModelInfo>;
 
+    /// Asks the servers again where their last answers are old.
+    async fn refresh(&self) {}
+
     /// Where a chat's stored model stands.
     async fn offer(&self, model: &str) -> Offer;
 

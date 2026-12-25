@@ -433,6 +433,7 @@ mod tests {
             }),
             project: None,
             provenance: Default::default(),
+            chat_mode: false,
             mode: aitvaras_model::Mode::Auto,
         };
         let folder = Path::new("/work/project");

@@ -23,7 +23,7 @@ import java.util.Date
 /** A quiet action in words, on a card or a sheet; link text is too weak for the bare backdrop. */
 @Composable
 fun LineButton(title: String, modifier: Modifier = Modifier, onClick: () -> Unit) = Box(
-    modifier.clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick).heightIn(min = T.Control.touch).padding(horizontal = T.Space.sm),
+    modifier.clip(RoundedCornerShape(T.Radius.smTouch)).clickable(role = Role.Button, onClick = onClick).heightIn(min = T.Control.touch).padding(horizontal = T.Space.sm),
     contentAlignment = Alignment.CenterStart,
 ) { Text(title, color = T.Color.Text.link(), style = TypeRole.Footnote.style(T.FontWeight.semibold)) }
 

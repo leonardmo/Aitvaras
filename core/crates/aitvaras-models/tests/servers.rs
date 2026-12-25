@@ -691,3 +691,26 @@ async fn a_proxy_in_the_environment_isnt_used() {
     assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
     assert!(proxy.asked().is_empty(), "{:?}", proxy.asked());
 }
+
+/// Only an Ollama on this device is this device's own: one that a name or an
+/// address leads to elsewhere never adds itself.
+#[tokio::test]
+async fn an_ollama_elsewhere_is_never_found_as_this_devices_own() {
+    let server = FakeModelServer::start().await;
+    server.ollama(&json!([]), &json!([]));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(StoreConfig {
+        path: dir.path().join("core.sqlite"),
+        clock: ManualClock::new(),
+        ids: Arc::new(RandomIds),
+        readers: 1,
+    })
+    .unwrap();
+    let home = Home::new(&server);
+    let elsewhere = ServerAddress::parse(&home.name("http")).unwrap();
+    let away = ModelServers::new(store.clone(), home);
+    assert!(!away.finds_ollama(&elsewhere).await);
+    let here = ServerAddress::parse(&server.address()).unwrap();
+    let own = ModelServers::new(store, Arc::new(SystemNetwork));
+    assert!(own.finds_ollama(&here).await);
+}
