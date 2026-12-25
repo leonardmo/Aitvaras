@@ -225,7 +225,8 @@ jobs:
 
   # The design system (design/README.md): generated token code must match the
   # tokens (drift), contrast pairs, motion choreography, the composer sizing
-  # tests and no new hard-coded values in the apps. Linux; success without
+  # tests, no new hard-coded values in the apps and no core state that only
+  # one app shows. Linux; success without
   # work when neither design/ nor an app changed.
   design:
     name: Design system
@@ -268,6 +269,10 @@ jobs:
         if: env.DESIGN == 'true'
         working-directory: design
         run: node scripts/hardcoded.mjs
+      - name: No core state that only one app shows
+        if: env.DESIGN == 'true'
+        working-directory: design
+        run: node scripts/core-state.mjs
 
   # The Android app (apps/android): the core for arm64, binding drift, unit and
   # layout tests on the JVM and the app build. Linux; success without work when

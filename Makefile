@@ -218,8 +218,8 @@ app-android: bindings-android ## Debug build of the Android app
 # design/node_modules is missing.
 DESIGN_DEPS := cd design && { [ -d node_modules ] || npm ci --silent --no-audit --no-fund; }
 
-design: ## Design system: generated code up to date, contrast, motion, glyphs, no new hard-coded values, tests
-	$(DESIGN_DEPS) && node scripts/build.mjs --check && node --test test/*.test.mjs && node scripts/hardcoded.mjs
+design: ## Design system: generated code up to date, contrast, motion, glyphs, no new hard-coded values, no core state only one app shows, tests
+	$(DESIGN_DEPS) && node scripts/build.mjs --check && node --test test/*.test.mjs && node scripts/hardcoded.mjs && node scripts/core-state.mjs
 	@# SF Symbols exist only on Apple platforms; CI on Linux skips this one.
 	@if [ "$$(uname)" = Darwin ]; then cd design && swift scripts/check-glyphs.swift glyphs.json; fi
 
