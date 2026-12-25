@@ -29,7 +29,7 @@ use uuid::Uuid;
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
     AgentApproval, ApprovalGate, Backend, Judged, Moved, agent_name, agent_title, command_warnings,
-    definition, is_command, moves_shell,
+    definition, is_command, listed_commands, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
 use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
@@ -267,6 +267,10 @@ struct Session {
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
+    /// The project's folder this launch works in, itself or as a worktree
+    /// of it: what the project's list of commands holds for (#543). `None`
+    /// where that isn't certain, and then no entry counts.
+    list_folder: Mutex<Option<String>>,
     /// Canonical folder passed to the CLI, even for a symlinked project.
     launch_root: Mutex<Option<PathBuf>>,
     turn_branch: Mutex<Option<String>>,
@@ -2584,6 +2588,7 @@ impl ChatService {
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
         let launch_cwd = real_folder(&cwd).await?;
+        let list_folder = self.list_folder(session, &launch_cwd).await;
         if !self.launch_folders.read().await.contains(&launch_cwd) {
             self.launch_folders.write().await.insert(launch_cwd.clone());
         }
@@ -2628,6 +2633,7 @@ impl ChatService {
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
         *lock(&session.cwd) = Some(launch_cwd.clone());
+        *lock(&session.list_folder) = list_folder;
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
         let service = Arc::clone(self);
@@ -3442,18 +3448,24 @@ impl ChatService {
         } else {
             judged
         };
-        let approval = Arc::new(
-            AgentApproval::new(
-                session.kind,
-                tool,
-                input,
-                warnings,
-                agent.clone(),
-                request.clone(),
-                Arc::clone(&pending.gate),
-            )
-            .judged(judged),
-        );
+        let mut approval = AgentApproval::new(
+            session.kind,
+            tool,
+            input,
+            warnings,
+            agent.clone(),
+            request.clone(),
+            Arc::clone(&pending.gate),
+        )
+        .judged(judged);
+        if let Some(folder) = lock(&session.list_folder).clone() {
+            let cwd = lock(&session.cwd).clone();
+            let commands = listed_commands(session.kind, tool, input, cwd.as_deref());
+            if !commands.is_empty() {
+                approval = approval.on_the_list(commands, &folder);
+            }
+        }
+        let approval = Arc::new(approval);
         PolicyCall {
             approval,
             call,
@@ -4028,6 +4040,7 @@ impl ChatService {
             launched_hosts: Mutex::default(),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),
+            list_folder: Mutex::new(None),
             launch_root: Mutex::new(None),
             turn_branch: Mutex::new(None),
             mail: Mutex::default(),

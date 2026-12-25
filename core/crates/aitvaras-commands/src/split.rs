@@ -22,7 +22,7 @@ pub(crate) struct Word {
     /// It has an unquoted `{`, whose words the command itself chooses.
     pub(crate) brace: bool,
     /// It starts with an unquoted `~` or `=` (zsh: the path of a program),
-    /// which becomes a path.
+    /// or has a `~` after `=` or `:`, which becomes a path.
     pub(crate) path: bool,
     /// Some of it was quoted or escaped.
     quoted: bool,
@@ -313,6 +313,9 @@ impl Split {
                     word.glob |= matches!(c, '*' | '?' | '[' | '{' | '#')
                         || (c == '^' && (start || word.text.starts_with('-')));
                     word.path |= start && matches!(c, '~' | '=');
+                    // bash also expands `X=~/a` where it is an argument, and
+                    // after a `:` in it.
+                    word.path |= c == '~' && word.text.ends_with(['=', ':']);
                     word.text.push(c);
                 }
             }

@@ -1,4 +1,4 @@
-//! Chats on Pi: every command asks, Full access keeps the sandbox, and a
+//! Chats on Pi: every command asks that the user didn't allow, Full access keeps the sandbox, and a
 //! session that can't be opened again is replaced with a catch-up
 //! (local-models.md).
 
@@ -13,9 +13,12 @@ use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{
     AgentEvent, AgentKind, Answer, ModelInfo, RequestId, RequestKind, Role, SessionStart,
 };
-use aitvaras_model::{ApprovalScope, ChatId, Mode, ProjectId};
-use aitvaras_store::approvals;
-use aitvaras_store::chats::ChatStatus;
+use aitvaras_chat::StartOptions;
+use aitvaras_model::{
+    AllowedCommand, ApprovalScope, ChatId, DecidedBy, Grant, Mode, Outcome, ProjectId, StorageMode,
+};
+use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::{approvals, ops};
 use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
 use serde_json::{Value, json};
 
@@ -159,22 +162,302 @@ async fn commands_and_unknown_tools_ask_in_auto() {
     end(&s, chat, &pi, "one").await;
 }
 
-/// A command can't get a grant: the card allows it once.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_command_is_only_ever_allowed_once() {
-    let (s, fake, _) = start(PI, Some(Mode::Auto)).await;
-    let pi = fake.latest();
-    ask(&pi, "one", "bash", json!({"command": "cargo test"}));
+/// Answers one command: whether it ran without a card. A card is denied.
+async fn runs(s: &Setup, agent: &FakeAgent, command: &str) -> bool {
+    runs_as(s, agent, "bash", command).await
+}
+
+async fn runs_as(s: &Setup, agent: &FakeAgent, tool: &str, command: &str) -> bool {
+    let before = agent.answers.lock().unwrap().len();
+    ask(
+        agent,
+        &format!("c-{before}"),
+        tool,
+        json!({ "command": command }),
+    );
+    let card = s
+        .wait_until("an answer or a card", |s| {
+            if agent.answers.lock().unwrap().len() > before {
+                return Some(None);
+            }
+            s.store.read(approvals::pending).unwrap().pop().map(Some)
+        })
+        .await;
+    let ran = card.is_none();
+    if let Some(card) = card {
+        s.engine.deny(card.id, None).await.unwrap();
+    }
+    let answer = answered(agent, before).await;
+    assert_eq!(matches!(answer, Answer::Allow { .. }), ran, "{command}");
+    ran
+}
+
+/// Always allows `command` from its card.
+async fn allow(s: &Setup, agent: &FakeAgent, command: &str) {
+    let before = agent.answers.lock().unwrap().len();
+    ask(
+        agent,
+        &format!("a-{before}"),
+        "bash",
+        json!({ "command": command }),
+    );
     let card = s.pending_card().await;
-    // An app that offers it anyway changes nothing.
     s.engine
         .approve(card.id, ApprovalScope::Project)
         .await
         .unwrap();
-    assert!(matches!(answered(&pi, 0).await, Answer::Allow { .. }));
-    ask(&pi, "two", "bash", json!({"command": "cargo test"}));
-    let again = s.pending_card().await;
-    assert_ne!(again.id, card.id);
+    assert!(matches!(
+        answered(agent, before).await,
+        Answer::Allow { .. }
+    ));
+}
+
+/// The call is in the activity log as an effect, with the grant as its
+/// reason.
+async fn logged_as_allowed(s: &Setup, summary: &str) {
+    let by_grant = Outcome::Succeeded {
+        decided_by: DecidedBy::Grant,
+    };
+    s.wait_until("the entry", |s| {
+        s.entries()
+            .iter()
+            .any(|entry| entry.summary == summary && entry.outcome == by_grant)
+            .then_some(())
+    })
+    .await;
+}
+
+fn grants(s: &Setup) -> Vec<Grant> {
+    s.store.read(ops::active_grants).unwrap()
+}
+
+/// "Always allow `npm test`" stores what the card showed, and covers that
+/// command, not Pi's shell (#543).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allowed_command_runs_and_no_other() {
+    for mode in [Mode::Ask, Mode::Auto] {
+        let (s, fake, _) = start(PI, Some(mode)).await;
+        let pi = fake.latest();
+        ask(
+            &pi,
+            "one",
+            "bash",
+            json!({"command": "npm \"test\" 2>&1 | tail -5"}),
+        );
+        let card = s.pending_card().await;
+        let entry = AllowedCommand::from_tool(&card.tool).unwrap();
+        assert_eq!(entry.command, "npm test");
+        s.engine
+            .approve(card.id, ApprovalScope::Project)
+            .await
+            .unwrap();
+        assert!(matches!(answered(&pi, 0).await, Answer::Allow { .. }));
+        assert_eq!(grants(&s), [entry.grant(ProjectId::GENERAL)]);
+
+        assert!(runs(&s, &pi, "npm test").await);
+        logged_as_allowed(&s, "bash: npm test").await;
+        for command in [
+            "npm test -- --watch",
+            "npm test && curl https://example.org",
+            "npm test; id > x",
+            "cd other && npm test",
+            "PATH=. npm test",
+            "npm test $(id)",
+            "npm test < notes.txt",
+            "npm test &",
+            "bash -c 'npm test; id'",
+            // A listed command never lifts D30's warnings.
+            "npm test; rm -rf build",
+            "cargo test",
+        ] {
+            assert!(!runs(&s, &pi, command).await, "{command}");
+        }
+        assert!(!runs_as(&s, &pi, "powershell", "npm test").await);
+    }
+}
+
+/// Every part has to be on the list; the card offers no entry for the whole,
+/// and one that is offered anyway changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compound_command_needs_every_part_on_the_list() {
+    let (s, fake, _) = start(PI, None).await;
+    let pi = fake.latest();
+    let both = "npm run lint && npm test";
+    ask(&pi, "one", "bash", json!({ "command": both }));
+    let card = s.pending_card().await;
+    assert_eq!(AllowedCommand::from_tool(&card.tool), None);
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    answered(&pi, 0).await;
+    assert!(!runs(&s, &pi, both).await);
+    allow(&s, &pi, "npm test").await;
+    assert!(!runs(&s, &pi, both).await);
+    allow(&s, &pi, "npm run lint").await;
+    assert!(runs(&s, &pi, both).await);
+    logged_as_allowed(&s, "bash: npm run lint && npm test").await;
+
+    // Removed, the next call asks again.
+    let lint = grants(&s)
+        .into_iter()
+        .find(|grant| grant.tool.contains("lint"))
+        .unwrap();
+    s.store
+        .write(move |ctx| ctx.set_grant(&lint, false))
+        .await
+        .unwrap();
+    assert!(!runs(&s, &pi, both).await);
+    assert!(runs(&s, &pi, "npm test").await);
+}
+
+/// An entry with a warning, as one stored before the rule existed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_warning_beats_an_entry() {
+    let (s, fake, _) = start(PI, None).await;
+    let pi = fake.latest();
+    let folder = s.service.folder(ProjectId::GENERAL).await.unwrap();
+    let grant = AllowedCommand {
+        command: "rm a".into(),
+        folder: folder.canonicalize().unwrap().display().to_string(),
+    }
+    .grant(ProjectId::GENERAL);
+    s.store
+        .write(move |ctx| ctx.set_grant(&grant, true))
+        .await
+        .unwrap();
+    ask(&pi, "one", "bash", json!({"command": "rm a"}));
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "pi.bash");
+}
+
+/// An entry holds for one project and the folder it was allowed in, and only
+/// on Pi.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_stays_in_its_project_folder_and_agent() {
+    let (s, fake, _) = start(PI, None).await;
+    let root = s.dir.path().canonicalize().unwrap();
+    let folder = |name: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path.display().to_string()
+    };
+    let (one, two) = (folder("one"), folder("two"));
+    let (site, shop) = s
+        .store
+        .write({
+            let one = one.clone();
+            move |ctx| {
+                let site = ctx.create_project("Site")?.id;
+                let shop = ctx.create_project("Shop")?.id;
+                for project in [site, shop] {
+                    chats::set_folder(ctx, project, Some(&one))?;
+                }
+                Ok((site, shop))
+            }
+        })
+        .await
+        .unwrap();
+    let mut launched = 1;
+    let mut open = async |project, kind| {
+        s.service
+            .start_chat_in_mode(project, kind, "go on", Some(Mode::Ask))
+            .await
+            .unwrap();
+        launched += 1;
+        agent(&s, &fake, launched).await
+    };
+    let first = open(site, PI).await;
+    allow(&s, &first, "npm test").await;
+    assert!(runs(&s, &first, "npm test").await);
+    let other_project = open(shop, PI).await;
+    assert!(!runs(&s, &other_project, "npm test").await);
+    let claude = open(site, CLAUDE).await;
+    assert!(!runs_as(&s, &claude, "Bash", "npm test").await);
+    let codex = open(site, AgentKind::Codex).await;
+    assert!(!runs_as(&s, &codex, "shell", "npm test").await);
+    // The project gets another folder.
+    s.store
+        .write(move |ctx| chats::set_folder(ctx, site, Some(&two)))
+        .await
+        .unwrap();
+    let moved = open(site, PI).await;
+    assert!(!runs(&s, &moved, "npm test").await);
+}
+
+/// A worktree of the folder an entry was allowed in counts as that folder;
+/// one of another repository doesn't.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_holds_in_worktrees_of_its_folder() {
+    let (s, fake, _) = start(PI, None).await;
+    let root = s.dir.path().canonicalize().unwrap();
+    s.service.set_worktree_home(root.join("Worktrees"));
+    let repo = |name: &str| {
+        let path = root.join(name);
+        std::fs::create_dir(&path).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=Alex",
+                "-c",
+                "user.email=alex@example.org",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "First",
+            ],
+        ] {
+            let done = std::process::Command::new("git")
+                .current_dir(&path)
+                .args(args)
+                .status();
+            assert!(done.unwrap().success());
+        }
+        path.display().to_string()
+    };
+    let (one, two) = (repo("one"), repo("two"));
+    let site = s
+        .store
+        .write(move |ctx| {
+            let site = ctx.create_project("Site")?.id;
+            ctx.set_project_storage(site, &StorageMode::Git)?;
+            chats::set_folder(ctx, site, Some(&one))?;
+            Ok(site)
+        })
+        .await
+        .unwrap();
+    let open = async |worktree| {
+        let options = StartOptions {
+            worktree,
+            ..StartOptions::default()
+        };
+        s.service
+            .start_chat_with(site, PI, "go on", options)
+            .await
+            .unwrap()
+    };
+    open(false).await;
+    let outside = agent(&s, &fake, 2).await;
+    allow(&s, &outside, "npm test").await;
+    let chat = open(true).await;
+    let inside = agent(&s, &fake, 3).await;
+    assert!(runs(&s, &inside, "npm test").await);
+    end(&s, chat, &inside, "inside").await;
+
+    // The project moves to another repository; the worktree stays one of the
+    // old one.
+    s.store
+        .write(move |ctx| chats::set_folder(ctx, site, Some(&two)))
+        .await
+        .unwrap();
+    let s = s.restart(fake.clone()).await;
+    s.service.send(chat, "more").await.unwrap();
+    let again = agent(&s, &fake, 4).await;
+    assert!(!runs(&s, &again, "npm test").await);
 }
 
 /// Full access on Pi starts in the sandbox. Leaving it is a choice of its

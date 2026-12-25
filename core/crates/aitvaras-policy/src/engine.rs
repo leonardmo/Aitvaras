@@ -441,6 +441,33 @@ impl Engine {
             false
         };
 
+        // A call whose every part the user allowed by itself.
+        let parts = tool.covered_by();
+        let covered = match call.project {
+            Some(project) if !parts.is_empty() => {
+                let grants: Vec<Grant> = parts
+                    .into_iter()
+                    .map(|part| Grant {
+                        project,
+                        definition_hash: part.hash(),
+                        tool: part.name,
+                    })
+                    .collect();
+                self.read(move |store| {
+                    store.read(|conn| {
+                        for grant in &grants {
+                            if !has_grant(conn, grant)? {
+                                return Ok(false);
+                            }
+                        }
+                        Ok(true)
+                    })
+                })
+                .await?
+            }
+            _ => false,
+        };
+
         // Stopped while the grant was read.
         if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
             return Ok(self.finish_stopped(guard).await);
@@ -470,8 +497,8 @@ impl Engine {
         let decided_by = match decide(
             call.mode,
             definition.risk,
-            granted || connected,
-            definition.always_asks && !connected,
+            granted || connected || covered,
+            definition.always_asks && !connected && !covered,
             review,
         ) {
             Verdict::Run(by) => {

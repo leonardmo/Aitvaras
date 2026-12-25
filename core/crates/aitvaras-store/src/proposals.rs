@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use aitvaras_model::model_server::ServerAddress;
 use aitvaras_model::settings::{self as registry, SettingKind};
 use aitvaras_model::{
-    ChatId, McpServerDefinition, McpTransport, ProjectId, Provenance, Risk, Setting, SettingValue,
-    StoredMark,
+    AllowedCommand, ChatId, McpServerDefinition, McpTransport, ProjectId, Provenance, Risk,
+    Setting, SettingValue, StoredMark,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,15 @@ pub enum ChangeRequest {
     LinkProject {
         project: ProjectId,
         reads: ProjectId,
+    },
+    /// Chats on Pi may run this one command in `folder` without asking
+    /// (#543). The tool that stages it fills in the project's folder and
+    /// writes the command as the list stores it.
+    AllowCommand {
+        project: ProjectId,
+        command: String,
+        #[serde(default)]
+        folder: String,
     },
     /// A chat in `project` with this first message, which the user reads
     /// in full on the card. The core starts it after the approval.
@@ -302,6 +311,13 @@ fn model_address(address: &str) -> Result<ServerAddress, StoreError> {
     ServerAddress::parse(address).map_err(|error| StoreError::Invalid(error.to_string()))
 }
 
+fn allowed(command: &str, folder: &str) -> AllowedCommand {
+    AllowedCommand {
+        command: command.to_owned(),
+        folder: folder.to_owned(),
+    }
+}
+
 fn display(value: &Value) -> String {
     match value {
         Value::String(text) if text.is_empty() => "Agent default".into(),
@@ -422,6 +438,27 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                     && to.is_some()
                     && chats::folder(conn, *reads)?.is_some(),
                 snapshot: json!([from, to, linked]),
+            }
+        }
+        ChangeRequest::AllowCommand {
+            project,
+            command,
+            folder,
+        } => {
+            let target = ops::get_project(conn, *project)?;
+            let place = chats::folder(conn, *project)?;
+            let listed = ops::has_grant(conn, &allowed(command, folder).grant(*project))?;
+            Diff {
+                connect: None,
+                label: format!(
+                    "Always allowed for Pi in {}",
+                    target.as_ref().map_or("Project unavailable", |p| &p.name)
+                ),
+                before: if listed { command.clone() } else { absent },
+                after: format!("{command}\nin {folder}"),
+                warning: Some(aitvaras_model::allowed::LIST_NOTE.into()),
+                applicable: !listed && target.is_some() && place.is_some(),
+                snapshot: json!([target, place, listed]),
             }
         }
         ChangeRequest::StartChat { project, message } => {
@@ -887,6 +924,25 @@ fn stage_from(
                 }
                 format!("link:{reads}")
             }
+            ChangeRequest::AllowCommand {
+                project: target,
+                command,
+                folder,
+            } => {
+                if *target != project {
+                    return Err(StoreError::Refused(
+                        "An agent can only ask for its own project.",
+                    ));
+                }
+                // The user approves what the card shows.
+                let shown = |text: &str| {
+                    !text.is_empty() && !text.chars().any(|c| c.is_control() || hides(c))
+                };
+                if !shown(command) || !shown(folder) || !command.is_ascii() {
+                    return Err(StoreError::Refused("Propose one plain command."));
+                }
+                format!("command:{command}")
+            }
             ChangeRequest::StartChat {
                 project: target,
                 message,
@@ -1241,6 +1297,13 @@ fn apply(
         }
         ChangeRequest::LinkProject { project, reads } => {
             ctx.set_project_link(*project, *reads, true)?;
+        }
+        ChangeRequest::AllowCommand {
+            project,
+            command,
+            folder,
+        } => {
+            ctx.set_grant(&allowed(command, folder).grant(*project), true)?;
         }
         // Not a stored change: the core starts it once this is committed.
         ChangeRequest::StartChat { .. } => {}

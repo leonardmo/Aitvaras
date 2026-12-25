@@ -268,6 +268,18 @@ impl AitvarasCore {
         ScreenSubscription::new(self.core.subscribe_permissions(listener), &self.runtime)
     }
 
+    /// Lets chats on Pi run one exact command in the project's folder on this
+    /// device. The error says why a command can't be on the list.
+    pub async fn allow_command(
+        &self,
+        project_id: String,
+        command: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.allow_command(&project_id, &command).await })
+            .await
+    }
+
     /// Removes one "Always allow" (a row's id); the tool asks again.
     pub async fn remove_grant(&self, grant_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();

@@ -14,8 +14,8 @@ use aitvaras_agents::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
 use aitvaras_agents::{Agent, AgentKind, Answer, RequestId};
 use aitvaras_commands::Place;
 use aitvaras_model::{
-    CommandWarning, InvocationId, Risk, Tool, ToolDefinition, ToolError, ToolOutput,
-    is_configuration_proposal_call, is_memory_call,
+    AllowedCommand, CommandWarning, InvocationId, Risk, Tool, ToolDefinition, ToolError,
+    ToolOutput, is_configuration_proposal_call, is_memory_call,
 };
 use aitvaras_policy::Engine;
 use async_trait::async_trait;
@@ -314,8 +314,8 @@ pub(crate) fn judge(
         } else if fixed || kind == AgentKind::Pi {
             // Pi has no reviewer, and D30's warnings miss what nobody
             // listed. "Always allow" for its shell would cover every
-            // command, so each is allowed once (local-models.md, "Ask and
-            // Auto").
+            // command, so each asks unless the user's list covers exactly
+            // it ([`listed_commands`]).
             Judged::Critical
         } else {
             Judged::Change
@@ -393,6 +393,24 @@ pub(crate) fn judge(
         Judged::InFolder
     } else {
         Judged::Change
+    }
+}
+
+/// The exact commands that would have to be on the project's list for this
+/// call ([`aitvaras_commands::needs_allowed`]). Empty where the list doesn't
+/// count: only for Pi, which has no reviewer. Pi runs each command in a new
+/// shell in `folder`, the chat's.
+pub(crate) fn listed_commands(
+    kind: AgentKind,
+    tool: &str,
+    input: &Value,
+    folder: Option<&Path>,
+) -> Vec<String> {
+    match (kind, tool, &input["command"], folder) {
+        (AgentKind::Pi, "bash", Value::String(command), Some(folder)) => {
+            aitvaras_commands::needs_allowed(command, &Place::new(folder)).unwrap_or_default()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -536,6 +554,8 @@ pub(crate) struct AgentApproval {
     warnings: Vec<CommandWarning>,
     /// A command too long to judge at all (D30), which always asks.
     too_long: bool,
+    /// What has to be on the project's list for this command to run.
+    needs: Vec<ToolDefinition>,
     gate: Arc<ApprovalGate>,
 }
 
@@ -557,6 +577,7 @@ impl AgentApproval {
             summary: summarize(tool, input),
             warnings,
             too_long: is_command(kind, tool) && is_too_long(&input["command"]),
+            needs: Vec::new(),
             gate,
         }
     }
@@ -583,6 +604,26 @@ impl AgentApproval {
         // a grant for the agent's shell must never let a force push run.
         if judged == Judged::Critical {
             self.definition.always_asks = true;
+        }
+        self
+    }
+
+    /// The same call where the project's list may cover it (#543): every
+    /// one of `commands` has to be allowed in `folder`. With only one, the
+    /// call is that entry for the policy, so the card can offer it.
+    pub(crate) fn on_the_list(mut self, commands: Vec<String>, folder: &str) -> Self {
+        self.needs = commands
+            .into_iter()
+            .map(|command| {
+                AllowedCommand {
+                    command,
+                    folder: folder.to_owned(),
+                }
+                .definition()
+            })
+            .collect();
+        if let [only] = self.needs.as_slice() {
+            self.definition = only.clone();
         }
         self
     }
@@ -622,6 +663,10 @@ impl Tool for AgentApproval {
 
     fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
         self.warnings.clone()
+    }
+
+    fn covered_by(&self) -> Vec<ToolDefinition> {
+        self.needs.clone()
     }
 
     fn unreviewed(&self) -> Option<String> {

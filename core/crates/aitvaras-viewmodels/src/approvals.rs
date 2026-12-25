@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aitvaras_model::{ApprovalCard, CommandWarning, ProjectId, Provenance, TOO_LONG_TO_REVIEW};
+use aitvaras_model::{
+    AllowedCommand, ApprovalCard, CommandWarning, ProjectId, Provenance, TOO_LONG_TO_REVIEW,
+};
 use aitvaras_store::{Change, Store, StoreError, approvals, ops};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +32,11 @@ pub struct ApprovalCardView {
     /// Whether "Always allow in this project" can be offered: not without
     /// a project, and not for a call the reviewer stopped (D33).
     pub can_allow_for_project: bool,
+    /// The one command "Always allow" would store, exactly as it is stored
+    /// (#543); `None` where it would allow the whole tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub always_command: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub conversation: bool,
@@ -69,11 +76,32 @@ pub(crate) fn labels(warnings: &[CommandWarning]) -> Vec<String> {
 /// Whether the card is for a tool of the agent's own (`claude.Bash`), which
 /// the transcript shows as a row with its buttons.
 fn in_transcript(tool: &str, provenance: &Provenance) -> bool {
+    // A command on Pi that can be on the project's list.
+    if AllowedCommand::from_tool(tool).is_some() {
+        return true;
+    }
     provenance
         .agent
         .as_deref()
         .and_then(|agent| tool.strip_prefix(agent))
         .is_some_and(|rest| rest.starts_with('.'))
+}
+
+/// Whether the card can offer more than "Allow once". Not for a command on
+/// Pi that can't be on the project's list: allowing Pi's shell as a whole
+/// would allow every command (#543).
+pub(crate) fn can_allow(card: &ApprovalCard) -> bool {
+    card.project.is_some()
+        && card.blocked.is_none()
+        && !matches!(card.tool.as_str(), "pi.bash" | "pi.powershell")
+}
+
+/// The command the card's "Always allow" would put on the project's list.
+pub(crate) fn always_command(card: &ApprovalCard) -> Option<String> {
+    can_allow(card)
+        .then(|| AllowedCommand::from_tool(&card.tool))
+        .flatten()
+        .map(|entry| entry.command)
 }
 
 /// Why the reviewer stopped the card's call.
@@ -97,7 +125,8 @@ impl ApprovalCardView {
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),
-            can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
+            can_allow_for_project: can_allow(card),
+            always_command: always_command(card),
             blocked: blocked(card),
             unreviewed: unreviewed(card),
             hosts: aitvaras_tools::network::hosts_in(&card.tool),

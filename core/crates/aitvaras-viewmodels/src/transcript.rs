@@ -311,6 +311,10 @@ pub enum TranscriptItem {
         warnings: Vec<String>,
         /// Whether "Always allow in this project" can be offered.
         can_allow_for_project: bool,
+        /// The one command it would store instead, exactly as it is stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        always_command: Option<String>,
         answered: bool,
         /// Whether its buttons work now.
         actionable: bool,
@@ -930,9 +934,12 @@ impl Context<'_> {
                             ),
                             warnings: labels(warnings),
                             // Not for a call the reviewer stopped (D33).
-                            can_allow_for_project: card.as_ref().is_some_and(|card| {
-                                card.project.is_some() && card.blocked.is_none()
-                            }),
+                            can_allow_for_project: card
+                                .as_ref()
+                                .is_some_and(crate::approvals::can_allow),
+                            always_command: card
+                                .as_ref()
+                                .and_then(crate::approvals::always_command),
                             answered: *answered,
                             actionable: waiting
                                 && card.as_ref().is_some_and(|card| card.state.is_pending()),
