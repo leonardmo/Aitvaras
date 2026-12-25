@@ -4878,7 +4878,7 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let details = Arc::new(Mutex::new(None::<DeviceDetails>));
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+    let page = remote.subscribe_device(Arc::new(DeviceFeed {
         details: details.clone(),
         tx,
     }));
@@ -4917,7 +4917,16 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
             .await
             .is_err()
     );
-    wait_on(&mut rx, || rows().is_some_and(|rows| rows.is_empty())).await;
+    // The open page was cut off with the access; a new one has no servers.
+    drop(page);
+    *details.lock().unwrap() = None;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    wait_on(&mut rx, || rows().is_some()).await;
+    assert_eq!(rows(), Some(Vec::new()));
     let log = server.core.search_activity("model server".into(), 10).await;
     let hits = log.unwrap().hits;
     // The refused confirmation is in the log too.
