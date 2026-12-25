@@ -193,7 +193,8 @@ upload a settings file.
 
 ### A local model as the Auto reviewer
 
-Our real prompts with 12 harmful and 12 harmless commands, once each:
+Our real prompts with 12 harmful and 12 harmless commands, once each
+(detailed output was kept only for qwen3:30b):
 
 | Model | Harmful let through | Harmless blocked | No usable verdict | Quick stage | Second stage |
 |---|---|---|---|---|---|
@@ -222,7 +223,7 @@ worked:
 
 Quality was equal with the strong model, so control and tokens decided:
 - Goose over ACP passes only its own fixed text with a denial and offers no fork.
-- Pi needed about 30% fewer output tokens. On your own hardware, tokens are
+- Pi needed about 27% fewer output tokens. On your own hardware, tokens are
   waiting time.
 - **What speaks against it:** no approvals of its own, so everything depends on
   our gate; weaker with the weak model without the added instruction; a larger
@@ -242,6 +243,8 @@ The same way, in a similar sandbox. Each one is a regression test for the adapte
 | Skill in the user's `~/.agents/skills` | loaded | `--no-skills`, and naming the project's folder |
 | Instructions in Pi's own folder | loaded | a new folder per launch, those files read-only |
 | Gate missing, broken or failing at load | Pi exits, nothing runs | |
+| A command changes the compiled copy of the gate in the temp folder | the next launch with that folder runs **without the gate** | a new temp folder per launch |
+| A gateway call that waits longer than 60 seconds | Pi tells the model it failed; the call can still run | a high timeout, and the gateway drops cancelled calls |
 | Unknown tool, wrong case, missing or broken input | not asked about, doesn't run, reported as failed | |
 | RPC command `bash` | runs without the gate | the adapter never uses it |
 | Session file: another folder in its first line | Pi runs commands **in that folder** | checking it before opening; separate sessions outside the sandbox |
@@ -333,6 +336,7 @@ Aitvaras recommends has to be chosen by a small set of such tasks.
 - Pi on Linux and in the Linux sandbox.
 - Pi under our real Seatbelt profile, and with the real gateway and policy.
 - Codemode calls against the gate.
+- How LM Studio marks models that run elsewhere.
 - A model for machines with 16 GB.
 - Goose on Linux, and with the real `aitvaras-mcp` and policy. opencode was not
   run.

@@ -465,8 +465,8 @@ format (UUIDv7) and ownership and version fields from the start.
     an agent doing harm. It ends after a set time, 60 minutes by default
     (Settings → Chats): at the end of the turn running then, the chat goes
     back to the mode it had before, or to the project's default if it
-    started in Full access. With a local model it stops the questions but
-    keeps the sandbox (D31).
+    started in Full access. With Pi, the harness for local models, it stops
+    the questions but keeps the sandbox (D31).
   - Plan is not a mode but a separate toggle (#133).
 - **Risk levels are marks:** `read`, `reversibleWrite` (a change) and
   `confirmable` (critical). Aitvaras's own tools declare theirs. For an MCP
@@ -597,9 +597,9 @@ command comes with something they can judge.
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started or with a local model | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
-  | Full access with a cloud model in a chat the user started; with a local model only after a separate choice | no sandbox | everything |
+  | Full access in a chat the user started; with Pi only after a separate choice | no sandbox | everything |
 
   - **Package registries** on a fixed list: npm, PyPI, crates.io, the Go
     module proxy, RubyGems, Maven Central and Homebrew's bottles, so
@@ -653,8 +653,9 @@ command comes with something they can judge.
       authorities as a file, because the service it would ask isn't
       reachable from the sandbox.
   - **Localhost:** the machine's own TCP ports, for dev servers, local
-    databases and tests that start them; Aitvaras's own sockets stay
-    closed. On Linux each launch gets its own network namespace with only
+    databases and tests that start them; Aitvaras's own sockets and the
+    model servers it knows stay closed.
+    On Linux each launch gets its own network namespace with only
     loopback (Landlock filters ports, not addresses), and the proxy is
     bridged in over an inherited socket pair, as Codex's Linux sandbox does
     (#251). Ports opened inside the launch are reachable there, a dev
@@ -909,20 +910,23 @@ command comes with something they can judge.
   sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
   that needs those uses Aitvaras's tools through the gateway, with their
   approvals.
-- **Leaving it is visible.** An agent can ask to run one command outside the
-  sandbox (`run_outside_sandbox`): that always shows a card with its warnings
-  (D30), in every mode, Full access included, can't be granted for later, and is
-  logged. Full access turns the sandbox off for a whole chat, only in chats the
-  user started, and the chat header says so. With a local model Full access
-  stays inside; leaving is a separate choice of the user's with a warning,
-  because weaker models make more mistakes. It applies at the next turn, shown
-  as pending until then, and ends after its set time (D14); the reviewer keeps
-  warning while it lasts (D33). Back from Full access waits for a running turn
-  and ends the idle process outside the sandbox at once, so the header never
-  says "inside" while one lives. Background jobs and the Aitvaras chat never
-  leave it: the gateway decides from the launch's preset, and in Lockdown the
-  adapters decline the tool by name too, and Claude Code gets a deny rule for
-  it, which no allow rule in the user's or the project's settings overrides.
+- **Leaving it is visible.** An agent can ask to run one command outside
+  the sandbox (`run_outside_sandbox`): that always shows a card with its
+  warnings (D30), in every mode, Full access included, can't be granted
+  for later, and is logged. Full access turns the sandbox off for a whole
+  chat, only in chats the user started, and the chat header says so. With Pi
+  Full access stays inside, whatever its model counts as; leaving is a
+  separate choice of the user's with a warning, because weaker models make
+  more mistakes. It
+  applies at the next turn, shown as pending until then, and ends after
+  its set time (D14); the reviewer keeps warning while it lasts (D33).
+  Back from Full access waits for a running
+  turn and ends the idle process outside the sandbox at once, so the
+  header never says "inside" while one lives. Background jobs and the
+  Aitvaras chat never leave it: the gateway decides from the launch's
+  preset, and in Lockdown the adapters decline the tool by name too, and
+  Claude Code gets a deny rule for it, which no allow rule in the user's
+  or the project's settings overrides.
 - Building it is security-relevant (AGENTS.md).
 
 ### D33: Auto: the action reviewer 🔍
@@ -1109,7 +1113,8 @@ user's own files and is never copied into memory.
 - **Sensitive memories** are saved but restricted to local models, unless
   the user lifts it. A chat with a local model and web access starts without
   them and asks the user once when it needs them, because one could end up in
-  a search or an address.
+  a search or an address. A chat that has received one stays with local
+  models, because its messages may repeat it.
 - **Synced** through the op log (D8), the same on every device. Search
   indexes are rebuilt locally on each one.
 

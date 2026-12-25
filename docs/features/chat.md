@@ -26,6 +26,8 @@ issues from that app that are still wanted.
       session that can't be resumed is replaced by a fresh one with a full
       handover (not built yet: #351). A backend that left without a
       session starts fresh on the whole chat.
+    - A chat that has received a sensitive memory isn't handed to a cloud model
+      ([local-models.md](local-models.md), "Web access").
     - The handover holds user messages and answers in full and one line per
       tool call ("Edited src/a.rs", "Ran cargo test: failed"); tool output
       and thinking stay out. **Budget:** a quarter of the new model's
@@ -373,8 +375,8 @@ issues from that app that are still wanted.
     Hour, which extends from the later of now and the current end.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
-    In chats Aitvaras started it stays inside, and with a local model too,
-    unless the user makes that separate choice
+    In chats Aitvaras started it stays inside, and with Pi too, unless
+    the user makes that separate choice
     ([local-models.md](local-models.md), "Full access").
 - **Queue.** While a turn runs, Send queues the message, pinned above the
   composer with "Send now".
@@ -780,6 +782,8 @@ files. This includes idle chats and eligible copies of offline chats.
 Archived chats and older mirrors with unknown archive status require
 `includeArchived` on both search and read. In
 General, access is off until the user enables it in Settings > Chats.
+Agents on cloud models don't get chats that have received a sensitive memory
+([local-models.md](local-models.md), "Web access").
 
 The agent-facing part of the shared SQLite FTS5 index covers titles, accepted
 user messages, final assistant messages and selected native tool calls.

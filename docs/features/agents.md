@@ -81,8 +81,8 @@ Every agent process starts through one place (`ProcessSpec` in
 - **What it's built from:** the chat's mode, the project's folders, the
   agent's CLI home and the host's deny list (`sandbox::for_launch`). Ask,
   Auto and Plan write in the project; Lockdown and background jobs don't;
-  Full access in a chat the user started has no sandbox. With a local model it
-  keeps Auto's, unless the user also chose to leave it.
+  Full access in a chat the user started has no sandbox. With Pi it keeps
+  Auto's, unless the user also chose to leave it.
 - **Read-only inside the project** (D31): `PROTECTED` and git's control
   files (`sandbox::git_protected`) in each writable project folder, a
   symlinked one at its target. Subfolders aren't searched: their

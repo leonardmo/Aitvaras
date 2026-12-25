@@ -78,7 +78,8 @@ searching.
   memory. Agents on local models can do all of it; the first build has none.
 - **A local chat with web access** starts without them, like a cloud one, and
   asks the user once per chat when it needs one
-  ([local-models.md](local-models.md), "Web access").
+  ([local-models.md](local-models.md), "Web access"). A chat that has received
+  one stays with local models.
 - **Only the user** can take the flag off, at any time.
 
 ### Staying small
