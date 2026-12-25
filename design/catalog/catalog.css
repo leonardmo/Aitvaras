@@ -24,6 +24,8 @@ button { font: inherit; color: inherit; }
 .page.controls-hidden { grid-template-columns: 1fr; }
 .page.controls-hidden .controls { display: none; }
 main { min-width: 0; padding: 0 0 80px; }
+.embedded :is(.topbar, .nav, .controls) { display: none; }
+.embedded .page { grid-template-columns: 1fr; }
 .topbar {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 10px 24px; background: var(--color-surface-glass);

@@ -17,7 +17,7 @@ struct ActivityPanelSection: View {
                     .task(id: ObjectIdentifier(run)) { await play(run) }
             }
             ForEach(GallerySample.panels.indices, id: \.self) { index in
-                let panel = GallerySample.panels[index]
+                let panel = GallerySample.panels[index].model
                 if panel.activity.phase.isActive {
                     TurnPanel(model: panel).frame(height: panel.height)
                 } else {
@@ -110,7 +110,8 @@ extension GallerySample {
         return done
     }
 
-    @MainActor static var panels: [TurnPanelModel] {
+    /// Named where both apps draw the same state (design/samples.json).
+    @MainActor static var panels: [(name: String?, model: TurnPanelModel)] {
         let entries = [
             call(1, .narration, "", "Reading the failing sync test to see what it waits for."),
             call(2, .read, "Read", "sync_test.rs", result: "84 lines"), call(3, .search, "Grep", "merged", result: "8 results"),
@@ -146,24 +147,24 @@ extension GallerySample {
         }
         let stopped = activity(.stopped, steps: 4, entries: entries, narration: nil)
         return [
-            panel(activity(.working, entries: entries + [running], narration: saying)),
-            panel(activity(
+            ("working", panel(activity(.working, entries: entries + [running], narration: saying))),
+            ("thinking", panel(activity(
                 .working, entries: entries, narration: saying,
-                thinking: "Twenty runs in a row should surface the old flake if it is still there.")),
-            details,
-            panel(summary(entries: entries), open: false),
-            panel(rough, open: false),
-            panel(stopped, open: false),
-            panel(activity(.working, entries: entries, narration: saying), open: false),
-            panel(activity(.waiting, entries: entries, narration: saying), open: false),
+                thinking: "Twenty runs in a row should surface the old flake if it is still there."))),
+            (nil, details),
+            ("finished", panel(summary(entries: entries), open: false)),
+            ("failed-check", panel(rough, open: false)),
+            ("stopped", panel(stopped, open: false)),
+            ("compact", panel(activity(.working, entries: entries, narration: saying), open: false)),
+            ("waiting", panel(activity(.waiting, entries: entries, narration: saying), open: false)),
             // Nothing done yet: the plan's next step.
-            panel(activity(.working, steps: 0, entries: [], narration: nil)),
+            (nil, panel(activity(.working, steps: 0, entries: [], narration: nil))),
             // A command that runs long is no silence.
-            panel(activity(.working, entries: entries + [running], narration: saying), open: false),
-            stuck(.silent),
-            stuck(.silent, open: false),
-            stuck(.network, "No network. Waiting to reconnect", open: false),
-            stuck(.provider, "Anthropic isn't responding, retrying", open: false),
+            (nil, panel(activity(.working, entries: entries + [running], narration: saying), open: false)),
+            ("silent", stuck(.silent)),
+            (nil, stuck(.silent, open: false)),
+            (nil, stuck(.network, "No network. Waiting to reconnect", open: false)),
+            (nil, stuck(.provider, "Anthropic isn't responding, retrying", open: false)),
         ]
     }
 }
