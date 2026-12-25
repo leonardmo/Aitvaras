@@ -1145,6 +1145,7 @@ impl Inner {
         }
         // The dial we waited for failed: fail the same way, at once.
         self.offline.check(&to)?;
+        let look = self.offline.look();
         let me = self.identity().id();
         let addrs = self
             .peers
@@ -1162,7 +1163,7 @@ impl Inner {
             // say): that connection counts, the failed dial doesn't.
             Err(_) if let Some(link) = self.cached(&to) => Ok(link),
             Err(e) => {
-                self.offline.mark_failed(to, e.clone());
+                self.offline.mark_failed(to, e.clone(), look);
                 Err(e)
             }
         }

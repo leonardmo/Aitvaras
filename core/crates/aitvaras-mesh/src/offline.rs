@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -12,6 +13,9 @@ use crate::{DeviceId, MeshError, OFFLINE_BACKOFF, OFFLINE_BACKOFF_FIRST};
 #[derive(Debug, Default)]
 pub(crate) struct OfflineTracker {
     failed: Mutex<HashMap<DeviceId, Failed>>,
+    /// Counts [`OfflineTracker::clear_all`], so a dial that began before it
+    /// says nothing about now either.
+    looks: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -34,8 +38,18 @@ impl OfflineTracker {
         }
     }
 
-    pub(crate) fn mark_failed(&self, id: DeviceId, error: MeshError) {
+    /// What a dial that begins now hands to [`OfflineTracker::mark_failed`].
+    pub(crate) fn look(&self) -> u64 {
+        self.looks.load(Ordering::SeqCst)
+    }
+
+    /// A dial begun at `look` failed.
+    pub(crate) fn mark_failed(&self, id: DeviceId, error: MeshError, look: u64) {
         if let Ok(mut map) = self.failed.lock() {
+            // Read under the lock `clear_all` counts under.
+            if self.look() != look {
+                return;
+            }
             let pause = map.get(&id).map_or(OFFLINE_BACKOFF_FIRST, |failed| {
                 (failed.pause * 2).min(OFFLINE_BACKOFF)
             });
@@ -62,6 +76,7 @@ impl OfflineTracker {
     /// nothing about now.
     pub(crate) fn clear_all(&self) {
         if let Ok(mut map) = self.failed.lock() {
+            self.looks.fetch_add(1, Ordering::SeqCst);
             map.clear();
         }
     }
@@ -76,7 +91,7 @@ mod tests {
         let offline = OfflineTracker::default();
         let id = crate::DeviceIdentity::generate().expect("identity").id();
         let pause = async || {
-            offline.mark_failed(id, MeshError::Offline(id));
+            offline.mark_failed(id, MeshError::Offline(id), offline.look());
             let started = Instant::now();
             while offline.check(&id).is_err() {
                 tokio::time::advance(Duration::from_millis(100)).await;

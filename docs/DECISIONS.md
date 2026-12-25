@@ -297,7 +297,7 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
 - **Fail fast.** Connecting gives up after 3 s; every call has the caller's
   deadline. After a failure, calls to that device fail at once with
   "offline" for 1 s, twice as long after each further failure up to 10 s, or
-  until it connects in. A device that wakes up or changes networks tries
+  until it connects in. A phone that wakes up or changes networks tries
   again at once: a VPN there may have needed a moment.
 - **Versions.** Peers exchange their protocol version when they connect.
   Same major version: they work together, and the older one shows "update

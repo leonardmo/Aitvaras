@@ -1619,8 +1619,40 @@ async fn a_path_that_opens_late_is_used_soon() {
     phone.close().await;
 }
 
-/// After several failures the back-off is long. Waking up or changing the
-/// network ends it: what failed before says nothing about now.
+/// The phone changes networks while a dial over the old one still runs. That
+/// dial fails, but it says nothing about the new network.
+#[tokio::test]
+async fn a_dial_from_before_looking_again_doesnt_count() {
+    let (server, rx_s) = listener().await;
+    let (phone, _rx_p) = phone().await;
+    let _seen = echo(rx_s);
+    phone.trust().pin(server.local_id());
+    server.trust().pin(phone.local_id());
+    let silent = UdpSocket::bind(loopback()).await.expect("bind");
+    phone.set_peer_addrs(server.local_id(), vec![silent.local_addr().expect("addr")]);
+    let early = tokio::spawn({
+        let (phone, to) = (phone.clone(), server.local_id());
+        async move { phone.request(to, b"hi".to_vec(), DEADLINE).await }
+    });
+    while phone.stats().connect_attempts == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    phone.set_peer_addrs(server.local_id(), vec![server.local_addr().expect("addr")]);
+    phone.check_connections().await;
+    // Waits for the old dial, then dials itself.
+    let _ = phone
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE * 2)
+        .await;
+    assert!(early.await.expect("task").is_err());
+    assert_eq!(phone.stats().connect_attempts, 2, "it dialed again");
+
+    server.close().await;
+    phone.close().await;
+}
+
+/// Waking up or changing the
+/// network ends the back-off: what failed before says nothing about now.
 #[tokio::test]
 async fn looking_again_forgets_that_a_device_was_offline() {
     let (server, rx_s) = listener().await;
