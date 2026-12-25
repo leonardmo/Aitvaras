@@ -34,7 +34,7 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(ComposerFold.allCases, id: \.self) { fold in
-                HStack(spacing: AitvarasTokens.Space.s) {
+                ComposerRow {
                     leading
                     if fold == .compactChips {
                         HStack(spacing: 0) { chips }
@@ -46,12 +46,42 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
                         chips
                             .environment(\.chipNamesShorten, true)
                     }
-                    // Only what the names don't need.
-                    Spacer(minLength: 0)
-                        .layoutPriority(-1)
-                    meters(fold)
+                    HStack(spacing: AitvarasTokens.Space.s) { meters(fold) }
                 }
             }
+        }
+    }
+}
+
+/// The row's views from the leading edge, the last one at the trailing edge.
+/// What is missing is shared by the names in proportion to what each can
+/// give. (An `HStack` takes the same from each, and a name already at its
+/// least then makes the row too wide.)
+private struct ComposerRow: Layout {
+    private let spacing = AitvarasTokens.Space.s
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let least = subviews.map { $0.sizeThatFits(.unspecified) }
+        let width = least.map(\.width).reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1))
+        return CGSize(width: max(width, proposal.width ?? 0), height: least.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let least = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let give = zip(subviews, least).map { view, least in
+            max(0, view.sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width - least)
+        }
+        let room = max(0, bounds.width - least.reduce(0, +) - spacing * CGFloat(max(0, subviews.count - 1)))
+        let share = min(1, room / max(give.reduce(0, +), 1))
+        var x = bounds.minX
+        for (index, view) in subviews.enumerated() {
+            // Half points: whole pixels, and never more than there is.
+            let width = share == 1 ? least[index] + give[index] : least[index] + (give[index] * share * 2).rounded(.down) / 2
+            let isLast = index == subviews.count - 1
+            view.place(
+                at: CGPoint(x: isLast ? bounds.maxX - width : x, y: bounds.midY),
+                anchor: .leading, proposal: ProposedViewSize(width: width, height: nil))
+            x += width + spacing
         }
     }
 }

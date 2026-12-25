@@ -80,8 +80,8 @@ struct ComposerSection: View {
         }
         sample("Long names with room, and shortened before the usage folds") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-                longNames.frame(width: 780)
-                longNames.frame(width: 600)
+                longNames.frame(width: 700)
+                longNames.frame(width: 620)
             }
         }
         sample("Usage details: ahead of pace, and within it") {
@@ -125,7 +125,7 @@ struct ComposerSection: View {
     var row: some View { row(device: "This Mac", model: "sonnet") }
 
     private var longNames: some View {
-        row(device: "Studio computer upstairs", model: "long")
+        row(device: "Studio computer", model: "long")
     }
 
     private func row(device: String, model: String) -> some View {
@@ -164,7 +164,7 @@ struct ComposerSection: View {
 
     /// Only for the row that shortens it; the pickers' samples stay as they are.
     private static let longNamed = [ChatAgent.claudeCode: models[.claudeCode, default: []] + [
-        ChatModel(id: "long", name: "Coding model with a long name", description: "", efforts: ["low", "medium", "high"],
+        ChatModel(id: "long", name: "Long coding model", description: "", efforts: ["low", "medium", "high"],
                   defaultEffort: nil, isDefault: false, more: false),
     ]]
 

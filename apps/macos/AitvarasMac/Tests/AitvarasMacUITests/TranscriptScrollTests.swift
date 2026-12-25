@@ -364,6 +364,24 @@ final class TranscriptScrollTests: XCTestCase {
         }
     }
 
+    /// The text being read is stored into a panel, where it takes no room.
+    func testAStreamingAnswerStoredOutOfSightIsNoLongerThePlace() {
+        let h = TranscriptHarness(width: 700, height: 300)
+        h.apply([.reset(rows: messages(1...5), total: 5, newer: 0, live: idle, streaming: nil)])
+        let text = (0..<900).map { "word\($0)" }.joined(separator: " ")
+        h.apply([.live(live: TranscriptLive(state: .running)), .stream(change: MarkdownStream().update(text: text))])
+        let row = h.table.rect(ofRow: 5)
+        h.userScroll(toTop: row.minY + 40)
+        h.resize(width: 690)
+        var stored = message(6)
+        stored.grouped = true
+        h.apply([.append(rows: [stored] + messages(7...40)), .counts(total: 40, newer: 0), .stream(change: .end)])
+        XCTAssertFalse(h.controller.state.isFollowing)
+        let seq = h.firstVisibleSeq!, position = h.position(of: seq)!
+        h.resize(width: 680)
+        XCTAssertEqual(h.position(of: seq)!, position, accuracy: 1)
+    }
+
     /// The place in a row, taken apart and put together again, at every
     /// height of every kind of part.
     func testAPlaceInARowIsFoundAgainAtTheSameWidth() {

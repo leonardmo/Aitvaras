@@ -146,7 +146,7 @@ final class ComposerTests: XCTestCase {
     /// `composer.nameMin`, and a drag one way passes each step once.
     func testLongNamesAreShortenedBeforeTheUsageFolds() {
         _ = NSApplication.shared
-        final class Seen { var fold: ComposerFold?; var name: CGFloat = 0 }
+        final class Seen { var fold: ComposerFold?; var name: CGFloat = 0; var row: CGFloat = 0 }
         let seen = Seen()
         func row(_ width: CGFloat) -> some View {
             ComposerControls {
@@ -154,12 +154,13 @@ final class ComposerTests: XCTestCase {
             } chips: {
                 Chip(text: "Studio computer upstairs with a long name", symbol: "server.rack", shortens: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { seen.name = $0 }
-                Chip(text: "Opus", symbol: "cloud", detail: "Medium", shortens: true)
+                Chip(text: "Long coding model", symbol: "cloud", detail: "Medium", shortens: true)
             } meters: { fold in
                 Color.clear
                     .frame(width: fold == .full ? 160 : 64, height: 20)
                     .onAppear { seen.fold = fold }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { seen.row = $0 }
             .frame(width: width, height: 40)
         }
         let host = NSHostingView(rootView: row(700))
@@ -179,6 +180,7 @@ final class ComposerTests: XCTestCase {
         var shortest = whole
         for width in stride(from: CGFloat(700), through: 180, by: -8) {
             show(width)
+            XCTAssertEqual(seen.row, width, accuracy: 0.5, "no wider than there is room")
             if let fold = seen.fold, folds.last != fold { folds.append(fold) }
             if seen.fold == .full { shortest = min(shortest, seen.name) }
         }

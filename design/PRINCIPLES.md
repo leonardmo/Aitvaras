@@ -60,7 +60,9 @@ in `components/`.
 - **Controls never shrink or squeeze.** When a row runs out of room, it steps
   down to a compact form that fits (the usage capsule folds into the mini
   capsule, then chips drop their labels). Pick the first layout that fits, not
-  fixed breakpoints.
+  fixed breakpoints. The one exception is a name that may be long, such as a
+  device's or a model's: it is shortened first, down to a width that still
+  tells it apart, and the tooltip has it in full.
 - **Nothing jitters.** Text that changes while visible (timers, a narration
   sentence in a pill) gets fixed-width slots; numbers use tabular digits.
 - **Streaming regions keep a fixed size** while they stream (the activity panel

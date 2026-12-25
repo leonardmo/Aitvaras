@@ -236,7 +236,9 @@ public final class TranscriptListController: NSObject {
         // What is at the top now is what the user reads, once its row is
         // another or the list goes on where it ended.
         if let kept = reading, change.reset || kept.stopped || redraw.contains(kept.seq)
-            || moved.redraw.contains(kept.seq) || moved.resize.contains(kept.seq) {
+            || moved.redraw.contains(kept.seq) || moved.resize.contains(kept.seq)
+            // The streaming text was stored, maybe inside a panel.
+            || window.rows.suffix(change.appended).contains(where: { $0.seq == kept.seq }) {
             reading = nil
         }
         if heights.count > 3 * max(window.rows.count, 50) {
