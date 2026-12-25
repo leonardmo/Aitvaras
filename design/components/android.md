@@ -91,8 +91,10 @@ The one entry for everything the user wants done.
 - **Top:** "Chats", large, then search. The Aitvaras row comes first. Search covers chats and
   messages, like the Mac's quick-input capsule.
 - **Projects as folders,** as in the sidebar: several can be open, a closed one
-  shows the most urgent state inside (`shell-and-sidebar.md`; at the row's end,
-  not at the icon, until #555), then the recent chats and "Show more".
+  shows the most urgent state inside, then the recent chats and "Show more".
+  Until #555 it doesn't ask the core's `project_status`: the dot is at the
+  row's end, not at the icon, a stuck chat counts as running, a waiting
+  proposal doesn't count, and copies and chats out of reach do.
 - **Rows** are `layout.rowHeightTouch` (56 dp): glyph with its state dot,
   title, below it one line, and the age. The line says what the chat is doing
   or wants ("Running the sync test 20 times", "Wants to run a command"); a
