@@ -68,14 +68,41 @@ pub fn ends_in_project(command: &str, place: &Place) -> bool {
     if let Some(certain) = reads::ends_in_project(command, place) {
         return certain;
     }
-    // The grammar doesn't say which parts run, so a `cd` to anywhere else is
-    // enough. It stumbles over joined lines; those are tried without.
+    // The grammar doesn't say which parts run, and it misreads some text, so
+    // here a `cd` to anywhere else is enough, and so is one it didn't see.
     let folder = place.folder.as_deref().map(place::normal);
+    let plain = command.replace("\\\n", "");
     folder.is_some()
         && place.start() == folder
-        && [command, &command.replace("\\\n", "")]
-            .iter()
-            .all(|command| !run(command, place).strayed)
+        && !is_too_long(command)
+        && [command, &plain].iter().all(|command| {
+            let found = run(command, place);
+            !found.strayed && !found.broken && moves_in(&plain) == Some(found.moves)
+        })
+}
+
+/// How often `command` names `cd`, `pushd` or `popd` anywhere, in strings and
+/// comments too. `None` when it has something else that may move the shell.
+fn moves_in(command: &str) -> Option<usize> {
+    let bare = command.replace(['\'', '"', '\\'], "");
+    let ends = |c: char| c.is_whitespace() || ";&|(){}<>`=,!".contains(c);
+    let mut moves = 0;
+    // Whether a command may start here, for `. file`.
+    let mut start = true;
+    for part in bare.split_inclusive(ends) {
+        let word = part.trim_end_matches(ends);
+        match word {
+            "cd" | "pushd" | "popd" => moves += 1,
+            "source" | "eval" | "alias" | "autoload" | "chdir" => return None,
+            "." if start => return None,
+            _ => {}
+        }
+        if !word.is_empty() {
+            start = reads::SHELL_WORDS.contains(&word);
+        }
+        start |= part.ends_with(['\n', ';', '&', '|', '(', '{', '`', '!']);
+    }
+    Some(moves)
 }
 
 fn run(command: &str, place: &Place) -> scan::Found {

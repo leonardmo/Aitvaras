@@ -229,7 +229,7 @@ pub fn is_read_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
 /// Words that start or hide other commands, or change how the shell runs
 /// them or finds folders. After one of these, a list of programs doesn't
 /// say where the shell ends. `tests/shells.rs` tries every word shells have.
-const SHELL_WORDS: &[&str] = &[
+pub(crate) const SHELL_WORDS: &[&str] = &[
     "-",
     ".",
     "[[",

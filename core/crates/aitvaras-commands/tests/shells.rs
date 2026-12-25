@@ -712,6 +712,13 @@ fn a_shell_is_where_the_check_says() {
             "W x in a; do cd sub; done",
             "W -P; cd link && cd ..",
             "W; ls || cd sub",
+            "W { cd sub && ls; }",
+            "W { . ./go.sh; }",
+            "W (ls) { cd sub }",
+            "W x in a; { cd sub }",
+            "W -c 'cd sub'",
+            "W -- 'cd sub' DEBUG; ls",
+            "W <<E; cd sub\nx\nE",
         ] {
             commands.push((false, form.replace('W', word)));
         }

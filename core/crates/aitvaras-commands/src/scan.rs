@@ -22,6 +22,10 @@ pub(crate) struct Scan<'a> {
     pub(crate) cwd: Option<PathBuf>,
     /// A `cd` went anywhere but the project's folder.
     pub(crate) strayed: bool,
+    /// How many `cd`, `pushd` and `popd` were taken apart.
+    moves: usize,
+    /// Some of the text wasn't understood.
+    broken: bool,
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
@@ -35,6 +39,8 @@ pub(crate) struct Scan<'a> {
 pub(crate) struct Found {
     pub(crate) warnings: Vec<CommandWarning>,
     pub(crate) strayed: bool,
+    pub(crate) moves: usize,
+    pub(crate) broken: bool,
     pub(crate) always_asks: bool,
 }
 
@@ -60,6 +66,8 @@ impl<'a> Scan<'a> {
             place,
             cwd: place.start(),
             strayed: false,
+            moves: 0,
+            broken: false,
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
             always_asks: false,
@@ -81,6 +89,8 @@ impl<'a> Scan<'a> {
         Found {
             warnings: self.found.into_iter().collect(),
             strayed: self.strayed,
+            moves: self.moves,
+            broken: self.broken,
             always_asks: self.always_asks,
         }
     }
@@ -111,12 +121,14 @@ impl<'a> Scan<'a> {
         let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
+        self.broken |= tree.root_node().has_error();
         self.depth += 1;
         // An explicit stack: a chain of commands nests one level per link,
         // and deep nesting must not exhaust the thread's stack.
         let mut steps = vec![Step::Visit(tree.root_node())];
         while let Some(step) = steps.pop() {
             if self.programs > MAX_PROGRAMS {
+                self.broken = true;
                 break;
             }
             match step {
@@ -212,14 +224,21 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::RunsDownload);
         }
         // `$X src` may be a `cd` as well; `$X build src` isn't one.
-        let hidden = !name.literal && !name.text.contains('/') && args.len() < 2;
+        let operands = args.iter().filter(|arg| !arg.text.starts_with('-'));
+        let hidden = !name.literal && !name.text.contains('/') && operands.count() < 2;
+        // `time { cd src; }`: the grammar takes the block for arguments.
+        self.broken |= args
+            .iter()
+            .any(|arg| matches!(arg.text.as_str(), "{" | "}"));
         let name = program(name);
         self.depth += 1;
         self.rules(name, args, command.fed);
-        if hidden || moves_unseen(name) {
-            self.strayed = true;
-        } else if matches!(name, "cd" | "pushd" | "popd") {
-            self.strayed |= self.cwd != self.place.folder.as_deref().map(crate::place::normal);
+        self.strayed |= hidden;
+        if matches!(name, "cd" | "pushd" | "popd") {
+            self.moves += 1;
+            // `x/..` may lead elsewhere through a link (`set -P`).
+            self.strayed |= self.cwd != self.place.folder.as_deref().map(crate::place::normal)
+                || args.iter().any(|arg| arg.text.contains(".."));
         }
         self.depth -= 1;
     }
@@ -348,23 +367,6 @@ impl<'a> Scan<'a> {
         };
         crate::place::normal(&path)
     }
-}
-
-/// Whether a program may move the shell without a `cd` to be seen, some of
-/// them only in zsh, whose syntax the grammar doesn't know.
-fn moves_unseen(name: &str) -> bool {
-    matches!(
-        name,
-        "." | "source"
-            | "eval"
-            | "chdir"
-            | "alias"
-            | "autoload"
-            | "-"
-            | "repeat"
-            | "foreach"
-            | "coproc"
-    )
 }
 
 pub(crate) fn is_shell(name: &str) -> bool {
