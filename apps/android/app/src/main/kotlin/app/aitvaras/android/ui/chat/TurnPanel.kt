@@ -91,6 +91,7 @@ import app.aitvaras.android.ui.runningFlow
 import app.aitvaras.android.ui.smooth
 import app.aitvaras.android.ui.softShadow
 import app.aitvaras.android.ui.surface
+import app.aitvaras.tokens.AitvarasMotion
 import app.aitvaras.tokens.AitvarasMotion.Activity as Moves
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Duration
@@ -134,6 +135,15 @@ fun TurnActivity.workedMs(now: Long): Long? =
 /** Numbers that count without making the line jump. */
 private fun TextStyle.steady() = copy(fontFeatureSettings = "tnum")
 
+/** How the pill, the panel's surface and its content fade while one becomes the other. */
+internal class PanelMoves private constructor(val pill: AitvarasMotion.Track, val surface: AitvarasMotion.Track, val content: AitvarasMotion.Track) {
+    companion object {
+        private val opens = PanelMoves(Moves.Expand.pillOpacity, Moves.Expand.panelOpacity, Moves.Expand.panelContentOpacity)
+        private val closes = PanelMoves(Moves.Compact.pillOpacity, Moves.Compact.panelOpacity, Moves.Compact.panelContentOpacity)
+        fun of(open: Boolean) = if (open) opens else closes
+    }
+}
+
 private class Shape {
     var pill = 0
     var panel = 0
@@ -166,15 +176,17 @@ fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boo
             before = high
         }
     }
-    val pillSeen by animateFloatAsState(if (open) 0f else 1f, (if (open) Moves.Expand.pillOpacity else Moves.Compact.pillOpacity).spec(), label = "pill")
-    val panelSeen by animateFloatAsState(if (open) 1f else 0f, (if (open) Moves.Expand.panelOpacity else Moves.Compact.panelContentOpacity).spec(), label = "panel")
+    val moves = PanelMoves.of(open)
+    val pillSeen by animateFloatAsState(if (open) 0f else 1f, moves.pill.spec(), label = "pill")
+    val panelSeen by animateFloatAsState(if (open) 1f else 0f, moves.surface.spec(), label = "panel")
+    val contentSeen by animateFloatAsState(if (open) 1f else 0f, moves.content.spec(), label = "content")
     val radius = with(LocalDensity.current) { lerp(20.dp.toPx(), T.Radius.lg.toPx(), part.value).toDp() }
     Layout(
         {
             Box(Modifier.graphicsLayer { alpha = pillSeen }.then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) {
                 WorkingPill(activity, if (activity.panel) ({ wanted = true }) else null)
             }
-            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = panelSeen }) { PanelBody(stage) { wanted = false } } }
+            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage) { wanted = false } } }
         },
         modifier.then(if (panelSeen > 0f) Modifier.softShadow(T.Shadow.floating, radius) { panelSeen } else Modifier).clip(RoundedCornerShape(radius))
             .then(if (panelSeen > 0f) Modifier.background(T.Color.Surface.card().copy(alpha = panelSeen)) else Modifier),

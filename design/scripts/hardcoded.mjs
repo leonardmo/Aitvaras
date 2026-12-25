@@ -5,10 +5,11 @@
 //
 //   node scripts/hardcoded.mjs           check
 //   node scripts/hardcoded.mjs --update  write the current counts
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../..', import.meta.url));
 
 // One entry per app. `patterns` find a literal number where a token belongs,
 // or a system color. Zero isn't a design value: it never counts.
@@ -38,11 +39,13 @@ export const apps = {
     baseline: 'design/hardcoded-baseline.android.json',
     patterns: [
       // 12.dp, 0.5.dp, (-3).dp, 13.sp; also T.Space.sm + 4.dp.
-      /(?<![\w.])\(?-?(?:0?\.\d+|0\.\d+|[1-9]\d*(?:\.\d+)?)\)?\.(?:dp|sp)\b/g,
-      /\btween\(\s*(?:durationMillis\s*=\s*)?[1-9]/g,
+      /(?<![\w.])\(?-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)f?\)?\.(?:dp|sp)\b/g,
+      // A time or a delay as a number, in any argument.
+      /\btween(?:<\w+>)?\((?:[^()\n]|\([^()\n]*\))*?(?<![\w.])[1-9]\d*\b(?!\.)/g,
       /\bspring\(\s*(?:\w+\s*=\s*)?\d/g,
       /\bCubicBezierEasing\(/g,
-      /\balpha\s*=\s*0?\.\d/g,
+      /\balpha\s*=\s*(?:if\s*\((?:[^()\n]|\([^()\n]*\))*\)\s*)?0?\.\d/g,
+      /\.alpha\(\s*0?\.\d/g,
       /\bColor\(\s*0x/gi,
       /\bColor\.(?:Red|Green|Blue|Yellow|Cyan|Magenta|White|Black|Gray|LightGray|DarkGray)\b/g,
     ],
@@ -83,7 +86,8 @@ export function worse(now, baseline, app) {
     .map(([file, n]) => `${apps[app].ui}/${file}: ${n} hard-coded values, baseline ${baseline[file] ?? 0}. Use the tokens in design/generated.`);
 }
 
-if (process.argv[1] === new URL(import.meta.url).pathname) {
+// Resolved, so a path through a symlink still runs the check.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let failed = false;
   for (const [name, app] of Object.entries(apps)) {
     const now = current(name);

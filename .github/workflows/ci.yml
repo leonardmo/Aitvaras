@@ -97,7 +97,8 @@ jobs:
             *) printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           # Unknown ranges (new branch, force push) count as code changes.
-          if ! files="$(git diff --name-only "$range" 2>/dev/null)"; then
+          # A moved file counts at its old place too.
+          if ! files="$(git -c core.quotepath=false diff --no-renames --name-only "$range" 2>/dev/null)"; then
             printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           parts="$(scripts/ci-changes.sh <<< "$files")"
