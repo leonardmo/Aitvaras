@@ -310,6 +310,11 @@ private fun DeviceState(device: PairedDevice) = Column(
 ) {
     Tile(device.row.symbol, Modifier.padding(bottom = T.Space.sm), device.isOnline, 76.dp, 32.dp, raised = true)
     Text(device.row.status, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold), textAlign = TextAlign.Center)
+    // It is awake as far as anyone knows, so say what keeps the two apart.
+    if (device.row.syncsThrough != null) Text(
+        "This phone can't reach it directly, so its chats are copies. Both need the same network or VPN, and ${device.row.name} must be reachable on it: there, Settings, its own page, Reachable on.",
+        Modifier.padding(horizontal = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center,
+    )
     val more = listOfNotNull(device.running, device.row.appVersion?.let { "version $it" }).joinToString(", ").replaceFirstChar { it.uppercase() }
     if (more.isNotEmpty()) Text(more, color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center)
 }

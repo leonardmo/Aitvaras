@@ -66,6 +66,7 @@ import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chats.ChatMenu
 import app.aitvaras.android.ui.chats.marked
 import app.aitvaras.android.ui.chats.whereabouts
+import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.fadedEnd
 import app.aitvaras.android.ui.horizontal
@@ -141,7 +142,7 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
                     .heightIn(min = T.Control.touch),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (summary != null) ChatGlyph(AitvarasGlyph.of(summary.glyph).drawable, summary.state, ring = ground)
+                if (summary != null) ChatGlyph(AitvarasGlyph.of(summary.glyph).drawable, summary.dot, ring = ground)
                 Column(Modifier.weight(1f)) {
                     Text(
                         summary?.title ?: "Chat", Modifier.semantics { heading() }, color = T.Color.Text.primary(), maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis,

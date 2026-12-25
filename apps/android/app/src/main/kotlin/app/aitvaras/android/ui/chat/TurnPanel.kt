@@ -80,6 +80,7 @@ import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.isActive
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Surfaces
 import app.aitvaras.android.ui.Symbol
@@ -103,7 +104,6 @@ import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
 import uniffi.aitvaras_viewmodels.ActivityStep
 import uniffi.aitvaras_viewmodels.ActivityStepState
-import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
@@ -236,11 +236,11 @@ private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?) {
 
 private val TurnPhase.dot
     get() = when (this) {
-        TurnPhase.WORKING -> ChatState.RUNNING
-        TurnPhase.WAITING -> ChatState.NEEDS_YOU
-        TurnPhase.FINISHED -> ChatState.FINISHED
-        TurnPhase.STOPPED -> ChatState.STOPPED
-        TurnPhase.FAILED -> ChatState.FAILED
+        TurnPhase.WORKING -> DotState.Running
+        TurnPhase.WAITING -> DotState.NeedsYou
+        TurnPhase.FINISHED -> DotState.Finished
+        TurnPhase.STOPPED -> DotState.Stopped
+        TurnPhase.FAILED -> DotState.Failed
     }
 
 private val STAGE = 146.dp
@@ -370,7 +370,7 @@ internal fun StepMark(state: ActivityStepState) {
     val size = Modifier.size(16.dp)
     when (state) {
         ActivityStepState.DONE -> Box(size.background(T.Gradient.finished().diagonal(), CircleShape), contentAlignment = Alignment.Center) { Symbol(R.drawable.sym_check, tint = Color.White, size = 12.dp) }
-        ActivityStepState.ACTIVE -> StateDot(ChatState.RUNNING, size = 16.dp)
+        ActivityStepState.ACTIVE -> StateDot(DotState.Running, size = 16.dp)
         ActivityStepState.PENDING -> Box(size.border(1.5.dp, T.Color.Line.border(), CircleShape))
     }
 }
@@ -425,7 +425,7 @@ private fun BubbleView(bubble: TurnStage.Bubble) {
             // Not larger with the system's text: it would cover the icon.
             val size = with(LocalDensity.current) { 9.dp.toSp() }
             Text("${bubble.count}", color = if (bubble.failed) Color.White else T.Color.Surface.content(), style = TypeRole.Caption.style(T.FontWeight.semibold).steady().copy(fontSize = size, lineHeight = size * 1.5f))
-        } else if (bubble.failed) StateDot(ChatState.FAILED, Modifier.align(Alignment.TopEnd).offset(3.dp, (-3).dp))
+        } else if (bubble.failed) StateDot(DotState.Failed, Modifier.align(Alignment.TopEnd).offset(3.dp, (-3).dp))
     }
 }
 
@@ -496,7 +496,7 @@ private fun Idle(stage: TurnStage) {
     val ground = if (waits) Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash) else Modifier.runningFlow(T.Duration.runningCycle * 3, wash)
     Column(Modifier.fillMaxSize().then(ground).padding(horizontal = T.Space.md, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(T.Space.s)) {
         Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-            StateDot(if (waits) ChatState.NEEDS_YOU else ChatState.RUNNING, size = 11.dp)
+            StateDot(if (waits) DotState.NeedsYou else DotState.Running, size = 11.dp)
             Text(if (waits) "Waiting for you" else "Thinking", color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
             if (!waits) {
                 secondsNow(true)

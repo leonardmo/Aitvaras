@@ -53,8 +53,10 @@ import app.aitvaras.android.ui.chat.hint
 import app.aitvaras.android.ui.chat.runs
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.chats.ChatRow
+import app.aitvaras.android.ui.chats.icon
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.settings.status
+import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.filterNotNull
@@ -212,7 +214,7 @@ private fun Links(session: Session, project: ProjectRow) {
     val others = session.projects.rows.filter { it.id != project.id && it.id !in linked }
     if (linked.isEmpty() && others.isEmpty()) return
     Group(title = "Linked projects") {
-        for (link in project.links) ListRow(link.name, "Chats here can read its files, not change them.", symbol = R.drawable.sym_folder) {
+        for (link in project.links) ListRow(link.name, "Chats here can read its files, not change them.", symbol = (session.projects.rows.firstOrNull { it.id == link.id }?.icon ?: AitvarasGlyph.Folder).drawable) {
             LineButton("Remove") { session.act { core.setProjectLink(project.id, link.id, false) } }
         }
         if (others.isNotEmpty()) ListRow(
@@ -220,7 +222,7 @@ private fun Links(session: Session, project: ProjectRow) {
         ) { Next() }
     }
     if (linking) Sheet("Read another project", { linking = false }) {
-        for (other in others) MenuRow(other.name, R.drawable.sym_folder) {
+        for (other in others) MenuRow(other.name, other.icon.drawable) {
             linking = false
             session.act { core.setProjectLink(project.id, other.id, true) }
         }

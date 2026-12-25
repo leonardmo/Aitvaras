@@ -1,11 +1,13 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.chats.DeviceChats
 import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.chatFolders
 import app.aitvaras.android.ui.chats.line
 import app.aitvaras.android.ui.chats.mergedChats
+import app.aitvaras.tokens.AitvarasGlyph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -16,6 +18,7 @@ import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.StuckKind
 
 class ChatFoldersTest {
     private fun project(id: String) = ProjectRow(
@@ -112,13 +115,32 @@ class ChatFoldersTest {
     }
 
     @Test
-    fun aClosedFolderShowsTheLoudestState() {
-        fun loudest(vararg states: ChatState) = folders(
-            listOf(project("a")), DeviceChats("mac", "Mac", states.mapIndexed { i, state -> chat("$i", "a", i.toULong(), state) }),
-        ).single().loudest
-        assertEquals(ChatState.NEEDS_YOU, loudest(ChatState.RUNNING, ChatState.NEEDS_YOU, ChatState.FAILED))
-        assertEquals(ChatState.FAILED, loudest(ChatState.FINISHED, ChatState.RUNNING, ChatState.FAILED))
-        assertNull(loudest(ChatState.SEEN, ChatState.STOPPED))
+    fun aHeadingCountsWhatRunsAndWaitsAndSaysWhatEnded() {
+        fun folder(vararg chats: ChatSummary, reach: Reach = Reach.CURRENT) = folders(listOf(project("a")), DeviceChats("mac", "Mac", chats.toList(), reach)).single()
+        fun ended(vararg states: ChatState) = folder(*states.mapIndexed { i, state -> chat("$i", "a", i.toULong(), state) }.toTypedArray()).ended
+        // The count says it for a waiting or running one.
+        assertNull(ended(ChatState.RUNNING, ChatState.NEEDS_YOU, ChatState.FAILED))
+        assertEquals(DotState.Failed, ended(ChatState.FINISHED, ChatState.RUNNING, ChatState.FAILED))
+        assertNull(ended(ChatState.FINISHED, ChatState.RUNNING))
+        assertEquals(DotState.Finished, ended(ChatState.FINISHED, ChatState.SEEN))
+        assertNull(ended(ChatState.SEEN, ChatState.STOPPED))
+
+        val stuck = chat("2", "a", 2u, ChatState.RUNNING).copy(stuck = StuckKind.NETWORK)
+        val proposal = chat("3", "a", 3u).copy(proposalWaits = true)
+        val busy = folder(chat("1", "a", 1u, ChatState.RUNNING), stuck, proposal)
+        assertEquals(2 to 1, busy.running to busy.waiting)
+        assertEquals(listOf("Needs you on Mac", "Not responding on Mac", "Running on Mac"), busy.chats.map { it.line })
+        // What a device sent last, or a copy, may have passed since.
+        val away = folder(chat("1", "a", 1u, ChatState.RUNNING), proposal, reach = Reach.OFFLINE)
+        assertEquals(0 to 0, away.running to away.waiting)
+        val copied = chatFolders(listOf(project("a")), mergedChats(emptyList(), listOf(MirroredChat(stuck, "mac", "Mac", null)))).single()
+        assertEquals(0 to 0, copied.running to copied.waiting)
+    }
+
+    @Test
+    fun aProjectShowsItsIconAndAFolderWhenThatIsntKnown() {
+        val icons = listOf("trip", "", "from-a-newer-version").map { folders(listOf(project("a").copy(glyph = it))).single().glyph }
+        assertEquals(listOf(AitvarasGlyph.Trip, AitvarasGlyph.Folder, AitvarasGlyph.Folder), icons)
     }
 
     @Test

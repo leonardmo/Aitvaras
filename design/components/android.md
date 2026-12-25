@@ -45,6 +45,12 @@ top. The first one is a working model of the app.
   second line in a sheet, or by a long press.
 - **Text** uses `textTouch.*` and `chat.sizeTouch`, and follows the system's font size. Rows grow with it; nothing is cut
   off at 200%.
+- **App icon:** the Mac's, on every phone: the same crop of the head, in ember on
+  night. It has no monochrome layer, so Android doesn't recolor it in the
+  phone's theme.
+- **Animations** follow Android's own setting, which takes out all of them.
+  **Always play animations** (This phone) plays them anyway, as the Mac's
+  setting for Reduce Motion does.
 - **System icons** are Material Symbols Outlined, the same family as the chat
   glyphs.
 
@@ -90,8 +96,14 @@ The one entry for everything the user wants done.
 
 - **Top:** "Chats", large, then search. The Aitvaras row comes first. Search covers chats and
   messages, like the Mac's quick-input capsule.
-- **Projects as folders,** as in the sidebar: several can be open, a closed one
-  shows the loudest state inside, then the recent chats and "Show more".
+- **Projects as boxes,** as in the sidebar (`shell-and-sidebar.md`): each on
+  its own `surface.sidebarBox`, `space.sm` apart, so names and gray lines stay
+  easy to read over the backdrop. The heading has the project's icon, its name,
+  how many chats run or wait (amber when one waits), "+", and the chevron at the
+  end. Several can be open; a closed one also shows a failed or finished chat's
+  dot. The chats' glyphs start where the project's name does; then "Show more".
+  Copies don't count: what they say may have passed since. **New project** and
+  the notice line are on the same ground.
 - **Rows** are `layout.rowHeightTouch` (56 dp): glyph with its state dot,
   title, below it one line, and the age. The line says what the chat is doing
   or wants ("Running the sync test 20 times", "Wants to run a command"); a
@@ -101,11 +113,16 @@ The one entry for everything the user wants done.
 - A project's "+" opens the start page on that project.
 - **Long press** opens the row's menu as a sheet, with the same entries as on
   the Mac: Rename, Choose glyph, Move to…, Archive, Delete…. On a project it
-  offers New chat and Project settings.
+  offers New chat, Rename, Choose icon (with **Automatic** once the user chose
+  one) and Project settings.
 - **New project…** is the last row of the list.
-- **Copies** of chats whose device is away are in the same list, dimmed, with
-  "Copy from Mac" as their line. A row is there once: the chat itself while its
-  device can be reached, else the copy.
+- **Copies** of chats whose device is away are in the same list, with the copy
+  mark and "Copy from Mac" as their line. Only their glyph dims; the title keeps
+  full contrast. A row is there once: the chat itself while its device can be
+  reached, else the copy.
+- **A device that syncs through a server** but can't be reached from the phone
+  isn't called offline: the notice line and the copy's bar say that this phone
+  can't reach it, and lead to its page, which says what to change.
 - **Search:** the dock becomes the field, above the keyboard, and the hits
   replace the list, with the same options as on the Mac. A hit opens the chat at the match, with the find bar open; back
   returns to the hits.

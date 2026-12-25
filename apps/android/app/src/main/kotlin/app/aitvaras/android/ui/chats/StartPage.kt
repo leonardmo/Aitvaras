@@ -149,7 +149,7 @@ private fun Destinations(session: Session, chat: NewChat) {
                     selected = on
                     role = Role.RadioButton
                 },
-                R.drawable.sym_folder, on, height = 40.dp,
+                project.icon.drawable, on, height = 40.dp,
             ) { if (!on) chat.choose(project) }
         }
     }
