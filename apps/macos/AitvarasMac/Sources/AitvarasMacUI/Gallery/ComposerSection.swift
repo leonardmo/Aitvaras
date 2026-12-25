@@ -95,7 +95,7 @@ struct ComposerSection: View {
         }
     }
 
-    private static func card(blocked: String?, summarizing: Bool) -> HandoverCard {
+    static func card(blocked: String?, summarizing: Bool) -> HandoverCard {
         let card = HandoverCardView(
             queued: nil, summarizeBlocked: blocked, summarizing: summarizing, failed: nil)
         return HandoverCard(handover: handover(card: card), card: card) { _ in }
@@ -116,7 +116,7 @@ struct ComposerSection: View {
             .tokenShadow(AitvarasTokens.Shadow.popover)
     }
 
-    private var row: some View {
+    var row: some View {
         ComposerControls {
             Image(systemName: "paperclip")
                 .frame(width: AitvarasTokens.Control.heightSm, height: AitvarasTokens.Control.heightSm)

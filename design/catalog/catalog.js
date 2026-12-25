@@ -10,7 +10,8 @@ import { card, command } from './cards.js';
 import { addPhone, bindPhone, phoneGroups } from './phone.js';
 
 const state = {
-  appearance: 'both',
+  // ?theme=light or dark shows one appearance.
+  appearance: { light: 'light', dark: 'dark' }[new URLSearchParams(location.search).get('theme')] ?? 'both',
   platform: new URLSearchParams(location.search).get('platform') === 'android' ? 'android' : 'mac',
   tokens: [],
   byKey: new Map(),
@@ -720,6 +721,8 @@ function bind() {
     for (const b of e.currentTarget.children) b.setAttribute('aria-pressed', String(b.dataset.v === v));
     render();
   });
+  if (state.appearance === 'dark') document.documentElement.dataset.theme = 'dark';
+  for (const b of document.getElementById('appearance').children) b.setAttribute('aria-pressed', String(b.dataset.v === state.appearance));
   const platform = document.getElementById('platform');
   const showPlatform = () => { for (const b of platform.children) b.setAttribute('aria-pressed', String(b.dataset.v === state.platform)); };
   showPlatform();
@@ -936,6 +939,7 @@ async function main() {
   bind();
   render();
   renderControls();
+  document.body.classList.toggle('embedded', window.top !== window); // side-by-side.html
 }
 
 main();

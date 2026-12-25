@@ -113,6 +113,31 @@ Rules for the frozen Swift code only, until it's removed:
 - `make rules` still enforces that app's old local-only and no-send checks.
   It will be rewritten for the Rust workspace.
 
+## One design, every app
+
+The apps share one design. Its specs in `design/` come first, and a change
+reaches every app:
+
+1. Change the spec (`design/components/`), then the catalog, then the apps.
+   A difference between platforms is written into the spec, never decided in
+   an app's code.
+2. Build it in every app in the same PR, or open an issue for the app that
+   doesn't get it yet.
+3. When a PR leaves an app or the spec out, say so in the description, each on
+   a line of its own (CI: "Both apps or an issue",
+   `scripts/check-both-apps.py`):
+
+   ```
+   Not on Android: #123            (or the reason it doesn't apply; also: Not on Mac)
+   Spec unchanged: <reason>        (such as a fix back to what the spec says)
+   No visible change: <what>       (a refactor; covers both of the above)
+   ```
+
+`make design` finds what the compiler can't: new hard-coded values, and state
+of the core that one app shows and another never reads
+(`docs/features/design-system.md`, "Checks"). An entry in
+`design/core-state-baseline.json` needs an issue or a reason, too.
+
 ## Public repository hygiene
 
 This repository is public.

@@ -44,6 +44,17 @@ Decisions: D23, D24.
   screenshots next to the catalog's, and the maintainer approves them.
   Nothing compares an app with the catalog automatically: a browser and a
   native app never draw the same pixels.
+- **Both apps or an issue.** A PR that changes one app's UI, a component spec
+  or the catalog changes the other apps and the spec too, or its description
+  names the issue or the reason (`AGENTS.md`, "One design, every app";
+  `scripts/check-both-apps.py`). It sees which files change, not whether the
+  apps end up the same; that is for the review.
+- **Side by side.** Both apps draw the states named in `design/samples.json`,
+  light and dark, with the same contents. `make samples` writes the pictures
+  to `design/.samples/` (not checked in); with `make catalog` running,
+  `/catalog/side-by-side.html` shows Mac, Android and the catalog next to each
+  other. A PR that changes one of these parts looks at them. A state one app
+  doesn't draw fails that app's tests; how it looks is for the eye only.
 - **Generated code drift.** Generated token code is checked in, and CI fails
   if regenerating it changes anything.
 

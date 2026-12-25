@@ -1,0 +1,36 @@
+name: Both apps
+
+# A design change reaches every app, or the description says why not
+# (AGENTS.md, "One design, every app"). Its own workflow, so that editing the
+# description reruns only this check. It always runs and reports success when
+# a PR doesn't touch the design, so it can be a required check.
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize]
+
+concurrency:
+  group: both-apps-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  both-apps:
+    name: Both apps or an issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Regression tests
+        run: scripts/test-both-apps.py
+      - name: The design change reaches every app
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: origin/${{ github.base_ref }}
+        run: scripts/check-both-apps.py
