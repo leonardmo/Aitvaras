@@ -112,13 +112,13 @@ state of every screen. The apps are native and thin: they draw what the core
 describes and send actions back. The server is the same core without a screen.
 
 ```mermaid
-flowchart LR
-    phone["<b>Android</b><br/>Compose app<br/>Rust core"]
-    mac["<b>Mac</b><br/>SwiftUI app<br/>Rust core<br/>sandboxed agents"]
-    server["<b>Linux server</b><br/>aitvarasd (Rust core)<br/>sandboxed agents"]
-    phone <-->|"QUIC + mTLS"| mac
+flowchart TB
+    mac["<b>Mac</b><br/>SwiftUI app + Rust core<br/>sandboxed agents"]
+    server["<b>Linux server</b><br/>aitvarasd: Rust core<br/>sandboxed agents"]
+    phone["<b>Android</b><br/>Compose app + Rust core"]
     mac <-->|"QUIC + mTLS"| server
-    phone <-->|"QUIC + mTLS"| server
+    server <-->|"QUIC + mTLS"| phone
+    mac <-->|"QUIC + mTLS"| phone
 ```
 
 A few decisions that shape it:
