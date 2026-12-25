@@ -12,7 +12,8 @@ app, and a UI change its spec. Where it doesn't, one line in the description
 says why, on a line of its own:
 
     No visible change: <what it is>          covers all of it
-    Not on Android: #123 (or the reason)     also: Not on Mac
+    Not on Android: #123 (not built yet), or the spec section that says why
+                    it differs on purpose    also: Not on Mac
     Spec unchanged: <the reason>
 
 It sees which files change, not whether the change is the same in each app,
@@ -82,7 +83,7 @@ def problems(files, body):
         if name in changed or not (shared or changed or name in own):
             continue
         if not says(body, f"Not on {name}"):
-            found.append(f'This changes {source}, but not the {name} app. Change it too, or add a line "Not on {name}: #<issue>" (or the reason it doesn\'t apply).')
+            found.append(f'This changes {source}, but not the {name} app. Change it too, or add a line "Not on {name}: #<issue>" (or the spec section that says why it differs on purpose).')
     if any(not specified and name not in own for name in changed) and not says(body, "Spec unchanged"):
         found.append('This changes UI code, but no spec in design/. Update design/components/, or add a line "Spec unchanged: <reason>".')
     return found

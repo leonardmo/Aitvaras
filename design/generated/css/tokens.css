@@ -61,6 +61,11 @@
   --radius-sm: 8px;
   --radius-lg: 16px;
   --radius-full: 999px;
+  --radius-sm-touch: 14px;
+  --radius-lg-touch: 20px;
+  --radius-tile-touch: 12px;
+  --radius-sheet-touch: 36px;
+  --radius-dialog-touch: 28px;
   --space-xxs: 2px;
   --space-xs: 4px;
   --space-s: 6px;
@@ -78,6 +83,9 @@
   --icon-badge: 9px;
   --icon-badge-sm: 7px;
   --icon-step-mark: 12px;
+  --icon-badge-touch: 11px;
+  --icon-badge-large-touch: 16px;
+  --icon-step-mark-touch: 16px;
   --control-height-sm: 22px;
   --control-height-md: 28px;
   --control-height-lg: 36px;

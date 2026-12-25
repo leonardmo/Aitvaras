@@ -81,7 +81,7 @@ enum class ButtonKind { Primary, Secondary, Plain, Destructive, DestructiveConfi
 @Composable
 fun AitvarasButton(
     text: String, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.Secondary, enabled: Boolean = true, small: Boolean = false,
-    @DrawableRes symbol: Int? = null, height: Dp = T.Control.touch, radius: Dp = 14.dp, onClick: () -> Unit,
+    @DrawableRes symbol: Int? = null, height: Dp = T.Control.touch, radius: Dp = T.Radius.smTouch, onClick: () -> Unit,
 ) {
     val ink = when {
         !enabled -> T.Color.Text.tertiary()
@@ -139,7 +139,7 @@ val ChatState.label: String?
 
 /** The colored dot of a chat (shell-and-sidebar.md, "Chat row"). A seen chat has none. */
 @Composable
-fun StateDot(state: ChatState, modifier: Modifier = Modifier, size: Dp = T.Icon.badge) {
+fun StateDot(state: ChatState, modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch) {
     val label = state.label ?: return
     if (state == ChatState.MOVING) return
     Dot(state, modifier.semantics { contentDescription = label }, size)
@@ -147,7 +147,7 @@ fun StateDot(state: ChatState, modifier: Modifier = Modifier, size: Dp = T.Icon.
 
 /** The dot of a device that can be reached. */
 @Composable
-fun OnlineDot(modifier: Modifier = Modifier, size: Dp = 11.dp) = Dot(ChatState.FINISHED, modifier, size)
+fun OnlineDot(modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch) = Dot(ChatState.FINISHED, modifier, size)
 
 @Composable
 private fun Dot(state: ChatState, modifier: Modifier, size: Dp) {
@@ -197,7 +197,7 @@ fun Tile(@DrawableRes symbol: Int, modifier: Modifier = Modifier, online: Boolea
         else Modifier.background(T.Color.Fill.secondary(), CircleShape)
         Box(Modifier.fillMaxSize().then(ground), contentAlignment = Alignment.Center) { Symbol(symbol, size = icon) }
         if (online) {
-            val dot = if (raised) 16.dp else 11.dp
+            val dot = if (raised) T.Icon.badgeLargeTouch else T.Icon.badgeTouch
             val out = if (raised) 0.dp else 3.dp
             OnlineDot(Modifier.align(Alignment.BottomEnd).offset(out, out).background(T.Color.Surface.content(), CircleShape).padding(2.dp), dot)
         }

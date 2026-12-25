@@ -20,7 +20,7 @@ component's own spec, which the Mac app follows too.
   symbols from `design/scripts/android-symbols.mjs`.
 
 A change to what the user sees starts in the spec and reaches the Mac app too,
-or the PR says `Not on Mac: #<issue>` (`AGENTS.md`, "One design, every app").
+or the PR says `Not on Mac:` with the issue, or the spec section that says why (`AGENTS.md`, "One design, every app").
 For something new on the screen, look first at how the Mac shows it.
 
 ## Commands
