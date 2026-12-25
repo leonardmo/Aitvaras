@@ -1066,6 +1066,41 @@ impl AitvarasCore {
             .await
     }
 
+    /// The model servers the user runs, on this device, with their models.
+    pub fn subscribe_model_servers(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::ModelServersListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.core.subscribe_model_servers(listener), &self.runtime)
+    }
+
+    /// Adds a model server by its address; its host stands in for an empty
+    /// name.
+    pub async fn add_model_server(&self, name: String, address: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_model_server(&name, &address).await })
+            .await
+    }
+
+    pub async fn remove_model_server(&self, server_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_model_server(&server_id).await })
+            .await
+    }
+
+    /// The user says that this server is their own machine and passes
+    /// nothing on, so its models count as local, or takes that back. Only
+    /// for the user's own tap.
+    pub async fn confirm_model_server(
+        &self,
+        server_id: String,
+        own_machine: bool,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.confirm_model_server(&server_id, own_machine).await })
+            .await
+    }
+
     /// The browser sign-ins to MCP servers on this device.
     pub fn subscribe_mcp_sign_ins(
         &self,

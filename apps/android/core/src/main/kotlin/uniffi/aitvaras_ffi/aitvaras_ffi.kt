@@ -97,6 +97,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeMemoryFilter
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMemoryListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMetricsSnapshot
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMirrorsListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeModelServersListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMoveOptions
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMovePreview
 import uniffi.aitvaras_viewmodels.FfiConverterTypeMoveStarted
@@ -142,6 +143,7 @@ import uniffi.aitvaras_viewmodels.MemoryFilter
 import uniffi.aitvaras_viewmodels.MemoryListener
 import uniffi.aitvaras_viewmodels.MetricsSnapshot
 import uniffi.aitvaras_viewmodels.MirrorsListener
+import uniffi.aitvaras_viewmodels.ModelServersListener
 import uniffi.aitvaras_viewmodels.MoveOptions
 import uniffi.aitvaras_viewmodels.MovePreview
 import uniffi.aitvaras_viewmodels.MoveStarted
@@ -209,6 +211,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMemoryFilter
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMemoryListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMetricsSnapshot
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMirrorsListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferModelServersListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMoveOptions
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMovePreview
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferMoveStarted
@@ -1067,6 +1070,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again(
@@ -1102,6 +1107,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_close_pairing(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_commit_changes(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_confirm_model_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices(
     ): Int
@@ -1194,6 +1201,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_chat_worktree(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_grant(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent(
     ): Int
@@ -1304,6 +1313,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mirror_transcript(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mirrors(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_model_servers(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_permissions(
     ): Int
@@ -1508,6 +1519,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_add_memory(`ptr`: Long,`input`: RustBufferNewMemoryInput.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_add_model_server(`ptr`: Long,`name`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_models(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_proposal_again(`ptr`: Long,`id`: RustBuffer.ByValue,`revision`: Int,
@@ -1543,6 +1556,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_close_pairing(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_commit_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_confirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,`ownMachine`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_devices(`ptr`: Long,`keys`: Long,`peersPath`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`appVersion`: RustBuffer.ByValue,
     ): Long
@@ -1635,6 +1650,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_chat_worktree(`ptr`: Long,`chatId`: RustBuffer.ByValue,`confirmed`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_grant(`ptr`: Long,`grantId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_agent(`ptr`: Long,`account`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
     ): Long
@@ -1745,6 +1762,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mirror_transcript(`ptr`: Long,`chatId`: RustBuffer.ByValue,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mirrors(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_model_servers(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_permissions(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2087,6 +2106,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory() and 0xFFFF) != 9859) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() and 0xFFFF) != 57862) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() and 0xFFFF) != 9462) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2139,6 +2161,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_commit_changes() and 0xFFFF) != 23873) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_confirm_model_server() and 0xFFFF) != 52241) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() and 0xFFFF) != 49384) {
@@ -2277,6 +2302,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_grant() and 0xFFFF) != 4548) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server() and 0xFFFF) != 39982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent() and 0xFFFF) != 47241) {
@@ -2442,6 +2470,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mirrors() and 0xFFFF) != 24343) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_model_servers() and 0xFFFF) != 33846) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_permissions() and 0xFFFF) != 36726) {
@@ -3525,6 +3556,12 @@ public interface AitvarasCoreInterface {
     suspend fun `addMemory`(`input`: NewMemoryInput): kotlin.String
     
     /**
+     * Adds a model server by its address; its host stands in for an empty
+     * name.
+     */
+    suspend fun `addModelServer`(`name`: kotlin.String, `address`: kotlin.String)
+    
+    /**
      * The models an agent offers on this device, as last read.
      */
     suspend fun `agentModels`(`agent`: ChatAgent): List<ChatModel>
@@ -3593,6 +3630,13 @@ public interface AitvarasCoreInterface {
      * Commits (all changes when `paths` is empty). Returns the commit.
      */
     suspend fun `commitChanges`(`chatId`: kotlin.String, `message`: kotlin.String, `paths`: List<kotlin.String>): kotlin.String
+    
+    /**
+     * The user says that this server is their own machine and passes
+     * nothing on, so its models count as local, or takes that back. Only
+     * for the user's own tap.
+     */
+    suspend fun `confirmModelServer`(`serverId`: kotlin.String, `ownMachine`: kotlin.Boolean)
     
     /**
      * Connects to paired devices: the device key from the app's secret
@@ -3801,6 +3845,8 @@ public interface AitvarasCoreInterface {
      * Removes one "Always allow" (a row's id); the tool asks again.
      */
     suspend fun `removeGrant`(`grantId`: kotlin.String)
+    
+    suspend fun `removeModelServer`(`serverId`: kotlin.String)
     
     suspend fun `renameAgent`(`account`: kotlin.String, `name`: kotlin.String)
     
@@ -4048,6 +4094,11 @@ public interface AitvarasCoreInterface {
      * Other devices' chats mirrored here, read-only.
      */
     fun `subscribeMirrors`(`listener`: MirrorsListener): ScreenSubscription
+    
+    /**
+     * The model servers the user runs, on this device, with their models.
+     */
+    fun `subscribeModelServers`(`listener`: ModelServersListener): ScreenSubscription
     
     /**
      * Settings → Permissions: every "Always allow", per project.
@@ -4344,6 +4395,34 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Adds a model server by its address; its host stands in for an empty
+     * name.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `addModelServer`(`name`: kotlin.String, `address`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_add_model_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`address`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -4779,6 +4858,35 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The user says that this server is their own machine and passes
+     * nothing on, so its models count as local, or takes that back. Only
+     * for the user's own tap.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `confirmModelServer`(`serverId`: kotlin.String, `ownMachine`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_confirm_model_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
+        FfiConverterBoolean.lower(`ownMachine`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -5912,6 +6020,29 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`grantId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `removeModelServer`(`serverId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_model_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -7227,6 +7358,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         it,
         
         FfiConverterTypeMirrorsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The model servers the user runs, on this device, with their models.
+     */override fun `subscribeModelServers`(`listener`: ModelServersListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_model_servers(
+        it,
+        
+        FfiConverterTypeModelServersListener.lower(`listener`),_status)
 }
     }
     )
@@ -12391,6 +12539,8 @@ public object FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer<
         }
     }
 }
+
+
 
 
 

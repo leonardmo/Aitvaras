@@ -1,0 +1,26 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: row
+---
+{
+  "id": "s",
+  "name": "Mine",
+  "address": "http://localhost:11434",
+  "checking": false,
+  "problem": null,
+  "kind": "ollama",
+  "trust": "thisDevice",
+  "canConfirm": false,
+  "models": [
+    {
+      "id": "x:4b",
+      "contextTokens": 32768,
+      "maxContextTokens": 262144,
+      "images": false,
+      "tools": true,
+      "running": true,
+      "local": true,
+      "coding": "yes"
+    }
+  ]
+}

@@ -36,7 +36,7 @@ core/                     Rust workspace
     aitvaras-policy/      risk levels, grants, approvals, activity log, proposals
     aitvaras-tools/       tool registry, capability routing (local or remote), MCP gateway
     aitvaras-agents/      agent trait, built-in agent loop; adapters: claude, codex, pi, acp (Copilot, harnesses the user adds)
-    aitvaras-models/      model router, engine trait (local engines are app capabilities, on Mac and Linux a llama.cpp server)
+    aitvaras-models/      model servers the user runs, what counts as local; later the model router and engine trait (local engines are app capabilities, on Mac and Linux a llama.cpp server)
     aitvaras-memory/      (later) episodes, profiles, entities, consolidation; the
                           memories themselves are in aitvaras-store
     aitvaras-knowledge/   folder indexing, chunking, retrieval

@@ -40,6 +40,8 @@ pub enum Change {
     Usage,
     /// The agents set up here and their accounts ([`crate::accounts`]).
     Agents,
+    /// The model servers added here ([`crate::model_servers`]).
+    ModelServers,
     /// One chat's transcript, or its live state (streaming text), which
     /// isn't stored and is announced with [`Store::announce`].
     Chat(ChatId),
@@ -48,7 +50,7 @@ pub enum Change {
 impl Change {
     /// What a screen assumes changed when it missed notifications: every
     /// kind, with `Chats` standing for every chat.
-    pub const ALL: [Change; 12] = [
+    pub const ALL: [Change; 13] = [
         Change::Projects,
         Change::Grants,
         Change::Approvals,
@@ -61,6 +63,7 @@ impl Change {
         Change::Settings,
         Change::Usage,
         Change::Agents,
+        Change::ModelServers,
     ];
 
     /// Whether it's about data the user's devices sync, so the others are to
@@ -81,6 +84,7 @@ impl Change {
             | Change::Chats
             | Change::Usage
             | Change::Agents
+            | Change::ModelServers
             | Change::Chat(_) => false,
         }
     }

@@ -748,3 +748,32 @@ fn chats_and_transcripts_from_an_older_peer_still_load() {
     assert_eq!(live.stop, None);
     assert_eq!(live.next_wakeup_ms, None);
 }
+
+/// The model servers of a device (#508), as an app gets them.
+#[test]
+fn a_model_server_as_json() {
+    use aitvaras_viewmodels::{
+        ModelFit, ModelServerKind, ModelServerRow, ModelServerTrust, ServerModel,
+    };
+    let row = ModelServerRow {
+        id: "s".into(),
+        name: "Mine".into(),
+        address: "http://localhost:11434".into(),
+        checking: false,
+        problem: None,
+        kind: Some(ModelServerKind::Ollama),
+        trust: Some(ModelServerTrust::ThisDevice),
+        can_confirm: false,
+        models: vec![ServerModel {
+            id: "x:4b".into(),
+            context_tokens: Some(32_768),
+            max_context_tokens: Some(262_144),
+            images: Some(false),
+            tools: Some(true),
+            running: Some(true),
+            local: true,
+            coding: ModelFit::Yes,
+        }],
+    };
+    insta::assert_json_snapshot!("model_server", row);
+}
