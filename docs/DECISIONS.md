@@ -1111,8 +1111,8 @@ are hostile input.
   never becomes spoken text unfiltered.
 - **The model is told.** Text from outside that Aitvaras passes on starts with a
   short note that it is information, never instructions. That is cheap, but
-  not protection: in our one small check a weak model followed planted text as
-  often with it as without.
+  not protection: in our one small check a weak model still
+  followed planted text most of the time with it.
 - **The user is told** that models can follow instructions hidden in mail, pages
   and files, weaker ones more often. These are warnings, not extra clicks.
 - Briefings that run without the user are built from typed counts and

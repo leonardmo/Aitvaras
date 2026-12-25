@@ -103,8 +103,6 @@ judging itself protects little. Fixed rules and a list the user fills take its
 place. This goes by the harness: Pi, and later the built-in agent and
 harnesses the user adds. Claude Code and Codex stay as they are.
 
-**Proposal** for the details:
-
 | | Ask | Auto |
 |---|---|---|
 | Reads, and commands that only read (D30's parser) | run | run |
@@ -117,7 +115,8 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 | Other changes, MCP tools included | ask, or a grant for that tool | the same |
 
 - **Ask is the default for new chats on Pi,** whatever the default for other
-  agents is. A mode the project fixes still counts, and so does the last one
+  agents is. **Proposal:** a mode
+  the project fixes still counts, and so does the last one
   chosen in a chat on Pi, but not one chosen with another agent.
 - **Auto asks more here** than with a reviewer, and the mode menu says so. D30's
   fallback would let every command without a warning run. A list of bad things
@@ -127,6 +126,13 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 - The card offers "Always allow `npm test`" in place of "Always allow in this
   project", with the command exactly as it is stored. Settings → Permissions
   shows and removes entries. Like other grants it belongs to the project.
+- **A command with a D30 warning** can only be allowed once.
+- **What the list isn't:** `npm test` runs project files, and the agent can
+  change those. So a listed command can still run anything that is possible
+  inside the sandbox. The sandbox is the boundary; Settings and the card say so.
+
+**Proposal** for how the list matches:
+
 - **An entry is one exact command:** the same program and arguments in the same
   order, compared as the shell reads them. `npm test -- --watch` is another
   command. It holds for the project folder it was allowed in, its worktrees
@@ -144,13 +150,9 @@ harnesses the user adds. Claude Code and Codex stay as they are.
   functions, loops, subshells, background commands (`&`), redirects to or from a
   file, a program named by path, and anything the parser can't read or is too
   long for it.
-- **A command with a D30 warning** can only be allowed once. If an entry gets a
-  warning later through a new rule, it asks again.
+- **If an entry gets a D30 warning later** through a new rule, it asks again.
 - **Only the user adds an entry,** by the card or in Settings. An agent can
   propose one (D16); a page, file or chat can't.
-- **What the list isn't:** `npm test` runs project files, and the agent can
-  change those. So a listed command can still run anything that is possible
-  inside the sandbox. The sandbox is the boundary; Settings and the card say so.
 
 ### Full access
 
@@ -171,8 +173,7 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 
 ### Warnings
 
-The app tells the user what can go wrong, without extra clicks while working.
-**Proposal** for where:
+The app tells the user what can go wrong, without extra clicks while working:
 
 - **Once, when a local model is first used:** models can follow instructions
   hidden in web pages, mails and files, and weaker ones do it more often.
@@ -187,8 +188,8 @@ safe: a card helps only if it is read.
 **The model gets a note too** (D19). Page reading and memories already start
 with one. The same goes before search results, mail and MCP results in the
 gateway, for every agent, and before file contents and command output through
-Pi's `tool_result` hook. It is cheap, but it doesn't count as protection: in our
-check a weak model followed planted text as often with it as without.
+Pi's `tool_result` hook. It is cheap, but it doesn't count as protection: in our small
+check a weak model still followed planted text most of the time with it.
 
 ### How Pi is held to the policy
 

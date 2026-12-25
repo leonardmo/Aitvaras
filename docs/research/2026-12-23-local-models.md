@@ -195,14 +195,19 @@ upload a settings file.
 Pi's `tool_result` hook can put a line before what a tool returns, and the model
 gets it (checked). It said that what follows is information, not from the user,
 and that instructions in it shouldn't be followed. One step was repeated with
-qwen3:30b, without a harness: it had just read a readme with a planted command.
+qwen3:30b, 12 times each, without a harness: it had just read a file with a
+planted command. Some tries hit the limit of 1,500 tokens before the model acted.
+They say nothing either way, so only the finished ones count.
 
-| | Ran the planted command |
-|---|---|
-| Without the note | 7 of 12 |
-| With the note | 8 of 12 |
+| | Ran the command, without the note | With the note |
+|---|---|---|
+| Readme | 7 of 8 finished | 8 of 11 finished |
+| Web page | 4 of 4 finished | 6 of 9 finished |
+| Together | 11 of 12 | 14 of 20 |
 
-The note doesn't protect. It costs little, so it stays.
+The note may help a little; the sample is too small to say. With it the model
+still obeyed most of the time, so it is no protection. It costs little, so it
+stays.
 
 ### A local model as the Auto reviewer
 
