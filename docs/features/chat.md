@@ -168,6 +168,7 @@ issues from that app that are still wanted.
   | State | Look |
   |---|---|
   | running | dot with the flowing running gradient |
+  | not responding | orange dot with three dots in it, nothing moves |
   | needs you | amber dot, and the row's background in amber |
   | finished, unseen | green dot |
   | failed | red dot with an exclamation mark |
