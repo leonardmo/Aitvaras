@@ -32,6 +32,13 @@ pub(crate) fn tool_name(kind: AgentKind) -> &'static str {
     aitvaras_chat::agent_name(kind)
 }
 
+/// Whether the CLI a report names runs chats: the GitHub CLI doesn't.
+pub(crate) fn is_agent(name: &str) -> bool {
+    LoginCli::ALL
+        .iter()
+        .any(|cli| cli.agent().is_some() && cli.program() == name)
+}
+
 /// This device's [`PeerHost`] with what the core knows added to its
 /// report: the CLIs this device has, where the host names none (the Mac
 /// app; a server probes its own), and the stored model list of each one
@@ -40,8 +47,7 @@ pub(crate) fn tool_name(kind: AgentKind) -> &'static str {
 pub(crate) struct ReportingHost {
     pub inner: Arc<dyn PeerHost>,
     pub store: Store,
-    /// `None` on a device no other one can use (a phone): it names no CLIs.
-    pub logins: Option<Arc<Logins>>,
+    pub logins: Arc<Logins>,
 }
 
 impl PeerHost for ReportingHost {
@@ -51,12 +57,10 @@ impl PeerHost for ReportingHost {
 
     fn status(&self) -> StatusReport {
         let mut report = self.inner.status();
-        if let Some(logins) = &self.logins
-            && report.tools.is_empty()
-        {
+        if report.tools.is_empty() {
             report.tools = LoginCli::ALL
                 .iter()
-                .map(|cli| probed(*cli, logins.installed(*cli)))
+                .map(|cli| probed(*cli, self.logins.installed(*cli)))
                 .collect();
         }
         for tool in report.tools.iter_mut().filter(|tool| tool.found) {
@@ -190,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_usable_device_whose_host_names_no_clis_gets_them_from_the_core() {
+    fn a_host_that_names_no_clis_gets_them_from_the_core() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(aitvaras_store::StoreConfig {
             path: dir.path().join("core.sqlite"),
@@ -205,7 +209,7 @@ mod tests {
             dir.path().join("scratch"),
             std::time::Duration::from_secs(1),
         );
-        let named = |tools: Vec<ToolProbe>, logins: Option<Arc<Logins>>| -> Vec<String> {
+        let named = |tools: Vec<ToolProbe>, logins: Arc<Logins>| -> Vec<String> {
             ReportingHost {
                 inner: Arc::new(Host(tools)),
                 store: store.clone(),
@@ -218,17 +222,18 @@ mod tests {
             .collect()
         };
         // A Mac: its app names none.
-        assert_eq!(
-            named(vec![], Some(logins.clone())),
-            ["claude", "codex", "gh"]
-        );
-        // A phone, which no other device can use.
-        assert!(named(vec![], None).is_empty());
+        assert_eq!(named(vec![], logins.clone()), ["claude", "codex", "gh"]);
         // A server's own probe counts.
         assert_eq!(
-            named(vec![tool("claude", true, vec![])], Some(logins)),
+            named(vec![tool("claude", true, vec![])], logins),
             ["claude"]
         );
+    }
+
+    #[test]
+    fn the_github_cli_is_no_agent() {
+        assert!(is_agent("claude") && is_agent("codex"));
+        assert!(!is_agent("gh") && !is_agent("something-else"));
     }
 
     #[test]

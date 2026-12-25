@@ -891,7 +891,7 @@ impl Core {
         let info: Arc<dyn PeerHost> = Arc::new(crate::remote::models::ReportingHost {
             inner: setup.info.clone(),
             store: self.store.clone(),
-            logins: setup.serve_screens.then(|| self.logins.clone()),
+            logins: self.logins.clone(),
         });
         let host = setup
             .serve_screens
@@ -960,7 +960,7 @@ impl Core {
                 let agents = report
                     .tools
                     .iter()
-                    .filter(|tool| tool.found)
+                    .filter(|tool| tool.found && crate::remote::models::is_agent(&tool.name))
                     .map(|tool| tool.name.clone())
                     .collect();
                 let _ = name.set((report.name, agents));

@@ -204,7 +204,12 @@ impl PeerServer {
         report.app_version = self.host.app_version();
         report.os = Some(crate::protocol::os_name().to_owned());
         report.sync_device = Some(self.store.device_hex());
-        report.may_use = Some(self.may_use(from).await);
+        let may_use = self.may_use(from).await;
+        report.may_use = Some(may_use);
+        if !may_use {
+            // What could run here says nothing to a device that may not.
+            report.tools.clear();
+        }
         report.clock_off_devices = authors
             .into_iter()
             .map(|device| format!("{:032x}", device.0))

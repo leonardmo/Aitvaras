@@ -2326,6 +2326,16 @@ async fn a_phone_is_offered_the_models_of_a_macs_installed_clis() {
     let ids: Vec<&str> = offered.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["big-1", "small-1"]);
     assert!(remote.agent_models(ChatAgent::Codex).is_empty());
+    let asking = aitvaras_peer::PeerClient::new(
+        Arc::new(phone.mesh.clone()),
+        device(1),
+        Duration::from_secs(5),
+    );
+    let found = |report: StatusReport| -> Vec<String> {
+        let found = report.tools.into_iter().filter(|tool| tool.found);
+        found.map(|tool| tool.name).collect()
+    };
+    assert_eq!(found(asking.status().await.unwrap()), ["claude"]);
 
     let chats = ChatsMirror::new();
     let _chats = remote.subscribe_chats(chats.clone());
@@ -2349,6 +2359,13 @@ async fn a_phone_is_offered_the_models_of_a_macs_installed_clis() {
     // The row shows the model a moment before the agent starts.
     eventually("the chat runs on the Mac", || mac.launcher.launched() == 1).await;
     assert_eq!(phone.launcher.launched(), 0);
+
+    // No longer allowed: the Mac says nothing of what could run there.
+    let id = device(2).to_hex();
+    mac.core.set_device_access(&id, false, None).await.unwrap();
+    let report = asking.status().await.unwrap();
+    assert_eq!(report.may_use, Some(false));
+    assert!(report.tools.is_empty());
 }
 
 /// A device on a version from before the Model chip still starts chats,
