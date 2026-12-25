@@ -17,3 +17,4 @@ tree-sitter-bash = "0.25"
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true

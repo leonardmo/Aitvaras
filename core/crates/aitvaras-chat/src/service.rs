@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
-    AgentApproval, ApprovalGate, Backend, Judged, agent_name, agent_title, command_warnings,
+    AgentApproval, ApprovalGate, Backend, Judged, Moved, agent_name, agent_title, command_warnings,
     definition, is_command, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
@@ -339,12 +339,14 @@ impl Drop for Tools {
     }
 }
 
-/// Whether the agent's shell left the project folder, for the warnings.
+/// Whether the agent's shell left the project folder.
 #[derive(Debug, Default)]
 struct Shell {
-    moved: bool,
+    moved: Moved,
     /// Where each running call leaves it.
-    calls: HashMap<String, bool>,
+    calls: HashMap<String, Moved>,
+    /// Several calls ran at once, so where one started isn't known.
+    overlap: bool,
 }
 
 #[derive(Debug, Default)]
@@ -500,14 +502,17 @@ impl Session {
     /// The warnings for a tool call of this chat's agent (D30).
     fn warnings(&self, tool: &str, input: &serde_json::Value) -> Vec<CommandWarning> {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved;
+        let moved = lock(&self.shell).moved.seen;
         command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
     /// What one request of this chat's agent is, for the policy (D14).
     fn judge(&self, tool: &str, input: &serde_json::Value) -> Judged {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved;
+        let shell = lock(&self.shell);
+        // A call still running may move it before this one starts.
+        let moved = shell.moved.maybe || shell.calls.values().any(|moved| moved.maybe);
+        drop(shell);
         crate::bridge::judge(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
@@ -515,20 +520,35 @@ impl Session {
         let cwd = lock(&self.cwd).clone();
         let mut shell = lock(&self.shell);
         if let Some(moved) = moves_shell(self.kind, tool, input, cwd.as_deref(), shell.moved) {
+            shell.overlap |= !shell.calls.is_empty();
             shell.calls.insert(call.to_owned(), moved);
         }
     }
 
-    fn shell_finished(&self, call: &str, status: &ToolStatus) {
+    fn shell_finished(&self, call: &str, status: &ToolStatus, output: &serde_json::Value) {
         let mut shell = lock(&self.shell);
         if let Some(moved) = shell.calls.remove(call) {
             // A `cd` back counts only if it ran.
-            shell.moved = moved || (shell.moved && *status != ToolStatus::Succeeded);
+            let ran = *status == ToolStatus::Succeeded;
+            // The CLI moves a call that takes long to the background, says so,
+            // and keeps the folder from before.
+            let here = ran && !output.to_string().to_lowercase().contains("background");
+            shell.moved = Moved {
+                seen: moved.seen || (shell.moved.seen && !ran),
+                maybe: moved.maybe || (shell.moved.maybe && (!here || shell.overlap)),
+            };
+            shell.overlap &= !shell.calls.is_empty();
         }
     }
 
     /// A turn starts: tool calls run, and count as this turn's.
     fn allow_tool_calls(&self, turn: &str) {
+        // Calls that never reported their end may have moved the shell.
+        let mut shell = lock(&self.shell);
+        let lost = shell.calls.drain().any(|(_, moved)| moved.maybe);
+        shell.moved.maybe |= lost;
+        shell.overlap = false;
+        drop(shell);
         if let Some(tools) = lock(&self.tools).as_ref() {
             tools
                 .state
@@ -3269,8 +3289,12 @@ impl ChatService {
                 state.transcript.warn(&event, &warnings);
                 return true;
             }
-            AgentEvent::ToolFinished { call, status, .. } => {
-                session.shell_finished(call, status);
+            AgentEvent::ToolFinished {
+                call,
+                status,
+                output,
+            } => {
+                session.shell_finished(call, status, output);
                 // A wake-up counts once the CLI accepted it: one the user or
                 // the policy denied, or that failed, never fires.
                 let input = lock(&session.wakeup_calls).remove(call);

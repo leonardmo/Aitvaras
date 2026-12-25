@@ -557,6 +557,162 @@ fn where_the_shell_ends() {
     }
 }
 
+#[test]
+fn where_the_shell_certainly_ends() {
+    let folder = std::path::Path::new("/home/user/project");
+    for (moved, command, expected) in [
+        (false, "ls", true),
+        (false, "cd src", false),
+        (false, "cd src && cd ..", true),
+        (false, "(cd src && ls)", false),
+        (false, "cd \"$X\"", false),
+        (false, "cd -", false),
+        (true, "ls", false),
+        (true, "cd ..", false),
+        (true, "cd /home/user/project/", true),
+        // zsh: `cd OLD NEW` replaces OLD in the current path with NEW.
+        (true, "cd /home/user/project /tmp/repo", false),
+        (false, "cd project other", false),
+        // Joined lines, which the grammar reads differently.
+        (false, "c\\\nd src", false),
+        (false, "ls\n\\\ncd src", false),
+        (false, r"ls \ #; cd src", false),
+        (false, "ls; pushd src", false),
+        // Not every part runs, succeeds or moves this shell.
+        (false, "cd libs/inner || cd ../..", false),
+        (false, "cd nodir; cd ..", false),
+        (false, "cd -P && cd ..", false),
+        (false, "cd src; false && cd ..", false),
+        (false, "cd src; cd .. | cat", false),
+        (false, "cd src & cd ..", false),
+        (false, "! cd src && cd ..", false),
+        (false, "cd /home/user/project < missing || cd src", false),
+        (true, "true || cd /home/user/project", false),
+        (true, "cd /home/user/project < missing", false),
+        (false, "cd src || cd .. $(x)", false),
+        (false, "cd src; x=1", false),
+        (true, "x=1; false && cd /home/user/project", false),
+        (true, "cd /home/user/project && ls src | head", false),
+        (true, "cd /home/user/project && ls src &", false),
+        (true, "ls | cd /home/user/project", false),
+        // A folder on the way may be missing.
+        (true, "cd /home/user/project/nodir/..; ls", false),
+        // A `cd` that isn't the first word, or isn't written as one.
+        (false, "if [ -d libs/inner ]; then cd libs/inner; fi", false),
+        (false, "if [ -d src ]; then ls src; fi", false),
+        (true, "if false; then\ncd /home/user/project\nfi", false),
+        (false, "{ cd src; }", false),
+        (true, "true || { ls; cd /home/user/project; }", false),
+        (false, "for d in src; do cd src; done", false),
+        (false, "command cd src", false),
+        (false, "eval 'cd src'", false),
+        (false, ". ./go.sh", false),
+        (false, "echo $PATH; . ./go.sh", false),
+        (false, "chdir src", false),
+        (false, "{cd,src}", false),
+        (false, "X=cd; $X src", false),
+        (false, "X=$(x); $X -P src", false),
+        // Scripts, however they are started.
+        (false, "FOO=bar . ./go.sh", false),
+        (false, "case $(uname) in Darwin) . ./go.sh ;; esac", false),
+        (false, "2>/dev/null . ./go.sh; X=1", false),
+        (false, "2>/dev/null . ./go.sh", false),
+        (false, "time -p . ./go.sh", false),
+        (false, "repeat 1 . ./go.sh", false),
+        (false, "$'source' ./go.sh", false),
+        (false, "$'chdir' src", false),
+        (false, "trap -- '. ./go.sh' DEBUG; ls", false),
+        (false, "emulate sh -c '. ./go.sh'", false),
+        (false, "() { cd src; }", false),
+        (false, "X=c; cat > f <<EOF; ${X}d src\nx\nEOF", false),
+        (false, "foo { $X }", false),
+        (false, "X=.; $X ./go.sh prod", false),
+        (false, "X=c; time { ${X}d src; }", false),
+        (false, "/usr/bin/cd .; trap -- 'cd src' DEBUG; ls", false),
+        (false, "PWD=src; cd \"$PWD\"; ls", false),
+        (false, "mapfile -C 'cd src' -c 1 < f", false),
+        // Only a plain `cd` brings it back: the CLI may call these a success
+        // although it kept the old folder.
+        (true, "cd /home/user/project && grep nomatch file", false),
+        (true, "cd /home/user/project && diff a b", false),
+        (true, "cd /home/user/project && test -f missing", false),
+        (true, "cd /home/user/project && git grep nomatch", false),
+        (true, "cd /home/user/project && tail -f log", false),
+        (true, "cd /home/user/project && git diff --quiet", false),
+        (true, "cd src; cd /home/user/project", true),
+        (true, "cd /home/user/project && sleep 600", false),
+        (true, "cd /home/user/project && git status | tail -5", false),
+        (false, "grep nomatch file", true),
+        // A quoted `!` is a program's name, and so is one after a redirect.
+        (
+            false,
+            "cd sub && </dev/null ! cd /home/user/project && cd ..; ls",
+            false,
+        ),
+        (
+            false,
+            "cd sub && ! 2>/dev/null ! cd /home/user/project && cd ..; ls",
+            false,
+        ),
+        (false, "cd src; '!' cd /home/user/project; ls", false),
+        (false, r"cd src; \! cd /home/user/project; ls", false),
+        (true, "! cd /home/user/project", true),
+        // Builtins that set a variable or run a command in some forms.
+        (false, "printf -v CDPATH /other; cd src && cd ..", false),
+        (false, "printf '%d' 'CDPATH=7'; cd evil && cd ..", false),
+        (false, "printf -v 'functions[ls]' 'cd src'; ls", false),
+        (false, "test 'CDPATH=7' -eq 7; cd evil && cd ..", false),
+        (false, "stat -A CDPATH src; cd src && cd ..", false),
+        (false, "wait -p CDPATH; cd src && cd ..", false),
+        (false, "jobs -x cd src", false),
+        (false, "jobs -x . ./go.sh", false),
+        (false, "printf '%s\\n' done > log; test -f log && ls", true),
+        // zsh: a folder the shell was in before.
+        (true, "cd /home/user/project; cd +1 && cd ..; ls", false),
+        // More that isn't a plain list.
+        (false, "time { cd src && ls; }", false),
+        (false, "time { . ./go.sh; }", false),
+        (false, "! { cd src; }", false),
+        (false, "cat > f <<EOF; cd src && ls\nx\nEOF", false),
+        (false, "if (false) { ls } else { cd src }", false),
+        (false, "for x in a; { cd src }", false),
+        (false, "trap -- 'cd src' DEBUG", false),
+        (false, "emulate sh -c 'cd src'", false),
+        (false, "set -P; cd src/..", false),
+        (
+            false,
+            "echo $X; grep -rn x . | head; find . -name $X",
+            false,
+        ),
+        (false, "cat > f <<EOF\nx\nEOF", false),
+        (false, "CDPATH=..; cd src && cd ..", false),
+        (false, "CDPATH=/other; cd src/..", false),
+        (false, "CDPATH=/other cargo test; ls", false),
+        (true, "cd /home/user/project; exit 0", false),
+        (true, "cd /home/user/project | cat", false),
+        (false, "ls | head && cd src | cat", false),
+        (true, "cd /home/user/project; ls src", false),
+        (false, "cargo test && make -j4 | tail; echo done 2>&1", true),
+        (true, "ls; cd /home/user/project && cargo test", false),
+        (true, "ls; cd /home/user/project && ls src", false),
+        (false, "cd src && ls && cd ../", false),
+        (false, "ls src | head; cat x || true", true),
+        (false, "cargo test $(x) && (cd src; ls)", false),
+        (false, "cd /home/user/project && echo $X", false),
+        (false, "ssh host 'cd /srv && ls $X'", true),
+    ] {
+        let place = Place {
+            moved,
+            ..Place::new(folder)
+        };
+        assert_eq!(
+            aitvaras_commands::certainly_in_project(command, &place),
+            expected,
+            "{command}"
+        );
+    }
+}
+
 /// D30's fixed list: what always asks in Auto, whatever the reviewer says.
 #[test]
 fn the_fixed_list() {
