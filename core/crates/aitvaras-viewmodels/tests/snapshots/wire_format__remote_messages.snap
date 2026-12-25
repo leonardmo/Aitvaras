@@ -147,6 +147,36 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "addModelServer",
+      "name": "Mine",
+      "address": "http://localhost:11434"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "confirmModelServer",
+      "server": "s",
+      "shown": "seen"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "unconfirmModelServer",
+      "server": "s"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "removeModelServer",
+      "server": "s"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "removeAgent",
       "account": "codex@ab12"
     }

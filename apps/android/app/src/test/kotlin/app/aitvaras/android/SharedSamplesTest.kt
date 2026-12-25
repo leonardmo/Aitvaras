@@ -337,7 +337,7 @@ class SharedSamplesTest {
         )
         Row(Modifier.background(T.Color.Surface.card())) {
             Writer("Run it 20 times", {}, "Message", files, { AttachButton(session, files) }, { ModelChip(settings) {} }) {
-                UsagePill(usage, ContextGauge(70_000u, 200_000u, 0u, false, false))
+                UsagePill(usage, ContextGauge(70_000u, 200_000u, 0u, false, false, null))
                 ModeChip(settings) {}
             }
         }

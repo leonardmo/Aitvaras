@@ -15,7 +15,8 @@ expression: rows
       "type": "choice",
       "choices": [
         "claude",
-        "codex"
+        "codex",
+        "pi"
       ]
     },
     "valueJson": "\"claude\"",
@@ -31,7 +32,7 @@ expression: rows
     "sensitivity": "normal",
     "control": {
       "type": "text",
-      "maxLength": 120
+      "maxLength": 240
     },
     "valueJson": "\"\"",
     "isDefault": true
@@ -130,7 +131,8 @@ expression: rows
       "type": "choice",
       "choices": [
         "claude",
-        "codex"
+        "codex",
+        "pi"
       ]
     },
     "valueJson": "\"codex\"",
@@ -146,7 +148,7 @@ expression: rows
     "sensitivity": "normal",
     "control": {
       "type": "text",
-      "maxLength": 120
+      "maxLength": 240
     },
     "valueJson": "\"\"",
     "isDefault": true

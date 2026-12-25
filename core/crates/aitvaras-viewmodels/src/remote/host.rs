@@ -18,7 +18,7 @@ use aitvaras_peer::{PeerClient, PeerHost};
 use aitvaras_store::{Change, Store, StoreError, approvals, chats, mirrors, moves, turns};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::accounts::{AgentPick, BundledPi};
@@ -789,6 +789,23 @@ impl ScreenHost {
                 core.remove_agent(&account, Some(&from)).await?;
                 Reply::Done
             }
+            Action::AddModelServer { name, address } => {
+                core.add_model_server(&name, &address, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::RemoveModelServer { server } => {
+                core.remove_model_server(&server, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::ConfirmModelServer { server, shown } => {
+                core.confirm_model_server(&server, &shown, Some(&from))
+                    .await?;
+                Reply::Done
+            }
+            Action::UnconfirmModelServer { server } => {
+                core.unconfirm_model_server(&server, Some(&from)).await?;
+                Reply::Done
+            }
             Action::PreviewMove { chat, to, folder } => Reply::Preview {
                 preview: core.preview_move(&chat, &to, folder).await?,
             },
@@ -964,8 +981,27 @@ async fn device_screen(
             }
         }
     }));
+    let Some(servers) = here.upgrade().map(|core| core.model_servers().clone()) else {
+        return;
+    };
+    let mut answers = servers.watch();
+    let ask_again = Arc::new(Notify::new());
+    let _asking = AbortOnDrop(tokio::spawn({
+        let (servers, again) = (servers.clone(), ask_again.clone());
+        async move {
+            loop {
+                let _ = servers.refresh(true).await;
+                tokio::select! {
+                    () = tokio::time::sleep(DEVICE_REFRESH) => {}
+                    () = again.notified() => {}
+                }
+            }
+        }
+    }));
+    let mut listed = store.subscribe();
     let mut last: Option<DeviceDetails> = None;
     loop {
+        answers.mark_unchanged();
         let (report, usage, accounts, may_use, access) = {
             let (info, store, logins) = (info.clone(), store.clone(), logins.clone());
             let (me, viewer) = (me.clone(), viewer.clone());
@@ -1003,6 +1039,8 @@ async fn device_screen(
         details.access = access;
         if may_use && let Some(core) = here.upgrade() {
             details.network = core.network().await.unwrap_or_default();
+            let servers = servers.list().await.unwrap_or_default();
+            details.model_servers = servers.into_iter().map(crate::model_servers::row).collect();
         }
         if last.as_ref() != Some(&details) {
             forward.push(vec![DevicePatch::Reset {
@@ -1013,6 +1051,8 @@ async fn device_screen(
         tokio::select! {
             r = changed.changed() => if r.is_err() { break },
             () = usage_changed(&mut stored) => {}
+            r = answers.changed() => if r.is_err() { break },
+            () = crate::core::model_servers_changed(&mut listed) => ask_again.notify_one(),
             () = tokio::time::sleep(DEVICE_REFRESH) => {}
         }
     }

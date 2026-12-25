@@ -403,6 +403,8 @@ pub struct FakeLauncher {
     pub kept: std::sync::Mutex<Vec<ChatId>>,
     /// Agents launched from now on never acknowledge a message.
     pub no_ack: std::sync::atomic::AtomicBool,
+    /// Where chats on Pi get their models; `None`: from `models`.
+    pub local: Mutex<Option<Arc<dyn aitvaras_chat::LocalModels>>>,
 }
 
 impl FakeLauncher {
@@ -501,6 +503,10 @@ impl Launcher for FakeLauncher {
 
     async fn forget_chat(&self, chat: ChatId) {
         self.forgotten.lock().unwrap().push(chat);
+    }
+
+    fn local_models(&self) -> Option<Arc<dyn aitvaras_chat::LocalModels>> {
+        self.local.lock().unwrap().clone()
     }
 
     async fn cli_version(&self, _kind: AgentKind) -> Option<String> {

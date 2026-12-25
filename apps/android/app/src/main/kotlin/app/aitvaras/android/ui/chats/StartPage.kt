@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import app.aitvaras.android.R
 import app.aitvaras.android.device.ask
+import app.aitvaras.android.session.LocalModels
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
@@ -62,6 +63,7 @@ import app.aitvaras.android.ui.projects.FolderSheet
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.android.ui.systemTop
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ProjectRow
 
 /**
@@ -124,7 +126,7 @@ private fun ColumnScope.Options(session: Session, chat: NewChat) {
     Group {
         val open = { choosing = true }
         ListRow("Device", symbol = device?.row?.symbol ?: R.drawable.sym_dns, onClick = open) { Next(device?.row?.name ?: "None") }
-        ListRow("Model", symbol = R.drawable.sym_cloud, onClick = open) { Next(modelTitle(settings)) }
+        ListRow("Model", symbol = if (settings.agent == ChatAgent.PI) LocalModels.symbol(settings.device, settings.local) else R.drawable.sym_cloud, onClick = open) { Next(modelTitle(settings)) }
         ListRow("Permissions", symbol = chat.mode.symbol, onClick = open) { Next(chat.mode.title) }
         if (chat.offersWorktree) SwitchRow("Own worktree", "", chat.worktree, symbol = R.drawable.sym_fork_right) { chat.worktree = it }
     }

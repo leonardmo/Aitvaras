@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -130,7 +131,7 @@ fun <Value> OptionList(options: List<Option<Value>>, chosen: Value, pick: (Value
 @Composable
 fun OptionTile(
     title: String, hint: String, on: Boolean, modifier: Modifier = Modifier, @DrawableRes symbol: Int? = null, risky: Boolean = false, compact: Boolean = false,
-    pick: () -> Unit,
+    enabled: Boolean = true, pick: () -> Unit,
 ) {
     val red = risky && on
     val ink = if (red) T.Color.Risk.text() else T.Color.Text.primary()
@@ -138,7 +139,7 @@ fun OptionTile(
     val ground = if (red) T.Color.Risk.fill() else if (on) T.Color.Surface.selection() else T.Color.Surface.cardWell()
     Row(
         modifier.clip(shape).background(ground).then(if (on && !red) Modifier.border(1.5.dp, T.Color.Line.focus(), shape) else Modifier)
-            .selectable(on, role = Role.RadioButton, onClick = pick).heightIn(min = if (compact) 60.dp else T.Layout.rowHeightTouch).padding(horizontal = 14.dp, vertical = T.Space.sm),
+            .selectable(on, enabled, Role.RadioButton, onClick = pick).alpha(if (enabled) 1f else 0.45f).heightIn(min = if (compact) 60.dp else T.Layout.rowHeightTouch).padding(horizontal = 14.dp, vertical = T.Space.sm),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (symbol != null) Box(Modifier.width(T.Space.s2xl), contentAlignment = Alignment.Center) { Symbol(symbol, tint = ink, size = 19.dp) }

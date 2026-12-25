@@ -19,6 +19,7 @@ object SettingValues {
     /** How a choice reads. */
     fun title(choice: String) = when (choice) {
         "claude" -> "Claude Code"
+        "pi" -> "Local models"
         "fullAccess" -> "Full access"
         "system" -> "Match system"
         else -> choice.replaceFirstChar { it.uppercase() }

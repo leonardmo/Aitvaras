@@ -146,7 +146,7 @@ fn defaults_are_accepted_and_values_are_checked() {
     );
     assert!(!model.accepts(&json!("-x")));
     assert!(model.accepts(&json!("claude-opus")));
-    assert!(!model.accepts(&json!("x".repeat(121))));
+    assert!(!model.accepts(&json!("x".repeat(241))));
     let colors = find("appearance.backdropColors").unwrap();
     assert!(colors.accepts(&json!(["000000", "ffFFff"])));
     assert!(!colors.accepts(&json!(["000000"])));

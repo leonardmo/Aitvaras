@@ -168,6 +168,10 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         program: options.exe.clone(),
         args: vec!["mcp".into()],
     });
+    // Local models need Pi, so without it there is nothing to find.
+    if aitvaras_viewmodels::ships_pi() {
+        config.ollama = Some(aitvaras_viewmodels::OLLAMA_ADDRESS.to_owned());
+    }
     let core = Core::open(config, Arc::new(NoNotifier))
         .await
         .map_err(|e| DaemonError::Core(e.to_string()))?;

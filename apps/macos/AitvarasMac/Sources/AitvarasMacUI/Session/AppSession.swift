@@ -66,6 +66,9 @@ public final class AppSession {
     /// The models each agent's CLI offers on this Mac, for the Model chip
     /// (#282). Empty until read, or when a CLI lists none.
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
+    /// This Mac's model servers as last seen; they are asked only while
+    /// something shows them.
+    var macModelServers: [ModelServerRow]?
     /// Read once per run; the core reads a CLI's list again at its start
     /// when the CLI changed.
     @ObservationIgnored private var modelsLoaded = false
@@ -618,12 +621,14 @@ public final class AppSession {
         return all.first { $0.agent == agent && $0.account == account }
     }
 
-    func projectMode(in project: String?, on place: Place) -> ChatMode? {
+    /// The mode new chats on `agent` start in; local models have their own.
+    func projectMode(in project: String?, on place: Place, agent: ChatAgent? = nil) -> ChatMode? {
         guard let id = project ?? generalProjectId else { return nil }
-        switch place {
-        case .mac: return projects.rows.first { $0.id == id }?.mode
-        case .device(let deviceID): return device(deviceID)?.projects.rows.first { $0.id == id }?.mode
+        let row = switch place {
+        case .mac: projects.rows.first { $0.id == id }
+        case .device(let deviceID): device(deviceID)?.projects.rows.first { $0.id == id }
         }
+        return agent == .pi ? row?.localMode ?? row.map { _ in .ask } : row?.mode
     }
 
     /// Asks the core to check this Mac's CLIs (it does at most every half
@@ -661,7 +666,7 @@ public final class AppSession {
               let defaults = try? await core.newChatDefaults(projectId: id)
         else { return nil }
         return ModelChoice(
-            agent: defaults.agent == "codex" ? .codex : .claudeCode, model: defaults.model, effort: defaults.effort,
+            agent: ChatAgent(kind: defaults.agent), model: defaults.model, effort: defaults.effort,
             account: defaults.account)
     }
 

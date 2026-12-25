@@ -164,6 +164,12 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         None
     }
 
+    /// The models of chats on Pi. `None` where Pi has a list of its own, as
+    /// the other CLIs do.
+    fn local_models(&self) -> Option<Arc<dyn LocalModels>> {
+        None
+    }
+
     /// The CLI's version, cheaply: the model list is read again only when
     /// it changed (#282). `None` where the launcher can't tell.
     async fn cli_version(&self, _kind: AgentKind) -> Option<String> {
@@ -180,9 +186,28 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
     }
 }
 
+/// Whether a chat can go on with its local model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// It's there. Its launch still checks it.
+    Here,
+    /// Its server doesn't answer now. It may be back when the chat runs, and
+    /// its launch says what is wrong otherwise.
+    Unknown,
+    /// It can't run there any more, and why, in words for the user.
+    Gone(String),
+}
+
 /// Where chats on Pi get their model.
 #[async_trait]
 pub trait LocalModels: Send + Sync + std::fmt::Debug {
+    /// The models a chat can pick, as the servers last answered. One is the
+    /// default only if it counts as local.
+    async fn list(&self) -> Vec<ModelInfo>;
+
+    /// Where a chat's stored model stands.
+    async fn offer(&self, model: &str) -> Offer;
+
     /// How one launch reaches `model`, with a token of its own, and what
     /// answers for it on the launch's port. The error says why it can't, in
     /// words for the chat.
@@ -407,6 +432,10 @@ impl Launcher for CliLauncher {
             launch::forget_pi_sessions(&home, &chat.to_string())
         })
         .await;
+    }
+
+    fn local_models(&self) -> Option<Arc<dyn LocalModels>> {
+        self.pi.as_ref().map(|pi| Arc::clone(&pi.models))
     }
 
     async fn cli_version(&self, kind: AgentKind) -> Option<String> {
@@ -1802,6 +1831,14 @@ mod mode_tests {
     #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
+        async fn list(&self) -> Vec<ModelInfo> {
+            Vec::new()
+        }
+
+        async fn offer(&self, _model: &str) -> Offer {
+            Offer::Unknown
+        }
+
         async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
             if model != "small:1b" {
                 return Err(format!("There is no model {model:?}."));

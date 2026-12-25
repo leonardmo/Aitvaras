@@ -372,8 +372,7 @@ impl ChatService {
             return self.set_model(chat, model, effort).await;
         }
         self.check_account(&backend).await?;
-        let models = self.agent_models(backend.clone()).await?;
-        let (model, effort) = super::pin_choice(backend.kind, &models, model, effort)?;
+        let (model, effort) = self.pin(&backend, model, effort).await?;
         let name = backend.name();
         // Serialized with the card's answers and with turn starts: an
         // answer stored after the release would leave a card with no

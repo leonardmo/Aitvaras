@@ -5218,6 +5218,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func addFullAccessHour(chatId: String) async throws 
     
     /**
+     * Adds a model server on that device; its list comes with the device's
+     * page.
+     */
+    func addModelServer(name: String, address: String) async throws 
+    
+    /**
      * The models an agent offers on that device, from its last status
      * report (#282).
      */
@@ -5236,6 +5242,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func cancelLogin(login: String) async throws 
     
     func cancelMessage(chatId: String, message: String) async throws 
+    
+    /**
+     * Only for the user's own tap, with the row's `confirmable` as it was
+     * shown.
+     */
+    func confirmModelServer(serverId: String, shown: String) async throws 
     
     /**
      * Creates `~/Aitvaras/Projects/<name>` there and uses it.
@@ -5286,6 +5298,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func relayLogin(login: String, port: UInt16) async throws 
     
     func removeAgent(account: String) async throws 
+    
+    func removeModelServer(serverId: String) async throws 
     
     func renameAgent(account: String, name: String) async throws 
     
@@ -5377,6 +5391,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func turnAction(chatId: String, action: TurnAction) async throws 
     
+    func unconfirmModelServer(serverId: String) async throws 
+    
 }
 /**
  * A paired device's screens and actions, the same listeners as this
@@ -5463,6 +5479,26 @@ open func addFullAccessHour(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Adds a model server on that device; its list comes with the device's
+     * page.
+     */
+open func addModelServer(name: String, address: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_add_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterString.lower(address)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5589,6 +5625,26 @@ open func cancelMessage(chatId: String, message: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_cancel_message(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(message)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Only for the user's own tap, with the row's `confirmable` as it was
+     * shown.
+     */
+open func confirmModelServer(serverId: String, shown: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_confirm_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(shown)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5842,6 +5898,22 @@ open func removeAgent(account: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_remove_agent(
                         self.uniffiCloneHandle(),FfiConverterString.lower(account)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func removeModelServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_remove_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6262,6 +6334,22 @@ open func turnAction(chatId: String, action: TurnAction)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeTurnAction_lower(action)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func unconfirmModelServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_unconfirm_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7808,6 +7896,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour() != 45507) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server() != 11437) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() != 19273) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7830,6 +7921,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_message() != 6567) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_confirm_model_server() != 4339) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_create_project_folder() != 37196) {
@@ -7875,6 +7969,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_remove_agent() != 61589) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_remove_model_server() != 55655) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_agent() != 6567) {
@@ -7953,6 +8050,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action() != 7099) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server() != 8099) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_screensubscription_close() != 6165) {

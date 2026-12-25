@@ -8,6 +8,7 @@ import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.ProjectRow
@@ -28,7 +29,18 @@ class NewChat(private val session: Session, project: ProjectRow) {
     var model by mutableStateOf("")
         private set
     var effort by mutableStateOf("")
-    var mode by mutableStateOf(ChatMode.ASK)
+    var mode: ChatMode
+        get() = ownMode ?: usualMode
+        set(value) {
+            ownMode = value
+        }
+
+    /** What the user chose here; it stays when the agent changes. */
+    private var ownMode by mutableStateOf<ChatMode?>(null)
+    private var defaultMode by mutableStateOf(ChatMode.ASK)
+
+    /** No reviewer reads along on a local model, so its chats have a mode of their own to start in, that of the device. */
+    private val usualMode get() = if (agent == ChatAgent.PI) device?.project(project.id)?.localMode ?: ChatMode.ASK else defaultMode
     val starting get() = session.startingChat
 
     /** What is left of the limits on the device it would run on. */
@@ -83,11 +95,13 @@ class NewChat(private val session: Session, project: ProjectRow) {
     fun hasFolder(device: PairedDevice) = project.isGeneral || device.project(project.id)?.folder != null
 
     private fun use(defaults: NewChatDefaultsView) {
-        agent = if (defaults.agent == "codex") ChatAgent.CODEX else ChatAgent.CLAUDE_CODE
+        agent = chatAgent(defaults.agent)
         account = defaults.account
         model = defaults.model
         effort = defaults.effort
-        mode = defaults.mode
+        // For a local model the mode is its own; the others' is in the project.
+        defaultMode = if (agent == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
+        ownMode = null
     }
 
     fun choose(agent: ChatAgent) {
@@ -104,11 +118,20 @@ class NewChat(private val session: Session, project: ProjectRow) {
         if (effort !in model.efforts) effort = ""
     }
 
+    /** A model of one of the device's model servers. */
+    fun chooseLocal(choice: String) {
+        choose(ChatAgent.PI)
+        model = choice
+    }
+
+    /** A local model belongs to one device: on another one it's that device's own choice. */
+    val shownModel get() = if (LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
+
     fun start() {
         val text = draft.trim()
         val target = device ?: return
         // As it was at Start: the user may choose other things while it starts.
-        val chosen = Chosen(project.id, agent, model, effort, mode)
+        val chosen = Chosen(project.id, agent, shownModel, effort, mode)
         val account = account
         val ownFolder = worktree
         val files = attachments.ready.map { it.id }

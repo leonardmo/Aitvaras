@@ -285,6 +285,39 @@ pub struct NewChatDefaults {
     pub mode: Mode,
 }
 
+/// What a new chat in the project starts with for one of the [`CHOICES`]: what
+/// the project fixes, else what the user chose there last, else the setting.
+fn pick(
+    conn: &Connection,
+    project: ProjectId,
+    (all, fixed): (&str, &str),
+) -> Result<String, StoreError> {
+    if get_project(conn, project)?.is_some()
+        && let Some(Value::String(own)) = own_value(conn, fixed, Some(project))?
+    {
+        return Ok(own);
+    }
+    let last = if all == id::CHATS_MODE {
+        chats::last_mode(conn, project)?.map(|mode| mode.as_str().to_owned())
+    } else {
+        last_choice(conn, project, all)?
+    };
+    if let Some(last) = last {
+        return Ok(last);
+    }
+    Ok(value(conn, all, None)?
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
+/// The mode of the project's new chats, whichever agent they start with; Pi
+/// has its own ([`chats::start_mode`]).
+pub(crate) fn usual_mode(conn: &Connection, project: ProjectId) -> Result<Mode, StoreError> {
+    let [_, _, _, mode] = CHOICES;
+    Ok(Mode::parse(&pick(conn, project, mode)?).unwrap_or(Mode::Auto))
+}
+
 /// For each of agent, model, effort and mode: what the project fixes, else
 /// what was last chosen in the project on this device, else the
 /// all-devices setting.
@@ -292,34 +325,12 @@ pub fn new_chat_defaults(
     conn: &Connection,
     project: ProjectId,
 ) -> Result<NewChatDefaults, StoreError> {
-    let live = get_project(conn, project)?.is_some();
-    let pick = |all: &str, fixed: &str| -> Result<String, StoreError> {
-        if live && let Some(Value::String(own)) = own_value(conn, fixed, Some(project))? {
-            return Ok(own);
-        }
-        let last = if all == id::CHATS_MODE {
-            chats::last_mode(conn, project)?.map(|mode| mode.as_str().to_owned())
-        } else {
-            last_choice(conn, project, all)?
-        };
-        if let Some(last) = last {
-            return Ok(last);
-        }
-        Ok(value(conn, all, None)?
-            .as_str()
-            .unwrap_or_default()
-            .to_owned())
-    };
-    let [agent, model, effort, mode] = CHOICES;
-    let agent = pick(agent.0, agent.1)?;
+    let [agent, model, effort, _] = CHOICES;
+    let agent = pick(conn, project, agent)?;
     Ok(NewChatDefaults {
-        model: pick(model.0, model.1)?,
-        effort: pick(effort.0, effort.1)?,
-        mode: if chats::is_pi(&agent) {
-            chats::start_mode(conn, project, &agent)?
-        } else {
-            Mode::parse(&pick(mode.0, mode.1)?).unwrap_or(Mode::Auto)
-        },
+        model: pick(conn, project, model)?,
+        effort: pick(conn, project, effort)?,
+        mode: chats::start_mode(conn, project, &agent)?,
         agent,
     })
 }

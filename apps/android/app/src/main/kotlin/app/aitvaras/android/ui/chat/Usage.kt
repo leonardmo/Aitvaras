@@ -83,7 +83,7 @@ fun UsagePill(usage: AgentUsage?, context: ContextGauge?) {
     val readings = remember(usage, now) { usage?.let { UsageReading.of(it, now) }.orEmpty() }
     if (readings.isEmpty() && context == null) return
     val spoken = readings.map { "${it.name}: ${it.percent?.let { used -> "$used% used" } ?: "not known"}" } +
-        listOfNotNull(context?.let { "Context: ${it.share?.let(::percent)?.plus(" used") ?: "not reported"}" })
+        listOfNotNull(context?.let { "Context: ${it.share?.let(::percent)?.plus(" used") ?: "not reported"}" }, context?.tokensPerSecond?.let(::speed))
     Box(
         // The capsule is small; the finger gets the full target.
         Modifier.height(T.Control.touch).clip(CircleShape).clickable(role = Role.Button) { open = true }
@@ -99,7 +99,7 @@ fun UsagePill(usage: AgentUsage?, context: ContextGauge?) {
             if (context != null) Box(Modifier.weight(1f).fillMaxWidth()) { Bar(context.share ?: 0.0, T.Gradient.dusk().horizontal(), Modifier.fillMaxHeight()) }
         }
     }
-    if (open) Sheet("Usage", { open = false }, title = if (usage?.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage") { UsageBody(readings, context, now) }
+    if (open) Sheet("Usage", { open = false }, title = usage?.let { if (it.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage" } ?: "Usage") { UsageBody(readings, context, now) }
 }
 
 @Composable
@@ -117,8 +117,14 @@ internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now
             "Context", context.share?.let(::percent) ?: "–", context.share ?: 0.0, T.Gradient.dusk().horizontal(),
             "How full this chat is" + if (used != null && window != null) ", ${HandoverWords.tokens(used)} of ${HandoverWords.tokens(window)} tokens" else ". Not reported yet",
         )
+        // A local model has no limits; how fast it is stands in their place.
+        context.tokensPerSecond?.let {
+            Text("Last answer: ${speed(it)}", Modifier.padding(start = 10.dp, end = 10.dp, bottom = 20.dp), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+        }
     }
 }
+
+private fun speed(tokens: UInt) = if (tokens == 1u) "1 token per second" else "$tokens tokens per second"
 
 private fun percent(share: Double) = "%.0f%%".format(share * 100)
 

@@ -151,7 +151,7 @@ private fun AddAgent(session: Session, device: PairedDevice, close: () -> Unit) 
     val cli = details.clis.firstOrNull { it.cli == agent.cli }
     val needsName = details.accounts.any { it.agent == agent }
     Sheet("Add an agent on ${device.row.name}", close) {
-        Segments(ChatAgent.entries.map { Option(it, it.title) }, agent) { agent = it }
+        Segments(listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX).map { Option(it, it.title) }, agent) { agent = it }
         Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
             if (cli?.state == SignInState.MISSING) {
                 Text("${agent.title} isn't installed on ${device.row.name}. Install it there, then come back.", color = T.Color.Text.secondary(), style = TypeRole.Body.style())

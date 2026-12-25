@@ -1,0 +1,82 @@
+package app.aitvaras.android.session
+
+import app.aitvaras.android.ui.settings.symbol
+import app.aitvaras.android.R
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.LocalModel
+import uniffi.aitvaras_viewmodels.LocalModelState
+import uniffi.aitvaras_viewmodels.ModelServerKind
+import uniffi.aitvaras_viewmodels.ModelServerRow
+import uniffi.aitvaras_viewmodels.ModelServerTrust
+import uniffi.aitvaras_viewmodels.ServerModel
+import uniffi.aitvaras_viewmodels.localModel
+
+/** How settings and accounts name it. */
+val ChatAgent.id: String
+    get() = when (this) {
+        ChatAgent.CLAUDE_CODE -> "claude"
+        ChatAgent.CODEX -> "codex"
+        ChatAgent.PI -> "pi"
+    }
+
+/** The agent of a stored choice; an unknown one is the default. */
+fun chatAgent(id: String): ChatAgent = ChatAgent.entries.firstOrNull { it.id == id } ?: ChatAgent.CLAUDE_CODE
+
+/** The models of the servers a device's chats can use (composer.md, "Local models"). */
+object LocalModels {
+    /** A chat's model as its server stands now; null for the other agents and while none is named. */
+    fun of(device: PairedDevice?, agent: ChatAgent?, model: String): LocalModel? =
+        if (agent == ChatAgent.PI && model.isNotEmpty()) localModel(model, device?.details?.modelServers) else null
+
+    /** Local models can run there: Pi came with its Aitvaras. */
+    fun runOn(device: PairedDevice?) = device?.details?.pi?.found == true
+
+    /** What a chat's model stands with on its chip. */
+    fun symbol(device: PairedDevice?, model: LocalModel?): Int = when {
+        model?.state == LocalModelState.GONE || model?.state == LocalModelState.UNREACHABLE -> R.drawable.sym_warning
+        model?.cloud == true -> R.drawable.sym_cloud
+        device?.row?.symbol == R.drawable.sym_dns -> R.drawable.sym_dns
+        else -> R.drawable.sym_memory
+    }
+
+    /** Below the server's name when it lists no models. */
+    fun note(server: ModelServerRow): String? = when {
+        server.checking -> "Checking…"
+        server.problem != null -> "Can't be reached"
+        server.models.isEmpty() -> "No models"
+        else -> null
+    }
+
+    /** What a tile says under the name: why it can't run a chat, or how it stands. */
+    fun hint(model: ServerModel): String {
+        val stands = model.unusable ?: if (model.running == false) "Not running" else model.contextTokens?.let { "${tokens(it)} context" }
+        return listOfNotNull(stands, if (model.local) null else "Counts as cloud").joinToString(". ")
+    }
+
+    /** Servers are given powers of two: 32768 is "32k" to everyone. */
+    fun tokens(count: ULong): String = "${if (count % 1024u == 0uL) count / 1024u else (count + 500u) / 1000u}k"
+
+    /** "Ollama, 4 models, http://127.0.0.1:11434", and what it counts as. */
+    fun hint(server: ModelServerRow): String {
+        val stands = when {
+            server.checking -> listOf("Checking…")
+            server.problem != null -> listOf(server.problem!!.removeSuffix("."))
+            else -> listOfNotNull(server.kind?.title, if (server.models.size == 1) "1 model" else "${server.models.size} models")
+        }
+        val counts = when (server.trust) {
+            ModelServerTrust.PUBLIC -> "On the internet, so its models count as cloud."
+            ModelServerTrust.CONFIRMED_ELSEWHERE -> "Counts as cloud in this network."
+            ModelServerTrust.UNCONFIRMED -> "Counts as cloud until you say it's yours."
+            ModelServerTrust.THIS_DEVICE, ModelServerTrust.CONFIRMED, null -> null
+        }
+        return listOfNotNull((stands + server.address).joinToString(", "), counts).joinToString(". ")
+    }
+
+    private val ModelServerKind.title: String
+        get() = when (this) {
+            ModelServerKind.OLLAMA -> "Ollama"
+            ModelServerKind.LLAMA_CPP -> "llama.cpp"
+            ModelServerKind.LM_STUDIO -> "LM Studio"
+            ModelServerKind.OTHER -> "OpenAI-compatible"
+        }
+}

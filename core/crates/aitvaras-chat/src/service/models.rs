@@ -4,6 +4,7 @@
 use aitvaras_agents::models::{ModelInfo, effort_for, safe_value};
 
 use super::*;
+use crate::launcher::Offer;
 
 /// Where a chat's model stands against the CLI's current list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub enum ModelState {
     /// The CLI no longer offers the chat's model: Send waits until the
     /// user picks another.
     Retired { model: String },
+    /// A local model that can't run any more, and why. The same applies.
+    Gone { why: String },
 }
 
 /// Checks a choice against the CLI's list and pins it: an empty model
@@ -88,13 +91,55 @@ pub fn model_state(record: &ChatRecord, models: &[ModelInfo]) -> ModelState {
 }
 
 impl ChatService {
+    fn local(&self, backend: &Backend) -> Option<Arc<dyn crate::launcher::LocalModels>> {
+        (backend.kind == AgentKind::Pi)
+            .then(|| self.launcher.local_models())
+            .flatten()
+    }
+
+    /// Chats on Pi can run here. Elsewhere, as on a phone, a remembered local
+    /// model is another device's.
+    pub fn runs_local_models(&self) -> bool {
+        self.launcher.local_models().is_some()
+    }
+
+    /// [`pin_choice`] for `backend`. A local model whose server doesn't
+    /// answer now can be chosen too, and its launch says what is wrong.
+    pub async fn pin(
+        &self,
+        backend: &Backend,
+        model: &str,
+        effort: &str,
+    ) -> Result<(String, String), ChatError> {
+        let local = self.local(backend).filter(|_| !model.is_empty());
+        let Some(local) = local else {
+            let models = self.agent_models(backend.clone()).await?;
+            if self.local(backend).is_some() && !models.iter().any(|info| info.default) {
+                // Never one in the cloud that nobody picked.
+                return Ok((String::new(), String::new()));
+            }
+            return pin_choice(backend.kind, &models, model, effort);
+        };
+        if !safe_value(model) {
+            return Err(ChatError::Invalid(format!("{model:?} isn't a model.")));
+        }
+        match local.offer(model).await {
+            Offer::Here | Offer::Unknown => Ok((model.to_owned(), String::new())),
+            Offer::Gone(why) => Err(ChatError::Invalid(why)),
+        }
+    }
+
     /// The models `kind` offers on this device, as last read; empty before
     /// the first read or when the CLI lists none.
     pub async fn agent_models(
         &self,
         backend: impl Into<Backend> + Send,
     ) -> Result<Vec<ModelInfo>, ChatError> {
-        let name = backend.into().name();
+        let backend = backend.into();
+        if let Some(local) = self.local(&backend) {
+            return Ok(local.list().await);
+        }
+        let name = backend.name();
         let stored = self
             .read(move |store| store.read(|conn| aitvaras_store::agent_models::get(conn, &name)))
             .await?;
@@ -130,6 +175,9 @@ impl ChatService {
         force: bool,
         allow_cached: bool,
     ) -> Result<Vec<ModelInfo>, ChatError> {
+        if let Some(local) = self.local(backend) {
+            return Ok(local.list().await);
+        }
         let _one_at_a_time = self.models_refresh.lock().await;
         let name = backend.name();
         let wanted = name.clone();
@@ -178,9 +226,7 @@ impl ChatService {
             return Err(ChatError::Moving);
         }
         let backend = parse_backend(&record.agent)?;
-        let kind = backend.kind;
-        let models = self.agent_models(backend).await?;
-        let (model, effort) = pin_choice(kind, &models, model, effort)?;
+        let (model, effort) = self.pin(&backend, model, effort).await?;
         self.store
             .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, true))
             .await?;
@@ -193,6 +239,11 @@ impl ChatService {
     pub async fn replace_retired_model(&self, chat: ChatId) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let backend = parse_backend(&record.agent)?;
+        if self.local(&backend).is_some() {
+            // No other local model stands in for it by itself: it may count
+            // as cloud, or be much weaker.
+            return self.check_model(chat).await;
+        }
         let kind = backend.kind;
         let models = self.agent_models(backend).await?;
         if model_state(&record, &models) == ModelState::Ok {
@@ -217,7 +268,17 @@ impl ChatService {
     /// Where the chat's model stands against its CLI's list.
     pub async fn model_state(&self, chat: ChatId) -> Result<ModelState, ChatError> {
         let record = self.record(chat).await?;
-        let models = self.agent_models(parse_backend(&record.agent)?).await?;
+        let backend = parse_backend(&record.agent)?;
+        if let Some(local) = self.local(&backend) {
+            if record.model.is_empty() {
+                return Ok(ModelState::Ok);
+            }
+            return Ok(match local.offer(&record.model).await {
+                Offer::Here | Offer::Unknown => ModelState::Ok,
+                Offer::Gone(why) => ModelState::Gone { why },
+            });
+        }
+        let models = self.agent_models(backend).await?;
         Ok(model_state(&record, &models))
     }
 
@@ -229,10 +290,9 @@ impl ChatService {
         backend: &Backend,
         options: &StartOptions,
     ) -> Result<(String, String), ChatError> {
-        let models = self.agent_models(backend.clone()).await?;
         let effort = options.effort.as_deref().unwrap_or("");
         if let Some(model) = &options.model {
-            return pin_choice(backend.kind, &models, model, effort);
+            return self.pin(backend, model, effort).await;
         }
         let defaults = self
             .read(move |store| {
@@ -245,6 +305,13 @@ impl ChatService {
             (String::new(), String::new())
         };
         let effort = options.effort.clone().unwrap_or(remembered);
+        if self.local(backend).is_some() {
+            return match self.pin(backend, &model, &effort).await {
+                Ok(pinned) => Ok(pinned),
+                Err(_) => self.pin(backend, "", &effort).await,
+            };
+        }
+        let models = self.agent_models(backend.clone()).await?;
         Ok(pin_default(backend.kind, &models, &model, &effort))
     }
 
@@ -254,6 +321,9 @@ impl ChatService {
             ModelState::Ok => Ok(()),
             ModelState::Retired { model } => Err(ChatError::Invalid(format!(
                 "{model} is no longer offered. Pick another model to send."
+            ))),
+            ModelState::Gone { why } => Err(ChatError::Invalid(format!(
+                "{why} Pick another model to send."
             ))),
         }
     }

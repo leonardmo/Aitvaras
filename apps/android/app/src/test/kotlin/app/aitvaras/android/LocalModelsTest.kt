@@ -1,0 +1,56 @@
+package app.aitvaras.android
+
+import app.aitvaras.android.session.LocalModels
+import app.aitvaras.android.session.chatAgent
+import app.aitvaras.android.session.id
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ModelFit
+import uniffi.aitvaras_viewmodels.ModelServerKind
+import uniffi.aitvaras_viewmodels.ModelServerRow
+import uniffi.aitvaras_viewmodels.ModelServerTrust
+import uniffi.aitvaras_viewmodels.ServerModel
+
+internal fun serverModel(id: String, tokens: ULong? = null, running: Boolean? = null, local: Boolean = true, unusable: String? = null) =
+    ServerModel(id, tokens, 262_144uL, null, true, running, local, ModelFit.YES, "server/$id", unusable)
+
+internal fun modelServer(
+    vararg models: ServerModel, problem: String? = null, checking: Boolean = false, trust: ModelServerTrust? = ModelServerTrust.THIS_DEVICE,
+    confirmable: String? = null,
+) = ModelServerRow("server", "Mine", "http://127.0.0.1:11434", checking, problem, ModelServerKind.OLLAMA, trust, confirmable, models.toList())
+
+class LocalModelsTest {
+    @Test
+    fun aModelSaysTheContextItRunsWithNeverItsMaximum() {
+        assertEquals("32k context", LocalModels.hint(serverModel("a", 32_768uL, true)))
+        assertEquals("", LocalModels.hint(serverModel("a", null, true)))
+        assertEquals("Not running", LocalModels.hint(serverModel("a", running = false)))
+        assertEquals("No tools", LocalModels.hint(serverModel("a", running = false, unusable = "No tools")))
+        assertEquals("Not running. Counts as cloud", LocalModels.hint(serverModel("a", running = false, local = false)))
+    }
+
+    @Test
+    fun aServerWithoutModelsSaysWhy() {
+        assertEquals("Checking…", LocalModels.note(modelServer(checking = true)))
+        assertEquals("Can't be reached", LocalModels.note(modelServer(problem = "Nothing answers.")))
+        assertEquals("No models", LocalModels.note(modelServer()))
+        assertNull(LocalModels.note(modelServer(serverModel("a"))))
+    }
+
+    @Test
+    fun aServersHintSaysWhatItCountsAs() {
+        assertEquals("Ollama, 1 model, http://127.0.0.1:11434", LocalModels.hint(modelServer(serverModel("a"))))
+        assertEquals(
+            "Ollama, 0 models, http://127.0.0.1:11434. Counts as cloud in this network.", LocalModels.hint(modelServer(trust = ModelServerTrust.CONFIRMED_ELSEWHERE)),
+        )
+        assertEquals("Nothing answers, http://127.0.0.1:11434", LocalModels.hint(modelServer(problem = "Nothing answers.", trust = null)))
+    }
+
+    @Test
+    fun everyAgentIsStoredAndRead() {
+        assertEquals(ChatAgent.entries, ChatAgent.entries.map { chatAgent(it.id) })
+        assertEquals("an agent this version doesn't know", ChatAgent.CLAUDE_CODE, chatAgent("new"))
+    }
+}

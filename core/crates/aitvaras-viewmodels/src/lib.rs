@@ -70,6 +70,7 @@ pub use crate::core::{
 pub use access::{ACCESS_TOOL, AccessRow};
 pub use accounts::{
     ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView, BundledPi, pi_notices,
+    ships_pi,
 };
 pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
@@ -108,8 +109,8 @@ pub use memory::{
 pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;
 pub use model_servers::{
-    MODEL_SERVERS_TOOL, ModelFit, ModelServerKind, ModelServerRow, ModelServerTrust,
-    ModelServersListener, ServerModel,
+    LocalModel, LocalModelState, MODEL_SERVERS_TOOL, ModelFit, ModelServerKind, ModelServerRow,
+    ModelServerTrust, ModelServersListener, OLLAMA_ADDRESS, ServerModel, local_model,
 };
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
 pub use network::{AddressLabel, AddressRow, NetworkView};

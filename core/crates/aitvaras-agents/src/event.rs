@@ -123,6 +123,10 @@ pub struct Usage {
     pub context_tokens: Option<u64>,
     pub context_window: Option<u64>,
     pub cost_usd: Option<f64>,
+    /// How fast the model answered. Only for local models, which have no
+    /// limits to show; `None` for an answer too short to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_per_second: Option<u32>,
 }
 
 impl Usage {

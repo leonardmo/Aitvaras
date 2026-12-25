@@ -227,7 +227,7 @@ pub mod id {
 }
 
 /// The agents a chat can start with, as chats store them.
-pub const AGENTS: &[&str] = &["claude", "codex"];
+pub const AGENTS: &[&str] = &["claude", "codex", "pi"];
 /// The modes (D14) a synced setting may choose, as [`crate::Mode::as_str`]
 /// writes them. Not Full access: it is chosen on each device
 /// (devices-and-sync.md), so it never arrives by sync.
@@ -305,7 +305,7 @@ const fn project(base: SettingDef, id: &'static str, replaces: &'static str) -> 
 const AGENT: SettingDef = SettingDef {
     id: id::CHATS_AGENT,
     name: "Agent",
-    search: &["claude", "codex", "cli"],
+    search: &["claude", "codex", "cli", "local"],
     value: ValueType::Choice(AGENTS),
     default: DefaultValue::Text("claude"),
     ..BASE
@@ -315,7 +315,8 @@ const MODEL: SettingDef = SettingDef {
     name: "Model",
     hint: "Empty: the agent's default.",
     search: &["llm"],
-    value: ValueType::Text { max: 120 },
+    // A local model is its server's ID and its own name, which can be long.
+    value: ValueType::Text { max: 240 },
     default: DefaultValue::Text(""),
     ..BASE
 };

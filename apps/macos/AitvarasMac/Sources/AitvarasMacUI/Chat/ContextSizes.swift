@@ -31,7 +31,7 @@ final class ContextSizes {
     private static func name(_ agent: ChatAgent, _ model: String) -> String { "\(agent)/\(model)" }
 
     /// "200k", "1M".
-    static func text(_ tokens: UInt64) -> String {
+    nonisolated static func text(_ tokens: UInt64) -> String {
         if tokens >= 1_000_000 {
             let millions = Double(tokens) / 1_000_000
             return millions == millions.rounded() ? "\(Int(millions))M" : String(format: "%.1fM", millions)

@@ -43,6 +43,7 @@ import app.aitvaras.android.ui.chat.AttachBody
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.FileChip
+import app.aitvaras.android.ui.chat.LocalTiles
 import app.aitvaras.android.ui.chat.ModeChip
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
@@ -54,6 +55,7 @@ import app.aitvaras.android.ui.chat.ToolRow
 import app.aitvaras.android.ui.chat.UnsandboxedChip
 import app.aitvaras.android.ui.chat.UsagePill
 import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.settings.ModelServerRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -135,7 +137,11 @@ class LayoutTest {
         Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
         GlassButton("Unpair…") {}
         UnsandboxedChip()
-        UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false))
+        UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false, 42u))
+        val mine = modelServer(serverModel("small:4b", 32_768uL, true), serverModel("large", running = false), serverModel("chat-only", unusable = "Can't use tools"), confirmable = "seen")
+        LocalTiles(listOf(mine, modelServer(problem = "Nothing answers.")), "server/small:4b", null) {}
+        LocalTiles(emptyList(), null, {}) {}
+        ModelServerRows(listOf(mine), {}) {}
     }
 
     @Test
@@ -206,6 +212,15 @@ class LayoutTest {
         }
         // Only the one that has it.
         compose.onNodeWithText("60m", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun onlyAModelThatCanRunAChatIsChosen() {
+        val picked = mutableListOf<String>()
+        show(1f) { LocalTiles(listOf(modelServer(serverModel("small:4b"), serverModel("chat-only", unusable = "Can't use tools"))), null, null) { picked += it } }
+        compose.onNodeWithText("chat-only").performClick()
+        compose.onNodeWithText("small:4b").performClick()
+        assertEquals(listOf("server/small:4b"), picked)
     }
 
     @Test

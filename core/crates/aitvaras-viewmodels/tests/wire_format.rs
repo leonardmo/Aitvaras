@@ -210,6 +210,7 @@ async fn chat_patches_as_json() {
                     added_bytes: 52,
                     can_compact: true,
                     compact_queued: true,
+                    tokens_per_second: Some(42),
                 }),
                 queue: vec![QueuedMessage {
                     id: "00000000-0000-0000-0000-000000000009".into(),
@@ -422,6 +423,24 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::AddModelServer {
+                name: "Mine".into(),
+                address: "http://localhost:11434".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::ConfirmModelServer {
+                server: "s".into(),
+                shown: "seen".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::UnconfirmModelServer { server: "s".into() },
+        },
+        AppMessage::Action {
+            action: Action::RemoveModelServer { server: "s".into() },
+        },
+        AppMessage::Action {
             action: Action::RemoveAgent {
                 account: "codex@ab12".into(),
             },
@@ -619,6 +638,7 @@ fn remote_messages_as_json() {
     let device = vec![DevicePatch::Reset {
         details: DeviceDetails {
             may_use: true,
+            model_servers: Vec::new(),
             pi: Some(BundledPi {
                 version: "1.11.0".into(),
                 found: true,
@@ -777,6 +797,8 @@ fn a_model_server_as_json() {
             running: Some(true),
             local: true,
             coding: ModelFit::Yes,
+            choice: "s/x:4b".into(),
+            unusable: None,
         }],
     };
     insta::assert_json_snapshot!("model_server", row);

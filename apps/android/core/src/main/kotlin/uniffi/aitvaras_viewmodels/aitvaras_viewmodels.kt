@@ -1159,6 +1159,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_aitvaras_viewmodels_checksum_func_pi_notices(
     ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_func_local_model(
+    ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents(
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_method_activitylistener_on_patches(
@@ -1395,6 +1397,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_viewmodels_fn_func_pi_notices(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_viewmodels_fn_func_local_model(`choice`: RustBuffer.ByValue,`servers`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_aitvaras_viewmodels_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_aitvaras_viewmodels_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1515,6 +1519,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_pi_notices() and 0xFFFF) != 21352) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_local_model() and 0xFFFF) != 61845) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents() and 0xFFFF) != 22875) {
@@ -9800,6 +9807,12 @@ data class ContextGauge (
     var `canCompact`: kotlin.Boolean
     , 
     var `compactQueued`: kotlin.Boolean
+    , 
+    /**
+     * How fast a local model answered last; `None` on the other agents,
+     * which have limits instead.
+     */
+    var `tokensPerSecond`: kotlin.UInt? = null 
     
 ){
     
@@ -9821,6 +9834,7 @@ public object FfiConverterTypeContextGauge: FfiConverterRustBuffer<ContextGauge>
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUInt.read(buf),
         )
     }
 
@@ -9829,7 +9843,8 @@ public object FfiConverterTypeContextGauge: FfiConverterRustBuffer<ContextGauge>
             FfiConverterOptionalULong.allocationSize(value.`windowTokens`) +
             FfiConverterULong.allocationSize(value.`addedBytes`) +
             FfiConverterBoolean.allocationSize(value.`canCompact`) +
-            FfiConverterBoolean.allocationSize(value.`compactQueued`)
+            FfiConverterBoolean.allocationSize(value.`compactQueued`) +
+            FfiConverterOptionalUInt.allocationSize(value.`tokensPerSecond`)
     )
 
     override fun write(value: ContextGauge, buf: ByteBuffer) {
@@ -9838,6 +9853,7 @@ public object FfiConverterTypeContextGauge: FfiConverterRustBuffer<ContextGauge>
             FfiConverterULong.write(value.`addedBytes`, buf)
             FfiConverterBoolean.write(value.`canCompact`, buf)
             FfiConverterBoolean.write(value.`compactQueued`, buf)
+            FfiConverterOptionalUInt.write(value.`tokensPerSecond`, buf)
     }
 }
 
@@ -9896,6 +9912,11 @@ data class DeviceDetails (
      * The Pi that came with its Aitvaras. An older peer has none.
      */
     var `pi`: BundledPi? = null 
+    , 
+    /**
+     * Its model servers with their models. An older peer sends none.
+     */
+    var `modelServers`: List<ModelServerRow> = listOf() 
     
 ){
     
@@ -9924,6 +9945,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterSequenceTypeAccessRow.read(buf),
             FfiConverterOptionalTypeNetworkView.read(buf),
             FfiConverterOptionalTypeBundledPi.read(buf),
+            FfiConverterSequenceTypeModelServerRow.read(buf),
         )
     }
 
@@ -9939,7 +9961,8 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterBoolean.allocationSize(value.`mayUse`) +
             FfiConverterSequenceTypeAccessRow.allocationSize(value.`access`) +
             FfiConverterOptionalTypeNetworkView.allocationSize(value.`network`) +
-            FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`)
+            FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`) +
+            FfiConverterSequenceTypeModelServerRow.allocationSize(value.`modelServers`)
     )
 
     override fun write(value: DeviceDetails, buf: ByteBuffer) {
@@ -9955,6 +9978,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterSequenceTypeAccessRow.write(value.`access`, buf)
             FfiConverterOptionalTypeNetworkView.write(value.`network`, buf)
             FfiConverterOptionalTypeBundledPi.write(value.`pi`, buf)
+            FfiConverterSequenceTypeModelServerRow.write(value.`modelServers`, buf)
     }
 }
 
@@ -10570,6 +10594,63 @@ public object FfiConverterTypeListMarker: FfiConverterRustBuffer<ListMarker> {
     override fun write(value: ListMarker, buf: ByteBuffer) {
             FfiConverterString.write(value.`label`, buf)
             FfiConverterOptionalBoolean.write(value.`checked`, buf)
+    }
+}
+
+
+
+/**
+ * The model of a chat on Pi, for its chip.
+ */
+data class LocalModel (
+    var `name`: kotlin.String
+    , 
+    /**
+     * Its server's name, while it is in the list.
+     */
+    var `server`: kotlin.String?
+    , 
+    var `state`: LocalModelState
+    , 
+    /**
+     * It counts as cloud, as far as its server says now.
+     */
+    var `cloud`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLocalModel: FfiConverterRustBuffer<LocalModel> {
+    override fun read(buf: ByteBuffer): LocalModel {
+        return LocalModel(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterTypeLocalModelState.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LocalModel) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`server`) +
+            FfiConverterTypeLocalModelState.allocationSize(value.`state`) +
+            FfiConverterBoolean.allocationSize(value.`cloud`)
+    )
+
+    override fun write(value: LocalModel, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`server`, buf)
+            FfiConverterTypeLocalModelState.write(value.`state`, buf)
+            FfiConverterBoolean.write(value.`cloud`, buf)
     }
 }
 
@@ -12535,6 +12616,12 @@ data class ProjectRow (
      * The user chose the icon; otherwise Aitvaras picked it.
      */
     var `glyphChosen`: kotlin.Boolean = false 
+    , 
+    /**
+     * [`ProjectRow::mode`] for a chat on a local model, which has no
+     * reviewer and so starts in Ask. Absent on older peers.
+     */
+    var `localMode`: ChatMode? = null 
     
 ){
     
@@ -12563,6 +12650,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeChatMode.read(buf),
         )
     }
 
@@ -12578,7 +12666,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterString.allocationSize(value.`instructions`) +
             FfiConverterSequenceTypeProjectLink.allocationSize(value.`links`) +
             FfiConverterString.allocationSize(value.`glyph`) +
-            FfiConverterBoolean.allocationSize(value.`glyphChosen`)
+            FfiConverterBoolean.allocationSize(value.`glyphChosen`) +
+            FfiConverterOptionalTypeChatMode.allocationSize(value.`localMode`)
     )
 
     override fun write(value: ProjectRow, buf: ByteBuffer) {
@@ -12594,6 +12683,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.write(value.`links`, buf)
             FfiConverterString.write(value.`glyph`, buf)
             FfiConverterBoolean.write(value.`glyphChosen`, buf)
+            FfiConverterOptionalTypeChatMode.write(value.`localMode`, buf)
     }
 }
 
@@ -13404,6 +13494,17 @@ data class ServerModel (
     var `local`: kotlin.Boolean
     , 
     var `coding`: ModelFit
+    , 
+    /**
+     * What a chat with this model has as its model
+     * ([`crate::ChatSummary::model`]).
+     */
+    var `choice`: kotlin.String
+    , 
+    /**
+     * Why no chat can run on it, in a few words; `None` when one can.
+     */
+    var `unusable`: kotlin.String?
     
 ){
     
@@ -13428,6 +13529,8 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeModelFit.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -13439,7 +13542,9 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterOptionalBoolean.allocationSize(value.`tools`) +
             FfiConverterOptionalBoolean.allocationSize(value.`running`) +
             FfiConverterBoolean.allocationSize(value.`local`) +
-            FfiConverterTypeModelFit.allocationSize(value.`coding`)
+            FfiConverterTypeModelFit.allocationSize(value.`coding`) +
+            FfiConverterString.allocationSize(value.`choice`) +
+            FfiConverterOptionalString.allocationSize(value.`unusable`)
     )
 
     override fun write(value: ServerModel, buf: ByteBuffer) {
@@ -13451,6 +13556,8 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterOptionalBoolean.write(value.`running`, buf)
             FfiConverterBoolean.write(value.`local`, buf)
             FfiConverterTypeModelFit.write(value.`coding`, buf)
+            FfiConverterString.write(value.`choice`, buf)
+            FfiConverterOptionalString.write(value.`unusable`, buf)
     }
 }
 
@@ -16677,6 +16784,56 @@ public object FfiConverterTypeKeyStoreError : FfiConverterRustBuffer<KeyStoreExc
     }
 
 }
+
+
+
+/**
+ * How the model of a chat on Pi stands with its server.
+ */
+
+enum class LocalModelState {
+    
+    /**
+     * Its server hasn't answered yet.
+     */
+    CHECKING,
+    READY,
+    /**
+     * The next message loads it.
+     */
+    NOT_RUNNING,
+    UNREACHABLE,
+    /**
+     * Its server doesn't have it any more or was removed, or it can't run
+     * a chat: Send waits for another one.
+     */
+    GONE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLocalModelState: FfiConverterRustBuffer<LocalModelState> {
+    override fun read(buf: ByteBuffer) = try {
+        LocalModelState.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: LocalModelState) = 4UL
+
+    override fun write(value: LocalModelState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -23019,6 +23176,38 @@ public object FfiConverterOptionalTypeToolRowState: FfiConverterRustBuffer<ToolR
 /**
  * @suppress
  */
+public object FfiConverterOptionalSequenceTypeModelServerRow: FfiConverterRustBuffer<List<ModelServerRow>?> {
+    override fun read(buf: ByteBuffer): List<ModelServerRow>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypeModelServerRow.read(buf)
+    }
+
+    override fun allocationSize(value: List<ModelServerRow>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypeModelServerRow.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<ModelServerRow>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypeModelServerRow.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceULong: FfiConverterRustBuffer<List<kotlin.ULong>> {
     override fun read(buf: ByteBuffer): List<kotlin.ULong> {
         val len = buf.getInt()
@@ -25008,6 +25197,22 @@ public object FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBu
     UniffiLib.uniffi_aitvaras_viewmodels_fn_func_pi_notices(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * Looks up a chat's model in the servers of the device that runs it;
+         * `None` for servers while they aren't known. Empty names no model yet.
+         */ fun `localModel`(`choice`: kotlin.String, `servers`: List<ModelServerRow>?): LocalModel {
+            return FfiConverterTypeLocalModel.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_local_model(
+    
+        
+        FfiConverterString.lower(`choice`),
+        FfiConverterOptionalSequenceTypeModelServerRow.lower(`servers`),_status)
 }
     )
     }

@@ -1,0 +1,165 @@
+import AitvarasCore
+import Foundation
+
+/// The models of the servers on the device that runs a chat, for its Model
+/// chip (composer.md, "Local models"). Only where Pi came with Aitvaras.
+struct LocalModels {
+    /// `nil` while the device didn't say yet.
+    var servers: [ModelServerRow]?
+    /// The glyph of a model that counts as local: a server's own when the
+    /// chat runs on one (agent-identity.md).
+    var symbol = "cpu"
+    /// Keeps `servers` current as long as it runs.
+    var watch: @MainActor () async -> Void = {}
+    /// Opens the device's page, where servers are added.
+    var addServer: @MainActor () -> Void = {}
+
+    func model(_ choice: String) -> LocalModel { localModel(choice: choice, servers: servers) }
+
+    /// Some model here can run a chat.
+    static func any(in servers: [ModelServerRow]?) -> Bool {
+        servers?.contains { $0.models.contains { $0.unusable == nil } } == true
+    }
+
+    /// Below the server's name when it lists no models.
+    static func note(_ server: ModelServerRow) -> String? {
+        if server.checking { return "Checking…" }
+        if server.problem != nil { return "Can't be reached" }
+        return server.models.isEmpty ? "No models" : nil
+    }
+
+    /// What a row ends in: why it can't run a chat, or how it stands.
+    static func ending(_ model: ServerModel) -> String {
+        if let unusable = model.unusable { return unusable }
+        if model.running == false { return "Not running" }
+        // Servers are given powers of two: 32768 is "32k" to everyone.
+        return model.contextTokens.map { $0 % 1024 == 0 && $0 < 1 << 20 ? "\($0 / 1024)k" : ContextSizes.text($0) } ?? ""
+    }
+}
+
+extension ServerModel: Identifiable {}
+
+extension ModelServerRow: Identifiable {}
+
+extension ChatAgent {
+    /// The agent of a stored choice; an unknown one is the default.
+    init(kind: String) {
+        self = switch kind {
+        case "codex": .codex
+        case "pi": .pi
+        default: .claudeCode
+        }
+    }
+}
+
+extension AppSession {
+    /// The model servers on `place`; `nil` while they aren't known.
+    func modelServers(on place: Place) -> [ModelServerRow]? {
+        switch place {
+        case .mac: macModelServers
+        case .device(let id): device(id)?.details?.modelServers
+        }
+    }
+
+    /// Local models can run on `place`.
+    func runsLocalModels(on place: Place) -> Bool { pi(on: place)?.found == true }
+
+    /// What the Model chip of a chat on `place` offers besides the agents.
+    func localModels(on place: Place) -> LocalModels? {
+        guard runsLocalModels(on: place) else { return nil }
+        let server = place.deviceId.flatMap(device).map { $0.symbol == "server.rack" } ?? false
+        return LocalModels(
+            servers: modelServers(on: place), symbol: server ? "server.rack" : "cpu",
+            watch: { [weak self] in await self?.watchModelServers(on: place) },
+            addServer: { [weak self] in self?.showDevice(place) })
+    }
+
+    /// Asks this Mac's servers again every few seconds until it is
+    /// cancelled. A paired device does so for its own page.
+    func watchModelServers(on place: Place) async {
+        guard place == .mac else { return }
+        let subscription = core.subscribeModelServers(listener: ModelServersFeed { [weak self] in
+            self?.macModelServers = $0
+        })
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+        await subscription.close()
+    }
+
+    /// Adds a server there. Returns what is wrong, for the sheet.
+    func addModelServer(_ address: String, name: String, on place: Place) async -> String? {
+        guard let target = target(place) else { return "\(self.name(of: place)) isn't connected." }
+        do {
+            try await target.addModelServer(name: name, address: address)
+            return nil
+        } catch {
+            return Self.describe(error)
+        }
+    }
+
+    func removeModelServer(_ server: ModelServerRow, on place: Place) {
+        change(place) { try await $0.removeModelServer(server.id) }
+    }
+
+    /// The user's word that the server is their own machine, as its row
+    /// showed it.
+    func confirmModelServer(_ server: ModelServerRow, on place: Place) {
+        guard let shown = server.confirmable else { return }
+        change(place) { try await $0.confirmModelServer(server.id, shown: shown) }
+    }
+
+    func unconfirmModelServer(_ server: ModelServerRow, on place: Place) {
+        change(place) { try await $0.unconfirmModelServer(server.id) }
+    }
+
+    private func change(_ place: Place, _ work: @escaping @Sendable (ChatTarget) async throws -> Void) {
+        guard let target = target(place) else { return }
+        run(target, work)
+    }
+}
+
+extension ChatTarget {
+    func addModelServer(name: String, address: String) async throws {
+        switch self {
+        case .mac(let c): try await c.addModelServer(name: name, address: address)
+        case .device(let r): try await r.addModelServer(name: name, address: address)
+        }
+    }
+
+    func removeModelServer(_ id: String) async throws {
+        switch self {
+        case .mac(let c): try await c.removeModelServer(serverId: id)
+        case .device(let r): try await r.removeModelServer(serverId: id)
+        }
+    }
+
+    func confirmModelServer(_ id: String, shown: String) async throws {
+        switch self {
+        case .mac(let c): try await c.confirmModelServer(serverId: id, shown: shown)
+        case .device(let r): try await r.confirmModelServer(serverId: id, shown: shown)
+        }
+    }
+
+    func unconfirmModelServer(_ id: String) async throws {
+        switch self {
+        case .mac(let c): try await c.unconfirmModelServer(serverId: id)
+        case .device(let r): try await r.unconfirmModelServer(serverId: id)
+        }
+    }
+}
+
+/// Hands the core's list to the main actor, in order.
+final class ModelServersFeed: ModelServersListener {
+    private let stream: AsyncStream<[ModelServerRow]>.Continuation
+
+    init(_ apply: @escaping @MainActor ([ModelServerRow]) -> Void) {
+        let (values, stream) = AsyncStream<[ModelServerRow]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.stream = stream
+        Task { @MainActor in
+            for await rows in values { apply(rows) }
+        }
+    }
+
+    deinit { stream.finish() }
+
+    func onModelServers(servers: [ModelServerRow]) { stream.yield(servers) }
+}

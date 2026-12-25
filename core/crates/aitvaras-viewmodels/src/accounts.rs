@@ -97,6 +97,11 @@ impl BundledPi {
     }
 }
 
+/// Whether this build came with Pi, so that local models can run here.
+pub fn ships_pi() -> bool {
+    pi_release::bundled().is_some()
+}
+
 /// The licenses of Pi and of what is compiled into it.
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn pi_notices() -> String {

@@ -443,7 +443,8 @@ class Session(
 
     /** The user chose these for a chat of [project]: its next new chat starts with them. */
     suspend fun remember(project: String, agent: ChatAgent? = null, model: String? = null, effort: String? = null, mode: ChatMode? = null) {
-        for ((setting, value) in Choices.values(agent, model, effort, mode)) core.rememberChatChoice(project, setting, value)
+        // The mode of a chat on a local model isn't for the project's other chats; the device that runs it keeps it.
+        for ((setting, value) in Choices.values(agent, model, effort, mode.takeUnless { agent == ChatAgent.PI })) core.rememberChatChoice(project, setting, value)
     }
 
     /** Runs an action and says so when it fails. A [quiet] one is nothing the user asked for, so nobody waits for an answer. */

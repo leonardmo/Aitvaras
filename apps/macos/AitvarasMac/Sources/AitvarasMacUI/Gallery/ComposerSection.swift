@@ -8,6 +8,39 @@ struct ComposerSection: View {
     private let busy = [reading("5h", "5 hours", 64), reading("W", "Week", 88)]
     private let outdated = [reading("5h", "5 hours", nil), reading("W", "Week", 100)]
 
+    /// A stored choice names its server by its ID.
+    private static func serverId(_ n: String) -> String { "00000000-0000-0000-0000-00000000000\(n)" }
+    private static func localChoice(_ text: String) -> String {
+        let parts = text.split(separator: "/", maxSplits: 1).map(String.init)
+        return "\(serverId(parts[0]))/\(parts[1])"
+    }
+
+    private static func server(
+        _ n: String, _ name: String, _ address: String, kind: ModelServerKind?, trust: ModelServerTrust?,
+        problem: String? = nil, _ models: [(String, UInt64?, Bool?, String?)]
+    ) -> ModelServerRow {
+        ModelServerRow(
+            id: serverId(n), name: name, address: address, checking: false, problem: problem, kind: kind, trust: trust,
+            confirmable: trust == .unconfirmed ? "sample" : nil,
+            models: models.map { id, context, running, unusable in
+                ServerModel(
+                    id: id, contextTokens: context, maxContextTokens: nil, images: nil, tools: unusable == nil,
+                    running: running, local: trust == .thisDevice, coding: unusable == nil ? .yes : .noTools,
+                    choice: localChoice("\(n)/\(id)"), unusable: unusable)
+            })
+    }
+
+    static let local = LocalModels(servers: [
+        server("1", "Ollama", "http://127.0.0.1:11434", kind: .ollama, trust: .thisDevice, [
+            ("qwen3:4b", 32_768, true, nil), ("gemma3:12b", nil, false, nil), ("tiny:1b", nil, false, "No tools"),
+        ]),
+        server("2", "Workshop", "http://192.0.2.10:1234", kind: .lmStudio, trust: .unconfirmed, [
+            ("llama:8b", 65_536, true, nil),
+        ]),
+        server("3", "Attic", "http://192.0.2.11:8080", kind: nil, trust: nil,
+               problem: "Nothing answers at this address.", []),
+    ])
+
     var body: some View {
         sample("Usage: low, elevated and high, after a reset, one limit only") {
             HStack(spacing: AitvarasTokens.Space.sm) {
@@ -24,6 +57,34 @@ struct ComposerSection: View {
                 MiniUsageCapsule(readings: calm)
                 MiniUsageCapsule(readings: [], context: 0.72)
             }
+        }
+        sample("A local model: context, speed instead of limits, and both in one") {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                ContextPill(used: 0.35)
+                SpeedPill(tokensPerSecond: 42)
+                MiniUsageCapsule(readings: [], context: 0.35)
+            }
+        }
+        sample("Model chip on local models: here, counts as cloud, server away, model gone") {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                ForEach(["1/qwen3:4b", "2/llama:8b", "3/away:8b", "1/removed:7b"], id: \.self) { model in
+                    ModelChip(choice: ModelChoice(agent: .pi, model: Self.localChoice(model), effort: ""),
+                              models: Self.models, agents: ChatAgent.all, local: Self.local) { _ in }
+                }
+            }
+        }
+        sample("Local models in the picker, and without any server") {
+            Self.panel(ModelColumns(
+                choice: ModelChoice(agent: .pi, model: Self.localChoice("1/qwen3:4b"), effort: ""),
+                options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
+                usage: ["claude": calm], local: Self.local) { _, _ in })
+            Self.panel(ModelColumns(
+                choice: ModelChoice(agent: .pi, model: "", effort: ""),
+                options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
+                local: LocalModels(servers: [])) { _, _ in })
+        }
+        sample("Model servers on a device's page") {
+            ModelServerRows(servers: Self.local.servers).frame(width: 600)
         }
         sample("Model chip: chosen model and effort, a change waiting for the next turn, a retired model, a CLI that lists none") {
             HStack(spacing: AitvarasTokens.Space.sm) {

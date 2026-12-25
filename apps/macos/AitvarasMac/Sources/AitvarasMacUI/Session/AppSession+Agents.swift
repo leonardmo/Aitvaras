@@ -41,9 +41,14 @@ extension AppSession {
     }
 
     /// Nothing can run where new chats in `project` could: no agent is set
-    /// up there. Unknown counts as set up.
+    /// up there, and no local model. Unknown counts as set up.
     func needsAgent(for project: String?) -> Bool {
-        places(for: project).allSatisfy { accounts(on: $0)?.isEmpty == true }
+        places(for: project).allSatisfy(needsAgent(on:))
+    }
+
+    func needsAgent(on place: Place) -> Bool {
+        guard accounts(on: place)?.isEmpty == true else { return false }
+        return !(runsLocalModels(on: place) && LocalModels.any(in: modelServers(on: place)))
     }
 
     /// Adds an account of `agent` on `place` and starts its sign-in.
