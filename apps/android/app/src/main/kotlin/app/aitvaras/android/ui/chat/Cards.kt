@@ -37,8 +37,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -194,6 +196,16 @@ fun RequestBody(request: RequestContent) {
             val text = request.warnings.joinToString(", ")
             RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text")
         }
+        request.alwaysCommand?.let {
+            NoteLine(
+                R.drawable.sym_checklist,
+                buildAnnotatedString {
+                    append("Always allow stores exactly this, for this project's folder:\n")
+                    withStyle(SpanStyle(color = T.Color.Text.primary(), fontFamily = FontFamily.Monospace)) { append(it) }
+                    append("\n${RequestContent.LIST_NOTE}")
+                },
+            )
+        }
     }
 }
 
@@ -211,7 +223,10 @@ fun command(line: String) = buildAnnotatedString {
 }
 
 @Composable
-private fun NoteLine(@DrawableRes symbol: Int, text: String) {
+private fun NoteLine(@DrawableRes symbol: Int, text: String) = NoteLine(symbol, AnnotatedString(text))
+
+@Composable
+private fun NoteLine(@DrawableRes symbol: Int, text: AnnotatedString) {
     Row(
         Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()).padding(horizontal = T.Space.md, vertical = T.Space.sm)
             .semantics(mergeDescendants = true) {},

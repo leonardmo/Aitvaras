@@ -54,6 +54,30 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    /// #543: Allow Command adds the exact command of a project's folder, or
+    /// says why not; Remove takes it away.
+    func testACommandIsAllowedAndRemoved() async throws {
+        let folder = directory.appending(path: "site")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let project = try await session.core.createProject(name: "Site")
+        do {
+            try await session.settings.allowCommand("npm test", in: project.id)
+            XCTFail("a project without a folder took a command")
+        } catch {}
+        try await session.core.setProjectFolder(projectId: project.id, folder: folder.path)
+        do {
+            try await session.settings.allowCommand("npm test && id", in: project.id)
+            XCTFail("a compound command was added")
+        } catch {}
+        try await session.settings.allowCommand("npm  test", in: project.id)
+        try await until("the entry") { session.settings.grants.rows.count == 1 }
+        let entry = try XCTUnwrap(session.settings.grants.rows.first)
+        XCTAssertEqual(entry.tool, "npm test")
+        XCTAssertTrue(try XCTUnwrap(entry.hint).hasSuffix("/site"))
+        session.settings.removeGrant(entry)
+        try await until("no entry") { session.settings.grants.rows.isEmpty }
+    }
+
     func testAChangeGoesThroughTheCoreAndComesBack() async throws {
         let settings = session.settings
         XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
