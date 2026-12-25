@@ -855,6 +855,12 @@ impl Engine {
                 if scope == ApprovalScope::Project && current.once_only {
                     return Ok(Err(DecisionError::OnceOnly));
                 }
+                // The user allows the message, but no lasting connection comes
+                // from a card no grant covers.
+                let scope = match scope {
+                    ApprovalScope::Pair if current.once_only => ApprovalScope::Once,
+                    scope => scope,
+                };
                 match approvals::decide(ctx, card, &CardState::Approved { scope })? {
                     Decide::Decided(card) => {
                         if let (ApprovalScope::Project, Some(project)) = (scope, card.project) {
@@ -867,14 +873,14 @@ impl Engine {
                                 ctx.set_grant(&grant, true)?;
                             }
                         }
-                        Ok(Ok(card.invocation))
+                        Ok(Ok((card.invocation, scope)))
                     }
                     Decide::AlreadyDecided(state) => Ok(Err(DecisionError::AlreadyDecided(state))),
                     Decide::NotFound => Ok(Err(DecisionError::NotFound)),
                 }
             })
             .await?;
-        let invocation = outcome?;
+        let (invocation, scope) = outcome?;
         self.deliver(invocation, Decision::Approved(scope));
         Ok(())
     }

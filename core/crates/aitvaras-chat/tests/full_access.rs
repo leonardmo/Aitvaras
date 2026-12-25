@@ -413,6 +413,19 @@ async fn no_limit_never_becomes_the_projects_mode() {
 
     w.full(false).await;
     assert_eq!(starts_in(&w.s), Mode::FullAccess);
+    // A chat that starts because of that hour goes back to Ask as well.
+    let inherits =
+        w.s.service
+            .start_chat(ProjectId::GENERAL, AgentKind::Claude, "z")
+            .await
+            .unwrap();
+    assert_eq!(w.s.chat(inherits).mode, Mode::FullAccess);
+    w.s.service.set_full_access(inherits, true).await.unwrap();
+    assert_eq!(starts_in(&w.s), Mode::Ask);
+    w.s.service.end_full_access(inherits).await.unwrap();
+    assert_eq!(w.s.chat(inherits).mode, Mode::Ask);
+    w.s.service.end_full_access(w.chat).await.unwrap();
+    w.full(false).await;
     w.full(true).await;
     w.s.service.end_full_access(w.chat).await.unwrap();
     assert_eq!(starts_in(&w.s), Mode::Ask);
@@ -458,7 +471,6 @@ async fn full_access_for_the_next_agent_isnt_for_the_turn_left_outside() {
         .await
         .unwrap();
     w.full(true).await;
-    if w.s.service.sandbox(&w.s.chat(w.chat)) == (false, Some(true)) {
-        w.is_asked("left", "Bash", shell("git status")).await;
-    }
+    assert_eq!(w.s.service.sandbox(&w.s.chat(w.chat)), (false, Some(true)));
+    w.is_asked("left", "Bash", shell("git status")).await;
 }

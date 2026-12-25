@@ -1148,6 +1148,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     /**
      * The user chose `value` for a chat in the project (agent, model, effort
      * or mode) that runs on another device; new chats here start with it.
+     * An empty mode forgets a Full access remembered there.
      */
     func rememberChatChoice(projectId: String, settingId: String, value: String) async throws 
     
@@ -2781,6 +2782,7 @@ open func refreshAgentModels(agent: ChatAgent)async throws  -> [ChatModel]  {
     /**
      * The user chose `value` for a chat in the project (agent, model, effort
      * or mode) that runs on another device; new chats here start with it.
+     * An empty mode forgets a Full access remembered there.
      */
 open func rememberChatChoice(projectId: String, settingId: String, value: String)async throws   {
     return
@@ -7657,7 +7659,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_refresh_agent_models() != 61681) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() != 38866) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() != 5048) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_agent() != 63054) {

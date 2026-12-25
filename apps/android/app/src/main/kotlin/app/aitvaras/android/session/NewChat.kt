@@ -144,6 +144,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
                 }
                 // No time limit is for this chat alone.
                 session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
+                if (open) session.forgetFullAccess(chosen.project)
             } finally {
                 session.startingChat = false
             }

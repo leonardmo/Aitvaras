@@ -1288,6 +1288,7 @@ impl AitvarasCore {
 
     /// The user chose `value` for a chat in the project (agent, model, effort
     /// or mode) that runs on another device; new chats here start with it.
+    /// An empty mode forgets a Full access remembered there.
     pub async fn remember_chat_choice(
         &self,
         project_id: String,

@@ -1508,3 +1508,95 @@ async fn a_late_full_access_call_asks() {
     }
     assert_eq!((tool.runs(), read.runs()), (1, 3));
 }
+
+/// Asks to message another chat, as the real conversation tool does.
+#[derive(Debug)]
+struct Message(aitvaras_model::ToolDefinition);
+
+#[async_trait::async_trait]
+impl aitvaras_model::Tool for Message {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        &self.0
+    }
+
+    fn describe(&self, _: &serde_json::Value) -> String {
+        "Message Other".into()
+    }
+
+    async fn conversation_pair(
+        &self,
+        input: &serde_json::Value,
+    ) -> Result<Option<(Grant, String)>, aitvaras_model::ToolError> {
+        let grant = serde_json::from_value(input["grant"].clone()).unwrap();
+        Ok(Some((grant, "Message Other".into())))
+    }
+
+    async fn run(
+        &self,
+        _: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        Ok(aitvaras_model::ToolOutput {
+            summary: "sent".into(),
+            detail: None,
+        })
+    }
+}
+
+/// A message to another chat from a turn left outside the sandbox: an
+/// existing connection doesn't let it through, and allowing it sends the one
+/// message without connecting the chats.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_left_outside_connects_no_chats() {
+    let s = setup(&[]).await;
+    let chat = a_chat();
+    let definition = aitvaras_model::conversation::definition();
+    let grant = Grant {
+        project: s.project,
+        tool: "pair.test".into(),
+        definition_hash: definition.hash(),
+    };
+    let message = || {
+        let mut call = s.in_chat(&definition.name, chat, Mode::Ask);
+        call.input = json!({ "grant": grant });
+        let (engine, id) = (s.engine.clone(), s.invocation());
+        let tool = Arc::new(Message(definition.clone()));
+        tokio::spawn(async move { engine.invoke_tool(id, tool, call).await })
+    };
+    let connected = || s.store.read(|conn| has_grant(conn, &grant)).unwrap();
+
+    s.engine
+        .set_full_access(chat, Some(FullAccess::LeftOutside));
+    let sent = message();
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Pair)
+        .await
+        .unwrap();
+    assert!(matches!(
+        sent.await.unwrap().unwrap(),
+        CallResult::Succeeded(_)
+    ));
+    assert!(!connected());
+
+    // Inside again it connects, and then no longer asks.
+    s.engine.set_full_access(chat, None);
+    let sent = message();
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Pair)
+        .await
+        .unwrap();
+    sent.await.unwrap().unwrap();
+    assert!(connected());
+    message().await.unwrap().unwrap();
+
+    s.engine
+        .set_full_access(chat, Some(FullAccess::LeftOutside));
+    let asks = message();
+    let card = s.pending_card().await;
+    s.engine.deny(card.id, None).await.unwrap();
+    assert!(matches!(
+        asks.await.unwrap().unwrap(),
+        CallResult::Denied { .. }
+    ));
+}

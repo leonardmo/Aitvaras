@@ -637,6 +637,31 @@ async fn a_turn_left_outside_asks_about_gateway_calls() {
     assert_eq!(text(&call(&client, "aitvaras_publish").await), "published");
 }
 
+/// Full access ended while the agent was starting outside the sandbox: its
+/// calls through the gateway ask from the first one on.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_ended_while_the_agent_starts_asks_about_gateway_calls() {
+    let t = tools().await;
+    let slow = t.launcher.slow.lock().await;
+    let chat =
+        t.s.service
+            .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::FullAccess))
+            .await
+            .unwrap();
+    common::poll("the launch", || {
+        t.launcher.starting.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    t.s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    drop(slow);
+    t.ready(0).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_devices");
+    let card = t.s.pending_card().await;
+    t.s.engine.deny(card.id, None).await.unwrap();
+    assert_eq!(pending.await.unwrap().is_error, Some(true));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_chats_token_is_refused() {
     let t = tools().await;

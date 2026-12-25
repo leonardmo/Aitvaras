@@ -5,6 +5,11 @@
 -- full_access_until_ms be NULL in a Full access chat that hasn't ended.
 ALTER TABLE chats ADD COLUMN full_access_open INTEGER NOT NULL DEFAULT 0;
 
+-- The mode the project remembered before Full access, to go back to when a
+-- chat there gets no time limit.
+ALTER TABLE project_modes ADD COLUMN before_full TEXT;
+ALTER TABLE project_pi_modes ADD COLUMN before_full TEXT;
+
 -- 1: no grant covers this card's call, so it offers only Allow once.
 ALTER TABLE approvals ADD COLUMN once_only INTEGER NOT NULL DEFAULT 0;
 

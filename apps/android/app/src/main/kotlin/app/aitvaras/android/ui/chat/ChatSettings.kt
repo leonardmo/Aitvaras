@@ -197,7 +197,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
                 session.act {
                     core.setFullAccess(chat.id, open)
                     // Without a limit it is for this chat alone.
-                    if (!open) session.remember(row.projectId, mode = ChatMode.FULL_ACCESS)
+                    if (open) session.forgetFullAccess(row.projectId) else session.remember(row.projectId, mode = ChatMode.FULL_ACCESS)
                 }
             },
             addHour = { session.act { core.addFullAccessHour(chat.id) } },

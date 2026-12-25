@@ -346,14 +346,18 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
     )?;
     if mode == Mode::FullAccess {
         // The mode the project's new chats start in otherwise.
-        let usual = start_mode(ctx.conn(), chat.project, &chat.agent)?;
+        let usual = match start_mode(ctx.conn(), chat.project, &chat.agent)? {
+            Mode::FullAccess => last_before_full(ctx.conn(), chat.project, &chat.agent)?,
+            mode => Some(mode),
+        };
         let fixed = crate::settings::value(
             ctx.conn(),
             aitvaras_model::settings::id::PROJECT_MODE,
             Some(chat.project),
         )?;
         let back = match (usual, fixed.as_str().and_then(Mode::parse)) {
-            (Mode::Ask, _) | (Mode::FullAccess, Some(Mode::Ask)) => Mode::Ask,
+            (Some(mode), _) => mode,
+            (None, Some(Mode::Ask)) => Mode::Ask,
             _ => Mode::Auto,
         };
         start_full_access(ctx, chat.id, back)?;
@@ -587,6 +591,49 @@ fn modes_table(agent: &str) -> &'static str {
     }
 }
 
+/// The last mode other than Full access that the user chose in the project
+/// for a chat on `agent`.
+fn last_before_full(
+    conn: &Connection,
+    project: ProjectId,
+    agent: &str,
+) -> Result<Option<Mode>, StoreError> {
+    let table = modes_table(agent);
+    let text: Option<Option<String>> = conn
+        .query_row(
+            &format!(
+                "SELECT CASE mode WHEN 'fullAccess' THEN before_full ELSE mode END \
+                 FROM {table} WHERE project = ?1"
+            ),
+            params![project.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(text.flatten().as_deref().and_then(Mode::parse))
+}
+
+/// The project's new chats no longer start in Full access because one was:
+/// they start in what the user had chosen there before, if anything.
+pub(crate) fn forget_full_access(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    agent: &str,
+) -> Result<(), StoreError> {
+    if last_mode_for(ctx.conn(), project, agent)? != Some(Mode::FullAccess) {
+        return Ok(());
+    }
+    if let Some(before) = last_before_full(ctx.conn(), project, agent)? {
+        return remember_mode(ctx, project, agent, before);
+    }
+    let table = modes_table(agent);
+    ctx.conn().execute(
+        &format!("DELETE FROM {table} WHERE project = ?1"),
+        params![project.as_bytes().as_slice()],
+    )?;
+    ctx.changed(Change::Projects);
+    Ok(())
+}
+
 /// The last mode the user chose in the project for a chat on `agent`.
 fn last_mode_for(
     conn: &Connection,
@@ -643,11 +690,7 @@ pub fn set_full_access(ctx: &mut WriteCtx<'_>, id: ChatId, open: bool) -> Result
             "UPDATE chats SET full_access_open = 1, full_access_until_ms = NULL WHERE id = ?1",
             [key],
         )?;
-        let now = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
-        if last_mode_for(ctx.conn(), chat.project, &chat.agent)? == Some(Mode::FullAccess) {
-            let back = now.mode_after_full_access();
-            remember_mode(ctx, chat.project, &chat.agent, back)?;
-        }
+        forget_full_access(ctx, chat.project, &chat.agent)?;
     } else if !runs || chat.full_access_open {
         // A new choice gets its whole time, also where an ended one is
         // still being put away.
@@ -705,7 +748,9 @@ pub(crate) fn remember_mode(
     ctx.conn().execute(
         &format!(
             "INSERT INTO {table} (project, mode) VALUES (?1, ?2) \
-             ON CONFLICT (project) DO UPDATE SET mode = excluded.mode"
+             ON CONFLICT (project) DO UPDATE SET \
+             before_full = CASE WHEN mode = 'fullAccess' THEN before_full ELSE mode END, \
+             mode = excluded.mode"
         ),
         params![project.as_bytes().as_slice(), mode.as_str()],
     )?;
