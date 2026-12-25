@@ -2291,6 +2291,66 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
     assert_eq!(mac.launcher.launched(), 0);
 }
 
+/// The Mac app names no CLIs in its status, only its name: its core adds
+/// the installed ones, so a phone can choose the model of a chat there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_is_offered_the_models_of_a_macs_installed_clis() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let mac = peer_with(
+        &net,
+        1,
+        false,
+        // Only Claude Code is installed there.
+        Some(Arc::new(AccountRunner::default())),
+        window,
+        Arc::new(Info("mac")),
+        vec![
+            listed("big-1", &["low", "high"], true),
+            listed("small-1", &[], false),
+        ],
+        Intercept::No,
+    )
+    .await;
+    let phone = peer(&net, 2, false, None, window).await;
+    let link = mac.mesh.open_pairing().encode();
+    phone.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&mac.core, &phone.core]).await;
+    let remote = phone.core.on(&device(1).to_hex()).unwrap();
+
+    eventually("the Mac's models reach the phone", || {
+        !remote.agent_models(ChatAgent::ClaudeCode).is_empty()
+    })
+    .await;
+    let offered = remote.agent_models(ChatAgent::ClaudeCode);
+    let ids: Vec<&str> = offered.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["big-1", "small-1"]);
+    assert!(remote.agent_models(ChatAgent::Codex).is_empty());
+
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat_with(
+            &general(),
+            ChatAgent::ClaudeCode,
+            "Hello",
+            None,
+            false,
+            &[],
+            Some("small-1".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(|row| row.model == "small-1"))
+        .await;
+    // The row shows the model a moment before the agent starts.
+    eventually("the chat runs on the Mac", || mac.launcher.launched() == 1).await;
+    assert_eq!(phone.launcher.launched(), 0);
+}
+
 /// A device on a version from before the Model chip still starts chats,
 /// as long as no model is named; one that is gets refused, not dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

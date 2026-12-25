@@ -3,33 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use aitvaras_agents::login::LoginCli;
 use aitvaras_peer::ToolProbe;
-
-struct Known {
-    name: &'static str,
-    install: Option<&'static str>,
-    docs: &'static str,
-}
-
-/// The CLIs agents use, with their makers' own install instructions.
-const KNOWN: &[Known] = &[
-    Known {
-        name: "claude",
-        install: Some("curl -fsSL https://claude.ai/install.sh | bash"),
-        docs: "https://code.claude.com/docs/en/setup",
-    },
-    Known {
-        name: "codex",
-        install: Some("npm install -g @openai/codex"),
-        docs: "https://github.com/openai/codex",
-    },
-    Known {
-        name: "gh",
-        // Distribution-specific; the official page has one per system.
-        install: None,
-        docs: "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
-    },
-];
 
 /// Probes `PATH` plus the per-user folders installers use, which a systemd
 /// user service's `PATH` often lacks.
@@ -41,19 +16,19 @@ pub fn probe(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Vec<ToolPro
         dirs.push(home.join(".local/bin"));
         dirs.push(home.join(".npm-global/bin"));
     }
-    KNOWN
+    LoginCli::ALL
         .iter()
-        .map(|k| {
-            let found = dirs.iter().any(|d| is_executable(&d.join(k.name)));
+        .map(|cli| {
+            let found = dirs.iter().any(|d| is_executable(&d.join(cli.program())));
             ToolProbe {
-                name: k.name.to_owned(),
+                name: cli.program().to_owned(),
                 found,
                 install: if found {
                     None
                 } else {
-                    k.install.map(str::to_owned)
+                    cli.install_command().map(str::to_owned)
                 },
-                docs: k.docs.to_owned(),
+                docs: cli.install_docs().to_owned(),
                 models: Vec::new(),
             }
         })
@@ -85,7 +60,6 @@ fn is_executable(path: &Path) -> bool {
 /// Whether each found CLI is signed in, through the device page's own
 /// check (`InstalledLogins`); `None` where the check couldn't run.
 pub fn sign_ins() -> Vec<(&'static str, Option<&'static str>)> {
-    use aitvaras_agents::login::LoginCli;
     use aitvaras_viewmodels::logins::{InstalledLogins, LoginRunner, SignInState};
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -10,9 +10,12 @@
 use std::sync::Arc;
 
 use aitvaras_agents::AgentKind;
+use aitvaras_agents::login::LoginCli;
 use aitvaras_agents::models::{ModelInfo, safe_value};
 use aitvaras_peer::{PeerHost, StatusReport, ToolModel, ToolProbe};
 use aitvaras_store::Store;
+
+use crate::logins::Logins;
 
 /// The most models kept per agent from a report.
 pub(crate) const MAX_MODELS: usize = 64;
@@ -29,12 +32,16 @@ pub(crate) fn tool_name(kind: AgentKind) -> &'static str {
     aitvaras_chat::agent_name(kind)
 }
 
-/// This device's [`PeerHost`] with the stored model list of each CLI it
-/// found added to its report.
+/// This device's [`PeerHost`] with what the core knows added to its
+/// report: the CLIs this device has, where the host names none (the Mac
+/// app; a server probes its own), and the stored model list of each one
+/// found.
 #[derive(Debug)]
 pub(crate) struct ReportingHost {
     pub inner: Arc<dyn PeerHost>,
     pub store: Store,
+    /// `None` on a device no other one can use (a phone): it names no CLIs.
+    pub logins: Option<Arc<Logins>>,
 }
 
 impl PeerHost for ReportingHost {
@@ -44,6 +51,14 @@ impl PeerHost for ReportingHost {
 
     fn status(&self) -> StatusReport {
         let mut report = self.inner.status();
+        if let Some(logins) = &self.logins
+            && report.tools.is_empty()
+        {
+            report.tools = LoginCli::ALL
+                .iter()
+                .map(|cli| probed(*cli, logins.installed(*cli)))
+                .collect();
+        }
         for tool in report.tools.iter_mut().filter(|tool| tool.found) {
             let name = tool.name.clone();
             let stored = self
@@ -58,6 +73,16 @@ impl PeerHost for ReportingHost {
             }
         }
         report
+    }
+}
+
+fn probed(cli: LoginCli, found: bool) -> ToolProbe {
+    ToolProbe {
+        name: cli.program().to_owned(),
+        found,
+        install: cli.install_command().filter(|_| !found).map(str::to_owned),
+        docs: cli.install_docs().to_owned(),
+        models: Vec::new(),
     }
 }
 
@@ -147,6 +172,77 @@ fn clean(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host that names the CLIs it is given, as the server does.
+    #[derive(Debug)]
+    struct Host(Vec<ToolProbe>);
+
+    impl PeerHost for Host {
+        fn app_version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn status(&self) -> StatusReport {
+            StatusReport {
+                tools: self.0.clone(),
+                ..StatusReport::default()
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_usable_device_whose_host_names_no_clis_gets_them_from_the_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let logins = Logins::new(
+            store.clone(),
+            Arc::new(crate::logins::InstalledLogins::with_env(Vec::new(), None)),
+            dir.path().join("scratch"),
+            std::time::Duration::from_secs(1),
+        );
+        let named = |tools: Vec<ToolProbe>, logins: Option<Arc<Logins>>| -> Vec<String> {
+            ReportingHost {
+                inner: Arc::new(Host(tools)),
+                store: store.clone(),
+                logins,
+            }
+            .status()
+            .tools
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect()
+        };
+        // A Mac: its app names none.
+        assert_eq!(
+            named(vec![], Some(logins.clone())),
+            ["claude", "codex", "gh"]
+        );
+        // A phone, which no other device can use.
+        assert!(named(vec![], None).is_empty());
+        // A server's own probe counts.
+        assert_eq!(
+            named(vec![tool("claude", true, vec![])], Some(logins)),
+            ["claude"]
+        );
+    }
+
+    #[test]
+    fn a_missing_cli_comes_with_its_install_command() {
+        let missing = probed(LoginCli::ClaudeCode, false);
+        assert!(!missing.found && missing.install.is_some());
+        let found = probed(LoginCli::ClaudeCode, true);
+        assert!(found.found && found.install.is_none());
+        assert_eq!(found.name, tool_name(AgentKind::Claude));
+        assert_eq!(
+            probed(LoginCli::Codex, true).name,
+            tool_name(AgentKind::Codex)
+        );
+    }
 
     fn wire(id: &str, efforts: &[&str], default_effort: Option<&str>, default: bool) -> ToolModel {
         ToolModel {
