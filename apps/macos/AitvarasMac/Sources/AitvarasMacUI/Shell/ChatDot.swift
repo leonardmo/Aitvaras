@@ -11,4 +11,16 @@ extension DotState {
     init(chat state: ChatState, proposalWaits: Bool, stuck: Bool = false) {
         self = proposalWaits ? .needsYou : stuck && state == .running ? .stuck : DotState(state)
     }
+
+    /// A folded project's circle looks like its chats' marks.
+    init(_ project: ProjectStatusKind?) {
+        self = switch project {
+        case .needsYou: .needsYou
+        case .failed: .failed
+        case .stuck: .stuck
+        case .running: .running
+        case .finished: .finished
+        case nil: .seen
+        }
+    }
 }

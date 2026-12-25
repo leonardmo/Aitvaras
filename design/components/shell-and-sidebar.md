@@ -52,7 +52,15 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    name in semibold and, next to it, how many chats run or wait (amber when
    one waits for the user). The chats below are indented: their glyphs start
    where the project's name does. Several can be open; a press on the heading
-   folds the box, which then also shows a failed or finished chat's state.
+   folds the box.
+   **A folded box has one circle** at its icon, where a chat's state dot sits
+   and with the same looks and motion ("Chat row"): the most urgent status of
+   its chats. The order is needs you, failed, not responding, running,
+   finished but not seen; nothing when all are quiet. The core decides it
+   (`project_status`), with the text on hover: "1 chat needs you", "2 chats
+   are running". An open box has none, since its chats show theirs. The count
+   stays beside the name. Archived chats, and chats whose device can't be
+   reached, count for neither: what those say may have passed since.
    Each box shows its recent chats, then "Show more".
 4. **Bottom icon row:** Memory, Activity, spacer, appearance (sun/moon), New
    project, Settings. Plain icon buttons with tooltips. Every icon button in the sidebar, the

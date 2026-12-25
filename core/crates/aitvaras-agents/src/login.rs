@@ -59,6 +59,25 @@ impl LoginCli {
         }
     }
 
+    /// Its maker's own install command; `None` where that differs per
+    /// system ([`Self::install_docs`] has one for each).
+    pub fn install_command(self) -> Option<&'static str> {
+        match self {
+            LoginCli::ClaudeCode => Some("curl -fsSL https://claude.ai/install.sh | bash"),
+            LoginCli::Codex => Some("npm install -g @openai/codex"),
+            LoginCli::GitHub => None,
+        }
+    }
+
+    /// Where its maker's install instructions are.
+    pub fn install_docs(self) -> &'static str {
+        match self {
+            LoginCli::ClaudeCode => "https://code.claude.com/docs/en/setup",
+            LoginCli::Codex => "https://github.com/openai/codex",
+            LoginCli::GitHub => "https://github.com/cli/cli#installation",
+        }
+    }
+
     pub fn agent(self) -> Option<AgentKind> {
         match self {
             LoginCli::ClaudeCode => Some(AgentKind::Claude),

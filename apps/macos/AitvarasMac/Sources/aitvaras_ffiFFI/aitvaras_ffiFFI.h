@@ -1519,6 +1519,11 @@ int8_t uniffi_aitvaras_ffi_fn_func_database_needs_update(RustBuffer db_path, Rus
 RustBuffer uniffi_aitvaras_ffi_fn_func_parse_markdown(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_PROJECT_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_PROJECT_STATUS
+RustBuffer uniffi_aitvaras_ffi_fn_func_project_status(RustBuffer chats, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_FFI_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_AITVARAS_FFI_RUSTBUFFER_ALLOC
 RustBuffer ffi_aitvaras_ffi_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -1788,6 +1793,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_func_database_needs_update(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_PARSE_MARKDOWN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_PARSE_MARKDOWN
 uint16_t uniffi_aitvaras_ffi_checksum_func_parse_markdown(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_PROJECT_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_PROJECT_STATUS
+uint16_t uniffi_aitvaras_ffi_checksum_func_project_status(void
     
 );
 #endif

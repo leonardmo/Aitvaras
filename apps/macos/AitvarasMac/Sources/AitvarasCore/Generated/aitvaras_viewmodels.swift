@@ -6373,6 +6373,79 @@ public func FfiConverterTypeChatSearch_lift(_ buf: RustBuffer) throws -> ChatSea
 }
 
 
+/**
+ * What one chat's mark depends on.
+ */
+public struct ChatSignal: Equatable, Hashable {
+    public var state: ChatState
+    /**
+     * `ChatSummary::proposal_waits`.
+     */
+    public var proposalWaits: Bool
+    /**
+     * `ChatSummary::stuck` is set.
+     */
+    public var stuck: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(state: ChatState, 
+        /**
+         * `ChatSummary::proposal_waits`.
+         */proposalWaits: Bool, 
+        /**
+         * `ChatSummary::stuck` is set.
+         */stuck: Bool) {
+        self.state = state
+        self.proposalWaits = proposalWaits
+        self.stuck = stuck
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatSignal: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatSignal: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatSignal {
+        return
+            try ChatSignal(
+                state: FfiConverterTypeChatState.read(from: &buf), 
+                proposalWaits: FfiConverterBool.read(from: &buf), 
+                stuck: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatSignal, into buf: inout [UInt8]) {
+        FfiConverterTypeChatState.write(value.state, into: &buf)
+        FfiConverterBool.write(value.proposalWaits, into: &buf)
+        FfiConverterBool.write(value.stuck, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatSignal_lift(_ buf: RustBuffer) throws -> ChatSignal {
+    return try FfiConverterTypeChatSignal.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatSignal_lower(_ value: ChatSignal) -> RustBuffer {
+    return FfiConverterTypeChatSignal.lower(value)
+}
+
+
 public struct ChatSummary: Equatable, Hashable {
     public var id: String
     public var projectId: String
@@ -10667,6 +10740,66 @@ public func FfiConverterTypeProjectRow_lift(_ buf: RustBuffer) throws -> Project
 #endif
 @Sendable public func FfiConverterTypeProjectRow_lower(_ value: ProjectRow) -> RustBuffer {
     return FfiConverterTypeProjectRow.lower(value)
+}
+
+
+public struct ProjectStatus: Equatable, Hashable {
+    public var kind: ProjectStatusKind
+    /**
+     * The hover text, such as "1 chat needs you".
+     */
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: ProjectStatusKind, 
+        /**
+         * The hover text, such as "1 chat needs you".
+         */text: String) {
+        self.kind = kind
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProjectStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectStatus: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectStatus {
+        return
+            try ProjectStatus(
+                kind: FfiConverterTypeProjectStatusKind.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProjectStatus, into buf: inout [UInt8]) {
+        FfiConverterTypeProjectStatusKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectStatus_lift(_ buf: RustBuffer) throws -> ProjectStatus {
+    return try FfiConverterTypeProjectStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectStatus_lower(_ value: ProjectStatus) -> RustBuffer {
+    return FfiConverterTypeProjectStatus.lower(value)
 }
 
 
@@ -18547,6 +18680,102 @@ public func FfiConverterTypeProjectMirrors_lift(_ buf: RustBuffer) throws -> Pro
 #endif
 @Sendable public func FfiConverterTypeProjectMirrors_lower(_ value: ProjectMirrors) -> RustBuffer {
     return FfiConverterTypeProjectMirrors.lower(value)
+}
+
+
+
+/**
+ * Most urgent first: this is the order.
+ */
+
+public enum ProjectStatusKind: Equatable, Hashable {
+    
+    case needsYou
+    case failed
+    /**
+     * A running turn that doesn't get on.
+     */
+    case stuck
+    case running
+    /**
+     * Finished, and the user hasn't looked yet.
+     */
+    case finished
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProjectStatusKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectStatusKind: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectStatusKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectStatusKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .needsYou
+        
+        case 2: return .failed
+        
+        case 3: return .stuck
+        
+        case 4: return .running
+        
+        case 5: return .finished
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProjectStatusKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .needsYou:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .stuck:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .running:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .finished:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectStatusKind_lift(_ buf: RustBuffer) throws -> ProjectStatusKind {
+    return try FfiConverterTypeProjectStatusKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectStatusKind_lower(_ value: ProjectStatusKind) -> RustBuffer {
+    return FfiConverterTypeProjectStatusKind.lower(value)
 }
 
 

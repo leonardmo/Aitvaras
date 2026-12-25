@@ -1002,7 +1002,7 @@ async fn device_screen(
     let mut last: Option<DeviceDetails> = None;
     loop {
         answers.mark_unchanged();
-        let (report, usage, accounts, may_use, access) = {
+        let (mut report, usage, accounts, may_use, access) = {
             let (info, store, logins) = (info.clone(), store.clone(), logins.clone());
             let (me, viewer) = (me.clone(), viewer.clone());
             tokio::task::spawn_blocking(move || {
@@ -1032,6 +1032,7 @@ async fn device_screen(
                 accounts,
             )
         } else {
+            report.tools.clear();
             DeviceDetails::new(&report, Vec::new(), Vec::new(), Vec::new(), Vec::new())
         };
         details.may_use = may_use;
