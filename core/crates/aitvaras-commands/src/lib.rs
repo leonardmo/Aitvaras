@@ -58,15 +58,20 @@ pub fn always_asks_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
 }
 
 /// Whether a shell that ran `command` is certainly in the project folder
-/// afterwards. For shells that keep their folder between commands.
+/// afterwards, whichever of its parts fail. For shells that keep their
+/// folder between commands.
 pub fn ends_in_project(command: &str, place: &Place) -> bool {
+    if let Some(certain) = reads::ends_in_project(command, place) {
+        return certain;
+    }
+    // The grammar doesn't say which parts run, so a `cd` to anywhere else is
+    // enough. It stumbles over joined lines; those are tried without.
     let folder = place.folder.as_deref().map(place::normal);
-    // Every reading has to agree, since a read may be one that the grammar
-    // takes apart differently (`split.rs`), and the grammar stumbles over
-    // joined lines.
-    run(command, place).cwd == folder
-        && run(&command.replace("\\\n", ""), place).cwd == folder
-        && reads::ends_in(command, place).is_none_or(|to| to == folder)
+    folder.is_some()
+        && place.start() == folder
+        && [command, &command.replace("\\\n", "")]
+            .iter()
+            .all(|command| !run(command, place).strayed)
 }
 
 fn run(command: &str, place: &Place) -> scan::Found {

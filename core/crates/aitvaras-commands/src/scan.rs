@@ -20,6 +20,8 @@ pub(crate) struct Scan<'a> {
     pub(crate) place: &'a Place,
     /// The current folder, while it's known.
     pub(crate) cwd: Option<PathBuf>,
+    /// A `cd` went anywhere but the project's folder.
+    pub(crate) strayed: bool,
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
@@ -32,7 +34,7 @@ pub(crate) struct Scan<'a> {
 /// What a scan found in one command.
 pub(crate) struct Found {
     pub(crate) warnings: Vec<CommandWarning>,
-    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) strayed: bool,
     pub(crate) always_asks: bool,
 }
 
@@ -49,7 +51,7 @@ pub(crate) enum Code<'w> {
 enum Step<'t> {
     Visit(Node<'t>),
     /// A subshell ended: back to the folder before it.
-    Return(Option<PathBuf>),
+    Return(Option<PathBuf>, bool),
 }
 
 impl<'a> Scan<'a> {
@@ -57,6 +59,7 @@ impl<'a> Scan<'a> {
         Scan {
             place,
             cwd: place.start(),
+            strayed: false,
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
             always_asks: false,
@@ -77,7 +80,7 @@ impl<'a> Scan<'a> {
         self.script(command);
         Found {
             warnings: self.found.into_iter().collect(),
-            cwd: self.cwd,
+            strayed: self.strayed,
             always_asks: self.always_asks,
         }
     }
@@ -117,13 +120,16 @@ impl<'a> Scan<'a> {
                 break;
             }
             match step {
-                Step::Return(cwd) => self.cwd = cwd,
+                Step::Return(cwd, strayed) => {
+                    self.cwd = cwd;
+                    self.strayed = strayed;
+                }
                 Step::Visit(node) => {
                     if matches!(
                         node.kind(),
                         "subshell" | "command_substitution" | "process_substitution"
                     ) {
-                        steps.push(Step::Return(self.cwd.clone()));
+                        steps.push(Step::Return(self.cwd.clone(), self.strayed));
                     }
                     self.visit(node, source);
                     steps.extend(children(node).into_iter().rev().map(Step::Visit));
@@ -208,6 +214,9 @@ impl<'a> Scan<'a> {
         let name = program(name);
         self.depth += 1;
         self.rules(name, args, command.fed);
+        if matches!(name, "cd" | "pushd" | "popd") {
+            self.strayed |= self.cwd != self.place.folder.as_deref().map(crate::place::normal);
+        }
         self.depth -= 1;
     }
 

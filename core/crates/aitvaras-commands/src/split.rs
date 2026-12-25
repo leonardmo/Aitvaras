@@ -42,11 +42,28 @@ pub(crate) struct Redirect {
     pub(crate) to: Word,
 }
 
+/// What follows a program.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum End {
+    /// `;`, a new line or nothing: the next one runs after it.
+    #[default]
+    Next,
+    /// `&&`
+    And,
+    /// `||`
+    Or,
+    /// `|`
+    Pipe,
+    /// `&`
+    Background,
+}
+
 /// One program with its arguments.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Command {
     pub(crate) words: Vec<Word>,
     pub(crate) redirects: Vec<Redirect>,
+    pub(crate) end: End,
     /// It has `&>`. dash reads that as `&` and `>`, so a word after it would
     /// be another program there.
     closed: bool,
@@ -101,13 +118,18 @@ pub(crate) fn commands(source: &str) -> Option<Vec<Command>> {
                     return None;
                 }
                 split.at += 1;
-                joined = c == '|';
+                command.end = match c {
+                    '|' => End::Pipe,
+                    '&' => End::Background,
+                    _ => End::Next,
+                };
                 if c != ';' && split.peek(0) == Some(c) {
                     split.at += 1;
-                    joined = true;
+                    command.end = if c == '&' { End::And } else { End::Or };
                 } else if c == '|' && split.peek(0) == Some('&') {
                     split.at += 1;
                 }
+                joined = c == '|' || command.end == End::And;
                 split.operator_ends()?;
             }
             '#' => {
@@ -228,7 +250,8 @@ impl Split {
         let from = self.at;
         let mut word = Word::default();
         while let Some(c) = self.peek(0) {
-            let first = self.at == from;
+            // Nothing before it, or only empty quotes.
+            let start = word.text.is_empty();
             match c {
                 ' ' | '\t' | '\n' | ';' | '&' | '|' | '<' | '>' => break,
                 '`' | '(' | ')' => return None,
@@ -270,8 +293,8 @@ impl Split {
                     // later `^` keeps the word's start, so it matters only in
                     // an option: `HEAD^` stays plain.
                     word.glob |= matches!(c, '*' | '?' | '[' | '{' | '#')
-                        || (c == '^' && (first || word.text.starts_with('-')));
-                    word.path |= first && matches!(c, '~' | '=');
+                        || (c == '^' && (start || word.text.starts_with('-')));
+                    word.path |= start && matches!(c, '~' | '=');
                     word.text.push(c);
                 }
             }

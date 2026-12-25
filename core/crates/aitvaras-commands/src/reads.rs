@@ -16,11 +16,11 @@
 //! else, broken input included, is not a read: it costs a card or a
 //! review, never a missed one.
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use crate::place::{Place, normal};
-use crate::split::{self, Command, Redirect, Word};
-use crate::words;
+use crate::split::{self, Command, End, Redirect, Word};
 
 /// Programs that only read and print, whatever their arguments. Before
 /// adding one, check every shell's builtin of that name as well: one that
@@ -226,30 +226,81 @@ pub fn is_read_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
     is_read(&quoted.join(" "), place)
 }
 
-/// The folder a shell is in after `command`, `Some(None)` when that isn't
-/// known. `None` for a command the splitter doesn't understand.
-pub(crate) fn ends_in(command: &str, place: &Place) -> Option<Option<PathBuf>> {
-    let mut cwd = place.start();
-    for command in split::commands(command)? {
-        let mut words = command.words.iter().skip_while(|word| word.text == "!");
-        let Some(name) = words.next() else { continue };
-        if !matches!(name.text.as_str(), "cd" | "pushd" | "popd") {
-            continue;
-        }
-        let words: Vec<&Word> = words.collect();
-        cwd = match words.as_slice() {
-            [to] if name.text == "cd" && to.is_fixed() && !to.text.starts_with('-') => {
-                let to = words::Word {
-                    text: to.text.clone(),
-                    literal: true,
-                    ..words::Word::default()
-                };
-                Place::enter(&to, cwd.as_deref())
+/// The folders a shell may be in, `None` for one that isn't known.
+type Folders = BTreeSet<Option<PathBuf>>;
+
+/// Whether a shell is certainly in the project folder after `command`,
+/// whichever of its parts run and succeed. `None` for a command the
+/// splitter doesn't understand.
+pub(crate) fn ends_in_project(command: &str, place: &Place) -> Option<bool> {
+    let folder = place.folder.as_deref().map(normal);
+    let commands = split::commands(command)?;
+    // `&` takes the whole `cd a && b` before it along.
+    let background = commands
+        .iter()
+        .any(|command| command.end == End::Background);
+    // Where the shell is when the last command succeeded, and when it failed.
+    let mut worked: Folders = [place.start()].into();
+    let mut failed = Folders::new();
+    let mut before = End::Next;
+    for command in &commands {
+        let from: Folders = match before {
+            End::And => std::mem::take(&mut worked),
+            End::Or => std::mem::take(&mut failed),
+            End::Next | End::Pipe | End::Background => {
+                let mut all = std::mem::take(&mut worked);
+                all.append(&mut failed);
+                all
             }
-            _ => None,
         };
+        let piped = before == End::Pipe || command.end == End::Pipe;
+        before = command.end;
+        let nots = command.words.iter().take_while(|word| word.text == "!");
+        let nots = nots.count();
+        let (mut to, mut stay) = (from.clone(), from.clone());
+        if let Some((name, args)) = command.words[nots..].split_first()
+            && matches!(name.text.as_str(), "cd" | "pushd" | "popd")
+        {
+            // In a pipe or the background it may move only a copy.
+            if background || piped {
+                return Some(false);
+            }
+            let target = match args {
+                [to] if name.text == "cd" && to.is_fixed() && !to.text.starts_with('-') => {
+                    Some(to.text.as_str())
+                }
+                _ => None,
+            };
+            to = from.iter().map(|from| enter(target?, from)).collect();
+            // The folder above and the project's are there.
+            let there = target.is_some_and(|target| {
+                target.split('/').all(|part| part == "..")
+                    || (target.starts_with('/') && folder == Some(normal(Path::new(target))))
+            });
+            if there && command.redirects.is_empty() {
+                stay.clear();
+            }
+        }
+        if nots % 2 == 1 {
+            std::mem::swap(&mut to, &mut stay);
+        }
+        worked.append(&mut to);
+        failed.append(&mut stay);
+        // A chain of `cd`s has too many ways to end.
+        if worked.len() + failed.len() > 64 {
+            return Some(false);
+        }
     }
-    Some(cwd)
+    worked.append(&mut failed);
+    Some(folder.is_some() && worked == [folder].into())
+}
+
+/// Where `cd target` leads from `from`.
+fn enter(target: &str, from: &Option<PathBuf>) -> Option<PathBuf> {
+    if target.starts_with('/') {
+        return Some(normal(Path::new(target)));
+    }
+    from.as_ref().map(|from| normal(&from.join(target)))
 }
 
 struct Reads<'a> {
@@ -750,6 +801,8 @@ mod tests {
             "find . &\\\n\\\n>/dev/null echo -delete",
             "ls {PATH} \\\n>/dev/null",
             "git diff --o^x",
+            "git diff ''^x",
+            "grep x --fil^y=z",
             "test -v 'a[$(touch x)]'",
             "test ! -v 'a[$(touch x)]'",
             "test x -a -v 'a[$(touch x)]'",

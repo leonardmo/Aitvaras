@@ -303,9 +303,10 @@ impl Scan<'_> {
                         self.warn(OutsideProject);
                     }
                     // Its paths are the other machine's.
-                    let here = self.cwd.take();
+                    let (here, strayed) = (self.cwd.take(), self.strayed);
                     self.joined(command);
                     self.cwd = here;
+                    self.strayed = strayed;
                 }
             }
             "sftp" | "ftp" | "lftp" | "mail" | "mailx" | "sendmail" | "msmtp" | "mutt"
@@ -379,9 +380,10 @@ impl Scan<'_> {
                 }
                 if is_shell(name) {
                     // What it does to the folder stays in it.
-                    let here = self.cwd.clone();
+                    let (here, strayed) = (self.cwd.clone(), self.strayed);
                     self.script(&script.text);
                     self.cwd = here;
+                    self.strayed = strayed;
                 }
             }
             Code::File(file) => {
