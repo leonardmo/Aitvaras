@@ -44,6 +44,7 @@ pub mod moves;
 mod network;
 mod notify;
 pub mod permissions;
+pub mod project_status;
 pub mod projects;
 pub mod proposals;
 pub mod remote;
@@ -111,6 +112,7 @@ pub use model_servers::{
 };
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
 pub use network::{AddressLabel, AddressRow, NetworkView};
+pub use project_status::{ChatSignal, ProjectStatus, ProjectStatusKind};
 pub use projects::{
     NewChatsRunOn, NewProject, NewProjectFolder, ProjectMirrors, ProjectRow, ProjectStorage,
     ProjectsListener, ProjectsPatch,
