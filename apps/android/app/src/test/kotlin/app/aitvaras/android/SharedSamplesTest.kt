@@ -234,7 +234,7 @@ class SharedSamplesTest {
     private fun request(tool: String, detail: String, warnings: List<String> = emptyList(), always: Boolean = true, blocked: String? = null) =
         card(TranscriptItem.Approval("r", "c", tool, "", detail, warnings, always, false, true, null, blocked))
 
-    private fun step(number: Int, vararg spans: MdSpan) = MdBlock(0u, 0u, ListMarker("$number.", null), MdBlockKind.Paragraph(spans.toList()))
+    private fun step(number: Int, vararg spans: MdSpan) = MdBlock(0u, 1u, ListMarker("$number.", null), MdBlockKind.Paragraph(spans.toList()))
 
     private fun span(text: String, kind: SpanKind = SpanKind.TEXT) = MdSpan(text, kind, false, false, false, null, null)
 
