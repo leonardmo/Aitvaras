@@ -196,14 +196,16 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   pairing window is open, stream and size limits per connection.
 - **Listening.** Phones never listen; they connect outward, and the other
   side answers over that connection. The server listens. A Mac listens only
-  while other devices need to reach it: no server among them, its own
-  pairing window is open, it waits for the user's OK itself, or a device
-  that paired there hasn't heard yet that it is in. A device turned down
-  while offline never hears it and keeps waiting until the user stops the
-  waiting there: every app offers Stop Waiting on a device that waits,
-  which forgets the devices it paired with on itself only and records no
-  removal. By default a listener is reachable on all networks with no
-  setup (safe, see above).
+  while other devices need to reach it: no server among them, a device with
+  a screen may use it (D35), its own pairing window is open, it waits for
+  the user's OK itself, or a device that paired there hasn't heard yet that
+  it is in. Using a Mac takes a connection to it: a server passes on only
+  what syncs, so beside a server the yes had no effect without this. A
+  device turned down while offline never hears it and keeps waiting until
+  the user stops the waiting there: every app offers Stop Waiting on a
+  device that waits, which forgets the devices it paired with on itself
+  only and records no removal. By default a listener is reachable on all
+  networks with no setup (safe, see above).
   The user can restrict it to chosen addresses: the app lists the device's
   addresses with labels (local network, likely VPN, public), so no lookup is
   needed. The port is random on first start and can be changed in settings.
@@ -284,7 +286,9 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     trusted before the upgrade, claim then to have a screen. It can tell
     another device that it was removed without removing it: that device
     then shows "Removed" and its own removals stay on it, while every other
-    device still lists it. Pairing it again brings it back.
+    device still lists it. A Mac told so also takes no new connections from
+    the others; those it has or makes itself go on. Pairing it again brings
+    it back.
 - **No discovery.** Addresses come from the pairing link, a manual entry or
   the user's VPN, and paired devices tell each other new addresses over the
   mesh. Nothing announces Aitvaras or a device name to the network, not on
@@ -1365,6 +1369,13 @@ background process, or a job that runs on a schedule or a trigger.
   switches on **May use this device** for it, on the used device's page. The
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
+- **Servers and Macs can be used, phones never.** A phone refuses every use,
+  also a chat moved to it, whatever its list says.
+- **It opens the device.** A Mac with such a yes listens for connections, also
+  when the user has a server (D9), on the addresses chosen in "Reachable on".
+  Only paired devices get past the handshake. Beside a server and without any
+  yes it stays shut, and so does one that was removed from the user's devices,
+  once it hears of it.
 - **Who can switch it on:** the user at the device itself (`aitvarasd allow
   <device id>` on a server), or on another device with a screen, after Touch
   ID or the password there. A device can do it for itself only if there was
@@ -1381,7 +1392,8 @@ background process, or a job that runs on a schedule or a trigger.
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it
   started go on; Stop is on the used device.
-- Devices paired before this rule may still use each other. One that comes
+- Devices paired before this rule may still use each other, a Mac included,
+  until the user switches it off. One that comes
   back with a new key has to be allowed again.
 → [features/devices-and-sync.md](features/devices-and-sync.md)
 

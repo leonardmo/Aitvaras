@@ -246,7 +246,7 @@ async fn peer_with_filter(
         } else {
             aitvaras_viewmodels::DeviceRole::Screen
         },
-        serve_screens: name == "Server",
+        serve_screens: true,
     })
     .unwrap();
     Peer {

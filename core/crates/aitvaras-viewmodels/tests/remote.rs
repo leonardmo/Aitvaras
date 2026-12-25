@@ -283,7 +283,7 @@ async fn peer_with(
         } else {
             aitvaras_viewmodels::DeviceRole::Screen
         },
-        serve_screens: serve,
+        serve_screens: true,
     })
     .unwrap();
     Peer {

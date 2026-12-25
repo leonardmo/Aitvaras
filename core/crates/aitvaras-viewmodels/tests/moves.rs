@@ -336,7 +336,7 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration)
         } else {
             aitvaras_viewmodels::DeviceRole::Screen
         },
-        serve_screens: name == "Server",
+        serve_screens: true,
     })
     .unwrap();
     Peer {

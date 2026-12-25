@@ -293,7 +293,7 @@ async fn start(
         } else {
             aitvaras_viewmodels::DeviceRole::Screen
         },
-        serve_screens: name == "Server",
+        serve_screens: true,
     })
     .unwrap();
     Peer {
