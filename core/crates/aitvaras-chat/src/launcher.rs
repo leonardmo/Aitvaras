@@ -143,6 +143,12 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         true
     }
 
+    /// The chats the launcher keeps something for that
+    /// [`Launcher::forget_chat`] removes.
+    async fn kept_chats(&self) -> Vec<ChatId> {
+        Vec::new()
+    }
+
     /// The chat is gone from this device, and so is what the launcher kept
     /// for it: Pi's sessions.
     async fn forget_chat(&self, _chat: ChatId) {}
@@ -379,6 +385,21 @@ impl CliLauncher {
 
 #[async_trait]
 impl Launcher for CliLauncher {
+    async fn kept_chats(&self) -> Vec<ChatId> {
+        let Some(home) = self.home.clone() else {
+            return Vec::new();
+        };
+        tokio::task::spawn_blocking(move || {
+            let kept = std::fs::read_dir(home.join(launch::PI_HOME));
+            let names = kept.into_iter().flatten().flatten();
+            names
+                .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     async fn forget_chat(&self, chat: ChatId) {
         let Some(home) = self.home.clone() else {
             return;
@@ -1906,6 +1927,7 @@ mod mode_tests {
         let elsewhere = launcher.can_resume(AgentKind::Pi, &root, inside, chat, "0199-ab");
         assert!(!elsewhere.await, "another folder");
 
+        assert_eq!(launcher.kept_chats().await, [chat], "only what is a chat's");
         launcher.forget_chat(chat).await;
         assert!(!sessions.exists());
         assert!(other.exists(), "only its own");

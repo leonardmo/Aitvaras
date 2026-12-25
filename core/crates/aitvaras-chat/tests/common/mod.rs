@@ -399,6 +399,8 @@ pub struct FakeLauncher {
     pub no_resume: std::sync::atomic::AtomicBool,
     /// Chats that are gone, as the service said.
     pub forgotten: std::sync::Mutex<Vec<ChatId>>,
+    /// Chats it still keeps something for.
+    pub kept: std::sync::Mutex<Vec<ChatId>>,
     /// Agents launched from now on never acknowledge a message.
     pub no_ack: std::sync::atomic::AtomicBool,
 }
@@ -491,6 +493,10 @@ impl Launcher for FakeLauncher {
         _session: &str,
     ) -> bool {
         !self.no_resume.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn kept_chats(&self) -> Vec<ChatId> {
+        self.kept.lock().unwrap().clone()
     }
 
     async fn forget_chat(&self, chat: ChatId) {

@@ -333,3 +333,15 @@ async fn a_deleted_chats_sessions_go_with_it() {
     s.service.delete(chat).await.unwrap();
     assert_eq!(*fake.forgotten.lock().unwrap(), [chat]);
 }
+
+/// Sessions whose chat went while Aitvaras couldn't remove them are
+/// removed at the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_left_behind_are_removed_at_the_next_start() {
+    let (s, fake, chat) = start(PI, None).await;
+    end(&s, chat, &fake.latest(), "one").await;
+    let gone = ChatId(uuid::Uuid::from_u128(77));
+    *fake.kept.lock().unwrap() = vec![chat, gone];
+    s.service.recover().await.unwrap();
+    assert_eq!(*fake.forgotten.lock().unwrap(), [gone]);
+}

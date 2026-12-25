@@ -28,6 +28,10 @@ use crate::sandbox::SandboxSpec;
 /// The longest line accepted from or sent to a CLI.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
+/// How Pi's lines start that repeat every message of a run or a turn, with
+/// its pictures. The adapter reads none of them, so a long one is skipped.
+const REPEATS: &[&str] = &[r#"{"type":"agent_end""#, r#"{"type":"turn_end""#];
+
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
     #[error("could not start the CLI: {0}")]
@@ -448,10 +452,16 @@ impl Transport for ProcessTransport {
     }
 
     async fn recv_line(&self) -> Result<Option<String>, TransportError> {
-        let line = self.stdout.lock().await.next_line().await?;
-        match line {
-            Some(line) if line.len() > MAX_LINE_BYTES => Err(TransportError::LineTooLong),
-            other => Ok(other),
+        loop {
+            let line = self.stdout.lock().await.next_line().await?;
+            match line {
+                Some(line) if line.len() > MAX_LINE_BYTES => {
+                    if !REPEATS.iter().any(|start| line.starts_with(start)) {
+                        return Err(TransportError::LineTooLong);
+                    }
+                }
+                other => return Ok(other),
+            }
         }
     }
 

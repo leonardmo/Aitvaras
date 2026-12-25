@@ -430,6 +430,8 @@ impl PiAdapter {
             messages: 0,
             requests: HashMap::new(),
             calls: HashMap::new(),
+            launch: uuid::Uuid::new_v4().simple().to_string()[..8].to_owned(),
+            started_calls: 0,
         };
         Self {
             link: Link::new(transport, protocol),
@@ -918,6 +920,9 @@ struct Turn {
 /// be allowed, once, and any other is denied.
 #[derive(Debug)]
 struct Call {
+    /// What events call it. Its own ID can come again: in a later message,
+    /// or after the next launch.
+    shown_as: String,
     tool: String,
     /// The gate asked, and the answer was allow.
     allowed: bool,
@@ -955,6 +960,10 @@ struct PiProtocol {
     requests: HashMap<String, Option<String>>,
     /// By Pi's call ID, from its start to its end.
     calls: HashMap<String, Call>,
+    /// Sets this launch's calls apart from an earlier one's.
+    launch: String,
+    /// The calls so far.
+    started_calls: u64,
 }
 
 fn stop_frames() -> [Value; 2] {
@@ -1120,6 +1129,7 @@ impl PiProtocol {
             out.frames.push(frame);
             return;
         }
+        let shown_as = self.calls.get(id).map(|call| call.shown_as.clone());
         let gateway = tool.starts_with(&format!("mcp__{GATEWAY_SERVER}__"));
         let refused = match self.policy {
             _ if self.no_tools => Some("This run has no tools."),
@@ -1146,7 +1156,7 @@ impl PiProtocol {
             .insert(question.to_owned(), Some(id.to_owned()));
         out.events.push(AgentEvent::Request {
             id: RequestId(question.to_owned()),
-            call: Some(id.to_owned()),
+            call: shown_as,
             kind: RequestKind::Approval {
                 tool: tool.to_owned(),
                 input: asked["input"].clone(),
@@ -1330,7 +1340,7 @@ impl PiProtocol {
         call.shown = text;
         if !new.is_empty() {
             out.events.push(AgentEvent::ToolOutput {
-                call: id.to_owned(),
+                call: call.shown_as.clone(),
                 text: new,
             });
         }
@@ -1366,6 +1376,7 @@ impl PiProtocol {
             return;
         }
         let denied = call.denied.clone();
+        let shown_as = call.shown_as.clone();
         if last {
             self.calls.remove(id);
         }
@@ -1397,7 +1408,7 @@ impl PiProtocol {
             parts.remove(0);
         }
         out.events.push(AgentEvent::ToolFinished {
-            call: id.to_owned(),
+            call: shown_as,
             status,
             output,
         });
@@ -1484,9 +1495,12 @@ impl PiProtocol {
                     call.open += 1;
                     return;
                 }
+                self.started_calls += 1;
+                let shown_as = format!("{id}~{}-{}", self.launch, self.started_calls);
                 self.calls.insert(
                     id.to_owned(),
                     Call {
+                        shown_as: shown_as.clone(),
                         tool: tool.to_owned(),
                         allowed: false,
                         denied: None,
@@ -1496,7 +1510,7 @@ impl PiProtocol {
                     },
                 );
                 out.events.push(AgentEvent::ToolStarted {
-                    call: id.to_owned(),
+                    call: shown_as,
                     name: tool.to_owned(),
                     input: frame["args"].clone(),
                 });

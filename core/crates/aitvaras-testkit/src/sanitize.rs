@@ -149,6 +149,7 @@ impl Sanitizer {
             out = out.replace(from.as_str(), to);
         }
         out = replace_temp_folders(&out);
+        out = replace_launch_folders(&out);
         out = replace_ports(&out);
         out = replace_emails(&out);
         out = replace_trailer(&out);
@@ -433,6 +434,27 @@ fn replace_temp_folders(text: &str) -> String {
     out
 }
 
+/// The random or numbered end of a folder made for one recording or launch.
+fn replace_launch_folders(text: &str) -> String {
+    let mut out = text.to_owned();
+    for name in ["aitvaras-rec", "aitvaras-agent"] {
+        let start = format!("/{name}-");
+        let mut parts = out.split(start.as_str());
+        let mut clean = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            clean.push('/');
+            clean.push_str(name);
+            clean.push_str(
+                part.trim_start_matches(|c: char| {
+                    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+                }),
+            );
+        }
+        out = clean;
+    }
+    out
+}
+
 /// The port a local server had during the recording.
 fn replace_ports(text: &str) -> String {
     const START: &str = "127.0.0.1:";
@@ -630,6 +652,10 @@ mod tests {
         );
         assert_eq!(s.text("/var/folders/ab"), "/tmp");
         assert_eq!(
+            s.text("/tmp/aitvaras-rec-4711/a /var/folders/ab/c/T/aitvaras-agent-Xy_9z/pi"),
+            "/tmp/aitvaras-rec/a /tmp/aitvaras-agent/pi"
+        );
+        assert_eq!(
             s.text("http://127.0.0.1:50813/v1"),
             "http://127.0.0.1:8080/v1"
         );
@@ -649,7 +675,13 @@ mod tests {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
-                for folder in ["/var/folders/", "/private/tmp/", "scratchpad"] {
+                for folder in [
+                    "/var/folders/",
+                    "/private/tmp/",
+                    "scratchpad",
+                    "aitvaras-rec-",
+                    "aitvaras-agent-",
+                ] {
                     assert!(!text.contains(folder), "{folder} in {}", path.display());
                 }
                 seen += 1;

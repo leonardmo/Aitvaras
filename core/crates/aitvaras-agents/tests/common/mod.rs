@@ -153,5 +153,23 @@ pub fn digest(events: &[AgentEvent]) -> Vec<Value> {
 }
 
 pub fn snapshot(run: &Run) -> Value {
-    json!({ "events": digest(&run.events), "rows": run.transcript.rows() })
+    let mut all = json!({ "events": digest(&run.events), "rows": run.transcript.rows() });
+    same_calls(&mut all);
+    all
+}
+
+/// The Pi adapter's own part of a call's ID differs in every launch.
+fn same_calls(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(same_calls),
+        Value::Object(map) => {
+            if let Some(Value::String(call)) = map.get_mut("call")
+                && let Some(at) = call.find('~')
+            {
+                call.truncate(at);
+            }
+            map.values_mut().for_each(same_calls);
+        }
+        _ => {}
+    }
 }

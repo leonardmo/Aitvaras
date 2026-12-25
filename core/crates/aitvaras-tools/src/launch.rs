@@ -129,6 +129,11 @@ impl LaunchContext {
         self
     }
 
+    /// Whether [`LaunchContext::with_server_changes_asking`] is on.
+    pub fn server_changes_ask(&self) -> bool {
+        self.server_changes_ask
+    }
+
     /// Binds the title grant to one particular user input for this launch.
     pub fn with_title_input(mut self, input: Option<String>) -> Self {
         self.title_input = input;

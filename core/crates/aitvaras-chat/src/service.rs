@@ -834,6 +834,15 @@ impl ChatService {
         })
         .await
         .map_err(|_| ChatError::Invalid("the attachment cleanup was cancelled".into()))?;
+        for chat in self.launcher.kept_chats().await {
+            let owned = self
+                .read(move |store| store.read(|conn| aitvaras_store::mirrors::owns(conn, chat)))
+                .await;
+            // When in doubt, keep.
+            if matches!(owned, Ok(false)) {
+                self.launcher.forget_chat(chat).await;
+            }
+        }
         let marker = serde_json::to_string(&Row::Marker(Marker::Notice(
             "Stopped: Aitvaras quit during this turn.".into(),
         )))

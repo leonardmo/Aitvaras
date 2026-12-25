@@ -1,7 +1,7 @@
 # Local models
 
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
-only page reading is built. The comparison of harnesses, the measurements and
+page reading and the Pi adapter with its gate are built; no app offers Pi yet. The comparison of harnesses, the measurements and
 the attacks tried are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.

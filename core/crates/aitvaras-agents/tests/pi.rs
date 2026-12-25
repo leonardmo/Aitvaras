@@ -527,3 +527,78 @@ async fn a_second_call_with_the_same_id_is_denied() {
         assert_eq!(finished, [ToolStatus::Succeeded]);
     }
 }
+
+/// A model server may use an ID again, in a later message or after the CLI
+/// was started again. Every call that ran is told apart, so none is missing
+/// from the transcript and the activity log.
+#[tokio::test(start_paused = true)]
+async fn calls_with_an_id_used_before_are_told_apart() {
+    let mut turn = Vec::new();
+    for n in 1..=2 {
+        let ls = json!({ "command": "ls" });
+        turn.extend([
+            started("", "bash"),
+            question(n, "", "bash", ls),
+            ended("", "bash", true),
+        ]);
+    }
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let sink = pi(turn.clone());
+        let agent = running(&sink, PermissionPolicy::FullAccess).await;
+        let events = events(&agent).await;
+        assert!(
+            verdicts(&sink)
+                .iter()
+                .all(|(_, v)| v["id"] == "" && v["allow"] == true)
+        );
+        let calls = |finished: bool| -> Vec<String> {
+            let named = events.iter().filter_map(|event| match event {
+                AgentEvent::ToolStarted { call, .. } if !finished => Some(call.clone()),
+                AgentEvent::ToolFinished { call, .. } if finished => Some(call.clone()),
+                _ => None,
+            });
+            named.collect()
+        };
+        assert_eq!(calls(false), calls(true));
+        seen.extend(calls(false));
+    }
+    assert_eq!(seen.len(), 4);
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+}
+
+/// Pi repeats a whole run in one line when it ends. With pictures in it
+/// that is a long one, which nothing reads.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_long_repetition_at_the_end_of_a_turn_ends_nothing() {
+    use aitvaras_agents::{MAX_LINE_BYTES, ProcessSpec, ProcessTransport, Transport};
+    let script = |kind: &str| {
+        format!(
+            "printf '{{\"type\":\"{kind}\",\"x\":\"'; head -c {} /dev/zero | tr '\\0' a; \
+             printf '\"}}\\n{{\"type\":\"agent_settled\"}}\\n'",
+            MAX_LINE_BYTES + 1
+        )
+    };
+    for (kind, read) in [
+        ("agent_end", true),
+        ("turn_end", true),
+        ("message_end", false),
+    ] {
+        let transport = ProcessTransport::spawn(&ProcessSpec {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script(kind)],
+            cwd: std::env::temp_dir(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            sandbox: None,
+            pi: None,
+        })
+        .unwrap();
+        let line = transport.recv_line().await;
+        let settled = matches!(&line, Ok(Some(line)) if line == r#"{"type":"agent_settled"}"#);
+        assert_eq!(settled, read, "{kind}");
+        transport.close().await;
+    }
+}
