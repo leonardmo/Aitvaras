@@ -118,6 +118,38 @@ class TurnStageTest {
         assertEquals("a new turn starts as the pill", false, memory.isOpen(next))
     }
 
+    /** The call that ran when the user left ended at a time nobody told. */
+    @Test
+    fun awayWhileACallEndsStartsThinkingAnew() {
+        val memory = PanelMemory()
+        TurnStage(turn(call(1, ToolRowState.SUCCEEDED), call(2)), memory) { time }
+        time = 180_000
+        assertEquals(180_000L, TurnStage(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.SUCCEEDED)), memory) { time }.idleSince)
+    }
+
+    /** Too short for a live view, but thinking starts after it all the same. */
+    @Test
+    fun thinkingStartsAfterAQuickCall() {
+        val stage = stage()
+        time = 60_000
+        stage.update(turn(call(1, ToolRowState.SUCCEEDED)))
+        while (stage.bubbles.isEmpty()) stage.run(10)
+        assertEquals(time, stage.idleSince)
+    }
+
+    /** Nobody saw it: the panel was the pill, or the chat was closed. */
+    @Test
+    fun aLandingNobodySawIsNotPlayedLater() {
+        val stage = stage()
+        stage.update(turn(call(1)))
+        stage.run(1_000)
+        stage.update(turn(call(1, ToolRowState.SUCCEEDED)))
+        while (stage.landing == null) stage.run(10)
+        assertTrue(stage.lands)
+        time += 60_000
+        assertFalse(stage.lands)
+    }
+
     @Test
     fun aBubbleKeepsItsActionsGround() {
         val stage = stage()

@@ -544,7 +544,7 @@ public final class AppSession {
         markOpenChatSeen()
     }
 
-    private func panelMemory(_ chat: SidebarSelection) -> PanelMemory {
+    func panelMemory(_ chat: SidebarSelection) -> PanelMemory {
         if let kept = panelMemories[chat] { return kept }
         let new = PanelMemory()
         panelMemories[chat] = new

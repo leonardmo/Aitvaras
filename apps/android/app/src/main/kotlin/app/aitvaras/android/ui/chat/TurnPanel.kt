@@ -276,7 +276,8 @@ private fun PanelBody(stage: TurnStage, close: () -> Unit) {
                 Box(Modifier.padding(horizontal = T.Space.md).fillMaxWidth().height(STAGE * large).clip(RoundedCornerShape(T.Radius.sm))) { StageBox(stage, history) }
             }
             stage.landing?.let { shown ->
-                if (history) SideEffect { stage.landing = null } else key(shown.id) { Landing(shown.dark, stage.bubbles.lastOrNull()?.dark ?: shown.dark, stage.bubbles.size) { stage.landing = null } }
+                val lands = remember(shown.id) { stage.lands }
+                if (history || !lands) SideEffect { stage.landing = null } else key(shown.id) { Landing(shown.dark, stage.bubbles.lastOrNull()?.dark ?: shown.dark, stage.bubbles.size) { stage.landing = null } }
             }
         }
         Row(Modifier.padding(start = T.Space.md, end = T.Space.s, top = T.Space.sm, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {

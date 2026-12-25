@@ -109,6 +109,72 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertTrue(open().isOpen)
     }
 
+    /// The call that ran when the user left ended at a time nobody told.
+    func testAwayWhileACallEndsStartsThinkingAnew() {
+        let memory = PanelMemory()
+        func open(_ state: ToolRowState) -> TurnPanelModel {
+            TurnPanelModel(
+                working([call(1, .succeeded), call(2, state)]), memory: memory, clock: { self.time }, automatic: false)
+        }
+        _ = open(.running)
+        time.addTimeInterval(180)
+        XCTAssertEqual(open(.succeeded).idleSince, time)
+    }
+
+    /// Too short for a live view, but thinking starts after it all the same.
+    func testThinkingStartsAfterAQuickCall() {
+        let model = model(working([]))
+        time.addTimeInterval(60)
+        model.update(working([call(1, .succeeded)]))
+        after(0.5, model)
+        XCTAssertEqual(model.idleSince, time)
+    }
+
+    func testAChatKeepsItsPanelMemory() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-panel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = try await AppSession.open(
+            database: directory.appendingPathComponent("core.sqlite"),
+            notifier: MacNotifier(enabled: false), agentsEnabled: false)
+        let first = session.panelMemory(.chat("a"))
+        XCTAssertTrue(session.panelMemory(.chat("a")) === first)
+        XCTAssertFalse(session.panelMemory(.chat("b")) === first)
+        await session.close()
+    }
+
+    /// The first picture of a panel that comes back is already whole; of
+    /// what comes just now, the circle and the view are still on their way.
+    func testAPanelThatComesBackIsDrawnWholeAtOnce() throws {
+        func dark(_ model: TurnPanelModel) throws -> Int {
+            let view = NSHostingView(rootView: TurnPanel(model: model))
+            view.frame = NSRect(x: 0, y: 0, width: 600, height: model.height)
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .aqua)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            var count = 0
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 4) {
+                for x in stride(from: 0, to: rep.pixelsWide, by: 4) {
+                    if let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.9, color.brightnessComponent < 0.35 { count += 1 }
+                }
+            }
+            return count
+        }
+        let turn = working([call(1, .succeeded), call(2, .running)])
+        let back = try dark(model(turn))
+        let fresh = model(working([]))
+        fresh.update(turn)
+        after(0.1, fresh)
+        let arriving = try dark(fresh)
+        XCTAssertGreaterThan(back, 1_000, "the terminal is there")
+        XCTAssertLessThan(arriving, back / 2, "it is still opening")
+    }
+
     func testATurnThatEndsIsForgotten() {
         let memory = PanelMemory()
         let turn = working([])
@@ -455,6 +521,19 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertNil(panelView(h, row: 3))
         XCTAssertEqual(h.table.rect(ofRow: 3).height, 0, accuracy: 0.01)
         XCTAssertEqual(h.table.rect(ofRow: 5).maxY, end, accuracy: 0.1, "it stays where it was")
+    }
+
+    func testAPanelThatWasOffScreenGetsANewView() throws {
+        let h = TranscriptHarness(height: 900)
+        h.apply([reset(work(1...4, below: 4))])
+        let view = try XCTUnwrap(panelView(h, row: 3))
+        // As scrolling away does with a row.
+        view.removeFromSuperview()
+        Thread.sleep(forTimeInterval: 0.15)
+        h.table.reloadData()
+        h.layout()
+        let next = try XCTUnwrap(panelView(h, row: 3))
+        XCTAssertFalse(next === view, "it would play what it missed")
     }
 
     func testTheAnswerFollowsTheSummary() {

@@ -82,7 +82,7 @@ final class TurnPanelModel {
         let kept = memory.panel(of: activity)
         // The record of an earlier run starts as its pill.
         isOpen = activity.panel && activity.phase.isActive && kept?.isOpen != false
-        // Calls that came since then ended at a time nobody told.
+        // Calls that ran or came since then ended at a time nobody told.
         idleSince = kept.flatMap { $0.calls == activity.calls ? $0.idleSince : nil } ?? clock()
         let calls = activity.entries.filter { $0.kind != .narration }
         seen = Set(calls.map(\.seq))
@@ -99,7 +99,10 @@ final class TurnPanelModel {
 
     private func remember() {
         // A turn too small for a panel was never closed by the user.
-        memory.keep(.init(isOpen: isOpen || !activity.panel, idleSince: idleSince, calls: activity.calls), of: activity)
+        let idle = live == nil && waiting.isEmpty
+        memory.keep(
+            .init(isOpen: isOpen || !activity.panel, idleSince: idle ? idleSince : nil, calls: activity.calls),
+            of: activity)
     }
 
     private var now: TimeInterval { clock().timeIntervalSinceReferenceDate }
@@ -167,6 +170,8 @@ final class TurnPanelModel {
                     // Over already, and nothing to see.
                     add([first.entry], arrived: time)
                     waiting = []
+                    idleSince = clock()
+                    remember()
                 } else {
                     open([first.entry], at: time)
                 }
@@ -364,7 +369,8 @@ final class TurnPanelModel {
 final class PanelMemory {
     struct Panel: Equatable {
         var isOpen: Bool
-        var idleSince: Date
+        /// `nil` while a call ran.
+        var idleSince: Date?
         /// The turn's calls by then.
         var calls: UInt32
     }

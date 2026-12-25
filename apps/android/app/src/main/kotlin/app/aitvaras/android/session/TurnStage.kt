@@ -45,6 +45,10 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
 
     /** The live view on its way into its bubble. */
     var landing by mutableStateOf<Live?>(null)
+    private var landed = 0L
+
+    /** Whether [landing] just began. One from while the panel was the pill or off screen isn't played later. */
+    val lands get() = landing != null && now() - landed < NEW_FOR
 
     /** Since when no call runs. */
     var idleSince by mutableStateOf(memory.idleSince(activity) ?: now())
@@ -59,12 +63,13 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
             seen += call.seq
             if (activity.phase.isActive && call.state == ToolRowState.RUNNING) live = Live(live?.calls.orEmpty() + call, now()) else land(listOf(call), null)
         }
-        memory.idle(activity, idleSince)
+        remember()
     }
+
+    private fun remember() = memory.idle(activity, idleSince.takeIf { live == null && waiting.isEmpty() })
 
     fun update(next: TurnActivity) {
         activity = next
-        memory.idle(next, idleSince)
         val bySeq = next.entries.associateBy { it.seq }
         waiting = waiting.map { (entry, arrived) -> (bySeq[entry.seq] ?: entry) to arrived } +
             next.entries.filter { it.kind != ActivityKind.NARRATION && seen.add(it.seq) }.map { it to now() }
@@ -76,6 +81,7 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
             live = null
             waiting = emptyList()
         }
+        remember()
     }
 
     /** Moves the stage on. Returns whether there is more to come. */
@@ -88,8 +94,9 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
                 live = null
                 land(shown.calls, time)
                 idleSince = time
-                memory.idle(activity, time)
+                remember()
                 landing = shown
+                landed = time
             }
         } else if (first != null) {
             if (waiting.size > 1) open(time)
@@ -98,6 +105,8 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
                     // Over already, and nothing to see.
                     land(listOf(first.first), time)
                     waiting = emptyList()
+                    idleSince = time
+                    remember()
                 } else open(time)
             }
         }
@@ -132,7 +141,7 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
 class PanelMemory {
     private var turn: ULong? = null
     private var open = false
-    private var idle: Pair<UInt, Long>? = null
+    private var idle: Pair<UInt, Long?>? = null
 
     /** The core's row numbers are missing for older peers. */
     private fun key(activity: TurnActivity) = activity.startedMs ?: activity.first
@@ -144,10 +153,11 @@ class PanelMemory {
         if (begins(activity)) open = isOpen
     }
 
-    /** Since when no call runs. Calls that came since then ended at a time nobody told. */
+    /** Since when no call runs. Calls that ran or came since then ended at a time nobody told. */
     fun idleSince(activity: TurnActivity): Long? = idle?.takeIf { turn == key(activity) && it.first == activity.calls }?.second
 
-    fun idle(activity: TurnActivity, since: Long) {
+    /** [since] is null while a call runs. */
+    fun idle(activity: TurnActivity, since: Long?) {
         if (begins(activity)) idle = activity.calls to since
     }
 

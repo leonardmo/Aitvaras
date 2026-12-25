@@ -79,7 +79,7 @@ interface RowActions {
     val filesStayOn: String?
 
     /** How the chat's running turn shows its panel. */
-    val panels: PanelMemory? get() = null
+    val panels: PanelMemory
 }
 
 @Composable
