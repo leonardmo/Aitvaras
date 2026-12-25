@@ -138,8 +138,8 @@ harnesses the user adds. Claude Code and Codex stay as they are.
   pipe or `<` gives it input: `sqlite3 app.db` does whatever the input says.
 - **A known read never sets or evaluates a variable.** The shell's own builtins
   on the parser's list, such as `printf`, `test` and `[`, count as reads only
-  with options that are known to be harmless, as `find` does already. Anything
-  else asks.
+  with options and format letters that are known to be harmless, as `find` does
+  with its options already. Anything else asks.
 - **Never matched:** substitutions, variables, globs, braces (`{a,b}`),
   assignments in front (`PATH=. npm test`), here-documents, here-strings,
   functions, loops, subshells, background commands (`&`), redirects to or from a
