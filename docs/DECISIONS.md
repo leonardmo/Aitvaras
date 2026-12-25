@@ -62,7 +62,7 @@ written in Swift now would have to be carried over again later.
   stay on, because fetching a page isn't sending the user's data to a cloud
   model. Web access has a switch of its own (D36).
 - Data scopes decide what a cloud model may see. Some scopes default to local
-  models only, for example sensitive memory (D21).
+  models only, for example sensitive memory (D20).
 - A paid, hosted server that behaves like the self-hosted one is a later idea,
   not a plan.
 
@@ -1115,7 +1115,7 @@ user's own files and is never copied into memory.
   the user lifts it. A chat with a local model and web access starts without
   them and asks the user once when it needs them, because one could end up in
   a search or an address. A chat that has received one, or text
-  from such a chat, is restricted: nothing of it reaches a cloud model, the
+  from such a chat, is restricted: nothing of it, memories saved from it included, reaches a cloud model, the
   Aitvaras chat included, until the user lifts it
   ([features/local-models.md](features/local-models.md), "Restricted chats").
 - **Synced** through the op log (D8), the same on every device. Search

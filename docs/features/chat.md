@@ -45,6 +45,10 @@ issues from that app that are still wanted.
       queues. Wake-ups the old agent set are fired by the core on the new
       one. Mode, Plan, the chat's folder or worktree, attachments, grants,
       the sandbox and the gateway's MCP servers stay with the chat.
+      Exception: Pi keeps the sandbox in Full access and other agents don't,
+      so changing between Pi and another agent in Full access must never
+      leave it without the user's own choice
+      ([local-models.md](local-models.md), "Full access").
     - While a switch is pending, a quiet line above the editor says how
       much the new backend catches up on, and whether that is over budget.
       The Model chip's menu marks backends with a session in this chat

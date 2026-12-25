@@ -294,17 +294,17 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **Local-only mode leaves both on:** it is about models and agents, not about
   the internet. The switch says so, and that a search sends its words to the
   search service. Web access has its own off switch.
-- **Reading the web adds no questions.** No extra cards or limits follow after a
-  chat has read a page or a file. What a command may then do is decided as
-  always: by the sandbox, the mode and the reviewer. Weaker models do follow
-  planted instructions at times (research note), and these three are what holds
-  then.
+- **Reading the web adds no questions** in project chats. The Aitvaras chat
+  keeps its own rule (D2). No extra cards or limits follow after a chat has read
+  a page or a file. What a command may then do is decided as always: by the
+  sandbox, the mode and the reviewer. Weaker models do follow planted
+  instructions at times (research note), and these three are what holds then.
 - **Sensitive memories and the web:** a local chat with web access starts
   without sensitive memories, because it could put one into a search or an
   address.
   - When it needs one, Aitvaras asks once per chat. Yes makes them available
-    in this chat. No holds for the chat, and the agent learns only that
-    there is no such memory.
+    in this chat. No holds for the chat, also if web access is turned off
+    later, and the agent learns only that there is no such memory.
   - Only the user can answer, in every mode.
   - Other memories aren't affected, and with web access off nothing is asked.
   - **Proposal:** when web access is turned on for a chat that already has
@@ -315,24 +315,32 @@ run commands as well. So Aitvaras decides what each launch loads:
 
 A chat that has received a sensitive memory may repeat it in any message, title
 or summary. Sensitive memories never reach a cloud model (D20), so neither does
-such a chat. It is **restricted**, with or without web access.
+such a chat. It is **restricted**, with or without web access. **Proposal:** so
+is a chat on a local model that saves a sensitive memory or flags one, because
+the user's own words about it are in the chat.
 
 **The rule:** no text of a restricted chat reaches a model that counts as cloud,
 whichever way it would get there. **Proposal** for how:
 
 - **Its own model:** a cloud model can't be picked there. The app offers a new
-  chat without a handover.
+  chat without a handover. This is checked at every send too, for a switch that
+  was already waiting and for a model that no longer counts as local.
 - **Every agent on a cloud model** is kept out, in the project and in the
   Aitvaras chat: lists, search, reading, messages from it and briefs. The agent
-  sees only that there is a hidden chat.
+  sees only that there is a hidden chat. Local agents see the same in lists,
+  until they read the chat, so that a title alone doesn't restrict theirs.
 - **Jobs about it** (title, summary, reviewer, memory) use a local model.
-- **It passes on.** A chat that gets text of a restricted one is restricted
-  too: Continue Here, a fork, a Move, reading it, a message or a brief from it. If
+- **It passes on.** A chat that gets text of a restricted one is restricted too:
+  Continue Here, a fork, a Move, reading it, a message or a brief from it. If
   that chat has web access and no yes yet, the user is asked the same question
   first; without a yes it gets nothing.
-- **The mark travels** with the chat to its mirrors and copies, and a device that
-  can't apply it doesn't get them.
+- **Memories keep the flag.** What a restricted chat saves or changes is
+  sensitive unless the user decides otherwise, and a memory that replaces or
+  merges a sensitive one is sensitive too.
+- **The mark travels** with the chat to its mirrors and copies, and a device
+  that can't apply it doesn't get them.
 - **Only the user** can lift it for a chat, after a warning.
 
-Not covered: what the agent writes into the project's files, commits, or a
-memory it doesn't flag as sensitive.
+Not covered: what the agent writes into the project's files and commits, and
+what it sends out where the user let it: outside the sandbox, or through an MCP
+server's tool. The warning for leaving the sandbox says so.

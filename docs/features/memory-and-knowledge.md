@@ -80,7 +80,9 @@ searching.
   asks the user once per chat when it needs one
   ([local-models.md](local-models.md), "Web access"). A chat that has received
   one is restricted to local models (same page, "Restricted chats").
-- **Only the user** can take the flag off, at any time.
+- **Only the user** can take the flag off, at any time. A memory that replaces
+  or merges a sensitive one keeps it, and so does anything saved from a
+  restricted chat ([local-models.md](local-models.md), "Restricted chats").
 
 ### Staying small
 
