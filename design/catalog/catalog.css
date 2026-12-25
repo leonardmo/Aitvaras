@@ -254,7 +254,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* ---------- composer ---------- */
 .composer {
   position: absolute; z-index: 5; left: 16px; right: 16px; bottom: 14px; margin: 0 auto;
-  max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px);
+  max-width: round(calc(var(--chat-size) * var(--chat-ratio-column-width)), 1px);
   border-radius: var(--radius-lg); padding: 10px 8px 8px 14px;
 }
 /* Focus has no ring on the composer: the caret shows where you type. */
@@ -263,8 +263,12 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .composer .editor { min-height: var(--composer-editor-min); font-size: var(--chat-size); line-height: round(calc(var(--chat-size) * var(--chat-ratio-line-height)), 1px); padding: 2px 0 6px; }
 .composer .editor .placeholder { color: var(--color-text-tertiary); }
 .composer .controls-row { display: flex; align-items: center; gap: 6px; }
-/* Nothing in the row shrinks; only the spacer gives way. See fitComposer. */
+/* Only the spacer gives way, then long names. See fitComposer. */
 .composer .controls-row > * { flex: none; }
+.composer .controls-row > .chip:has(> .chip-name) { flex: 0 1 auto; }
+.composer .chip-name { flex: 0 1 auto; min-width: 0; overflow-x: clip; overflow-y: visible; text-overflow: ellipsis; }
+/* Room for Send while a turn runs, so typing changes nothing but Stop's place. */
+.composer .send-room { width: var(--composer-send-size); }
 .composer .controls-row > .grow { flex: 1 1 0; min-width: 0; }
 .composer .usage-mini { display: none; }
 .composer.compact-usage .usage, .composer.compact-usage .context-pill:has(~ .usage-mini) { display: none; }
@@ -467,7 +471,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .act-frame .transcript { position: absolute; inset: 0; }
 .act-frame .scroller { padding-bottom: 130px; }
 .act-frame .after-panel:empty { display: none; }
-.dock { position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto; max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px); display: flex; flex-direction: column; gap: 8px; }
+.dock { position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto; max-width: round(calc(var(--chat-size) * var(--chat-ratio-column-width)), 1px); display: flex; flex-direction: column; gap: 8px; }
 .dock .composer { position: relative; left: auto; right: auto; bottom: auto; max-width: none; margin: 0; width: 100%; }
 .live-panel { position: relative; isolation: isolate; height: 404px; display: flex; flex-direction: column; border-radius: var(--radius-lg); overflow: hidden; contain: layout paint; }
 .live-panel::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--color-state-finished-tint); opacity: 0; transition: opacity var(--duration-slow) var(--easing-standard); }

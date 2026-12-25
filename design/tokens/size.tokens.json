@@ -162,6 +162,10 @@
       "$value": "40px",
       "$description": "Send and Stop."
     },
+    "nameMin": {
+      "$value": "64px",
+      "$description": "How far a long device or model name in the row is shortened before the usage folds."
+    },
     "usageMiniWidth": {
       "$value": "64px",
       "$description": "The compact usage figure (mini capsule)."

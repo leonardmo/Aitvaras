@@ -100,6 +100,7 @@
   --layout-instructions-height: 96px;
   --composer-editor-min: 38px;
   --composer-send-size: 40px;
+  --composer-name-min: 64px;
   --composer-usage-mini-width: 64px;
   --composer-auto-grow-min: 94px;
   --composer-auto-grow-max: 320px;
@@ -135,7 +136,6 @@
   --chat-ratio-heading-spacing: 1.2;
   --chat-ratio-column-width: 61.5;
   --chat-ratio-code-size: 0.92;
-  --chat-ratio-composer-width: 54;
   --duration-fast: 120ms;
   --duration-standard: 200ms;
   --duration-slow: 320ms;
