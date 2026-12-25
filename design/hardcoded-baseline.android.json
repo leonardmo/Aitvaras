@@ -18,7 +18,7 @@
   "chat/DecisionCards.kt": 7,
   "chat/MarkdownView.kt": 8,
   "chat/TranscriptRows.kt": 5,
-  "chat/TurnPanel.kt": 65,
+  "chat/TurnPanel.kt": 66,
   "chat/Usage.kt": 10,
   "chats/ChatsScreen.kt": 12,
   "chats/MoveSheet.kt": 1,

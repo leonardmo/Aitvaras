@@ -608,7 +608,7 @@ private fun History(entries: List<ActivityEntry>, earlier: String?) {
             )
             Box(Modifier.size(16.dp, 18.dp), contentAlignment = Alignment.Center) {
                 if (says) Box(Modifier.size(6.dp).background(T.Gradient.dusk().diagonal(), CircleShape))
-                else Box(Modifier.size(16.dp).background(T.Color.Fill.pressed(), CircleShape), contentAlignment = Alignment.Center) { Symbol(symbolOf(entry.kind, entry.name)) }
+                else Box(Modifier.size(16.dp).background(T.Color.Fill.pressed(), CircleShape), contentAlignment = Alignment.Center) { Symbol(symbolOf(entry.kind, entry.name), size = 11.dp) }
             }
             val state = entry.state?.takeIf { it != ToolRowState.SUCCEEDED && it != ToolRowState.RUNNING }?.word
             Text(
