@@ -19,6 +19,10 @@ component's own spec, which the Mac app follows too.
   an animation the choreography names uses its track, `AitvarasMotion`),
   symbols from `design/scripts/android-symbols.mjs`.
 
+A change to what the user sees starts in the spec and reaches the Mac app too,
+or the PR says `Not on Mac: #<issue>` (`AGENTS.md`, "One design, every app").
+For something new on the screen, look first at how the Mac shows it.
+
 ## Commands
 
 - `make bindings-android` builds the core and its bindings (needs the NDK).
