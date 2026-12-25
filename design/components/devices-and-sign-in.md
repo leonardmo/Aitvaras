@@ -17,12 +17,40 @@ Groups, top to bottom, each only where it applies:
    on that device. On This Mac its row has Licenses…, a sheet with the license of
    Pi and of everything compiled into it. The phone shows no licenses, because
    it carries no Pi; a server keeps them in a file next to its own.
-3. **Notifications.**
-4. **Other devices:** whether they may use this one, and where it is reachable.
-5. **Activity:** how long entries are kept, Clear….
-6. **Unpair…** (destructive, asks first); not on this Mac.
+3. **Model servers:** see below.
+4. **Notifications.**
+5. **Other devices:** whether they may use this one, and where it is reachable.
+6. **Activity:** how long entries are kept, Clear….
+7. **Unpair…** (destructive, asks first); not on this Mac.
 
 Offline: a bar says since when, and its settings are greyed.
+
+## Model servers
+
+The servers on that device whose models its chats can use
+(`docs/features/local-models.md`, "Model servers"). The group is there where Pi
+came with Aitvaras. One row each:
+
+- **Label:** the name. **Hint:** what it is and how it stands, then the address:
+  "Ollama, 4 models, http://127.0.0.1:11434". While it doesn't answer, why, in
+  its place; the first time "Checking…".
+- **Counts as cloud:** a second sentence in the hint, and where the user's word
+  can change that, a button **My Own Machine…**. It asks first: "Does “Name” run
+  on your own machine?", with what follows from it (its models count as local,
+  so they can get sensitive memories) and when to say no (it passes requests on
+  to a service). The button in the dialog is **Yes, It's Mine**.
+  - confirmed in another network: "Counts as cloud in this network."
+  - on the internet: "On the internet, so its models count as cloud." No button.
+- **Menu (•••):** Remove…, and for a confirmed one **No Longer My Own Machine**.
+  Removing asks first and says that its chats stay and need another model.
+- **Last row:** **Add Server…**, a sheet with the address and an optional name.
+  Its hint says what works: "Ollama, LM Studio, llama.cpp or another server with
+  an OpenAI-compatible address." What is wrong with an address shows in the
+  sheet, which stays open.
+- **A running Ollama** on a device's own usual address is in the list without
+  setup, once. Removed, it stays away until the user adds it.
+- The phone shows the group on the page of each device it may use. A tap on a
+  row opens a sheet with what the Mac has in the menu and the button.
 
 ## Add device
 

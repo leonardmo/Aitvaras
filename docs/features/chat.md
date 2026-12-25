@@ -249,7 +249,10 @@ issues from that app that are still wanted.
     starts the other agent on its own model. The Model setting also takes
     the CLI's aliases (`opus`), pinned when a chat starts. Switching the agent
     in a running chat carries a catch-up handover (Transcript, above).
-    Not built yet: accounts and local models.
+    Accounts have a row each (#344). Local models are one entry, by model
+    server ([local-models.md](local-models.md), "Model servers", #511);
+    the local-only switch, which hides what counts as cloud, is #516, and
+    models of a paired device in a chat that runs here are #519.
   - For a chat on another device, the chip offers that device's lists:
     the status report of a device that runs chats for others (the server)
     carries the models of the CLIs it found, and
@@ -905,7 +908,7 @@ concrete models and efforts. Five-hour and weekly observations include
 resets when known. Passed resets and offline observations are stale.
 The CLIs expose no reliable shared account identifier here, so group
 observations by provider and never add capacity across devices.
-The local model list stays empty until a local agent can accept a chat.
+Workers don't run on local models yet, so none is listed.
 An offline device can be selected from its last response in this session.
 
 An approved start waits on the creator's device and can be cancelled

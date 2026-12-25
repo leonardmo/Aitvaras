@@ -150,6 +150,11 @@ The one entry for everything the user wants done.
   another list, except models and devices beyond the first three. In Full access
   the mode icon is the risk chip with the minutes left, and the sheet says when
   it ends and has **Add an Hour**.
+- **Local models** are the last choice next to the agents. Their tiles stand
+  under the name of their server, with the context or "Not running" as the
+  second line; one that can't run a chat is greyed with the reason, and a server
+  that doesn't answer has one line that says so. **Add server** opens the
+  device's page (`composer.md`, "Pickers").
 - Return makes a new line; Send is the button.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
   chip with its name, kind and size, pictures too. HEIC pictures become JPEG,
@@ -157,7 +162,8 @@ The one entry for everything the user wants done.
 - **Device** in the settings sheet of a running chat moves the chat there
   (the Move sheet of `devices-and-sync.md`, "Moving a chat").
 - **Usage** opens a sheet with each limit, a tick for how much of its time has
-  passed, and the context.
+  passed, and the context. On a local model it has the context and how fast the
+  last answer was.
 
 ## Projects
 
