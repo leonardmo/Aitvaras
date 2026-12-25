@@ -27,9 +27,11 @@ required-features = ["bindgen"]
 [dependencies]
 aitvaras-model.workspace = true
 aitvaras-peer.workspace = true
+aitvaras-sandbox.workspace = true
 aitvaras-viewmodels = { workspace = true, features = ["ffi"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uniffi.workspace = true
 
 [dev-dependencies]
+aitvaras-sandbox = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

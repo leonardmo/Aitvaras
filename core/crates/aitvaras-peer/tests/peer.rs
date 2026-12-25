@@ -350,6 +350,44 @@ async fn an_update_waits_for_a_card_and_a_replayed_answer_runs_nothing_twice() {
     assert!(matches!(err, ProtocolError::Remote(_)), "{err}");
 }
 
+/// Attack: a device in a phone's list asks it to approve a card and to
+/// update. A phone can't be used, whatever its list says (D35).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_cant_be_used_takes_no_answer_and_no_update() {
+    let net = MemoryNetwork::new();
+    let (phone, _rx) = node(&net, 1);
+    let (mac, _rx_mac) = node(&net, 2);
+    pair(&mac, &phone).await;
+    let serving = |usable| {
+        let (store, engine) = (phone.store.clone(), phone.engine.clone());
+        PeerServer::new(store, engine, Arc::new(Host)).usable(usable)
+    };
+    let ask = async |server: &PeerServer, request: Request| {
+        let body = Envelope::new(request).encode();
+        let reply = server.handle(mac.mesh.local_id(), &body).await;
+        let reply: Envelope<Response> = serde_json::from_slice(&reply).expect("reply");
+        reply.body
+    };
+    // The list does let it in: only what kind of device this is says no.
+    let Response::CardCreated { card } = ask(&serving(true), Request::StartUpdate).await else {
+        panic!("no card");
+    };
+    let phone_serves = serving(false);
+    let decide = Request::Decide {
+        card,
+        approve: true,
+    };
+    for request in [decide, Request::StartUpdate] {
+        let reply = ask(&phone_serves, request).await;
+        assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
+    }
+    assert_eq!(phone.update.runs(), 0);
+    let Response::Status(report) = ask(&phone_serves, Request::Status).await else {
+        panic!("no status");
+    };
+    assert_eq!(report.may_use, Some(false));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_different_major_version_syncs_nothing() {
     let net = MemoryNetwork::new();

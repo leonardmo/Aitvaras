@@ -136,7 +136,7 @@ pub async fn peer(net: &MemoryNetwork, name: &'static str) -> Peer {
         } else {
             aitvaras_viewmodels::DeviceRole::Screen
         },
-        serve_screens: name == "Server",
+        serve_screens: true,
     })
     .unwrap();
     Peer { core, mesh, dir }

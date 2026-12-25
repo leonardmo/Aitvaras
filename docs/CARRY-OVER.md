@@ -136,8 +136,8 @@ marked `→ #n` moved into a new issue for the rewrite.
   again without restart, detected version, sign-in, distinct messages for
   missing / signed out / incompatible. Local chat stays usable meanwhile.
   Tests with fake binaries.
-- [ ] **Per-task model assignment and local model sources** (#20): MLX,
-  Ollama, LM Studio as sources. Assign provider + model per task (local
+- [ ] **Per-task model assignment and local model sources** (#20): Ollama,
+  LM Studio, llama.cpp as sources. Assign provider + model per task (local
   coding, assistant and routines, embeddings, voice). Avoid holding the same
   model twice in two formats where possible.
 - [ ] **Quiet background work** (#13): on by default. Duty-cycled decoding,

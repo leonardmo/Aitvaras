@@ -35,8 +35,8 @@ core/                     Rust workspace
     aitvaras-commands/    warnings about shell commands (D30)
     aitvaras-policy/      risk levels, grants, approvals, activity log, proposals
     aitvaras-tools/       tool registry, capability routing (local or remote), MCP gateway
-    aitvaras-agents/      agent trait, built-in agent loop; adapters: claude, codex, copilot, opencode, acp
-    aitvaras-models/      model router, engine trait (local engines are app capabilities)
+    aitvaras-agents/      agent trait, built-in agent loop; adapters: claude, codex, pi, acp (Copilot, harnesses the user adds)
+    aitvaras-models/      model router, engine trait (local engines are app capabilities, on Mac and Linux a llama.cpp server)
     aitvaras-memory/      (later) episodes, profiles, entities, consolidation; the
                           memories themselves are in aitvaras-store
     aitvaras-knowledge/   folder indexing, chunking, retrieval
@@ -104,7 +104,7 @@ app.
 - Each adapter declares a capability table (D12). The chat layer reads it to
   pick the native or the generic version of each feature.
 - CLI adapters run on peers that have the `ProcessRunner` capability and the
-  CLI installed.
+  CLI installed; Pi comes with Aitvaras (D12).
 
 **Triggers are shared infrastructure.** The core has one trigger system:
 schedule, file change, app event, device event and incoming HTTP. Chat

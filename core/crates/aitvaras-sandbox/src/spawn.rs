@@ -161,8 +161,24 @@ pub fn default_signals(command: &mut std::process::Command) -> &mut std::process
     unsafe { command.pre_exec(reset) }
 }
 
+/// Makes a write to a pipe or socket whose reader is gone an error
+/// (`BrokenPipe`) instead of the end of this process (#542). Rust's own
+/// `main` does this at start, but a native app's `main` isn't Rust's, and
+/// an agent CLI or MCP server can exit at any moment. Call it before
+/// anything is spawned. The programs started from here still get the
+/// default: from this module's spawn, from [`default_signals`], and from
+/// std's `Command` by itself.
+#[allow(unsafe_code)]
+pub fn ignore_broken_pipes() {
+    // SAFETY: only sets the signal to be ignored; no handler runs.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+}
+
 /// For tests of every spawn path: makes this process ignore the signals a
-/// child would inherit as ignored ([`IGNORED_SCRIPT`]).
+/// child would inherit as ignored ([`IGNORED_SCRIPT`]). SIGPIPE is among
+/// them in every host ([`ignore_broken_pipes`]).
 #[cfg(any(test, feature = "testing"))]
 #[allow(unsafe_code)]
 pub fn ignore_signals() {
@@ -170,6 +186,7 @@ pub fn ignore_signals() {
         libc::SIGHUP,
         libc::SIGINT,
         libc::SIGQUIT,
+        libc::SIGPIPE,
         libc::SIGTERM,
         libc::SIGUSR1,
     ] {
@@ -180,11 +197,22 @@ pub fn ignore_signals() {
     }
 }
 
+/// For tests: gives this process the SIGPIPE of an app whose `main` isn't
+/// Rust's, which ends it at the first write to a closed pipe.
+#[cfg(any(test, feature = "testing"))]
+#[allow(unsafe_code)]
+pub fn default_broken_pipes() {
+    // SAFETY: only sets the signal to its default; no handler runs.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
 /// For the same tests: a shell script that prints the name of each signal
 /// of [`ignore_signals`] that is still ignored in it, on one line, and
 /// nothing else (dash reports each killed command on stderr).
 #[cfg(any(test, feature = "testing"))]
-pub const IGNORED_SCRIPT: &str = "{ for s in HUP INT QUIT TERM USR1; do \
+pub const IGNORED_SCRIPT: &str = "{ for s in HUP INT QUIT PIPE TERM USR1; do \
      /bin/sh -c 'kill -s \"$0\" $$; printf \"%s \" \"$0\"' $s; done; } 2>/dev/null; true";
 
 /// Starts `command`. On macOS, disclaimed (see the module docs).
@@ -479,7 +507,7 @@ mod platform {
             let mut set: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut set);
             check(libc::posix_spawnattr_setsigmask(&mut attrs.attr, &set))?;
-            // Whatever Aitvaras ignores (Rust does SIGPIPE), the agent gets
+            // Whatever Aitvaras ignores (SIGPIPE, always), the agent gets
             // the default. These two always have it.
             libc::sigfillset(&mut set);
             libc::sigdelset(&mut set, libc::SIGKILL);
@@ -612,6 +640,19 @@ mod tests {
         stdout.read_to_string(&mut out).await.unwrap();
         assert_eq!(out, "", "still ignored");
         assert!(child.wait().await.unwrap().success());
+    }
+
+    /// Programs started with std's `Command` alone (git, gh) take no
+    /// [`default_signals`]: std itself gives them SIGPIPE's default.
+    #[test]
+    fn a_plain_command_starts_with_the_default_sigpipe() {
+        ignore_signals();
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -s PIPE $$"])
+            .status()
+            .unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(libc::SIGPIPE));
     }
 
     #[tokio::test]

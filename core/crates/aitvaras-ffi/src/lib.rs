@@ -196,6 +196,8 @@ impl AitvarasCore {
         options: CoreOptions,
         notifications: Arc<dyn NotificationSink>,
     ) -> Result<Arc<Self>, OpenError> {
+        // First: every app comes through here, and none has Rust's `main`.
+        aitvaras_sandbox::spawn::ignore_broken_pipes();
         let database = AppDatabase::prepare(std::path::Path::new(&options.db_path))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -1443,8 +1445,12 @@ impl AitvarasCore {
             name: device_name,
             version: app_version,
         });
-        self.run(async move { core.connect_devices(keys, peers_path.into(), info).await })
-            .await
+        let usable = can_be_used(std::env::consts::OS);
+        self.run(async move {
+            core.connect_devices(keys, peers_path.into(), info, usable)
+                .await
+        })
+        .await
     }
 
     /// The app went off the screen for a while (`true`) or is back on it.
@@ -1546,6 +1552,11 @@ impl AitvarasCore {
         self.run(async move { core.list_folder(path, hidden).await })
             .await
     }
+}
+
+/// A phone uses other devices and can't be used itself (D35).
+fn can_be_used(os: &str) -> bool {
+    !matches!(os, "android" | "ios")
 }
 
 /// What this app tells paired devices about itself.
@@ -2182,5 +2193,17 @@ impl MarkdownStream {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .update(&text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_can_be_used_and_a_phone_cant() {
+        assert!(can_be_used("macos"));
+        assert!(!can_be_used("android"));
+        assert!(!can_be_used("ios"));
     }
 }

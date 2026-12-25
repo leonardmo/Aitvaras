@@ -37,7 +37,7 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 | Unit | pure logic per crate | `cargo nextest` | every PR |
 | Property | sync convergence (any order of operations → same state), HLC ordering, merge idempotence, policy invariants (no write without the right risk path) | `proptest` | every PR (bounded cases); weekly (many cases) |
 | Snapshot | view-model states, generated prompts and handover text, protocol messages | `insta` | every PR |
-| Agent adapters | stream parsing and control flow against **recorded CLI sessions** (Claude, Codex, Copilot, opencode) | recorded fixtures replayed by a stub process | every PR |
+| Agent adapters | stream parsing and control flow against **recorded CLI sessions** (Claude, Codex, Pi, Copilot) | recorded fixtures replayed by a stub process | every PR |
 | Multi-peer | pairing, sync, Move, mirrors, remote capability calls, partitions | in-memory mesh, simulated clock | every PR |
 | Fuzz | protocol decoders, CLI stream parsers, Markdown/attachment inputs | `cargo-fuzz` | weekly, time-boxed |
 | App build + unit | Swift/Kotlin adapters, generated bindings, capability implementations | Xcode, Gradle | PRs that touch that app or the FFI surface |

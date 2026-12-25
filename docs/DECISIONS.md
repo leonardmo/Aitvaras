@@ -34,10 +34,10 @@ one (D5).
   projects, chats, memory, mail and calendar, answers, proposes setup changes,
   and delegates work into project chats.
 - **It executes nothing in projects itself.** Delegations and proposals are
-  cards the user clicks. The core enforces a taint rule: once untrusted
-  content is in its context, every action beyond reading needs a click.
-  Reason: one agent that combines all private data, untrusted input and the
-  power to act is what prompt injection needs.
+  cards the user clicks. Beyond that, the user decides how to use it: reading
+  mail or a page adds no extra clicks, with any model. Because this one agent
+  combines all private data, text from outside and the power to act, which is
+  what prompt injection needs, the app warns about it (D19).
 → [features/dispatcher.md](features/dispatcher.md), [features/projects.md](features/projects.md)
 
 ### D3: Clean-slate rewrite ✅
@@ -62,7 +62,7 @@ written in Swift now would have to be carried over again later.
   stay on, because fetching a page isn't sending the user's data to a cloud
   model. Web access has a switch of its own (D36).
 - Data scopes decide what a cloud model may see. Some scopes default to local
-  models only, for example sensitive memory (D21).
+  models only, for example sensitive memory (D20).
 - A paid, hosted server that behaves like the self-hosted one is a later idea,
   not a plan.
 
@@ -139,9 +139,10 @@ the phone or read the Mac's calendar.
 - Per device and per capability: always / ask / never. Per project: which
   devices a chat may run on and whose capabilities it may use.
 - **Local models are a capability too** (`inference`). A chat can use a
-  model on another device (MLX on the Mac, a model server on the Linux box)
+  model on another device (a model server on the Mac or the Linux box)
   without running there; only the prompts cross the mesh, and nothing
-  changes on that device. They count as local models (D4, D20). Cloud
+  changes on that device. Whether one counts as local (D4, D20) is
+  D15's rule. Cloud
   agents always run where the chat runs: using them from another device
   without its files has no use.
 - **Agents know where they run:** a one-line note per turn (device, OS,
@@ -195,14 +196,16 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   pairing window is open, stream and size limits per connection.
 - **Listening.** Phones never listen; they connect outward, and the other
   side answers over that connection. The server listens. A Mac listens only
-  while other devices need to reach it: no server among them, its own
-  pairing window is open, it waits for the user's OK itself, or a device
-  that paired there hasn't heard yet that it is in. A device turned down
-  while offline never hears it and keeps waiting until the user stops the
-  waiting there: every app offers Stop Waiting on a device that waits,
-  which forgets the devices it paired with on itself only and records no
-  removal. By default a listener is reachable on all networks with no
-  setup (safe, see above).
+  while other devices need to reach it: no server among them, a device with
+  a screen may use it (D35), its own pairing window is open, it waits for
+  the user's OK itself, or a device that paired there hasn't heard yet that
+  it is in. Using a Mac takes a connection to it: a server passes on only
+  what syncs, so beside a server the yes had no effect without this. A
+  device turned down while offline never hears it and keeps waiting until
+  the user stops the waiting there: every app offers Stop Waiting on a
+  device that waits, which forgets the devices it paired with on itself
+  only and records no removal. By default a listener is reachable on all
+  networks with no setup (safe, see above).
   The user can restrict it to chosen addresses: the app lists the device's
   addresses with labels (local network, likely VPN, public), so no lookup is
   needed. The port is random on first start and can be changed in settings.
@@ -283,7 +286,9 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     trusted before the upgrade, claim then to have a screen. It can tell
     another device that it was removed without removing it: that device
     then shows "Removed" and its own removals stay on it, while every other
-    device still lists it. Pairing it again brings it back.
+    device still lists it. A Mac told so also takes no new connections from
+    the others; those it has or makes itself go on. Pairing it again brings
+    it back.
 - **No discovery.** Addresses come from the pairing link, a manual entry or
   the user's VPN, and paired devices tell each other new addresses over the
   mesh. Nothing announces Aitvaras or a device name to the network, not on
@@ -363,7 +368,8 @@ format (UUIDv7) and ownership and version fields from the start.
 - **Aitvaras's transcript is the only record of a chat.** An agent's native
   session files are used to resume and fork, never to fill in or correct the
   transcript.
-- A chat can switch provider at any time. The next Send carries a bounded,
+- A chat can switch provider at any time, except a restricted one to a cloud
+  model (D20). The next Send carries a bounded,
   acknowledged catch-up of what the new provider missed.
 
 → [features/chat.md](features/chat.md), [features/devices-and-sync.md](features/devices-and-sync.md)
@@ -372,29 +378,37 @@ format (UUIDv7) and ownership and version fields from the start.
 - Aitvaras knows a list of agents:
   - **The built-in agent:** a small agent loop in the core that works with any
     model.
-  - **External agents:** Claude Code, Codex, GitHub Copilot, opencode for local
+  - **External agents:** Claude Code, Codex, GitHub Copilot, Pi for local
     coding, others.
 - **For each job the user picks the backend:** chat, voice, mail triage,
   memory consolidation, scheduled work. If the chosen backend isn't available
   (offline, iOS, local-only mode), the built-in agent takes over.
 - **The built-in agent is not a coding harness.** It's for assistant work,
   voice, background jobs, devices without CLI agents, and local-only mode.
-  Local coding uses an open-source harness (opencode) as an external agent,
-  sandboxed to the project folders. Building a second coding harness stays
-  rejected.
-- **External agents run over their most complete native interface:**
+  Building a second coding harness stays rejected.
+- **Local coding uses an open-source harness** as an external agent. Pi is the
+  default and ships with Aitvaras. It was compared with Goose on the same tasks
+  and planted instructions: equal quality with a strong model, more control and
+  fewer tokens with Pi. Pi has no approvals of its own, so Aitvaras
+  adds a gate that asks the core before every call.
+- **Aitvaras's own agent interface sets the features.** Each harness it ships
+  gets a full adapter over that harness's most complete native interface:
   - Claude Code: stream-json plus its control protocol.
   - Codex: `app-server`.
-  - Copilot: ACP.
-  - opencode: its HTTP API.
-  ACP is the fallback for agents with nothing better.
+  - Pi: its RPC mode.
+  - Copilot: ACP, which is its native interface.
+- **ACP is otherwise only for harnesses the user adds** (#521, later). They get
+  the same modes, because limits would make them useless. ACP doesn't make a
+  harness ask, so how D14 treats one that doesn't is decided with that issue.
+  They can't power the Aitvaras chat without tool lockdown.
 - **Every chat feature has a generic version that works with every agent.** A
   native version is only an upgrade. When it fails, Aitvaras falls back to the
   generic version with a quiet note in the chat.
 - **Each agent declares what it supports in one capability table.** There are
   no scattered per-provider checks.
 
-→ [features/agents.md](features/agents.md)
+→ [features/agents.md](features/agents.md),
+[features/local-models.md](features/local-models.md)
 
 ### D13: Logins and keys 🔍
 - External agents use the user's own subscription logins through their
@@ -456,7 +470,8 @@ format (UUIDv7) and ownership and version fields from the start.
     an agent doing harm. It ends after a set time, 60 minutes by default
     (Settings → Chats): at the end of the turn running then, the chat goes
     back to the mode it had before, or to the project's default if it
-    started in Full access.
+    started in Full access. With Pi, the harness for local models, it stops
+    the questions but keeps the sandbox (D31).
   - Plan is not a mode but a separate toggle (#133).
 - **Risk levels are marks:** `read`, `reversibleWrite` (a change) and
   `confirmable` (critical). Aitvaras's own tools declare theirs. For an MCP
@@ -482,7 +497,10 @@ format (UUIDv7) and ownership and version fields from the start.
   covers that tool by name in the project (all of `claude.Bash`, say), not
   one command. Narrower grants push people to Full access or to clicking
   through without reading; explanations and warnings (D30) are what help
-  them judge a request.
+  them judge a request. **Exception:** a harness without a reviewer, such as Pi,
+  gets a grant for one exact command instead (D33). There nothing else would
+  judge the next command. The list is matched before the policy, like known
+  reads, so the policy still never reads a command (#104).
 - Each chat's mode is chosen in the composer and applies to the agent's own
   tools and to MCP tools through the gateway alike; MCP servers have no
   mode of their own, only on/off per project. In a chat, Ask asks for file
@@ -537,12 +555,13 @@ command comes with something they can judge.
   deleting a branch or tag on a remote, and pushing rewritten history. A
   fixed rule never misses what it lists; the reviewer covers what no rule
   can see.
-- **Without a reviewer model** (local-only with no capable local model, or
-  the reviewer turned off) Auto falls back to the rules: each part of a
+- **With the reviewer turned off** Auto falls back to the rules: each part of a
   compound command (`a && b | c`) is checked on its own, and a part with a
   warning makes the call critical. The rules are seatbelts against
   mistakes, labelled as such, not a security boundary: the sandbox is the
-  boundary, and an opaque script can pass them.
+  boundary, and an opaque script can pass them. A harness that has no reviewer
+  at all, such as Pi, is stricter (D33): a list of bad things misses what
+  nobody listed.
 - **An explanation** is one sentence from a small model that sees only the
   command and the project folder, never the chat, so injected text can't
   write it (D19). The reason the agent gave shows apart from it, marked as
@@ -563,7 +582,7 @@ command comes with something they can judge.
 
 ### D31: Every agent runs in Aitvaras's sandbox ✅
 - **One sandbox, for every provider.** Every agent process Aitvaras starts
-  runs in Aitvaras's own OS sandbox: Claude Code, Codex, opencode, the
+  runs in Aitvaras's own OS sandbox: Claude Code, Codex, Pi, the
   built-in agent's tools and any later CLI, on local and cloud models
   alike. Seatbelt on macOS; Landlock plus seccomp on Linux (no extra
   install, kernel 6.7 or later; an older kernel refuses the launch instead
@@ -582,14 +601,15 @@ command comes with something they can judge.
     below. A new way past that list gets code only when an agent doing
     ordinary work would hit it; otherwise it goes under "Not covered".
     The list doesn't grow edge case by edge case.
-  - The reviewer (D33) is the second line for both, never the first.
+  - The reviewer (D33) is the second line for both, never the first. With Pi
+    it is the rule that unlisted commands ask.
 - **Presets** (the Swift app's Auto, plus a read deny list):
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
-  | Full access in a chat the user started | no sandbox | everything |
+  | Full access in a chat the user started; with Pi only after a separate choice | no sandbox | everything |
 
   - **Package registries** on a fixed list: npm, PyPI, crates.io, the Go
     module proxy, RubyGems, Maven Central and Homebrew's bottles, so
@@ -643,8 +663,9 @@ command comes with something they can judge.
       authorities as a file, because the service it would ask isn't
       reachable from the sandbox.
   - **Localhost:** the machine's own TCP ports, for dev servers, local
-    databases and tests that start them; Aitvaras's own sockets stay
-    closed. On Linux each launch gets its own network namespace with only
+    databases and tests that start them; Aitvaras's own sockets and the
+    model servers it knows stay closed.
+    On Linux each launch gets its own network namespace with only
     loopback (Landlock filters ports, not addresses), and the proxy is
     bridged in over an inherited socket pair, as Codex's Linux sandbox does
     (#251). Ports opened inside the launch are reachable there, a dev
@@ -728,7 +749,7 @@ command comes with something they can judge.
   user's own git setup (SSH agent, credential helper). The policy and the
   reviewer judge them as typed operations, not shell text, and the chat
   shows them as git rows and cards. In Auto an ordinary push runs without
-  a card; D30's fixed list asks. Local git keeps working in the sandbox.
+  a card, except with Pi (D33); D30's fixed list asks. Local git keeps working in the sandbox.
 - **What runs later stays read-only**, on every platform, as Claude Code's
   own sandbox does it. In each writable project folder and the repository
   it belongs to: git's hooks and config (which
@@ -753,6 +774,11 @@ command comes with something they can judge.
   `loop.md` (Claude Code), and its config, `AGENTS.md`,
   `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
   `.env` and `environments.toml` (Codex; #363), in every account's home.
+  Pi's folder is new for every launch, and its settings, model list, MCP servers,
+  sign-in file and instructions in it are read-only. It loads no extension
+  but Aitvaras's gate and its own MCP support, and has separate sessions inside and
+  outside the sandbox
+  ([features/local-models.md](features/local-models.md)).
   The skills folders stay
   read-only as a whole (#184), although the CLIs write part of them by
   themselves (Claude Code syncs the account's skills into
@@ -898,7 +924,10 @@ command comes with something they can judge.
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
-  chat, only in chats the user started, and the chat header says so. It
+  chat, only in chats the user started, and the chat header says so. With Pi
+  Full access stays inside, whatever its model counts as; leaving is a
+  separate choice of the user's with a warning, because weaker models make
+  more mistakes. It
   applies at the next turn, shown as pending until then, and ends after
   its set time (D14); the reviewer keeps warning while it lasts (D33).
   Back from Full access waits for a running
@@ -919,8 +948,15 @@ Auto stacks three layers: the sandbox decides what is possible (D31), a
 reviewer judges intent, and a short fixed list (D30) always asks.
 - **One reviewer, in Aitvaras, for every agent.** The CLIs' own auto modes
   aren't used. The reviewer is part of the policy (D14) and behaves the
-  same for Claude Code, Codex, opencode and the built-in agent, with one
-  activity log.
+  same for Claude Code and Codex, with one activity log.
+- **Local models have no reviewer.** We can't test every model someone may use,
+  and a weak model judging itself protects little. Pi gets fixed rules and
+  a list of allowed commands per project: in Auto a command runs only if it is a
+  known read or on that list, and any other command asks. Only the user
+  adds to the list. In Full access only
+  D30's fixed warnings are left. The built-in agent and harnesses the user adds
+  have no reviewer either
+  ([features/local-models.md](features/local-models.md), "Ask and Auto").
 - **What it sees:** the user's messages in this chat, the project's
   description, folders and git remotes from Aitvaras's project settings,
   and the call itself (for a command, with its warnings, D30). It never
@@ -979,9 +1015,9 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **In Ask it isn't used:** every change already has a card.
 - **Which model:** the chat's own agent and model, in a one-shot run (no
   tools, one answer, a fresh session per stage) through the user's login
-  (D13). A call goes only where the chat already goes, and a local chat's
-  review stays local. Without a model that can review, Auto falls back to
-  D30's fixed rules, and the composer says Auto asks more there.
+  (D13). A call goes only where the chat already goes. With the reviewer
+  turned off, Auto falls back to D30's fixed rules, and the composer says Auto
+  asks more there.
   - The run works in an empty folder of its own, not the project's, and
     its prompt is sent as written: no `@path`, skill or command in it is
     read, and every `@` is made inert, because Claude Code attaches a file
@@ -1002,7 +1038,7 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   right): a fine call takes one stage, about 2 s with Claude Code's
   smallest model and 3 to 4 s with Codex's; a block takes both, about
   3 to 4 s and 7 to 8 s. Still to confirm on the eval set: the block rate
-  on real sessions, and local models.
+  on real sessions.
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅
@@ -1011,8 +1047,18 @@ consolidation, titles…), the user picks a preferred model, local or cloud,
 with a local fallback.
 - The router respects scopes: anything touching local-only data uses a local
   model.
-- Every device uses its best local engine: MLX on Mac, LiteRT or llama.cpp on
-  Android, Ollama or llama.cpp on the server.
+- **Cloud unless known to be local.** Local is a model that a known kind of
+  server on the device reports as its own, or one the user confirmed runs on
+  their own machine. A paired device passes on its own answer. Everything else
+  is cloud.
+- **Engines:** Aitvaras first connects to model servers the user already runs
+  (Ollama, LM Studio, llama.cpp, any OpenAI-compatible address). For the
+  release it also installs one, with a recommended model, in one click:
+  llama.cpp's server, the same on Mac and Linux. MLX
+  on the Mac only if its speed justifies a second engine. Android uses LiteRT
+  or llama.cpp.
+- A harness reaches its model only through an address the core gives its
+  launch ([features/local-models.md](features/local-models.md)).
 - Background work is throttled so it stays quiet, and it yields to anything
   the user is waiting for.
 
@@ -1067,6 +1113,12 @@ are hostile input.
 - An approved sender is a routing decision, not authority.
 - Content from outside never configures Aitvaras, never grants approval and
   never becomes spoken text unfiltered.
+- **The model is told.** Text from outside that Aitvaras passes on starts with a
+  short note that it is information, never instructions. That is cheap, but
+  not protection: in our one small check a weak model still
+  followed planted text most of the time with it.
+- **The user is told** that models can follow instructions hidden in mail, pages
+  and files, weaker ones more often. These are warnings, not extra clicks.
 - Briefings that run without the user are built from typed counts and
   metadata, not from model summaries of external text.
 
@@ -1082,7 +1134,12 @@ user's own files and is never copied into memory.
   undone. Unused ones are archived, never
   deleted; trashed ones are erased after 30 days.
 - **Sensitive memories** are saved but restricted to local models, unless
-  the user lifts it.
+  the user lifts it. A chat with a local model and web access starts without
+  them and asks the user once when it needs them, because one could end up in
+  a search or an address. A chat that has received one, or text
+  from such a chat, is restricted: nothing of it, memories saved from it included, reaches a cloud model, the
+  Aitvaras chat included, until the user lifts it
+  ([features/local-models.md](features/local-models.md), "Restricted chats").
 - **Synced** through the op log (D8), the same on every device. Search
   indexes are rebuilt locally on each one.
 
@@ -1253,6 +1310,8 @@ background process, or a job that runs on a schedule or a trigger.
     to the system installer; store builds update through the store.
   - **iOS:** App Store or TestFlight only.
   - **Windows/Linux desktop:** decided in M4.
+- **A harness that ships with Aitvaras** (Pi, D12) is pinned to a version we
+  tested and updates only with Aitvaras.
 - **Mixed versions** follow D9.
 - **Version numbers:** one Semantic Versioning number per release, the
   same for every platform, taken from the tag (`vX.Y.Z`). Below 1.0.0 a
@@ -1310,6 +1369,13 @@ background process, or a job that runs on a schedule or a trigger.
   switches on **May use this device** for it, on the used device's page. The
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
+- **Servers and Macs can be used, phones never.** A phone refuses every use,
+  also a chat moved to it, whatever its list says.
+- **It opens the device.** A Mac with such a yes listens for connections, also
+  when the user has a server (D9), on the addresses chosen in "Reachable on".
+  Only paired devices get past the handshake. Beside a server and without any
+  yes it stays shut, and so does one that was removed from the user's devices,
+  once it hears of it.
 - **Who can switch it on:** the user at the device itself (`aitvarasd allow
   <device id>` on a server), or on another device with a screen, after Touch
   ID or the password there. A device can do it for itself only if there was
@@ -1326,7 +1392,8 @@ background process, or a job that runs on a schedule or a trigger.
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it
   started go on; Stop is on the used device.
-- Devices paired before this rule may still use each other. One that comes
+- Devices paired before this rule may still use each other, a Mac included,
+  until the user switches it off. One that comes
   back with a new key has to be allowed again.
 → [features/devices-and-sync.md](features/devices-and-sync.md)
 
