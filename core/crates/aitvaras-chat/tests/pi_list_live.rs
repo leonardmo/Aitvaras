@@ -59,6 +59,7 @@ impl Launcher for RealPi {
             env: launch::child_env(kind, &env, &spec),
             sandbox: sandbox::for_launch(kind, &spec, &host),
             pi: pi::Folder::new(&spec),
+            model: None,
         };
         let script = std::mem::take(&mut *self.script.lock().unwrap());
         let prepared = Prepared::new(&process).unwrap();
