@@ -23,7 +23,7 @@ use crate::install;
 use crate::probe;
 use crate::state::{Peers, StateDir};
 use crate::update::{self, Feed, UpdateKey};
-use crate::updater::{RESTART_EXIT_CODE, Restart, UpdateTool, Updater};
+use crate::updater::{AddPiTool, RESTART_EXIT_CODE, Restart, UpdateTool, Updater};
 
 /// First update check after start, then every [`CHECK_EVERY`].
 const FIRST_CHECK: Duration = Duration::from_secs(60);
@@ -301,7 +301,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
 /// One round of the background check, as the user set it for this device
 /// (D32): nothing, a look at the signed feed, or also the install. The new
 /// version starts once no chat is working.
-pub async fn look_for_update(updater: &Updater, core: &Core, tool: Arc<UpdateTool>) {
+pub async fn look_for_update(updater: &Arc<Updater>, core: &Core, tool: Arc<UpdateTool>) {
     let wishes = match core.update_wishes() {
         Ok(wishes) => wishes,
         Err(e) => {
@@ -316,6 +316,19 @@ pub async fn look_for_update(updater: &Updater, core: &Core, tool: Arc<UpdateToo
         Ok(Some(release)) => release,
         Ok(None) => {
             tracing::debug!("up to date");
+            // A newer release would bring its own Pi, and need the room.
+            // While a chat works, it waits for the next check.
+            if wishes.automatic && updater.wants_pi() && core.idle().unwrap_or(false) {
+                match core
+                    .update_on_its_own(AddPiTool::new(updater.clone()))
+                    .await
+                {
+                    Ok(added) => {
+                        tracing::info!(added, "the Pi this version ships with was missing")
+                    }
+                    Err(e) => tracing::warn!(error = %e, "Pi is missing and couldn't be added"),
+                }
+            }
             return;
         }
         Err(e) => {

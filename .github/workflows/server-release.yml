@@ -94,6 +94,17 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: scripts/build-server-release.sh "$VERSION" core/target/release/aitvarasd
 
+      # Attacks on the real Pi with a scripted model, run below against the
+      # Pi of the archive and of the image.
+      - name: Pi's live tests
+        working-directory: core
+        run: |
+          set -euo pipefail
+          test=$(cargo test --locked -p aitvaras-agents --test pi_live --no-run --message-format json \
+            | jq -r 'select(.target.name? == "pi_live" and .executable != null) | .executable')
+          [ -x "$test" ]
+          echo "PI_LIVE=$test" >> "$GITHUB_ENV"
+
       # Ubuntu 24.04 restricts user namespaces, so the sandbox works only
       # once its AppArmor profile is loaded: first the failure, then each
       # install's way of loading it. `aitvarasd probe` runs the sandbox's
@@ -106,8 +117,11 @@ jobs:
         run: |
           set -euo pipefail
           sysctl kernel.apparmor_restrict_unprivileged_userns
-          # probe exits 1 for the missing CLIs; only the sandbox line counts.
-          sandbox() { local out; out=$("$@" probe || true); echo "$out"; grep -q '^✓ sandbox' <<<"$out"; }
+          # probe exits 1 for the missing CLIs; only the sandbox line and
+          # Pi's count: the pinned version came along and starts here, on
+          # the oldest Linux the server supports.
+          pi="✓ Pi $(scripts/pi-bundle.sh --version) "
+          sandbox() { local out; out=$("$@" probe || true); echo "$out"; grep -q '^✓ sandbox' <<<"$out" && grep -qF "$pi" <<<"$out"; }
           home=$(mktemp -d)
           mkdir "$home/a"
           tar xzf "dist/aitvarasd-$VERSION-linux-$ARCH.tar.gz" -C "$home/a"
@@ -124,6 +138,10 @@ jobs:
           sudo apparmor_parser -r "/etc/apparmor.d/aitvaras-sandbox-$(id -un)"
           sandbox "$home/.local/lib/aitvarasd/bin/aitvarasd"
           sandbox setpriv --no-new-privs "$home/.local/lib/aitvarasd/bin/aitvarasd"
+          # Next to the helper whose profile is loaded.
+          cp "$PI_LIVE" "$home/.local/lib/aitvarasd/bin/pi-live"
+          AITVARAS_PI_BINARY="$home/.local/lib/aitvarasd/lib/aitvarasd/pi-$(scripts/pi-bundle.sh --version)/pi" \
+            "$home/.local/lib/aitvarasd/bin/pi-live" --ignored
           # The .deb loads its profile itself.
           sudo apt-get install -y "./dist/aitvarasd_${VERSION}_$(dpkg --print-architecture).deb"
           sandbox /usr/bin/aitvarasd
@@ -134,10 +152,13 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           ARCH: ${{ matrix.docker }}
+          RUST_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           ctx=$(mktemp -d)
           cp core/target/release/aitvarasd core/target/release/aitvaras-sandbox "$ctx/"
+          # Pi as the archive has it.
+          tar xzf "dist/aitvarasd-$VERSION-linux-$RUST_ARCH.tar.gz" -C "$ctx" lib/aitvarasd
           image="aitvarasd:${VERSION/+/-}-$ARCH" # a tag can't hold a +
           docker build -f deploy/docker/Dockerfile -t "$image" "$ctx"
           docker run -d --name aitvarasd --network host \
@@ -152,6 +173,15 @@ jobs:
           out=$(docker exec aitvarasd aitvarasd probe)
           echo "$out"
           grep -q '^✓ sandbox (container mode' <<<"$out"
+          version=$(scripts/pi-bundle.sh --version)
+          grep -qF "✓ Pi $version " <<<"$out"
+          # Pi's attacks and turns against the image's own Pi: container
+          # mode has no read-only mounts, so each launch's folder and temp
+          # folder have to hold there without them.
+          docker cp "$PI_LIVE" aitvarasd:/usr/local/bin/pi-live
+          docker exec -e "AITVARAS_PI_BINARY=/usr/local/lib/aitvarasd/pi-$version/pi" \
+            aitvarasd pi-live --ignored
+          docker exec -u root aitvarasd rm /usr/local/bin/pi-live
           # The CLIs' own settings and skills in the volume stay read-only
           # for the server's user (and so for every agent); their homes don't.
           for attack in \

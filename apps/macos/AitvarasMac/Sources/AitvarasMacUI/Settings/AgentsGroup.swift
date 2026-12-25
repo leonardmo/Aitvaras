@@ -11,6 +11,7 @@ struct AgentsGroup: View {
     let place: Place
     @State private var renaming: AgentAccount?
     @State private var removing: AgentAccount?
+    @State private var showsLicenses = false
 
     private var device: PairedDevice? { place.deviceId.flatMap(session.device) }
     private var accounts: [AgentAccount] { session.accounts(on: place) ?? [] }
@@ -36,6 +37,15 @@ struct AgentsGroup: View {
                         }
                     }
                 }
+                if let pi = session.pi(on: place) {
+                    SettingsRow(label: "Pi", hint: piHint(pi)) {
+                        // Other devices keep theirs next to their own Pi.
+                        if place == .mac, pi.found {
+                            Button("Licenses…") { showsLicenses = true }
+                                .buttonStyle(.aitvaras(.secondary, size: .sm))
+                        }
+                    }
+                }
                 SettingsRow(
                     label: accounts.isEmpty ? "No agents yet" : "Another agent or account",
                     hint: accounts.isEmpty ? "Chats on \(session.name(of: place)) need one." : ""
@@ -51,6 +61,7 @@ struct AgentsGroup: View {
                 }
             }
         }
+        .sheet(isPresented: $showsLicenses) { PiLicensesSheet() }
         .sheet(item: $renaming) { account in
             NameSheet(title: "Rename \(account.title)", placeholder: "Name, such as Work", text: account.name) {
                 session.renameAgent(account, to: $0, on: place)
@@ -65,6 +76,11 @@ struct AgentsGroup: View {
         } message: { _ in
             Text("It's signed out and new chats can't use it. Its chats stay readable.")
         }
+    }
+
+    private func piHint(_ pi: BundledPi) -> String {
+        pi.found ? "Version \(pi.version). Comes with Aitvaras, for local models."
+            : "Missing from Aitvaras on \(session.name(of: place)), so local models can't run there."
     }
 
     private func hint(_ account: AgentAccount) -> String {
@@ -100,6 +116,39 @@ struct AgentsGroup: View {
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
         }
+    }
+}
+
+/// The licenses of Pi and of everything compiled into it.
+struct PiLicensesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    /// In parts, so only the visible ones are laid out.
+    private let parts = piNotices().components(separatedBy: "\n\n")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+            Text("Licenses of Pi").font(.aitvaras(.title3, weight: .semibold))
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
+                    ForEach(parts.indices, id: \.self) { part in
+                        Text(verbatim: parts[part])
+                            .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(.aitvaras(.primary))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(AitvarasTokens.Space.xl)
+        .frame(
+            width: AitvarasTokens.Layout.settingsWidth, height: AitvarasTokens.Layout.windowMinHeight)
     }
 }
 

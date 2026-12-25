@@ -7,7 +7,7 @@ use aitvaras_peer::{StatusReport, UpdateStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::access::AccessRow;
-use crate::accounts::AgentAccount;
+use crate::accounts::{AgentAccount, BundledPi};
 use crate::logins::{CliRow, LoginRow};
 use crate::usage::AgentUsage;
 
@@ -176,6 +176,10 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub network: Option<crate::NetworkView>,
+    /// The Pi that came with its Aitvaras. An older peer has none.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub pi: Option<BundledPi>,
 }
 
 impl DeviceDetails {
@@ -207,6 +211,7 @@ impl DeviceDetails {
             may_use: false,
             access: Vec::new(),
             network: None,
+            pi: None,
         }
     }
 }
@@ -253,6 +258,7 @@ mod tests {
         }))
         .unwrap();
         assert!(details.may_use);
+        assert_eq!(details.pi, None, "0.1.0 came without Pi");
     }
 
     #[test]

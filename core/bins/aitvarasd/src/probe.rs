@@ -82,6 +82,28 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
+/// The version of the Pi that came with this server, once it has started
+/// here; the error says what is wrong.
+pub fn pi() -> Result<String, String> {
+    use aitvaras_agents::{pi_release, probe::version};
+    let program = pi_release::bundled().ok_or(
+        "missing in this install. Run the release's install.sh again, or switch on \"Update on \
+         its own\" for this server",
+    )?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    // An empty home folder, so nothing of the user's own Pi is read.
+    let home = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
+    let env = [("HOME".to_owned(), home.path().display().to_string())];
+    match runtime.block_on(version(&program, &env)) {
+        Some(found) if found == pi_release::version() => Ok(found),
+        Some(found) => Err(format!("it is {found}, not {}", pi_release::version())),
+        None => Err(format!("{} doesn't start here", program.display())),
+    }
+}
+
 /// Whether each found CLI is signed in, through the device page's own
 /// check (`InstalledLogins`); `None` where the check couldn't run.
 pub fn sign_ins() -> Vec<(&'static str, Option<&'static str>)> {

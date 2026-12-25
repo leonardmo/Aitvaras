@@ -5315,6 +5315,10 @@ public struct AgentsView: Equatable, Hashable {
      * Sign-ins in progress, and how each account's last one ended.
      */
     public var logins: [LoginRow]
+    /**
+     * What runs local models here.
+     */
+    public var pi: BundledPi?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5324,10 +5328,14 @@ public struct AgentsView: Equatable, Hashable {
          */clis: [CliRow], 
         /**
          * Sign-ins in progress, and how each account's last one ended.
-         */logins: [LoginRow]) {
+         */logins: [LoginRow], 
+        /**
+         * What runs local models here.
+         */pi: BundledPi?) {
         self.accounts = accounts
         self.clis = clis
         self.logins = logins
+        self.pi = pi
     }
 
     
@@ -5348,7 +5356,8 @@ public struct FfiConverterTypeAgentsView: FfiConverterRustBuffer {
             try AgentsView(
                 accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf), 
                 clis: FfiConverterSequenceTypeCliRow.read(from: &buf), 
-                logins: FfiConverterSequenceTypeLoginRow.read(from: &buf)
+                logins: FfiConverterSequenceTypeLoginRow.read(from: &buf), 
+                pi: FfiConverterOptionTypeBundledPi.read(from: &buf)
         )
     }
 
@@ -5356,6 +5365,7 @@ public struct FfiConverterTypeAgentsView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeAgentAccount.write(value.accounts, into: &buf)
         FfiConverterSequenceTypeCliRow.write(value.clis, into: &buf)
         FfiConverterSequenceTypeLoginRow.write(value.logins, into: &buf)
+        FfiConverterOptionTypeBundledPi.write(value.pi, into: &buf)
     }
 }
 
@@ -5724,6 +5734,70 @@ public func FfiConverterTypeBackendSessionView_lift(_ buf: RustBuffer) throws ->
 #endif
 @Sendable public func FfiConverterTypeBackendSessionView_lower(_ value: BackendSessionView) -> RustBuffer {
     return FfiConverterTypeBackendSessionView.lower(value)
+}
+
+
+/**
+ * The Pi that came with a device's Aitvaras, for local models. It has no
+ * account and updates only with Aitvaras (D32).
+ */
+public struct BundledPi: Equatable, Hashable {
+    public var version: String
+    /**
+     * Whether it is there: a build can be made without it.
+     */
+    public var found: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(version: String, 
+        /**
+         * Whether it is there: a build can be made without it.
+         */found: Bool) {
+        self.version = version
+        self.found = found
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BundledPi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBundledPi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BundledPi {
+        return
+            try BundledPi(
+                version: FfiConverterString.read(from: &buf), 
+                found: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BundledPi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.version, into: &buf)
+        FfiConverterBool.write(value.found, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBundledPi_lift(_ buf: RustBuffer) throws -> BundledPi {
+    return try FfiConverterTypeBundledPi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeBundledPi_lower(_ value: BundledPi) -> RustBuffer {
+    return FfiConverterTypeBundledPi.lower(value)
 }
 
 
@@ -6863,6 +6937,10 @@ public struct DeviceDetails: Equatable, Hashable {
      * How it can be reached. An older peer says nothing.
      */
     public var network: NetworkView?
+    /**
+     * The Pi that came with its Aitvaras. An older peer has none.
+     */
+    public var pi: BundledPi?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6889,7 +6967,10 @@ public struct DeviceDetails: Equatable, Hashable {
          */access: [AccessRow] = [], 
         /**
          * How it can be reached. An older peer says nothing.
-         */network: NetworkView? = nil) {
+         */network: NetworkView? = nil, 
+        /**
+         * The Pi that came with its Aitvaras. An older peer has none.
+         */pi: BundledPi? = nil) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
@@ -6901,6 +6982,7 @@ public struct DeviceDetails: Equatable, Hashable {
         self.mayUse = mayUse
         self.access = access
         self.network = network
+        self.pi = pi
     }
 
     
@@ -6929,7 +7011,8 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf), 
                 mayUse: FfiConverterBool.read(from: &buf), 
                 access: FfiConverterSequenceTypeAccessRow.read(from: &buf), 
-                network: FfiConverterOptionTypeNetworkView.read(from: &buf)
+                network: FfiConverterOptionTypeNetworkView.read(from: &buf), 
+                pi: FfiConverterOptionTypeBundledPi.read(from: &buf)
         )
     }
 
@@ -6945,6 +7028,7 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterBool.write(value.mayUse, into: &buf)
         FfiConverterSequenceTypeAccessRow.write(value.access, into: &buf)
         FfiConverterOptionTypeNetworkView.write(value.network, into: &buf)
+        FfiConverterOptionTypeBundledPi.write(value.pi, into: &buf)
     }
 }
 
@@ -20951,6 +21035,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeBundledPi: FfiConverterRustBuffer {
+    typealias SwiftType = BundledPi?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBundledPi.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBundledPi.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeChatLink: FfiConverterRustBuffer {
     typealias SwiftType = ChatLink?
 
@@ -23490,6 +23598,16 @@ fileprivate struct FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterR
         return seq
     }
 }
+/**
+ * The licenses of Pi and of what is compiled into it.
+ */
+public func piNotices() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_pi_notices(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -23505,6 +23623,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_aitvaras_viewmodels_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_pi_notices() != 21352) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents() != 22875) {
         return InitializationResult.apiChecksumMismatch

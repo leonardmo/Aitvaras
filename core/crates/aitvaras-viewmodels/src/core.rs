@@ -2098,6 +2098,7 @@ impl Core {
                         accounts,
                         clis: logins.clis(),
                         logins: logins.rows_for(&owner),
+                        pi: Some(crate::accounts::BundledPi::here()),
                     };
                     if last.as_ref() != Some(&view) {
                         listener.on_agents(view.clone());
