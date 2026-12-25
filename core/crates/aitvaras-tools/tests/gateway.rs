@@ -2315,6 +2315,7 @@ async fn the_helper_works_inside_the_agents_sandbox() {
                     ],
                     sandbox: Some(sandbox.clone()),
                     pi: None,
+                    model: None,
                 })
                 .unwrap();
                 // Without this, the helper would try the socket instead.

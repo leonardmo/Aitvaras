@@ -106,15 +106,18 @@ pub enum ProbeError {
 }
 
 /// A client whose requests go to the address that was checked, and only
-/// there: no proxy, no redirect.
+/// there: no proxy, no redirect. `silence` is how long the server may send
+/// nothing.
 pub(crate) fn client(
     address: &ServerAddress,
     reached: &Reached,
+    silence: Duration,
 ) -> reqwest::Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(CONNECT);
+        .connect_timeout(CONNECT)
+        .read_timeout(silence);
     if address.ip().is_none() {
         builder = builder.resolve(address.host(), reached.at);
     }
@@ -177,7 +180,7 @@ impl<T> Answer<T> {
 
 /// Asks the server which models it has.
 pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, ProbeError> {
-    let client = client(address, reached).map_err(|_| ProbeError::NoList)?;
+    let client = client(address, reached, TIMEOUT).map_err(|_| ProbeError::NoList)?;
     let ask = Asker { client, address };
     let (ollama, llama, studio, plain) = tokio::join!(
         ollama(&ask),
