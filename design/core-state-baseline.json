@@ -1,7 +1,5 @@
 {
   "mac": {
-    "ActivityHit.createdMs": "#535",
-    "ApprovalCardView.createdMs": "#535",
     "ProposalView.mayRepeat": "The Mac reads it from the proposal's line in the details (ProposalLineView.mayRepeat)"
   },
   "android": {
@@ -12,6 +10,7 @@
     "AttachmentView.sentHeight": "#534",
     "AttachmentView.sentWidth": "#534",
     "BackendSessionView": "#534",
+    "ChangedFileRow.change": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangedFileRow.from": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangedFileRow.path": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangedFileRow.staged": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
@@ -28,6 +27,7 @@
     "ChatSummary.proposalWaits": "#503",
     "ChatSummary.stuck": "#534",
     "ChatWorktree": "No branch chip on the phone yet (android.md, \"Chat\")",
+    "CheckResult.command": "#503",
     "CheckResult.passed": "#503",
     "ContextGauge.addedBytes": "#534",
     "ContextGauge.canCompact": "#534",
@@ -35,14 +35,14 @@
     "DeviceDetails.network": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "DeviceDetails.update": "What only a Mac or a server does, such as its updates, is left out on the phone (android.md, \"Settings\")",
     "FileChange.added": "#503",
-    "FileChange.path": "#503",
+    "FileChange.removed": "#503",
     "McpServerRow.allProjects": "#534",
     "McpSignIn.host": "#534",
     "McpSignIn.problem": "#534",
     "McpSignIn.serverId": "#534",
     "McpSignIn.status": "#534",
+    "McpSignIn.url": "#534",
     "MdSpan.file": "A link to a file on the device that runs the chat, which the phone can't open",
-    "MirroredChat.branch": "No branch chip on the phone yet (android.md, \"Chat\")",
     "NetworkView": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "ProjectRow.glyphChosen": "#524",
     "ProposalChangeView.connect": "#534",
@@ -50,16 +50,15 @@
     "ProposalConnectView.headers": "#534",
     "ProposalConnectView.location": "#534",
     "ProposalConnectView.scope": "#534",
+    "ProposalLineView.answer": "#503",
     "ProposalLineView.changes": "#503",
-    "ProposalLineView.id": "#503",
     "ProposalLineView.mayRepeat": "#503",
     "ProposalLineView.revision": "#503",
     "ProposalServerView.hosted": "#534",
     "PullRequestDraft.base": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "PullRequestDraft.description": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
+    "PullRequestDraft.draft": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "PullRequestDraft.head": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "PullRequestDraft.title": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ReturnedMessage.attachments": "#534",
     "SettingsSearchHit": "#534",
     "StopActions.reason": "#534",
     "TranscriptLive.sessions": "#534",
@@ -70,7 +69,6 @@
     "TurnActivity.commands": "#503",
     "TurnActivity.memories": "#503",
     "TurnActivity.stuck": "#534",
-    "TurnStuck": "#534",
-    "UsageLimitOptions.keepAwake": "#534"
+    "TurnStuck": "#534"
   }
 }

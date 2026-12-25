@@ -49,18 +49,25 @@ const functions = `
     suspend fun \`search\`(\`request\`: Search): kotlin.UInt
 `;
 const state = core(records, functions);
-const readBy = (...files) => [...reads(files, state)].sort();
+const readBy = (...files) => [...reads(files, state).may].sort();
+const surelyBy = (...files) => [...reads(files, state).sure].sort();
 
 test('the fields come from the records, without comments and what an app only sends', () => {
   assert.deepEqual(state.fields.map((f) => `${f.type}.${f.name}`), ['Turn.stuck', 'Turn.calls', 'Stop.reason', 'Stop.after', 'Worker.reason', 'Worker.choices', 'Live.stop', 'Live.turn']);
 });
 
 test('a read counts, a comment, an import, a call and an enum case do not', () => {
-  assert.deepEqual(readBy('if turn.stuck { }'), ['Turn.stuck']);
-  assert.deepEqual(readBy('live.turn?.stuck'), ['Live.turn', 'Turn.stuck']);
+  assert.deepEqual(readBy('let turn: Turn\nif turn.stuck { }'), ['Turn.stuck']);
+  assert.deepEqual(readBy('let live: Live\nlive.turn?.stuck'), ['Live.turn', 'Turn.stuck']);
   assert.deepEqual(readBy('// turn.stuck\n/* turn.stuck */\nimport a.b.stuck\nturn.stuck()\nshow(.stuck)'), []);
-  assert.deepEqual(readBy('rows.map(\\.stuck)'), ['Turn.stuck']);
+  assert.deepEqual(readBy('let rows: [Turn]\nrows.map(\\.stuck)'), ['Turn.stuck']);
   assert.deepEqual(readBy('rows.map(Turn::stuck)'), ['Turn.stuck']);
+});
+
+test("another type's field of the same name is no read", () => {
+  // The field's name is in one record only, but this isn't that record.
+  assert.deepEqual(readBy('fun Row(box: Box) { Text(box.stuck) }'), []);
+  assert.deepEqual(readBy('fun Row(box: Box, turn: Turn) { Text(box.stuck); Text(turn.calls) }'), ['Turn.calls']);
 });
 
 test('inside an extension the fields need no receiver', () => {
@@ -77,16 +84,23 @@ test("another record's field of the same name is told apart", () => {
   assert.deepEqual(readBy('fun Row(stop: Stop) { Text(stop.reason) }'), ['Stop.reason']);
 });
 
-test('what it cannot tell apart counts as read, so nothing is reported wrongly', () => {
-  assert.deepEqual(readBy('live.stop?.let { Text(it.reason) }'), ['Live.stop', 'Stop.reason']);
+test('what it cannot tell apart counts as read, but not as shown to the other app', () => {
+  assert.deepEqual(readBy('fun Row(live: Live) = live.stop?.let { Text(it.reason) }'), ['Live.stop', 'Stop.reason']);
   assert.ok(readBy('val stop = live.stop\nText(stop.reason)').includes('Stop.reason'));
   // Held by the app under a name of its own.
   assert.ok(readBy('class Row(val held: Stop)', 'Text(row.held.reason)').includes('Stop.reason'));
   assert.ok(readBy('var held by mutableStateOf<Stop?>(null)', 'Text(row.held?.reason)').includes('Stop.reason'));
+  const guess = 'fun Card(worker: Worker, stop: Stop) { list.map { it.reason } }';
+  assert.deepEqual([readBy(guess), surelyBy(guess)], [['Stop.reason', 'Worker.reason'], []]);
+  const by = (mac, android) => gaps({ mac: reads([mac], state), android: reads([android], state) });
+  assert.deepEqual(by(guess, ''), { mac: [], android: [] });
+  assert.deepEqual(by('fun Row(stop: Stop) { Text(stop.reason) }', guess), { mac: [], android: [] });
+  assert.deepEqual(by('fun Row(stop: Stop) { Text(stop.reason) }', ''), { mac: [], android: ['Stop.reason'] });
 });
 
 const fields = state.fields;
-const read = { mac: new Set(['Turn.stuck', 'Turn.calls', 'Stop.reason', 'Stop.after']), android: new Set(['Turn.calls']) };
+const all = (...names) => ({ may: new Set(names), sure: new Set(names) });
+const read = { mac: all('Turn.stuck', 'Turn.calls', 'Stop.reason', 'Stop.after'), android: all('Turn.calls') };
 const check = (baseline, by = read) => compare(gaps(by), by, fields, baseline);
 
 test('a gap without an entry fails and names the field and what to do', () => {
@@ -106,8 +120,9 @@ test('a whole record covers its fields only while the app reads none of them', (
 });
 
 test('an entry goes away with its gap', () => {
-  const both = { ...read, android: new Set([...read.mac]) };
-  const { problems, settled } = check({ android: { 'Turn.stuck': '#12' } }, both);
+  const both = { ...read, android: read.mac };
+  const { problems, settled } = check({ android: { 'Turn.stuck': '#12' }, web: {} }, both);
+  assert.match(problems[1], /unknown app "web"/);
   assert.match(problems[0], /"Turn\.stuck" is no longer a gap of Android.*--update/);
   assert.deepEqual(settled, [['android', 'Turn.stuck']]);
 });
@@ -125,8 +140,8 @@ test('the script fails on a new gap, and when it finds nothing to compare', () =
     write(paths.records, `data class Big (\n${names.map((n) => `    var \`${n}\`: kotlin.String`).join('\n    ,\n')}\n)\n`);
     write(paths.functions, '');
     write(paths.baseline, '{}');
-    write(`${apps.mac.sources}/All.swift`, names.map((n) => `big.${n}`).join('\n'));
-    const android = (list) => write(`${apps.android.sources}/All.kt`, list.map((n) => `big.${n}`).join('\n'));
+    write(`${apps.mac.sources}/All.swift`, `let big: Big\n${names.map((n) => `big.${n}`).join('\n')}`);
+    const android = (list) => write(`${apps.android.sources}/All.kt`, `val big: Big\n${list.map((n) => `big.${n}`).join('\n')}`);
     const run = (...args) => spawnSync(process.execPath, [join(root, 'design/scripts/core-state.mjs'), ...args], { encoding: 'utf8' });
     android(names);
     assert.equal(run().status, 0);

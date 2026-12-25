@@ -14,7 +14,8 @@
 // complete, so it does NOT see:
 //   - a field that is read but shown wrongly, or read and never drawn;
 //   - a field with a name several records share (`title`, `state`) when a
-//     file reads that name from something it can't tell apart;
+//     file reads that name from something it can't tell apart. That counts
+//     as read in the app that may miss it, and not as shown in the other;
 //   - enum cases and their values (`TranscriptItem.User(…)`), and fields of
 //     the core's other crates;
 //   - a field no app reads yet.
@@ -72,7 +73,10 @@ export function core(records, functions = '') {
   return { fields, types, sources };
 }
 
-// The fields an app reads, as "Record.field".
+// The fields an app reads, as "Record.field": `may` holds all it could read,
+// `sure` those that can't be another record's field of the same name. A field
+// is missing in an app only when it isn't in `may`, and shown by another only
+// when it is in `sure`, so a guess never reports a gap.
 export function reads(files, { fields, types, sources: fromCore }) {
   const texts = files.map(code);
   const sources = new Map([...fromCore].map(([type, names]) => [type, new Set(names)]));
@@ -82,7 +86,7 @@ export function reads(files, { fields, types, sources: fromCore }) {
     for (const [, name, of] of text.matchAll(/\bfunc? +(?:\w+\.)?(\w+)\([^{]*?\)[^{\n]*?(?:->|:) *([\w.[\]<>?]+)/g)) add(sources, types, name, of);
   }
   const named = Map.groupBy(fields, (f) => f.name);
-  const read = new Set();
+  const [may, sure] = [new Set(), new Set()];
   for (const text of texts) {
     const words = new Set(text.match(/\w+/g));
     const members = new Set([...text.matchAll(/(?:\.|::)(\w+)/g)].map((m) => m[1]));
@@ -100,24 +104,29 @@ export function reads(files, { fields, types, sources: fromCore }) {
       const receiver = text.slice(Math.max(0, index - 60), index).match(/(?<![.\w$])([\w$]+)[?!]*$/)?.[1];
       const owners = named.get(name) ?? [];
       const known = receiver && !untyped.has(receiver) && declared.get(receiver);
-      for (const { type } of owners) {
-        if (owners.length === 1 || (known ? known.has(type) : holds.get(type))) read.add(`${type}.${name}`);
+      const possible = owners.filter(({ type }) => (known ? known.has(type) : holds.get(type)));
+      for (const { type } of possible) {
+        may.add(`${type}.${name}`);
+        if (possible.length === 1) sure.add(`${type}.${name}`);
       }
     }
     // Inside an extension a record's fields have no receiver.
     for (const m of text.matchAll(/\bextension (\w+)\b|\b(?:fun|val) (\w+)\??\.\w/g)) {
       for (const f of fields) {
-        if (f.type === (m[1] ?? m[2]) && new RegExp(`(?<![.\\w])${f.name}\\b(?!\\s*[:=(])`).test(text)) read.add(`${f.type}.${f.name}`);
+        if (f.type === (m[1] ?? m[2]) && new RegExp(`(?<![.\\w])${f.name}\\b(?!\\s*[:=(])`).test(text)) {
+          may.add(`${f.type}.${f.name}`);
+          sure.add(`${f.type}.${f.name}`);
+        }
       }
     }
   }
-  return read;
+  return { may, sure };
 }
 
 // { app: [fields another app reads and this one doesn't] }
 export function gaps(read) {
-  const shown = new Set(Object.values(read).flatMap((set) => [...set]));
-  return Object.fromEntries(Object.entries(read).map(([app, set]) => [app, [...shown].filter((f) => !set.has(f)).sort()]));
+  const shown = new Set(Object.values(read).flatMap(({ sure }) => [...sure]));
+  return Object.fromEntries(Object.entries(read).map(([app, { may }]) => [app, [...shown].filter((f) => !may.has(f)).sort()]));
 }
 
 // Compares the gaps with the baseline. An entry is "Record.field", or the
@@ -127,7 +136,7 @@ export function compare(found, read, fields, baseline) {
   const settled = [];
   for (const [app, missing] of Object.entries(found)) {
     const entries = baseline[app] ?? {};
-    const whole = (type) => fields.every((f) => f.type !== type || !read[app].has(`${type}.${f.name}`));
+    const whole = (type) => fields.every((f) => f.type !== type || !read[app].may.has(`${type}.${f.name}`));
     const used = new Set();
     for (const gap of missing) {
       const type = gap.split('.')[0];
@@ -163,7 +172,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const state = core(text(paths.records), text(paths.functions));
   const read = Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, reads(sourcesOf(app), state)]));
   // Nothing found means that this script no longer understands the sources.
-  for (const [what, size] of [['records in the bindings', state.fields.length], ...Object.entries(read).map(([id, set]) => [`fields read by ${id}`, set.size])]) {
+  for (const [what, size] of [['records in the bindings', state.fields.length], ...Object.entries(read).map(([id, { may }]) => [`fields read by ${id}`, may.size])]) {
     if (size < 100) throw new Error(`only ${size} ${what} found; design/scripts/core-state.mjs can't read them any more`);
   }
   const baseline = JSON.parse(text(paths.baseline));
