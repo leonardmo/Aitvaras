@@ -597,7 +597,8 @@ command comes with something they can judge.
     below. A new way past that list gets code only when an agent doing
     ordinary work would hit it; otherwise it goes under "Not covered".
     The list doesn't grow edge case by edge case.
-  - The reviewer (D33) is the second line for both, never the first.
+  - The reviewer (D33) is the second line for both, never the first. With Pi
+    it is the rule that unlisted commands ask.
 - **Presets** (the Swift app's Auto, plus a read deny list):
 
   | Launch | Writes | Network besides the provider |
@@ -744,7 +745,7 @@ command comes with something they can judge.
   user's own git setup (SSH agent, credential helper). The policy and the
   reviewer judge them as typed operations, not shell text, and the chat
   shows them as git rows and cards. In Auto an ordinary push runs without
-  a card; D30's fixed list asks. Local git keeps working in the sandbox.
+  a card, except with Pi (D33); D30's fixed list asks. Local git keeps working in the sandbox.
 - **What runs later stays read-only**, on every platform, as Claude Code's
   own sandbox does it. In each writable project folder and the repository
   it belongs to: git's hooks and config (which
@@ -1110,9 +1111,10 @@ are hostile input.
   never becomes spoken text unfiltered.
 - **The model is told.** Text from outside that Aitvaras passes on starts with a
   short note that it is information, never instructions. That is cheap, but
-  not protection: a weak model followed planted text just as often with it.
+  not protection: in our one small check a weak model followed planted text as
+  often with it as without.
 - **The user is told** that models can follow instructions hidden in mail, pages
-  and files, smaller ones more often. These are warnings, not extra clicks.
+  and files, weaker ones more often. These are warnings, not extra clicks.
 - Briefings that run without the user are built from typed counts and
   metadata, not from model summaries of external text.
 

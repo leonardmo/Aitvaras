@@ -112,8 +112,8 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 | Commands on the project's list | run | run |
 | Any other command | asks | asks |
 | Web searches and ordinary pages | ask | run |
-| An address that looks like it carries data (`address.rs`) | asks | asks |
-| Saving memories (D20, can be undone) | asks | runs |
+| An address that looks like it carries data (`address.rs`) | asks, unless page reading is allowed for the project (D36) | asks |
+| Saving and cleaning up memories (D20, can be undone) | asks | runs |
 | Other changes, MCP tools included | ask, or a grant for that tool | the same |
 
 - **Ask is the default for new chats on Pi,** whatever the default for other
@@ -132,9 +132,14 @@ harnesses the user adds. Claude Code and Codex stay as they are.
   `cd other && npm test` asks.
 - **Each part of a compound command** (`&&`, `||`, `;`, `|`, a new line) must be
   a known read or on the list by itself. The card offers no entry for the whole.
-- **Never matched:** substitutions, variables, globs, assignments in front
-  (`PATH=. npm test`), here-documents, functions, redirects to a file, a program
-  named by path, and anything the parser can't read.
+- **Nothing before it may change the shell or feed it.** In the same call a listed
+  command asks after a `cd` or anything that sets a variable
+  (`printf -v PATH …`), and when a pipe or `<` gives it input: `sqlite3 app.db`
+  does whatever the input says.
+- **Never matched:** substitutions, variables, globs, braces (`{a,b}`), assignments
+  in front (`PATH=. npm test`), here-documents, functions, loops, subshells,
+  background commands (`&`), redirects to or from a file, a program named by path,
+  and anything the parser can't read or is too long for it.
 - **A command with a D30 warning** can only be allowed once. If an entry gets a
   warning later through a new rule, it asks again.
 - **Only the user adds an entry,** by the card or in Settings. An agent can
@@ -166,7 +171,7 @@ The app tells the user what can go wrong, without extra clicks while working.
 **Proposal** for where:
 
 - **Once, when a local model is first used:** models can follow instructions
-  hidden in web pages, mails and files, and smaller ones do it more often.
+  hidden in web pages, mails and files, and weaker ones do it more often.
 - **A short permanent line** at Auto and at Full access in the mode menu of a
   chat on Pi.
 - **A confirmation** when choosing Full access, and a stronger one for leaving

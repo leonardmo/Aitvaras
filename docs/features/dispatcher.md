@@ -64,7 +64,8 @@ by the model:
   model may follow, and again where the user gives it more power: a shell, or
   starting chats without asking. Each such text reaches the model with a note
   that it is information (D19). The wording and places are a **Proposal**.
-- **What still holds:** delegations and proposals are cards, sending mail isn't
+- **What still holds:** proposals are always cards, and so are delegations unless
+  the user switched that off for a project (below). Sending mail isn't
   implemented (D18), and it changes only items it created.
 
 ## Delegation

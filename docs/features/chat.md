@@ -352,7 +352,8 @@ issues from that app that are still wanted.
     grant covers. Any other tool asks, and a project grant covers it as
     before. Where the launcher has no reviewer, a change that is a command
     with a warning, or isn't a command, asks the same way (D30's
-    fallback).
+    fallback). On Pi every command that isn't a known read or on the project's
+    list asks (D33).
   - Successful native file edits without a card appear as a single Activity
     entry per turn. Its details list the distinct paths reported by the CLI.
   - Full access skips routine confirmations. It never drops project instructions,
