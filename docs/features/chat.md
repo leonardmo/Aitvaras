@@ -337,8 +337,10 @@ issues from that app that are still wanted.
     the time so far.
   - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
-    writing options, no substitutions or redirects except to `/dev/null`,
-    git only in the project's own repository) is a read: it runs without a
+    writing options, `printf`, `test` and `[` only in forms that can't set or
+    evaluate a variable, no substitutions or redirects except to `/dev/null`,
+    git only in the project's own repository; text that bash and zsh could
+    split differently never counts) is a read: it runs without a
     card in every mode and isn't logged as an effect. A native edit whose
     files all lie in the chat's folder is an edit in the project. Claude Code's
     web search, and a visit to an ordinary public address

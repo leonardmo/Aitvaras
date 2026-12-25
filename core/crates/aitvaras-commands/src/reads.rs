@@ -2,25 +2,26 @@
 //! without a card and without the reviewer.
 //!
 //! An allow-list, strict on purpose: a command counts as a read only when
-//! every part of it is understood. Each program is a known reader, called
-//! without the options that write or run other programs, and there are no
+//! every part of it is understood. `split.rs` takes it apart, strictly: no
 //! substitutions, assignments, here-documents, subshells, functions or
-//! loops. Output may go only to `/dev/null` or another descriptor. Git
+//! loops. Each program is a known reader, called without the options that
+//! write, run other programs or change the shell: `printf` and `test` are
+//! part of the shell, and set variables or calculate (`printf -v`,
+//! `test -v`), which runs code inside an array index even in single quotes.
+//! `tests/shells.rs` runs what counts as a read in real shells.
+//! Output may go only to `/dev/null` or another descriptor. Git
 //! counts only in the project's own repository, whose config and hooks
 //! the sandbox protects (D31); in another repository, `git status` runs
 //! whatever that repository's config names (`core.fsmonitor`). Anything
 //! else, broken input included, is not a read: it costs a card or a
 //! review, never a missed one.
 
-use tree_sitter::{Node, Parser};
-
 use crate::place::{Place, normal};
-use crate::words::{self, Known, children, text};
+use crate::split::{self, Command, Redirect, Word};
 
-/// The most nodes looked at; a longer command isn't a read.
-const MAX_NODES: usize = 4000;
-
-/// Programs that only read and print, whatever their arguments.
+/// Programs that only read and print, whatever their arguments. Before
+/// adding one, check every shell's builtin of that name as well: one that
+/// takes a variable's name or a number may run code.
 const READERS: &[&str] = &[
     "basename",
     "cat",
@@ -32,10 +33,7 @@ const READERS: &[&str] = &[
     "dirname",
     "du",
     "echo",
-    "egrep",
     "false",
-    "fgrep",
-    "grep",
     "head",
     "id",
     "jq",
@@ -44,7 +42,6 @@ const READERS: &[&str] = &[
     "nl",
     "od",
     "printenv",
-    "printf",
     "pwd",
     "readlink",
     "realpath",
@@ -52,9 +49,7 @@ const READERS: &[&str] = &[
     "sha1sum",
     "sha256sum",
     "shasum",
-    "stat",
     "tail",
-    "test",
     "tr",
     "true",
     "type",
@@ -62,8 +57,17 @@ const READERS: &[&str] = &[
     "wc",
     "which",
     "whoami",
-    "[",
 ];
+
+/// What `test` and `[` may be given besides plain operands: questions about
+/// files and text, `-a` and `-o`. Not `-v` and `-R`, which look a variable up.
+const TEST_ALLOWED: &[&str] = &[
+    "-a", "-b", "-c", "-d", "-e", "-f", "-g", "-h", "-k", "-n", "-o", "-p", "-r", "-s", "-u", "-w",
+    "-x", "-z", "-G", "-L", "-N", "-O", "-S", "-nt", "-ot", "-ef",
+];
+
+/// Comparisons of two numbers. Shells may calculate with their operands.
+const TEST_NUMBERS: &[&str] = &["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
 
 /// What `find` may be given: tests, operators and printing to its output.
 /// An allow-list, because Claude Code's shell runs bfs for `find`, which
@@ -219,23 +223,6 @@ pub fn is_read_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
     is_read(&quoted.join(" "), place)
 }
 
-/// Whether the tree has at most [`MAX_NODES`] nodes. Counted without the
-/// cap of `words::descendants`, which is fine for warnings but would let
-/// a long command hide its end here.
-fn small(root: Node<'_>) -> bool {
-    let mut open = vec![root];
-    let mut seen = 0;
-    while let Some(node) = open.pop() {
-        seen += 1;
-        if seen > MAX_NODES {
-            return false;
-        }
-        let mut cursor = node.walk();
-        open.extend(node.children(&mut cursor));
-    }
-    true
-}
-
 struct Reads<'a> {
     place: &'a Place,
     /// A `cd` came before: where git runs isn't known any more.
@@ -253,87 +240,40 @@ impl Reads<'_> {
         {
             return false;
         }
-        let mut parser = Parser::new();
-        if parser
-            .set_language(&tree_sitter_bash::LANGUAGE.into())
-            .is_err()
-        {
-            return false;
-        }
-        // As in `Scan::script`: the grammar's scanner must not see non-ASCII.
-        let ascii: Vec<u8> = command
-            .bytes()
-            .map(|byte| if byte.is_ascii() { byte } else { b'x' })
-            .collect();
-        let Some(tree) = parser.parse(&ascii, None) else {
+        let Some(commands) = split::commands(command) else {
             return false;
         };
-        let root = tree.root_node();
-        if root.has_error() || !small(root) || root.kind() != "program" {
-            return false;
-        }
         self.depth += 1;
-        let read = children(root)
-            .into_iter()
-            .all(|node| self.statement(node, command));
+        let read = !commands.is_empty() && commands.iter().all(|command| self.command(command));
         self.depth -= 1;
         read
     }
 
-    fn statement(&mut self, node: Node<'_>, source: &str) -> bool {
-        match node.kind() {
-            "comment" => true,
-            "command" => self.command(node, source),
-            "pipeline" | "list" | "negated_command" => children(node)
-                .into_iter()
-                .all(|n| self.statement(n, source)),
-            "redirected_statement" => children(node).into_iter().all(|child| {
-                if child.kind() == "file_redirect" {
-                    redirect(child, source)
-                } else {
-                    self.statement(child, source)
-                }
-            }),
-            _ => false,
-        }
-    }
-
-    fn command(&mut self, node: Node<'_>, source: &str) -> bool {
-        // Nothing but the program, its arguments and redirects.
-        for child in children(node) {
-            match child.kind() {
-                "command_name" | "word" | "string" | "raw_string" | "concatenation" | "number" => {
-                    if !plain_node(child) {
-                        return false;
-                    }
-                }
-                "file_redirect" => {
-                    if !redirect(child, source) {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
-        }
-        let known = Known {
-            home: self.place.home.as_deref(),
-            cwd: None,
-        };
-        let words = words::of_command(node, source, &known);
-        if words.iter().any(|word| !word.literal || word.substitution) {
+    fn command(&mut self, command: &Command) -> bool {
+        if !command.redirects.iter().all(redirect) {
             return false;
         }
-        let Some((name, args)) = words.split_first() else {
+        let mut words = command.words.as_slice();
+        while let Some((first, rest)) = words.split_first()
+            && first.is_fixed()
+            && first.text == "!"
+        {
+            words = rest;
+        }
+        let Some((name, words)) = words.split_first() else {
             return false;
         };
-        let args: Vec<&str> = args.iter().map(|word| word.text.as_str()).collect();
+        if !name.is_fixed() {
+            return false;
+        }
+        let args: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
         // A shell running one script, as Codex sends every command
         // (`/bin/zsh -lc '…'`): judged by the script.
         if system_shell(&name.text)
             && let [flag, script] = args.as_slice()
             && matches!(*flag, "-c" | "-lc")
         {
-            return self.script(script);
+            return words.iter().all(Word::is_fixed) && self.script(script);
         }
         // A path could be anything the agent put there.
         if name.text.contains('/') {
@@ -341,16 +281,19 @@ impl Reads<'_> {
         }
         // Globs could expand to a file named like an option
         // (`--output=x`); only programs without such options take them.
-        let globbed = children(node).iter().skip(1).any(|n| is_glob(*n, source));
+        let globbed = words.iter().any(|word| word.glob);
         match name.text.as_str() {
             "cd" | "pushd" | "popd" => {
                 self.moved = true;
                 true
             }
-            // ugrep (where `grep` is ugrep) also loads a config with `---FILE`.
-            "grep" | "egrep" | "fgrep" => !args
-                .iter()
-                .any(|arg| long_option(arg, GREP_RUNS) || arg.starts_with("---")),
+            "grep" | "egrep" | "fgrep" => words.iter().all(grep_allows),
+            "printf" => printf(words),
+            "test" => test(words),
+            "[" => words
+                .split_last()
+                .is_some_and(|(last, words)| last.is_fixed() && last.text == "]" && test(words)),
+            "stat" => words.iter().all(stat_allows),
             name if READERS.contains(&name) => true,
             _ if globbed => false,
             "find" => args.iter().all(|arg| {
@@ -419,53 +362,132 @@ impl Reads<'_> {
 }
 
 /// Only to `/dev/null`, to another descriptor, or from a file.
-fn redirect(node: Node<'_>, source: &str) -> bool {
-    let raw: String = text(node, source)
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let rest = raw.trim_start_matches(|c: char| c.is_ascii_digit());
-    let to_null = [">", ">>", "&>", "&>>", ">|"]
-        .iter()
-        .any(|op| rest.strip_prefix(op) == Some("/dev/null"));
-    let to_descriptor = [">&", "<&"].iter().any(|op| {
-        rest.strip_prefix(op).is_some_and(|fd| {
-            fd == "-" || (!fd.is_empty() && fd.chars().all(|c| c.is_ascii_digit()))
-        })
-    });
-    let from_file = rest.strip_prefix('<').is_some_and(|file| {
-        !file.is_empty()
-            && !file.starts_with(['<', '>', '&', '('])
-            && !file.starts_with("/dev/tcp/")
-            && !file.starts_with("/dev/udp/")
-            && plain(file)
-    });
-    to_null || to_descriptor || from_file
+fn redirect(redirect: &Redirect) -> bool {
+    let to = redirect.to.text.as_str();
+    match redirect.operator {
+        "<" => {
+            // bash opens a connection for these.
+            !redirect.to.glob && !to.starts_with("/dev/tcp/") && !to.starts_with("/dev/udp/")
+        }
+        ">&" | "<&" => to == "-" || (to.len() == 1 && to.starts_with(|c: char| c.is_ascii_digit())),
+        _ => redirect.to.is_fixed() && to == "/dev/null",
+    }
 }
 
-/// Whether an argument node holds no expansion or substitution of any kind.
-fn plain_node(node: Node<'_>) -> bool {
-    let mut open = vec![node];
-    while let Some(node) = open.pop() {
-        if !matches!(
-            node.kind(),
-            "command_name"
-                | "word"
-                | "string"
-                | "raw_string"
-                | "concatenation"
-                | "number"
-                | "string_content"
-                | "\""
-                | "'"
-        ) && node.is_named()
-        {
+/// Whether `grep` with `word` only reads. Where `grep` is ugrep, some
+/// options run a program, and `---FILE` loads a config.
+///
+/// A bare `*` stays allowed, though a file may be named like an option:
+/// the system's `grep` has none that runs a program, and Claude Code's
+/// (ugrep) refuses to run when such a file exists.
+fn grep_allows(word: &Word) -> bool {
+    let text = word.text.as_str();
+    if word.glob {
+        // The command itself would write the option (`{--filter=x,y}`).
+        if word.brace && text.starts_with('{') {
             return false;
         }
-        let mut cursor = node.walk();
-        open.extend(node.named_children(&mut cursor));
+        // Up to its `=`, an option's name has to be plain (`--include=*.rs`).
+        let name = text.split(['*', '?', '[', '{', '#']).next().unwrap_or(text);
+        if text.starts_with('-') && !name.contains('=') {
+            return false;
+        }
     }
-    true
+    !long_option(text, GREP_RUNS) && !text.starts_with("---")
+}
+
+/// Whether `printf` with `words` only prints: a known format, without `-v`
+/// and `%n`, which set a variable. zsh calculates the arguments of number
+/// formats, so those have to be plain numbers.
+fn printf(words: &[Word]) -> bool {
+    let (marked, words) = match words.split_first() {
+        Some((first, rest)) if first.is_fixed() && first.text == "--" => (true, rest),
+        _ => (false, words),
+    };
+    let Some((format, args)) = words.split_first() else {
+        return false;
+    };
+    if !format.is_fixed() || (!marked && format.text.starts_with('-')) {
+        return false;
+    }
+    let Some(numbers) = conversions(&format.text) else {
+        return false;
+    };
+    // The format is used again until no argument is left.
+    !numbers.contains(&true)
+        || args
+            .iter()
+            .zip(numbers.iter().cycle())
+            .all(|(arg, number)| arg.is_fixed() && (!number || is_number(&arg.text)))
+}
+
+/// For each argument `format` takes, whether it is a number. `None` with a
+/// conversion that isn't known, or a width taken from an argument (`%*d`).
+fn conversions(format: &str) -> Option<Vec<bool>> {
+    let mut found = Vec::new();
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            continue;
+        }
+        let kind = chars.find(|c| !matches!(c, '-' | '+' | ' ' | '#' | '.' | '0'..='9'))?;
+        match kind {
+            '%' => {}
+            's' | 'b' | 'c' | 'q' => found.push(false),
+            'd' | 'i' | 'o' | 'u' | 'x' | 'X' | 'e' | 'E' | 'f' | 'F' | 'g' | 'G' => {
+                found.push(true);
+            }
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+/// Digits, with a sign and a fraction at most.
+fn is_number(text: &str) -> bool {
+    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
+    [whole, fraction]
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `test` with `words` only looks (see [`TEST_ALLOWED`]).
+fn test(words: &[Word]) -> bool {
+    let number = |at: Option<usize>| {
+        at.and_then(|at| words.get(at))
+            .is_some_and(|word| is_number(&word.text))
+    };
+    words.iter().enumerate().all(|(at, word)| {
+        let text = word.text.as_str();
+        if word.glob {
+            false
+        } else if TEST_NUMBERS.contains(&text) {
+            number(at.checked_sub(1)) && number(Some(at + 1))
+        } else if text == "-t" {
+            number(Some(at + 1))
+        } else {
+            // `=~` keeps its match in variables.
+            text != "=~"
+                && (!text.starts_with('-') || TEST_ALLOWED.contains(&text) || is_number(text))
+        }
+    })
+}
+
+/// Whether `stat` with `word` only prints: zsh's own `stat` (`zsh/stat`)
+/// fills a variable with `-A` and `-H`.
+fn stat_allows(word: &Word) -> bool {
+    if word.glob && word.text.starts_with(['-', '*', '?', '[', '{', '^']) {
+        return false;
+    }
+    match word.text.strip_prefix('-') {
+        Some(flags) if !flags.starts_with('-') => !flags
+            .chars()
+            // Their value may follow directly (`-f%A`).
+            .take_while(|flag| !matches!(flag, 'c' | 'f' | 't'))
+            .any(|flag| matches!(flag, 'A' | 'H')),
+        _ => true,
+    }
 }
 
 /// Whether `arg` is one of `options` or an abbreviation of one, as
@@ -515,17 +537,6 @@ fn system_shell(name: &str) -> bool {
     matches!(bare, "sh" | "bash" | "dash" | "zsh")
 }
 
-/// Whether redirect text is a plain file name.
-fn plain(file: &str) -> bool {
-    !file.contains(['$', '`', '(', ')', '*', '?', '['])
-}
-
-/// An unquoted argument the shell would expand as a pattern.
-fn is_glob(node: Node<'_>, source: &str) -> bool {
-    !matches!(node.kind(), "string" | "raw_string")
-        && text(node, source).contains(['*', '?', '[', '{'])
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -564,6 +575,40 @@ mod tests {
             "echo done; pwd",
             "cat < notes.txt",
             "ls 2>&1 | wc -l",
+            "ls>/dev/null 2>&1",
+            "cat README.md &>/dev/null",
+            "ls -la \\\n  src",
+            "ls src |\n  head -3 # don't",
+            "! grep -q x y",
+            r"printf '%s\n' text",
+            r"printf '%s\n' src/*.rs *.md",
+            r"printf '%-10s %5d %05.1f%%\n' name 7 3.25 other -8 1",
+            r"printf 'done\n'",
+            r"printf '\033[1m%s\033[0m' x",
+            r"printf -- '--- %s ---\n' title",
+            "printf '%b' 'a\\tb'",
+            "test -f file",
+            "test -d src && ls src",
+            "test ! -e x -o -s y",
+            "test a = b",
+            "test 3 -gt 2",
+            "test -t 1",
+            "[ -d dir ]",
+            "[ -d dir ] && echo yes || echo no",
+            "[ -n text ] && [ 1 -lt 2 ]",
+            "[ a == b ]",
+            "/bin/zsh -lc '[ -d dir ] && ls dir'",
+            "stat -f %A file",
+            "stat -c '%A %n' file",
+            "stat -f%A src/*.rs",
+            "grep -rn TODO --include=*.rs --include=*.{ts,js} .",
+            "grep -n foo *.md",
+            "grep -E \"foo$|bar$\" file",
+            "grep foo$ file",
+            "rg -n TODO -g'*.rs'",
+            "git diff HEAD^",
+            "git log HEAD~3..HEAD",
+            "type ls; which cargo",
         ] {
             assert!(is_read(command, &place()), "{command}");
         }
@@ -630,6 +675,85 @@ mod tests {
             "echo \"$(rm x)\"",
             "ls | tee files.txt",
             "ls; cd libs; git status",
+            // Sets a variable; an array index in its name runs code.
+            "printf -v 'a[$(touch x)]' x",
+            "printf -va x",
+            "printf -v PATH /tmp",
+            "printf '-v' PATH /tmp",
+            "printf {-v,PATH} /tmp",
+            "printf * x",
+            "printf",
+            "printf '%n' 'a[$(touch x)]'",
+            "printf '%s%n' abc PATH",
+            "printf '%1$n' PATH",
+            "printf '%ln' PATH",
+            "printf -- '%n' PATH",
+            // Calculates its argument in zsh.
+            "printf '%d' 'a[$(touch x)]'",
+            "printf '%d' PATH=5",
+            "printf '%s %d' x 1 y PATH=5",
+            "printf '%d' *",
+            "printf '%*s' PATH=5 x",
+            "printf '%.*f' PATH=5 1",
+            "printf '%(%s)T' PATH=5",
+            "printf '%",
+            "test -v 'a[$(touch x)]'",
+            "test ! -v 'a[$(touch x)]'",
+            "test x -a -v 'a[$(touch x)]'",
+            "[ -v 'a[$(touch x)]' ]",
+            "'[' -v 'a[$(touch x)]' ]",
+            "test -R 'a[$(touch x)]'",
+            "test -t 'a[$(touch x)]'",
+            "test -t PATH=5",
+            "test 'a[$(touch x)]' -eq 0",
+            "[ 0 -lt 'a[$(touch x)]' ]",
+            "test abc '=~' b",
+            "test x -pcre-match b",
+            "test -f *",
+            "test {-v,PATH}",
+            "[ -d dir",
+            "[[ -d dir ]]",
+            "[[ -v 'a[$(touch x)]' ]]",
+            "[[ 'a[$(touch x)]' -eq 0 ]]",
+            "stat -A PATH file",
+            "stat -LH PATH file",
+            "stat *",
+            // Opens a descriptor and sets a variable to its number.
+            "ls {PATH}>/dev/null",
+            "ls {fd}<file",
+            "ls {fd}>&1",
+            // Words after a redirect belong to the program.
+            "find . < /dev/null -delete",
+            "find . 2>/dev/null -delete",
+            "sort in < /dev/null -o out",
+            "printf < in -v PATH x",
+            "< in > out",
+            "< in",
+            // Where a comment, a word or a line really ends.
+            r"ls \ #; rm x",
+            "ls ''#; rm x",
+            "ls a\rrm x",
+            "find . -del\\\nete",
+            "ls \"$\\\n(rm x)\"",
+            "cat < \"/dev/tcp/example.invalid/80\"",
+            r"cat < /dev/\tcp/example.invalid/80",
+            "cat <> new",
+            "cat <<< x",
+            "ls >& files.txt",
+            "ls 12>/dev/null",
+            // zsh runs code from glob qualifiers, and more kinds of `$`.
+            "ls *(e:'rm x':)",
+            "ls *(#qe:'rm x':)",
+            "ls =(rm x)",
+            "echo \"$[a[\\$(rm x)]]\"",
+            "echo \"$+x\"",
+            "echo \"$=x\"",
+            "grep x {--filter=sh,y}",
+            "grep x --{filter=sh,y}",
+            "grep x --fil*",
+            "git log ^main",
+            "l{s,x}",
+            "bash -c {ls,x}",
         ] {
             assert!(!is_read(command, &place()), "{command}");
         }

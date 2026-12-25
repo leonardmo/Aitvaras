@@ -17,6 +17,7 @@ mod place;
 mod reads;
 mod rules;
 mod scan;
+mod split;
 mod words;
 
 use aitvaras_model::CommandWarning;

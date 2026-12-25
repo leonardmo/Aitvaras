@@ -182,6 +182,11 @@ jobs:
         if: env.CORE == 'true'
         working-directory: .
         run: scripts/ci-sandbox-profile.sh
+      # aitvaras-commands runs what counts as a read in the real shells.
+      - name: Install zsh
+        if: env.CORE == 'true'
+        working-directory: .
+        run: sudo apt-get update -q && sudo apt-get install -yq zsh
       - name: Select crates to test
         id: select
         if: env.CORE == 'true'

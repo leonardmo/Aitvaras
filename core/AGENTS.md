@@ -29,7 +29,9 @@ never depends on a higher one.
   a command to `tests/table.rs` with every rule you change. `is_read` is
   the exception: it sets a request's risk level in the chat bridge (D14),
   so a wrong "read" skips a card. Keep it an allow-list and add a
-  `not_reads` case for every program or option you allow.
+  `not_reads` case for every program or option you allow. It has its own
+  strict splitter (`split.rs`), not the warnings' grammar, and
+  `tests/shells.rs` runs what it accepts in the real bash and zsh.
 - **chat:** runs agent CLIs for chats. Every approval an agent asks for is
   a policy invocation (a card, a grant or a denial), never answered by the
   chat layer itself; the transcript is stored row by row and is the only
