@@ -82,6 +82,7 @@ version = "0.1.0"
 dependencies = [
  "aitvaras-model",
  "aitvaras-peer",
+ "aitvaras-sandbox",
  "aitvaras-viewmodels",
  "tempfile",
  "tokio",
