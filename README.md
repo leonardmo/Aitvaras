@@ -147,7 +147,7 @@ the agent behaving well.
 | --- | --- |
 | **Sandbox** | In Ask and Auto, every agent process runs in an OS sandbox (Seatbelt on macOS, Landlock and seccomp on Linux). It can't read your keys, and it reaches the network only through a proxy with a list of allowed hosts. |
 | **Policy** | Each tool call is checked on the device that carries it out, and lands in the activity log. |
-| **Reviewer** | In Auto, a model judges risky actions. It sees your messages and the action, never the agent's own arguments or file contents that could carry an injected prompt. |
+| **Reviewer** | In Auto, a model judges risky actions. It sees your messages, the project's settings and the action itself, never the agent's explanations, tool results or project files. |
 | **Transport** | TLS 1.3 only, pinned Ed25519 device keys and a post-quantum key exchange (X25519MLKEM768). Unknown devices are refused in the handshake. |
 | **Pairing** | A new device needs a yes on a device you already trust, and a separate permission before it can run anything on another one. |
 
@@ -181,13 +181,13 @@ The [roadmap](docs/ROADMAP.md) has the details, and the
 You need an Apple Silicon Mac with macOS 27, and Claude Code or Codex.
 [Installing Aitvaras](docs/INSTALL.md) covers the Mac app, the server and
 pairing. To build and run a debug version from source (Xcode 27, Rust 1.92 and
-`xcodegen`):
+`xcodegen`), with its data in a folder of its own:
 
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git
 cd Aitvaras
 make app-mac
-AITVARAS_STATE_DIR=$(mktemp -d) open "apps/macos/.build-xcode/Build/Products/Debug/Aitvaras.app"
+AITVARAS_STATE_DIR="$HOME/aitvaras-try" open "apps/macos/.build-xcode/Build/Products/Debug/Aitvaras.app"
 ```
 
 | Path | What's in it |
