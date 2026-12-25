@@ -60,8 +60,8 @@ const chats = [
 
 const chatRow = (c, { selected = false } = {}) => h`<div class="chat-row ${c.state === 'needs' ? 'needs-row' : ''} ${selected ? 'selected' : ''}" title="${c.title}">${glyph(c.glyph, c.state === 'seen' ? null : c.state)}<span class="title">${c.title}</span>${c.meta ? `<span class="meta">${c.meta}</span>` : ''}</div>`;
 
-/** A project's heading: its icon, its name, how many chats run or wait. */
-const projectHead = (name, symbol, { running = 0, waiting = 0, open = true } = {}) => h`<div class="folder-head">${glyph(symbol)}<span>${name}</span>${running + waiting ? `<span class="active-count ${waiting ? 'waits' : ''}" title="${[waiting && `${waiting} waiting`, running && `${running} running`].filter(Boolean).join(', ')}">${running + waiting}</span>` : ''}${icon(open ? 'chevronDown' : 'chevronRight', { size: 14, cls: 'chev agg' })}</div>`;
+/** A project's heading: its icon, its name, how many chats run or wait. A folded one has its most urgent status at the icon. */
+const projectHead = (name, symbol, { running = 0, waiting = 0, open = true, status = null, says = '' } = {}) => h`<div class="folder-head">${status ? `<span title="${says}">${glyph(symbol, status)}</span>` : glyph(symbol)}<span>${name}</span>${running + waiting ? `<span class="active-count ${waiting ? 'waits' : ''}" title="${[waiting && `${waiting} waiting`, running && `${running} running`].filter(Boolean).join(', ')}">${running + waiting}</span>` : ''}${icon(open ? 'chevronDown' : 'chevronRight', { size: 14, cls: 'chev agg' })}</div>`;
 
 // ---------- sections ----------
 
@@ -215,7 +215,8 @@ const sidebar = ({ aitvaras = false, first = false, rows = null, notice = '', wa
       <div class="show-more">Show more</div></div>
       <div class="project-box">${projectHead('Garden planner', 'home')}
       ${chatRow(chats[2])}${chatRow(chats[4])}${chatRow(chats[5])}</div>
-      <div class="project-box">${projectHead('Recipes app', 'food', { waiting: 1, open: false })}</div>
+      <div class="project-box">${projectHead('Recipes app', 'food', { waiting: 1, open: false, status: 'needs', says: '1 chat needs you' })}</div>
+      <div class="project-box">${projectHead('Photo album', 'image', { running: 2, open: false, status: 'running', says: '2 chats are running' })}</div>
       <div class="project-box">${projectHead('Travel 2027', 'trip', { open: false })}</div>
 `}</div>${notice}
     <div class="bottom-row">
@@ -237,7 +238,7 @@ const appWindow = () => h`
     </div>
   </div>`;
 
-section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide backdrop gradient (picked in Settings > Appearance). The sun/moon button in the bottom row switches light and dark in one click (also ⇧⌘L); try it here. Projects are folders; several can be open; a collapsed folder shows the loudest state inside it. The other sections (Memory, Activity, Settings) sit in a plain icon row at the bottom of the sidebar.', () => h`
+section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide backdrop gradient (picked in Settings > Appearance). The sun/moon button in the bottom row switches light and dark in one click (also ⇧⌘L); try it here. Projects are folders; several can be open; a collapsed folder shows the most urgent state inside it as one circle at its icon. The other sections (Memory, Activity, Settings) sit in a plain icon row at the bottom of the sidebar.', () => h`
   <div class="row" style="margin-bottom:10px"><span class="label">Backdrop</span><div class="presets" id="backdrops">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<button class="p ${state.backdrop === b ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></button>`)}</div></div>
   ${panes(() => appWindow(), { single: true })}`);
 

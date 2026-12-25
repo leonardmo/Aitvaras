@@ -176,7 +176,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 }
 .chat-row .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; position: relative; }
 .chat-row .meta { font-size: var(--text-caption); color: var(--color-text-secondary); position: relative; }
-.chat-row .glyph { --badge-ring: transparent; }
+.chat-row .glyph, .folder-head .glyph { --badge-ring: transparent; }
 .chat-row.selected { background: var(--color-surface-selection); }
 .chat-row:hover:not(.selected) { background: var(--color-fill-hover); }
 .show-more { padding: 4px 8px 4px 36px; font-size: var(--text-footnote); color: var(--color-text-secondary); }

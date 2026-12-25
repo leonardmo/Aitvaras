@@ -54,7 +54,9 @@ struct SidebarView: View {
     var model: SidebarModel {
         SidebarModel(
             projects: session.projects.rows.map {
-                SidebarModel.Project(row: $0, chats: session.chats(in: $0.id))
+                let chats = session.chats(in: $0.id)
+                return SidebarModel.Project(
+                    row: $0, chats: chats, away: Set(chats.filter { marks($0).away }.map(\.id)))
             },
             selection: session.selection,
             waiting: session.allApprovals.count,
@@ -157,18 +159,27 @@ struct SidebarModel {
     struct Project: Identifiable {
         let row: ProjectRow
         let chats: [PlacedChat]
+        /// The chats whose device can't be reached now, by row. What they
+        /// say may have passed since, so they count for nothing.
+        var away: Set<String> = []
         var id: String { row.id }
 
+        private var current: [ChatSummary] {
+            chats.filter { !$0.chat.archived && $0.mirror == nil && !away.contains($0.id) }.map(\.chat)
+        }
+
         private func count(_ state: DotState) -> Int {
-            chats.count { !$0.chat.archived && $0.chat.dot == state }
+            current.count { $0.dot == state }
         }
         var running: Int { count(.running) + count(.stuck) }
         var waiting: Int { count(.needsYou) }
 
-        /// The state a folded box shows: the loudest one inside.
-        var loudest: DotState {
-            let states = chats.filter { !$0.chat.archived }.map { $0.chat.dot }
-            return [DotState.needsYou, .failed, .stuck, .running, .finished].first(where: states.contains) ?? .seen
+        /// What a folded box shows at its icon: the most urgent status
+        /// inside. The core decides, so every app shows the same.
+        var status: ProjectStatus? {
+            projectStatus(chats: current.map {
+                ChatSignal(state: $0.state, proposalWaits: $0.proposalWaits, stuck: $0.stuck != nil)
+            })
         }
     }
 
@@ -395,17 +406,13 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     private func folderHead(_ project: SidebarModel.Project, open: Bool) -> some View {
         let row = project.row
         let hovering = hovered == project.id
+        let status = open ? nil : project.status
         return Button { toggle(project.id, in: &collapsed) } label: {
             HStack(spacing: AitvarasTokens.Space.s) {
-                GlyphIcon(row.icon)
+                GlyphIcon(row.icon, state: DotState(status?.kind), label: status?.text)
                 Text(row.name).fontWeight(AitvarasTokens.FontWeight.semibold)
                 ActiveCount(running: project.running, waiting: project.waiting)
                 Spacer(minLength: 0)
-                // The count says it for the others.
-                if !open, !hovering, [.failed, .finished].contains(project.loudest) {
-                    StateDot(state: project.loudest)
-                        .frame(width: AitvarasTokens.Icon.frameSm)
-                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: AitvarasTokens.FontWeight.semibold))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)

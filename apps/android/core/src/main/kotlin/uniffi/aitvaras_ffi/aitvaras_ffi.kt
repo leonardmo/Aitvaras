@@ -52,6 +52,7 @@ import uniffi.aitvaras_viewmodels.ChatMatches
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatSearch
+import uniffi.aitvaras_viewmodels.ChatSignal
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.CliRow
 import uniffi.aitvaras_viewmodels.CoreException
@@ -74,6 +75,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeChatMatches
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatMode
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatModel
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatSearch
+import uniffi.aitvaras_viewmodels.FfiConverterTypeChatSignal
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeCliRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeCoreError
@@ -111,6 +113,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypePairingOffer
 import uniffi.aitvaras_viewmodels.FfiConverterTypePermissionsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectMirrors
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectRow
+import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectStatus
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectStorage
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProposalCredential
@@ -157,6 +160,7 @@ import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectMirrors
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStatus
 import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProposalCredential
@@ -188,6 +192,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatMatches
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatMode
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatModel
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatSearch
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatSignal
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCliRow
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCoreError
@@ -225,6 +230,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPairingOffer
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPermissionsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectMirrors
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectRow
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectStatus
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectStorage
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProposalCredential
@@ -1057,6 +1063,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_func_database_needs_update(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_func_parse_markdown(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_func_project_status(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_activityclearlistener_confirm(
     ): Int
@@ -1983,6 +1991,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_aitvaras_ffi_fn_func_parse_markdown(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBufferMarkdown.ByValue
+    external fun uniffi_aitvaras_ffi_fn_func_project_status(`chats`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_aitvaras_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_aitvaras_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -2106,6 +2116,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_func_parse_markdown() and 0xFFFF) != 64040) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_func_project_status() and 0xFFFF) != 49411) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_activityclearlistener_confirm() and 0xFFFF) != 38570) {
@@ -12306,6 +12319,38 @@ public object FfiConverterOptionalTypeNetworkView: FfiConverterRustBuffer<Networ
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeProjectStatus: FfiConverterRustBuffer<ProjectStatus?> {
+    override fun read(buf: ByteBuffer): ProjectStatus? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProjectStatus.read(buf)
+    }
+
+    override fun allocationSize(value: ProjectStatus?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProjectStatus.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ProjectStatus?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProjectStatus.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeReturnedMessage: FfiConverterRustBuffer<ReturnedMessage?> {
     override fun read(buf: ByteBuffer): ReturnedMessage? {
         if (buf.get().toInt() == 0) {
@@ -12564,6 +12609,34 @@ public object FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer<List<Cha
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeChatModel.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeChatSignal: FfiConverterRustBuffer<List<ChatSignal>> {
+    override fun read(buf: ByteBuffer): List<ChatSignal> {
+        val len = buf.getInt()
+        return List<ChatSignal>(len) {
+            FfiConverterTypeChatSignal.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatSignal>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatSignal.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatSignal>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatSignal.write(it, buf)
         }
     }
 }
@@ -12844,6 +12917,10 @@ public object FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer<
 
 
 
+
+
+
+
 object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<CoreException> {
     override fun lift(error_buf: RustBuffer.ByValue): CoreException =
         uniffi.aitvaras_viewmodels.CoreException.ErrorHandler.lift(
@@ -12926,6 +13003,21 @@ object OpenExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Open
     
         
         FfiConverterString.lower(`text`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What a folded project shows at its icon: the most urgent status of its
+         * chats, or nothing (shell-and-sidebar.md, "Sidebar, top to bottom").
+         */ fun `projectStatus`(`chats`: List<ChatSignal>): ProjectStatus? {
+            return FfiConverterOptionalTypeProjectStatus.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_func_project_status(
+    
+        
+        FfiConverterSequenceTypeChatSignal.lower(`chats`),_status)
 }
     )
     }

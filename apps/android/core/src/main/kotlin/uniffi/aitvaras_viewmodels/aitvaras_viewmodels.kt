@@ -9445,6 +9445,58 @@ public object FfiConverterTypeChatSearch: FfiConverterRustBuffer<ChatSearch> {
 
 
 
+/**
+ * What one chat's mark depends on.
+ */
+data class ChatSignal (
+    var `state`: ChatState
+    , 
+    /**
+     * `ChatSummary::proposal_waits`.
+     */
+    var `proposalWaits`: kotlin.Boolean
+    , 
+    /**
+     * `ChatSummary::stuck` is set.
+     */
+    var `stuck`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatSignal: FfiConverterRustBuffer<ChatSignal> {
+    override fun read(buf: ByteBuffer): ChatSignal {
+        return ChatSignal(
+            FfiConverterTypeChatState.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatSignal) = (
+            FfiConverterTypeChatState.allocationSize(value.`state`) +
+            FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
+            FfiConverterBoolean.allocationSize(value.`stuck`)
+    )
+
+    override fun write(value: ChatSignal, buf: ByteBuffer) {
+            FfiConverterTypeChatState.write(value.`state`, buf)
+            FfiConverterBoolean.write(value.`proposalWaits`, buf)
+            FfiConverterBoolean.write(value.`stuck`, buf)
+    }
+}
+
+
+
 data class ChatSummary (
     var `id`: kotlin.String
     , 
@@ -12614,6 +12666,47 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterString.write(value.`glyph`, buf)
             FfiConverterBoolean.write(value.`glyphChosen`, buf)
             FfiConverterOptionalUInt.write(value.`fullAccessMinutes`, buf)
+    }
+}
+
+
+
+data class ProjectStatus (
+    var `kind`: ProjectStatusKind
+    , 
+    /**
+     * The hover text, such as "1 chat needs you".
+     */
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProjectStatus: FfiConverterRustBuffer<ProjectStatus> {
+    override fun read(buf: ByteBuffer): ProjectStatus {
+        return ProjectStatus(
+            FfiConverterTypeProjectStatusKind.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProjectStatus) = (
+            FfiConverterTypeProjectStatusKind.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: ProjectStatus, buf: ByteBuffer) {
+            FfiConverterTypeProjectStatusKind.write(value.`kind`, buf)
+            FfiConverterString.write(value.`text`, buf)
     }
 }
 
@@ -19142,6 +19235,52 @@ public object FfiConverterTypeProjectMirrors : FfiConverterRustBuffer<ProjectMir
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Most urgent first: this is the order.
+ */
+
+enum class ProjectStatusKind {
+    
+    NEEDS_YOU,
+    FAILED,
+    /**
+     * A running turn that doesn't get on.
+     */
+    STUCK,
+    RUNNING,
+    /**
+     * Finished, and the user hasn't looked yet.
+     */
+    FINISHED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProjectStatusKind: FfiConverterRustBuffer<ProjectStatusKind> {
+    override fun read(buf: ByteBuffer) = try {
+        ProjectStatusKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ProjectStatusKind) = 4UL
+
+    override fun write(value: ProjectStatusKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 

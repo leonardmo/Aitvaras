@@ -119,6 +119,40 @@ final class JoiningTests: XCTestCase {
         try await until("the link gone") { first.session.pairingOffer == nil }
     }
 
+    /// What a device said last still counts for its project while it is
+    /// online, and for nothing once it can't be reached.
+    func testAProjectCountsADevicesChatsOnlyWhileItIsOnline() async throws {
+        let first = try await mac("First")
+        let second = try await mac("Second")
+        let paired = await second.session.pair(link: try await link(from: first))
+        XCTAssertEqual(paired, .paired, second.session.lastError ?? "")
+        try await until("both online") {
+            first.session.devices.first?.isOnline == true && second.session.devices.first?.isOnline == true
+        }
+        let device = try XCTUnwrap(first.session.devices.first)
+        try await second.session.core.setDeviceAccess(
+            device: try XCTUnwrap(second.session.devices.first).id, allowed: true)
+        try await until("its chats and a project") {
+            device.isCurrent && device.chats.hasLoaded && !first.session.projects.rows.isEmpty
+        }
+        let project = try XCTUnwrap(first.session.projects.rows.first)
+        var chat = GallerySample.sidebar.projects[0].chats[0].chat
+        chat.projectId = project.id
+        chat.state = .running
+        device.chats.apply([.reset(chats: [chat])])
+        func shown() -> SidebarModel.Project? {
+            SidebarView(session: first.session, appearance: .shared).model.projects.first { $0.id == project.id }
+        }
+        XCTAssertEqual(shown()?.status?.kind, .running)
+        XCTAssertEqual(shown()?.running, 1)
+
+        await second.session.close()
+        try await until("the device offline") { !device.isOnline }
+        XCTAssertEqual(shown()?.chats.map(\.chat.id), [chat.id], "still listed")
+        XCTAssertNil(shown()?.status)
+        XCTAssertEqual(shown()?.running, 0)
+    }
+
     func testAThirdMacWaitsUntilTheUserLetsItInOnTheSecond() async throws {
         let (first, second, third) = try await waiting()
         let asked = try XCTUnwrap(second.session.devicesToLetIn.first)

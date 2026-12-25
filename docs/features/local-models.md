@@ -1,10 +1,11 @@
 # Local models
 
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
-page reading, the Pi adapter with its gate, shipping Pi and the list of model
-servers ("Model servers") are built; no app offers Pi in a chat or shows the
-list yet. The comparison of harnesses, the measurements and
-the attacks tried are in
+page reading, the Pi adapter with its gate, shipping Pi, the list of model
+servers ("Model servers") and the address each launch reaches its model at
+("The launch's address") are built; no app offers Pi in a chat or shows the
+list yet. The comparison of harnesses, the measurements and the attacks tried
+are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.
 
@@ -407,6 +408,35 @@ Built in the core (#508); the apps show them with #511.
   apart, so a server there can't be confirmed; a VPN that gives this device the same address as another one looks the
   same; and a network card's address can be copied.
 - **A name with any public address is public,** also when it leads home too.
+
+### The launch's address
+
+Built in the core (#509).
+
+- **Two paths answer:** `/v1/models` with the one model, and
+  `/v1/chat/completions`. Everything else on that port is still the proxy.
+- **What goes on to the server** is written anew: the launch's model, the known
+  fields of a chat request, and messages with text and images that they hold
+  themselves. Tools can only be functions, which the harness runs. So no server
+  fetches an address, reads a file or runs a tool for a launch.
+- **Before every request** the server is looked at again. If it is in another
+  network by now, no longer counts as local, lost the model or runs it with
+  less context, the request fails with the reason, and nothing is sent. Two
+  networks that can't be told from others ("Model servers") count as the same
+  here; a model there counts as cloud anyway.
+- **A model that isn't loaded is loaded before the launch,** because only then
+  its server says how much context it really has. One that was unloaded since is
+  loaded and measured again before the next request. Where the server has room
+  for one model only, another chat's can push it out at once, so it tries three
+  times. A context that can't be read fails the request.
+- **One request per model at a time,** across all chats. Stop, or the end of
+  the launch, ends the request at the server too and frees the model. A
+  launch can have four more requests waiting.
+- **The other ports stay closed.** The sandbox opens only the launch's own port
+  now. When D31's localhost is built, the ports of the listed servers have to be
+  left out; a test of the launch's sandbox holds that.
+- **A chat names its model** by the server in this device's list and the
+  model's name there, because two servers can have one of the same name.
 
 ### Engines
 

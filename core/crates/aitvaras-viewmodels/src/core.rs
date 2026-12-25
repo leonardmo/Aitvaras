@@ -917,9 +917,14 @@ impl Core {
                     message: format!("Other devices can't reach this one: {e}"),
                 })?;
         }
+        let info: Arc<dyn PeerHost> = Arc::new(crate::remote::models::ReportingHost {
+            inner: setup.info.clone(),
+            store: self.store.clone(),
+            logins: self.logins.clone(),
+        });
         let host = setup
             .serve_screens
-            .then(|| ScreenHost::new(self, mesh.clone(), setup.info.clone(), self.logins.clone()));
+            .then(|| ScreenHost::new(self, mesh.clone(), info.clone(), self.logins.clone()));
         let name = Arc::new(OnceLock::new());
         let mover = crate::moves::Mover::new(
             self,
@@ -931,22 +936,15 @@ impl Core {
         let mirrorer =
             crate::mirrors::Mirrorer::new(self, mesh.clone(), client.clone(), name.clone());
         let server = Arc::new(
-            PeerServer::new(
-                self.store.clone(),
-                self.engine.clone(),
-                Arc::new(crate::remote::models::ReportingHost {
-                    inner: setup.info.clone(),
-                    store: self.store.clone(),
-                }),
-            )
-            .with_join(joiner.clone())
-            .usable(setup.serve_screens)
-            .with_app(Arc::new(AppRouter {
-                host: host.clone(),
-                client: client.clone(),
-                mover: mover.clone(),
-                mirrorer: mirrorer.clone(),
-            })),
+            PeerServer::new(self.store.clone(), self.engine.clone(), info.clone())
+                .with_join(joiner.clone())
+                .usable(setup.serve_screens)
+                .with_app(Arc::new(AppRouter {
+                    host: host.clone(),
+                    client: client.clone(),
+                    mover: mover.clone(),
+                    mirrorer: mirrorer.clone(),
+                })),
         );
         let mut inbox = setup.inbox;
         let (network, store) = (setup.network.clone(), self.store.clone());
@@ -986,13 +984,12 @@ impl Core {
         };
         {
             let name = name.clone();
-            let info = setup.info.clone();
             self.runtime.spawn_blocking(move || {
                 let report = info.status();
                 let agents = report
                     .tools
                     .iter()
-                    .filter(|tool| tool.found)
+                    .filter(|tool| tool.found && crate::remote::models::is_agent(&tool.name))
                     .map(|tool| tool.name.clone())
                     .collect();
                 let _ = name.set((report.name, agents));
