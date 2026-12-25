@@ -43,7 +43,7 @@ impl From<CoreError> for OpenError {
 /// refused until it's dropped.
 #[derive(Debug)]
 pub struct AppDatabase {
-    _lock: File,
+    lock: File,
 }
 
 impl AppDatabase {
@@ -55,13 +55,23 @@ impl AppDatabase {
         let lock = lock(db)?;
         let backups = db.with_file_name("backups");
         backup::migrate_with_backup(db, &backups).map_err(|error| describe(error, &backups))?;
-        Ok(AppDatabase { _lock: lock })
+        Ok(AppDatabase { lock })
     }
 
     /// Whether [`AppDatabase::prepare`] has migrations to run, which can
     /// take a while. Reads only.
     pub fn needs_update(db: &Path) -> bool {
         backup::needs_migration(db)
+    }
+}
+
+impl Drop for AppDatabase {
+    /// Unlocks instead of only closing the file. The lock belongs to the open
+    /// file, and a program that starts at this moment holds a copy of it until
+    /// its own code runs: closing ours alone would leave the database locked
+    /// for that long (#533).
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
     }
 }
 
@@ -175,6 +185,28 @@ mod tests {
         drop(first);
         AppDatabase::prepare(&db).unwrap();
         assert_eq!(version(&db), aitvaras_store::SCHEMA_VERSION);
+    }
+
+    /// A program started while the app closes has a copy of the lock's open
+    /// file until it runs its own code (#533). Here one keeps it for good.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_inherited_the_lock_does_not_keep_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("core.sqlite");
+        let first = AppDatabase::prepare(&db).unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdin(first.lock.try_clone().unwrap())
+            .spawn()
+            .unwrap();
+        let while_open = AppDatabase::prepare(&db);
+        drop(first);
+        let after = AppDatabase::prepare(&db);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(matches!(while_open, Err(OpenError::AlreadyRunning { .. })));
+        after.unwrap();
     }
 
     #[test]

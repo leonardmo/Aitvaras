@@ -15,7 +15,10 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// How long connecting to a device may take before it counts as offline.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// After a failed connect, calls to that device fail at once for this long,
-/// unless the device connects to us first.
+/// unless the device connects to us first: a VPN on a phone that just woke
+/// up needs some seconds before it passes anything.
+pub const OFFLINE_BACKOFF_FIRST: Duration = Duration::from_secs(1);
+/// Each further failure doubles it, up to this.
 pub const OFFLINE_BACKOFF: Duration = Duration::from_secs(10);
 
 /// How the core talks to other devices. Senders are always authenticated:

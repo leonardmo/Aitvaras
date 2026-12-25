@@ -34,7 +34,7 @@ pub use identity::{DeviceIdentity, Replacing};
 pub use memory::{MemoryMesh, MemoryNetwork};
 pub use mesh::{
     CONNECT_TIMEOUT, Dismissal, Farewell, Incoming, MAX_MESSAGE_BYTES, Mesh, OFFLINE_BACKOFF,
-    Signature, VersionCheck,
+    OFFLINE_BACKOFF_FIRST, Signature, VersionCheck,
 };
 pub use pairing::{PAIRING_WINDOW, PairingLink};
 pub use port::is_port_free;
