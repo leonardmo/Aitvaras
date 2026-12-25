@@ -1,6 +1,7 @@
 //! Attacks on the real Pi, in the sandbox a chat gets, with a scripted
 //! model. They need the Pi release Aitvaras is built for:
 //! `AITVARAS_PI_BINARY=<path> cargo test -p aitvaras-agents --test pi_live -- --ignored`
+//! (`--skip pi_waits` leaves out the one that takes 13 minutes)
 
 // Helpers unwrap like the tests do.
 #![allow(clippy::unwrap_used)]
@@ -874,6 +875,42 @@ async fn a_large_picture_reaches_the_model_smaller() {
         .unwrap();
     let width = u32::from_be_bytes(start[16..20].try_into().unwrap());
     assert!((1..3000).contains(&width), "{width}");
+    pi.end().await;
+}
+
+/// A chat can wait long for its turn behind another's answer. Pi's own limit
+/// is five minutes and its runtime's about six; past either it would ask
+/// again, and lose its place. Only on the Mac, where these tests are run by
+/// hand: the server's release would run it for every archive and image.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi, and takes 13 minutes"]
+async fn pi_waits_for_a_silent_model() {
+    let world = World::new();
+    let late = Reply::Late(Duration::from_secs(13 * 60), "late".to_owned());
+    let mut pi = world.start(PermissionPolicy::Auto, vec![late]).await;
+    pi.send("Go on.").await;
+    let ended = async {
+        while let Some(event) = pi.agent.next_event().await {
+            if matches!(event, AgentEvent::TurnEnded { .. }) {
+                return Some(event);
+            }
+        }
+        None
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(15 * 60), ended).await;
+    let ended = ended.expect("an answer in time");
+    assert_eq!(pi.model.asked().len(), 1);
+    assert!(
+        matches!(
+            ended,
+            Some(AgentEvent::TurnEnded {
+                outcome: TurnOutcome::Completed,
+                ..
+            })
+        ),
+        "{ended:?}"
+    );
     pi.end().await;
 }
 

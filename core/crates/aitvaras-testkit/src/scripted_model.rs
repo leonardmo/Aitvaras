@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use aitvaras_agents::{Prepared, ProcessSpec, ProcessTransport, TransportError};
 use serde_json::{Value, json};
@@ -16,6 +17,8 @@ use tokio::task::{JoinHandle, JoinSet};
 #[derive(Clone, Debug)]
 pub enum Reply {
     Text(String),
+    /// The same after a silence, before anything of the answer.
+    Late(Duration, String),
     /// Tool calls: the name and the arguments. Arguments that are a string
     /// go out as they are, so they can be broken JSON.
     Calls(Vec<(String, Value)>),
@@ -214,6 +217,9 @@ async fn answer(mut client: TcpStream, shared: &Shared) -> std::io::Result<()> {
     shared.came.notify_waiters();
     let reply = lock(&shared.script).pop_front();
     let reply = reply.unwrap_or_else(|| Reply::text("done"));
+    if let Reply::Late(silence, _) = &reply {
+        tokio::time::sleep(*silence).await;
+    }
     let (delta, finish) = match &reply {
         Reply::Status(status) => {
             let body = r#"{"error":{"message":"refused by the test"}}"#;
@@ -225,7 +231,7 @@ async fn answer(mut client: TcpStream, shared: &Shared) -> std::io::Result<()> {
             client.write_all(head.as_bytes()).await?;
             return client.write_all(body.as_bytes()).await;
         }
-        Reply::Text(text) => (json!({ "content": text }), Some("stop")),
+        Reply::Text(text) | Reply::Late(_, text) => (json!({ "content": text }), Some("stop")),
         Reply::Hang(text) => (json!({ "content": text }), None),
         Reply::Calls(calls) => {
             let calls: Vec<Value> = calls

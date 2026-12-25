@@ -321,6 +321,7 @@ impl Folder {
             env.retain(|(set, _)| set != key);
             env.push((key.to_owned(), "127.0.0.1".to_owned()));
         }
+        env.push((RUNTIME_IDLE.to_owned(), "0".to_owned()));
         Ok(())
     }
 
@@ -353,7 +354,8 @@ impl Folder {
             "defaultProvider": PROVIDER,
             "defaultModel": self.access.model,
             // Pi would give up after five silent minutes and ask again,
-            // behind every other chat. The model's address has its own limit.
+            // behind every other chat. The model's address has its own
+            // limit. `RUNTIME_IDLE` is the other half.
             "httpIdleTimeoutMs": 0,
             "compaction": {
                 "enabled": true,
@@ -382,6 +384,10 @@ impl Folder {
         json!({ "mcpServers": servers, "autoEnableCodemode": false })
     }
 }
+
+/// How long Pi's runtime waits for a silent server, in seconds: about six
+/// minutes by itself, whatever Pi's own setting says. 0 is no limit.
+const RUNTIME_IDLE: &str = "BUN_CONFIG_HTTP_IDLE_TIMEOUT";
 
 fn write_read_only(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -1702,7 +1708,8 @@ mod tests {
             .unwrap();
         let mut keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["NO_PROXY", "PATH", "no_proxy"]);
+        assert_eq!(keys, [RUNTIME_IDLE, "NO_PROXY", "PATH", "no_proxy"]);
+        assert!(env.contains(&(RUNTIME_IDLE.to_owned(), "0".to_owned())));
 
         let pi = temp.join("pi");
         let mut made: Vec<PathBuf> = std::fs::read_dir(&pi)
