@@ -1,6 +1,7 @@
 //! When a Mac listens (D9), over the real mesh: only while it shows a
 //! pairing link, while a device that paired there waits, as long as the
 //! user has no server, and while a device with a screen may use it (D35).
+//! And what a device can do on a Mac with that yes, and without it.
 #![allow(clippy::unwrap_used)]
 
 mod approving;
@@ -13,7 +14,9 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::accepted::DeviceRole;
 use aitvaras_store::devices;
 use aitvaras_testkit::RecordingNotifier;
-use aitvaras_viewmodels::{AgentSource, Core, CoreConfig, DeviceKeyStore, KeyStoreError};
+use aitvaras_viewmodels::{
+    AgentSource, ChatAgent, Core, CoreConfig, CoreError, DeviceKeyStore, KeyStoreError,
+};
 use approving::{joined, let_in};
 
 #[derive(Debug)]
@@ -50,9 +53,21 @@ struct Mac {
     name: &'static str,
     keys: Arc<Keys>,
     dir: Arc<tempfile::TempDir>,
+    usable: bool,
 }
 
 async fn start(name: &'static str, keys: Arc<Keys>, dir: Arc<tempfile::TempDir>) -> Mac {
+    start_as(name, keys, dir, true).await
+}
+
+/// `usable` is false for a phone.
+async fn start_as(
+    name: &'static str,
+    keys: Arc<Keys>,
+    dir: Arc<tempfile::TempDir>,
+    usable: bool,
+) -> Mac {
+    std::fs::create_dir_all(dir.path().join("home/Documents")).unwrap();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
     config.agents = AgentSource::Disabled;
@@ -63,6 +78,7 @@ async fn start(name: &'static str, keys: Arc<Keys>, dir: Arc<tempfile::TempDir>)
             keys.clone(),
             dir.path().join("peers.json"),
             Arc::new(Info(name)),
+            usable,
         )
         .await
         .unwrap();
@@ -72,7 +88,13 @@ async fn start(name: &'static str, keys: Arc<Keys>, dir: Arc<tempfile::TempDir>)
         name,
         keys,
         dir,
+        usable,
     }
+}
+
+async fn phone(name: &'static str) -> Mac {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    start_as(name, Arc::default(), dir, false).await
 }
 
 async fn mac(name: &'static str) -> Mac {
@@ -92,8 +114,9 @@ impl Mac {
     async fn restart(self) -> Mac {
         self.core.shutdown().await;
         let (name, keys, dir) = (self.name, self.keys.clone(), self.dir.clone());
+        let usable = self.usable;
         drop(self);
-        start(name, keys, dir).await
+        start_as(name, keys, dir, usable).await
     }
 }
 
@@ -161,8 +184,10 @@ async fn macs_reach_each_other_until_there_is_a_server() {
 /// Two of the user's devices that both know a server, so neither listens.
 /// The server is never online: what they exchange, they do directly.
 async fn two_with_a_server() -> (Mac, Mac, String) {
-    let used = mac("Used").await;
-    let user = mac("User").await;
+    beside_a_server(mac("Used").await, mac("User").await).await
+}
+
+async fn beside_a_server(used: Mac, user: Mac) -> (Mac, Mac, String) {
     let offer = used.core.open_pairing().await.unwrap();
     user.core.pair(&offer.link).await.unwrap();
     joined(&used.core).await;
@@ -280,6 +305,207 @@ async fn only_the_yes_for_a_paired_screen_makes_a_mac_listen() {
     // A removed device leaves nothing open, though it was allowed.
     used.core.unpair(&user.id).await.unwrap();
     eventually("it stops", || used.addrs(&used).is_empty()).await;
+    assert!(!answers(&used).await);
+    for mac in [&used, &user] {
+        mac.core.shutdown().await;
+    }
+}
+
+fn general() -> String {
+    aitvaras_model::ProjectId::GENERAL.to_string()
+}
+
+fn chats(mac: &Mac) -> usize {
+    let all = |conn: &rusqlite::Connection| {
+        Ok(conn.query_row("SELECT count(*) FROM chats", [], |row| row.get::<_, i64>(0))?)
+    };
+    usize::try_from(mac.core.store().read(all).unwrap()).unwrap()
+}
+
+/// What `user` gets from each way to use `used`: folders, a chat, a
+/// setting, an approval, a sign-in and access for another device.
+async fn tries(user: &Mac, used: &Mac) -> Vec<(&'static str, Result<(), CoreError>)> {
+    use aitvaras_model::settings::id;
+    let on = user.core.on(&used.id).unwrap();
+    let agent = ChatAgent::ClaudeCode;
+    let card = "00000000-0000-4000-8000-000000000001";
+    vec![
+        ("folders", on.list_folder(None, false).await.map(drop)),
+        (
+            "chat",
+            on.start_chat(&general(), agent, "Hi").await.map(drop),
+        ),
+        ("setting", on.set_setting(id::NETWORK_PORT, None).await),
+        ("approve", on.approve(card, false).await),
+        ("agent", on.add_agent(agent, "Mine").await),
+        ("access", on.set_access(&user.id, true).await),
+    ]
+}
+
+/// "May use this device" does on a Mac what it says, also beside a server
+/// (D35), and nothing once it's taken back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_allowed_device_uses_a_mac_until_the_yes_is_taken_back() {
+    let (used, user, _) = beside_a_server(mac("Used").await, phone("Phone").await).await;
+    used.core
+        .set_device_access(&user.id, true, None)
+        .await
+        .unwrap();
+    let on = user.core.on(&used.id).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let folders = loop {
+        match on.list_folder(None, false).await {
+            Ok(listing) => break listing,
+            Err(error) => assert!(tokio::time::Instant::now() < deadline, "{error}"),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(format!("{folders:?}").contains("Documents"));
+    on.start_chat(&general(), ChatAgent::ClaudeCode, "Hi")
+        .await
+        .unwrap();
+    assert_eq!(chats(&used), 1);
+    // The yes goes one way.
+    assert!(
+        used.core
+            .on(&user.id)
+            .unwrap()
+            .list_folder(None, false)
+            .await
+            .is_err()
+    );
+
+    used.core
+        .set_device_access(&user.id, false, None)
+        .await
+        .unwrap();
+    for (what, result) in tries(&user, &used).await {
+        assert!(result.is_err(), "{what} still works");
+    }
+    assert_eq!(chats(&used), 1);
+    for mac in [&used, &user] {
+        mac.core.shutdown().await;
+    }
+}
+
+/// Attack: a paired device without the yes reaches a Mac, since there is
+/// no server, and asks for everything. It can't help itself to the yes
+/// either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_device_without_the_yes_cant_use_a_mac() {
+    let used = mac("Used").await;
+    let user = mac("User").await;
+    let offer = used.core.open_pairing().await.unwrap();
+    user.core.pair(&offer.link).await.unwrap();
+    joined(&used.core).await;
+    joined(&user.core).await;
+    eventually("the address", || !user.addrs(&used).is_empty()).await;
+    for (what, result) in tries(&user, &used).await {
+        let error = result.expect_err(what);
+        assert!(
+            !matches!(error, CoreError::Unreachable { .. }),
+            "{what}: {error}"
+        );
+        if what != "access" {
+            assert!(
+                matches!(error, CoreError::NotAllowed { .. }),
+                "{what}: {error}"
+            );
+        }
+    }
+    assert_eq!(chats(&used), 0);
+    let id = user.id.clone();
+    let may = move |conn: &rusqlite::Connection| aitvaras_store::access::may_use(conn, &id);
+    assert!(!used.core.store().read(may).unwrap());
+    for mac in [&used, &user] {
+        mac.core.shutdown().await;
+    }
+}
+
+/// A phone can't be used, whatever its list says: the yes neither makes it
+/// listen beside a server nor gives anyone its screens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_is_never_used() {
+    let used = phone("Phone").await;
+    let user = mac("Mac").await;
+    let offer = user.core.open_pairing().await.unwrap();
+    used.core.pair(&offer.link).await.unwrap();
+    joined(&used.core).await;
+    joined(&user.core).await;
+    used.core
+        .set_device_access(&user.id, true, None)
+        .await
+        .unwrap();
+    eventually("the address", || !user.addrs(&used).is_empty()).await;
+    for (what, result) in tries(&user, &used).await {
+        assert!(what == "access" || result.is_err(), "{what} works");
+    }
+    assert_eq!(chats(&used), 0);
+    let server = "5e".repeat(32);
+    used.core
+        .store()
+        .write(move |ctx| ctx.accept_device(&server, Some(DeviceRole::Server), "Server", false))
+        .await
+        .unwrap();
+    eventually("it stops", || used.addrs(&used).is_empty()).await;
+    assert!(!answers(&used).await);
+    for mac in [&used, &user] {
+        mac.core.shutdown().await;
+    }
+}
+
+/// A Mac the user removed on another device closes, though its old list
+/// still holds a yes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_mac_stops_listening() {
+    let (used, user, _) = two_with_a_server().await;
+    used.core
+        .set_device_access(&user.id, true, None)
+        .await
+        .unwrap();
+    eventually("it listens", || !used.addrs(&used).is_empty()).await;
+    let on = user.core.on(&used.id).unwrap();
+    while on.list_folder(None, false).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    user.core.unpair(&used.id).await.unwrap();
+    eventually("it hears of it", || {
+        let by = used.core.store().read(aitvaras_store::accepted::removed_by);
+        by.unwrap().is_some()
+    })
+    .await;
+    eventually("it stops", || used.addrs(&used).is_empty()).await;
+    assert!(!answers(&used).await);
+    let used = used.restart().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!answers(&used).await, "also after a restart");
+    for mac in [&used, &user] {
+        mac.core.shutdown().await;
+    }
+}
+
+/// One that didn't say yet what it is may be a server: its yes alone opens
+/// nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unknown_kind_of_device_opens_nothing() {
+    let (used, user, _) = two_with_a_server().await;
+    let id = user.id.clone();
+    used.core
+        .store()
+        .write(move |ctx| {
+            ctx.conn().execute(
+                "UPDATE accepted_devices SET role = NULL WHERE mesh_id = ?1",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    used.core
+        .set_device_access(&user.id, true, None)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!answers(&used).await);
     for mac in [&used, &user] {
         mac.core.shutdown().await;

@@ -1312,10 +1312,12 @@ background process, or a job that runs on a schedule or a trigger.
   switches on **May use this device** for it, on the used device's page. The
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
+- **Servers and Macs can be used, phones never.** A phone serves nothing,
+  whatever its list says.
 - **It opens the device.** A Mac with such a yes listens for connections, also
   when the user has a server (D9), on the addresses chosen in "Reachable on".
   Only paired devices get past the handshake. Beside a server and without any
-  yes it stays shut.
+  yes it stays shut, and so does one that was removed from the user's devices.
 - **Who can switch it on:** the user at the device itself (`aitvarasd allow
   <device id>` on a server), or on another device with a screen, after Touch
   ID or the password there. A device can do it for itself only if there was

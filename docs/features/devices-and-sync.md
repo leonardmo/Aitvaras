@@ -144,6 +144,7 @@ Decisions: D1, D5, D7, D8, D9, D11.
   there hasn't heard yet that it is in (it may be away when the user
   answers on another device). For a device turned down, it stops listening
   at once: one that is offline then keeps waiting until the user stops it.
+  A Mac that was removed from the user's devices closes too.
   - By default a listener is reachable on all networks, with no setup. Only
     paired keys get past the handshake.
   - **Reachable on** (device settings): all networks, or only chosen
@@ -162,6 +163,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
 
 - **May use this device (D35).** Each device's page lists the other devices
   with a switch, Always or Never, and Never is the default after pairing.
+  With it a device does on a server or a Mac what the user does there:
+  run and steer chats, answer approvals, browse folders, sign agents in and
+  change settings. A phone can't be used this way.
   Without it a device syncs and shows the read-only chat copies, but can't
   run, change or answer anything there. The composer's device menu shows a
   device that doesn't allow this one greyed out, "Not allowed", with

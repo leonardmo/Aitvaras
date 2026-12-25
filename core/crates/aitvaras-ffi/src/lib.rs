@@ -1443,8 +1443,13 @@ impl AitvarasCore {
             name: device_name,
             version: app_version,
         });
-        self.run(async move { core.connect_devices(keys, peers_path.into(), info).await })
-            .await
+        // A phone uses other devices and can't be used itself (D35).
+        let usable = !cfg!(any(target_os = "android", target_os = "ios"));
+        self.run(async move {
+            core.connect_devices(keys, peers_path.into(), info, usable)
+                .await
+        })
+        .await
     }
 
     /// The app went off the screen for a while (`true`) or is back on it.

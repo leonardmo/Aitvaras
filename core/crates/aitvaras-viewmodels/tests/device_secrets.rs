@@ -81,7 +81,12 @@ async fn a_refused_store_keeps_the_secrets_locked() {
         ..Keys::default()
     });
     let result = core
-        .connect_devices(keys.clone(), dir.path().join("peers.json"), Arc::new(Info))
+        .connect_devices(
+            keys.clone(),
+            dir.path().join("peers.json"),
+            Arc::new(Info),
+            true,
+        )
         .await;
     assert!(result.is_err());
     assert!(secrets.locked());
@@ -98,9 +103,14 @@ async fn reading_the_device_key_opens_the_secrets_in_the_same_store() {
     let (core, secrets) = open(&dir).await;
     let server = uuid::Uuid::new_v4();
     let keys = Arc::new(Keys::default());
-    core.connect_devices(keys.clone(), dir.path().join("peers.json"), Arc::new(Info))
-        .await
-        .unwrap();
+    core.connect_devices(
+        keys.clone(),
+        dir.path().join("peers.json"),
+        Arc::new(Info),
+        true,
+    )
+    .await
+    .unwrap();
     assert!(!secrets.locked());
     secrets.save(server, "token", "abc").unwrap();
     assert_eq!(secrets.get(server, "token").unwrap().as_str(), "abc");

@@ -393,8 +393,8 @@ pub struct MeshSetup {
     /// Whether this device has a screen, where the user can approve other
     /// devices (D9). A server never can.
     pub role: DeviceRole,
-    /// Serve this device's screens and actions to paired devices (the
-    /// server does; the Mac doesn't need to yet, #159).
+    /// Serve this device's screens and actions to the devices that may use
+    /// it (D35). A server and a Mac do; a phone can't be used.
     pub serve_screens: bool,
 }
 
@@ -1198,15 +1198,21 @@ impl Core {
     /// while a device that paired here hasn't heard yet whether it is in,
     /// as long as none of the user's devices is a server, and while one
     /// with a screen may use it (D35): that takes a connection of its own,
-    /// the server passes only synced data on.
+    /// the server passes only synced data on. One that was removed from the
+    /// user's devices is reached by nobody.
     async fn listen_if_needed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
         if mesh.joiner.role == DeviceRole::Server || !mesh.network.listens_on_demand() {
             return Ok(());
         }
         let me = mesh.network.local_id().to_hex();
+        let usable = mesh.host.is_some();
         let (no_server, used, to_tell) = self.store.read(move |conn| {
-            let group = accepted::group(conn)?;
+            let group = if belongs(conn, &me)? {
+                accepted::group(conn)?
+            } else {
+                Vec::new()
+            };
             let mut others = group.iter().filter(|d| d.mesh_id != me).peekable();
             // One that didn't say yet what it is may be a server.
             let no_server =
@@ -1215,7 +1221,8 @@ impl Core {
             // connects to it. One that didn't say yet may be a server.
             let mut used = false;
             for device in group.iter().filter(|d| d.mesh_id != me) {
-                used |= device.role == Some(DeviceRole::Screen)
+                used |= usable
+                    && device.role == Some(DeviceRole::Screen)
                     && aitvaras_store::access::may_use(conn, &device.mesh_id)?;
             }
             // One that was removed hears nothing from here any more.
@@ -1357,11 +1364,13 @@ impl Core {
     /// Starts this device's mesh the way an app does: its identity from the
     /// OS secret store, paired devices from `peers_file`, listening only
     /// while other devices need to reach it (D9), on a port that stays.
+    /// `usable`: the devices that may use this one can (D35); never a phone.
     pub async fn connect_devices(
         self: &Arc<Self>,
         keys: Arc<dyn crate::remote::keys::DeviceKeyStore>,
         peers_file: PathBuf,
         info: Arc<dyn PeerHost>,
+        usable: bool,
     ) -> Result<String, CoreError> {
         use aitvaras_mesh::{QuicConfig, QuicMesh};
         let failed = |e: aitvaras_mesh::MeshError| CoreError::Invalid {
@@ -1400,7 +1409,7 @@ impl Core {
             peers_file,
             info,
             role: DeviceRole::Screen,
-            serve_screens: false,
+            serve_screens: usable,
         })?;
         Ok(me)
     }
