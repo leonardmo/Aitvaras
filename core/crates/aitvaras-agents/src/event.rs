@@ -156,6 +156,9 @@ pub enum FailureKind {
     SignedOut,
     Offline,
     Provider,
+    /// The local model's server is away, or no longer has the model as the
+    /// launch was given it.
+    ModelServer,
     /// The CLI exited or the transport broke.
     Crashed,
     /// The CLI sent something the adapter couldn't use.

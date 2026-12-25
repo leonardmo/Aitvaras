@@ -31,6 +31,9 @@ object LocalModels {
     /** Local models can run there: Pi came with its Aitvaras. */
     fun runOn(device: PairedDevice?) = device?.details?.pi?.found == true
 
+    /** One of them can run a chat. */
+    fun any(servers: List<ModelServerRow>?) = servers.orEmpty().any { server -> server.models.any { it.unusable == null } }
+
     /** What a chat's model stands with on its chip. */
     fun symbol(device: PairedDevice?, model: LocalModel?): Int = when {
         model?.state == LocalModelState.GONE || model?.state == LocalModelState.UNREACHABLE -> R.drawable.sym_warning

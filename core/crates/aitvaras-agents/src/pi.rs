@@ -1636,6 +1636,10 @@ fn failure_kind(message: &Value) -> FailureKind {
     let message = message.as_str().unwrap_or_default().to_lowercase();
     if LOST.iter().any(|lost| message.contains(lost)) {
         FailureKind::Offline
+    } else if message.starts_with("502") {
+        // How the launch's own model address refuses when the server or the
+        // model behind it can't be used.
+        FailureKind::ModelServer
     } else {
         FailureKind::Provider
     }
@@ -1646,6 +1650,19 @@ fn failure_kind(message: &Value) -> FailureKind {
 mod tests {
     use super::*;
     use crate::launch::{LaunchToken, Profile};
+
+    /// What the launch's own model address refuses with is the server's
+    /// absence; an error of a server that answers is not.
+    #[test]
+    fn a_model_server_that_is_away_is_told_from_one_that_fails() {
+        let of = |text: &str| failure_kind(&Value::from(text));
+        let away =
+            r#"502: {"message":"Nothing answers at this address.","type":"invalid_request_error"}"#;
+        assert_eq!(of(away), FailureKind::ModelServer);
+        assert_eq!(of("500: out of memory at 502 MB"), FailureKind::Provider);
+        assert_eq!(of("Connection error."), FailureKind::Offline);
+        assert_eq!(failure_kind(&Value::Null), FailureKind::Provider);
+    }
 
     fn spec(sessions: &Path) -> LaunchSpec {
         let mut spec = LaunchSpec::new(sessions, Profile::default_home("default"));

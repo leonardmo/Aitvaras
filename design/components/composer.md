@@ -154,11 +154,12 @@ chip says what they are); arrow keys and Return work in them.
     "Checking…", "Can't be reached", or "No models". The reason is the tooltip.
   - No server at all: "No local models found" and **Add Server…**, which opens
     the device's page.
-  - The effort column says "No levels".
+  - The effort column says "No levels". It gives the model column
+    48 pt, so that names such as "qwen3:30b" fit next to "Not running".
   - The chip shows the model's name with the glyph of `agent-identity.md`. While
     its server can't be reached it has the warning glyph and says so in the
     tooltip; Send isn't held, because the server may be back, and the chat says
-    what went wrong. When the server answers without the model, or was removed,
+    "The model server can't be used right now". When the server answers without the model, or was removed,
     it is "gone" like a retired model: Send waits for another one.
 - **Mode:** Full access in the risk
   color, and while it runs its minutes and Add an Hour.

@@ -11,7 +11,9 @@ window goes away.
 Groups, top to bottom, each only where it applies:
 
 1. **Version:** an update and its button, "Update on its own".
-2. **Agents:** each CLI with its version, and Sign In… when signed out.
+2. **Agents:** each CLI with its version, and Sign In… when signed out. With
+   none, "No agents yet" says that chats need one, unless a local model there
+   can run them.
    Then **Pi**, which comes with Aitvaras and needs no sign-in: its version and
    "Comes with Aitvaras, for local models.", or that it is missing from Aitvaras
    on that device. On This Mac its row has Licenses…, a sheet with the license of

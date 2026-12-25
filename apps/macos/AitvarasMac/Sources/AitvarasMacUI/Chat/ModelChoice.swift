@@ -331,6 +331,7 @@ struct ModelColumns: View {
     }
     private var list: [ChatModel] { shown.models }
     private var isChosen: Bool { shown.id == choice.backend }
+    private var localExtra: CGFloat { shown.agent == .pi ? Self.localExtra : 0 }
     /// The chosen model, when it's of the agent shown.
     private var picked: ChatModel? {
         isChosen ? list.first { $0.id == choice.model } : nil
@@ -339,6 +340,9 @@ struct ModelColumns: View {
     static let agentWidth: CGFloat = 256
     static let modelWidth: CGFloat = 184
     static let effortWidth: CGFloat = 132
+    /// Local models have no effort levels, but names as long as
+    /// "qwen3:30b" next to "Not running".
+    static let localExtra: CGFloat = 48
     /// Rows in view before a column scrolls.
     static let rows: CGFloat = 5
     static let usageWidth: CGFloat = 36
@@ -352,7 +356,7 @@ struct ModelColumns: View {
             }
             line
             // Named after the agent on its left, whose models these are.
-            column(shown.agent == .pi ? shown.title : "\(shown.title) models", width: Self.modelWidth) {
+            column(shown.agent == .pi ? shown.title : "\(shown.title) models", width: Self.modelWidth + localExtra) {
                 if leavesToDevice || (list.isEmpty && shown.agent != .pi) {
                     PickerRow(
                         title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,
@@ -370,7 +374,7 @@ struct ModelColumns: View {
                 }
             }
             line
-            column("Effort", width: Self.effortWidth) {
+            column("Effort", width: Self.effortWidth - localExtra) {
                 if let picked, !picked.efforts.isEmpty {
                     let current = choice.shownEffort(in: list)
                     ForEach(Array(picked.efforts.enumerated()), id: \.element) { index, effort in

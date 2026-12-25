@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.LocalModels
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SignIns
@@ -100,7 +101,7 @@ fun AgentRows(session: Session, device: PairedDevice) {
         details.pi?.let { pi ->
             ListRow("Pi", if (pi.found) "Version ${pi.version}. Comes with Aitvaras, for local models." else "Missing from Aitvaras on ${device.row.name}, so local models can't run there.", symbol = R.drawable.sym_extension)
         }
-        ListRow("Add agent", if (details.accounts.isEmpty()) "Chats on ${device.row.name} need one." else "", symbol = R.drawable.sym_add, onClick = { adding = true }) { Next() }
+        ListRow("Add agent", if (details.accounts.isEmpty() && !LocalModels.any(details.modelServers)) "Chats on ${device.row.name} need one." else "", symbol = R.drawable.sym_add, onClick = { adding = true }) { Next() }
     }
     for (login in details.logins) Box(Modifier.padding(bottom = T.Space.xl)) { SignInCard(session, device, signIns, login) }
     options?.let { account ->

@@ -1131,6 +1131,7 @@ pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
                     FailureKind::SignedOut => "Signed out of the agent",
                     FailureKind::Offline => "Connection lost",
                     FailureKind::Provider => "The provider reported an error",
+                    FailureKind::ModelServer => "The model server can't be used right now",
                     FailureKind::Crashed => "Stopped unexpectedly",
                     FailureKind::Protocol => "The agent sent something unexpected",
                     FailureKind::ApiKey => "Signed in with an API key, not a subscription",

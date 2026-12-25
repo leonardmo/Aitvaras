@@ -49,6 +49,13 @@ class LocalModelsTest {
     }
 
     @Test
+    fun onlyAUsableModelCanRunAChat() {
+        assertEquals(false, LocalModels.any(null))
+        assertEquals(false, LocalModels.any(listOf(modelServer(), modelServer(serverModel("a", unusable = "No tools")))))
+        assertEquals(true, LocalModels.any(listOf(modelServer(), modelServer(serverModel("a")))))
+    }
+
+    @Test
     fun everyAgentIsStoredAndRead() {
         assertEquals(ChatAgent.entries, ChatAgent.entries.map { chatAgent(it.id) })
         assertEquals("an agent this version doesn't know", ChatAgent.CLAUDE_CODE, chatAgent("new"))
