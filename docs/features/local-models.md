@@ -115,9 +115,8 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 | Other changes, MCP tools included | ask, or a grant for that tool | the same |
 
 - **Ask is the default for new chats on Pi,** whatever the default for other
-  agents is. **Proposal:** a mode
-  the project fixes still counts, and so does the last one
-  chosen in a chat on Pi, but not one chosen with another agent.
+  agents is. **Proposal:** a mode the project fixes still counts, and so does the
+  last one chosen in a chat on Pi, but not one chosen with another agent.
 - **Auto asks more here** than with a reviewer, and the mode menu says so. D30's
   fallback would let every command without a warning run. A list of bad things
   misses what nobody listed.
@@ -188,8 +187,8 @@ safe: a card helps only if it is read.
 **The model gets a note too** (D19). Page reading and memories already start
 with one. The same goes before search results, mail and MCP results in the
 gateway, for every agent, and before file contents and command output through
-Pi's `tool_result` hook. It is cheap, but it doesn't count as protection: in our small
-check a weak model still followed planted text most of the time with it.
+Pi's `tool_result` hook. It is cheap, but it doesn't count as protection: in our
+small check a weak model still followed planted text most of the time with it.
 
 ### How Pi is held to the policy
 

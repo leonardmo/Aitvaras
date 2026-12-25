@@ -948,8 +948,8 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **Local models have no reviewer.** We can't test every model someone may use,
   and a weak model judging itself protects little. Pi gets fixed rules and
   a list of allowed commands per project: in Auto a command runs only if it is a
-  known read or on that list, and any other command asks. The user adds to
-  the list; an agent can only propose an entry (D16). In Full access only
+  known read or on that list, and any other command asks. Only the user
+  adds to the list. In Full access only
   D30's fixed warnings are left. The built-in agent and harnesses the user adds
   have no reviewer either
   ([features/local-models.md](features/local-models.md), "Ask and Auto").
