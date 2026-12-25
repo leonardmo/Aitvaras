@@ -178,6 +178,8 @@ The one entry for everything the user wants done.
 
 - **One line until the user types:** attach, the text, the mini usage capsule,
   the mode as an icon, Send. In a running chat Send is Stop until there is text.
+  Holding Send then offers "Send after this turn" and "Stop and send"
+  (`composer.md`, "Sending during a turn").
 - **While typing** it grows upward: the text on top, and the model joins the row
   below. Send turns Dusk once there is something to send.
 - **The model or the mode opens one sheet** with everything the chat is set to:

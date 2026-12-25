@@ -410,10 +410,38 @@ issues from that app that are still wanted.
     In chats Aitvaras started it stays inside, and with Pi too, unless
     the user makes that separate choice
     ([local-models.md](local-models.md), "Full access").
-- **Queue.** While a turn runs, Send queues the message, pinned above the
-  composer with "Send now".
-  - "Send now" stops the running turn and sends that message as the next
-    one: the agent CLIs take no input in the middle of a turn.
+- **A message into the running turn.** While a turn runs, Send (Return)
+  gives the message to the agent without stopping it. The agent reads it at
+  its next step, usually after the tool call that runs.
+  - It waits above the composer as "Waiting for the agent's next step". Once
+    the agent has it, it moves into the transcript, marked "Delivered", and
+    the turn's work goes on below it.
+  - If the turn ends first, it goes out as the next message, before those
+    that wait for the turn's end. It is stored until the agent has it, and
+    leaves the queue in the same write that puts it into the transcript, so
+    it is never lost and never sent twice. After a stop, a failure or a
+    restart it waits in the paused queue like the others.
+  - "Send after this turn" is the second choice (the queue below). "Stop and
+    send" stops the turn first, for when the agent goes the wrong way.
+  - It never answers an open approval card, question or plan. The card stays,
+    and the agent reads the message after the answer.
+  - Edit and Delete take it back from the agent first. Claude Code gives it
+    back until it reads it. Codex and Pi don't: there the app says that the
+    agent already has the message.
+  - Always after the turn: a message that starts with `/` (a command needs a
+    turn of its own), any message while a switch to another agent waits, and
+    messages for an agent that takes none during a turn. For the last two the
+    composer says that it queues.
+  - What the agents do (tested live with Claude Code 2.1.358 and Codex
+    0.172.0): Claude Code reads it after the running tool call. While it only
+    writes text, it finishes that answer and reads the message right after,
+    as the next turn. Codex reads it at once: it breaks off a text it is
+    writing and starts it again. Pi reads it after the running tool call or
+    before it would end the turn (from its documentation, not tested live).
+- **Queue.** "Send after this turn" queues the message, pinned above the
+  composer with "Stop and send".
+  - "Stop and send" stops the running turn and sends that message as the next
+    one. Without a running turn the button is "Send now".
   - Queued messages go out in order as separate turns, also in the
     background.
   - Queued messages can be edited or deleted while they wait. Editing holds
@@ -436,7 +464,8 @@ issues from that app that are still wanted.
     can run that one turn while automation remains paused.
   - For a chat that runs on another device, messages queue there. While that
     device is offline they wait here as "Queued, delivers when ‹device› is
-    online" and go out in order once it's back. Each carries its ID, so a
+    online" and go out in order once it's back, into a running turn or after
+    it, as the user chose. Each carries its ID, so a
     resend after a lost answer never sends twice. Only Delete works on a
     message waiting here. A message the other device would refuse (over
     the size limit) isn't kept, so it can't hold up the ones behind it. If

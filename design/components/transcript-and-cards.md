@@ -122,6 +122,10 @@ Everything that isn't an answer or a card stays on one line in secondary text:
 
 ## Your message
 
+Sent into a running turn: "Delivered" under it in the caption size, tertiary
+text, for good, so it is clear why the work goes on below it. Until the agent
+has it, it waits above the composer (`composer.md`).
+
 Sending: half-transparent. Waiting for a device: outline only, with "Queued,
 delivers when Home server is online".
 
