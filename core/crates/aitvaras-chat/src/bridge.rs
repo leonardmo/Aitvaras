@@ -390,8 +390,12 @@ pub(crate) fn moves_shell(
     let seen = !aitvaras_commands::ends_in_project(command, &place);
     place.moved = before.maybe;
     let maybe = !aitvaras_commands::certainly_in_project(command, &place)
-        // It may run in a shell of its own, so a `cd` back doesn't count.
-        || (before.maybe && input["run_in_background"] != Value::Null);
+        // In the background, where it may go when its time is up, a `cd` back
+        // moves only a copy.
+        || (before.maybe
+            && ["run_in_background", "timeout"]
+                .iter()
+                .any(|key| input[key] != Value::Null));
     Some(Moved { seen, maybe })
 }
 

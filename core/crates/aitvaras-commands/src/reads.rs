@@ -393,7 +393,11 @@ pub(crate) fn certainly_in_project(command: &str, place: &Place) -> bool {
     if !plain {
         return false;
     }
-    if place.moved && !commands.iter().all(|command| tells_failure(command, place)) {
+    // Claude Code keeps the folder a command ends in only if that exits with 0
+    // in time, but calls other ends a success too, such as a `grep` that finds
+    // nothing. So only a plain `cd` brings a shell back.
+    let only_cd = |command: &Command| command.program().1[0].text == "cd";
+    if place.moved && !commands.iter().all(only_cd) {
         return false;
     }
     // `&` takes the whole `cd a && b` before it along.
@@ -457,36 +461,6 @@ pub(crate) fn certainly_in_project(command: &str, place: &Place) -> bool {
     }
     worked.append(&mut failed);
     folder.is_some() && worked == [folder].into()
-}
-
-/// Whether Claude Code surely says so when `command` fails. It keeps the
-/// folder a command ends in only if that exits with 0, but calls some other
-/// ends a success: `grep` that finds nothing, `diff` that finds something, and
-/// whatever takes so long that it goes on in the background.
-fn tells_failure(command: &Command, place: &Place) -> bool {
-    let Some((name, args)) = command.program().1.split_first() else {
-        return false;
-    };
-    let quick = match name.text.as_str() {
-        "cat" | "cd" | "cut" | "echo" | "head" | "ls" | "printf" | "pwd" | "sort" | "stat"
-        | "tr" | "true" | "wc" => true,
-        "git" => !args.iter().any(|arg| arg.text == "grep"),
-        // Not `-f`, which never ends.
-        "tail" => !args
-            .iter()
-            .any(|arg| arg.text.starts_with('-') && arg.text.contains(['f', 'F', 'r'])),
-        _ => false,
-    };
-    let place = Place {
-        moved: false,
-        ..place.clone()
-    };
-    let mut reads = Reads {
-        place: &place,
-        moved: false,
-        depth: 0,
-    };
-    quick && reads.command(command)
 }
 
 /// Where `cd target` leads from `from`.

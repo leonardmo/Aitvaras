@@ -515,14 +515,17 @@ impl Session {
         }
     }
 
-    fn shell_finished(&self, call: &str, status: &ToolStatus) {
+    fn shell_finished(&self, call: &str, status: &ToolStatus, output: &serde_json::Value) {
         let mut shell = lock(&self.shell);
         if let Some(moved) = shell.calls.remove(call) {
             // A `cd` back counts only if it ran.
             let ran = *status == ToolStatus::Succeeded;
+            // The CLI moves a call that takes long to the background, says so,
+            // and keeps the folder from before.
+            let here = ran && !output.to_string().to_lowercase().contains("background");
             shell.moved = Moved {
                 seen: moved.seen || (shell.moved.seen && !ran),
-                maybe: moved.maybe || (shell.moved.maybe && (!ran || shell.overlap)),
+                maybe: moved.maybe || (shell.moved.maybe && (!here || shell.overlap)),
             };
             shell.overlap &= !shell.calls.is_empty();
         }
@@ -3243,8 +3246,12 @@ impl ChatService {
                 state.transcript.warn(&event, &warnings);
                 return true;
             }
-            AgentEvent::ToolFinished { call, status, .. } => {
-                session.shell_finished(call, status);
+            AgentEvent::ToolFinished {
+                call,
+                status,
+                output,
+            } => {
+                session.shell_finished(call, status, output);
                 // A wake-up counts once the CLI accepted it: one the user or
                 // the policy denied, or that failed, never fires.
                 let input = lock(&session.wakeup_calls).remove(call);

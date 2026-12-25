@@ -2463,7 +2463,7 @@ async fn git_asks_where_the_shell_may_be_elsewhere() {
     let back = ("cd @", Some(true));
     let ls = ("ls", Some(true));
     let background = ("& cd @", Some(true));
-    let table: [(&[Step], bool); 12] = [
+    let table: [(&[Step], bool); 14] = [
         (&[], true),
         (&[&[ls]], true),
         (&[&[left]], false),
@@ -2479,6 +2479,9 @@ async fn git_asks_where_the_shell_may_be_elsewhere() {
             &[&[left], &[("cd @ && grep nomatch file", Some(true))]],
             false,
         ),
+        // Its time was up, so it went on in the background.
+        (&[&[left], &[("timeout: cd @", Some(true))]], false),
+        (&[&[left], &[("slow: cd @", Some(true))]], false),
         // It hasn't ended, or nobody said how.
         (&[&[("cd inner", None)]], false),
         (&[&[("cd inner", None)], &[]], false),
@@ -2524,11 +2527,15 @@ async fn git_reads_after(steps: &[Step<'_>]) -> bool {
         }
         for (at, (command, _)) in calls.iter().enumerate() {
             let mut input = json!({ "command": command.replace('@', &root.to_string_lossy()) });
-            if let Some(command) = command.strip_prefix("& ") {
-                input = json!({
-                    "command": command.replace('@', &root.to_string_lossy()),
-                    "run_in_background": true,
-                });
+            for (prefix, key, value) in [
+                ("& ", "run_in_background", json!(true)),
+                ("timeout: ", "timeout", json!(1)),
+                ("slow: ", "description", json!("Goes back")),
+            ] {
+                if let Some(command) = command.strip_prefix(prefix) {
+                    input = json!({ "command": command.replace('@', &root.to_string_lossy()) });
+                    input[key] = value;
+                }
             }
             agent.emit(AgentEvent::ToolStarted {
                 call: format!("{step}-{at}"),
@@ -2536,7 +2543,7 @@ async fn git_reads_after(steps: &[Step<'_>]) -> bool {
                 input,
             });
         }
-        for (at, (_, worked)) in calls.iter().enumerate() {
+        for (at, (command, worked)) in calls.iter().enumerate() {
             let Some(worked) = worked else { continue };
             agent.emit(AgentEvent::ToolFinished {
                 call: format!("{step}-{at}"),
@@ -2545,7 +2552,11 @@ async fn git_reads_after(steps: &[Step<'_>]) -> bool {
                 } else {
                     ToolStatus::Failed
                 },
-                output: json!(""),
+                output: json!(if command.starts_with("slow: ") {
+                    "Command exceeded its 120s timeout and was moved to the background (ID: b1)."
+                } else {
+                    ""
+                }),
             });
         }
     }
