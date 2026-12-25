@@ -68,6 +68,9 @@ fn support(feature: Feature) -> Support {
     }
 }
 
+/// How long the CLI has to give a message back.
+const TAKE_BACK: Duration = Duration::from_secs(3);
+
 /// Commands the CLI runs itself without the model. The catch-up stays
 /// pending when one of these is sent (#86).
 const CONTROL_COMMANDS: &[&str] = &[
@@ -371,6 +374,102 @@ impl ClaudeAdapter {
         )
     }
 
+    /// Sends an input: into the running turn only (`steer`), or as a turn.
+    async fn deliver(&self, input: TurnInput, steer: bool) -> Result<CatchUp, AgentError> {
+        let commands = self.commands_with_paths();
+        let context = MentionContext {
+            commands: &commands,
+            project: &self.cwd,
+        };
+        let segments = input.segments(&context, &|path| (self.is_file)(path));
+        let text = input::resolve_paths(&segments);
+        let leading = input::leading_command(&segments);
+        let control = matches!(
+            leading,
+            Some(Segment::Command { name, .. }) if CONTROL_COMMANDS.contains(&name.as_str())
+        );
+        // Claude runs a command only as a message of its own.
+        if steer && leading.is_some() {
+            return Err(AgentError::InvalidState("a command needs its own turn"));
+        }
+        let (text_to_send, catch_up, added) = match (&input.catch_up, leading) {
+            (None, _) => (text.clone(), CatchUp::None, 0),
+            // Control commands never reach the model; the catch-up waits
+            // for the next message (#86).
+            (Some(_), _) if control => (text.clone(), CatchUp::Deferred, 0),
+            // Claude runs a command only when it starts its own message, and
+            // every message is its own turn. So a prompt command with a
+            // catch-up is sent as the catch-up plus the command's file, which
+            // the agent reads and follows.
+            (
+                Some(catch_up),
+                Some(Segment::Command {
+                    name,
+                    path: Some(path),
+                    ..
+                }),
+            ) => {
+                let args = text
+                    .strip_prefix(&format!("/{name}"))
+                    .unwrap_or_default()
+                    .trim_start();
+                let line = if args.is_empty() {
+                    format!("Follow the instructions in {path}.")
+                } else {
+                    format!("Follow the instructions in {path} with these arguments: {args}")
+                };
+                let text = format!("{catch_up}\n\n{line}");
+                let added = text.len() - args.len();
+                (text, CatchUp::Sent, added)
+            }
+            // A command without a file (built-in or plugin): send it as a
+            // command and keep the catch-up for later, never wrap it.
+            (Some(_), Some(_)) => (text.clone(), CatchUp::Deferred, 0),
+            (Some(catch_up), None) => (
+                format!("{catch_up}\n\n{text}"),
+                CatchUp::Sent,
+                catch_up.len() + 2,
+            ),
+        };
+        // The fact line goes only before a plain message: a command must
+        // start its own message to run as a command.
+        let (text_to_send, added) = match (&input.facts, leading) {
+            (Some(facts), None) => (
+                format!("{facts}\n\n{text_to_send}"),
+                added + facts.len() + 2,
+            ),
+            _ => (text_to_send, added),
+        };
+        let frame = self
+            .user_frame(Some(input.id), &text_to_send, &input.attachments)
+            .await?;
+        let started = self.link.with(|p| {
+            // Checked in the same step as the input is noted: the turn may
+            // have ended meanwhile, and then the message must not start one.
+            if steer && p.turn.as_ref().is_none_or(|turn| turn.interrupted) {
+                return None;
+            }
+            if steer {
+                p.steered.insert(input.id);
+            }
+            if added > 0 {
+                p.pending_context_bytes.insert(input.id, added as u64);
+            }
+            Some(p.queue_input(input.id, control.then_some(text)))
+        });
+        let started = started.ok_or(AgentError::InvalidState("no turn is running"))?;
+        if started {
+            self.link.emit([AgentEvent::TurnStarted {
+                origin: TurnOrigin::User,
+            }]);
+        }
+        if let Err(error) = self.link.send(&frame).await {
+            self.link.with(|p| p.forget_input(input.id));
+            return Err(error);
+        }
+        Ok(catch_up)
+    }
+
     async fn control(&self, request: Value, timeout: Duration) -> Result<Value, AgentError> {
         let id = self.request_id();
         let frame = json!({ "type": "control_request", "request_id": id, "request": request });
@@ -554,89 +653,29 @@ impl Agent for ClaudeAdapter {
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
-        let commands = self.commands_with_paths();
-        let context = MentionContext {
-            commands: &commands,
-            project: &self.cwd,
-        };
-        let segments = input.segments(&context, &|path| (self.is_file)(path));
-        let text = input::resolve_paths(&segments);
-        let leading = input::leading_command(&segments);
-        let control = matches!(
-            leading,
-            Some(Segment::Command { name, .. }) if CONTROL_COMMANDS.contains(&name.as_str())
-        );
-        let (text_to_send, catch_up, added) = match (&input.catch_up, leading) {
-            (None, _) => (text.clone(), CatchUp::None, 0),
-            // Control commands never reach the model; the catch-up waits
-            // for the next message (#86).
-            (Some(_), _) if control => (text.clone(), CatchUp::Deferred, 0),
-            // Claude runs a command only when it starts its own message, and
-            // every message is its own turn. So a prompt command with a
-            // catch-up is sent as the catch-up plus the command's file, which
-            // the agent reads and follows.
-            (
-                Some(catch_up),
-                Some(Segment::Command {
-                    name,
-                    path: Some(path),
-                    ..
-                }),
-            ) => {
-                let args = text
-                    .strip_prefix(&format!("/{name}"))
-                    .unwrap_or_default()
-                    .trim_start();
-                let line = if args.is_empty() {
-                    format!("Follow the instructions in {path}.")
-                } else {
-                    format!("Follow the instructions in {path} with these arguments: {args}")
-                };
-                let text = format!("{catch_up}\n\n{line}");
-                let added = text.len() - args.len();
-                (text, CatchUp::Sent, added)
-            }
-            // A command without a file (built-in or plugin): send it as a
-            // command and keep the catch-up for later, never wrap it.
-            (Some(_), Some(_)) => (text.clone(), CatchUp::Deferred, 0),
-            (Some(catch_up), None) => (
-                format!("{catch_up}\n\n{text}"),
-                CatchUp::Sent,
-                catch_up.len() + 2,
-            ),
-        };
-        // The fact line goes only before a plain message: a command must
-        // start its own message to run as a command.
-        let (text_to_send, added) = match (&input.facts, leading) {
-            (Some(facts), None) => (
-                format!("{facts}\n\n{text_to_send}"),
-                added + facts.len() + 2,
-            ),
-            _ => (text_to_send, added),
-        };
-        let frame = self
-            .user_frame(Some(input.id), &text_to_send, &input.attachments)
-            .await?;
-        let started = self.link.with(|p| {
-            if added > 0 {
-                p.pending_context_bytes.insert(input.id, added as u64);
-            }
-            p.queue_input(input.id, control.then_some(text))
+        self.deliver(input, false).await
+    }
+
+    async fn steer(&self, input: TurnInput) -> Result<(), AgentError> {
+        self.deliver(input, true).await.map(|_| ())
+    }
+
+    async fn take_back(&self, input: InputId) -> bool {
+        if !self.link.with(|p| p.steered.contains(&input)) {
+            return false;
+        }
+        let request = json!({
+            "subtype": "cancel_async_message",
+            "message_uuid": input.0.to_string(),
         });
-        if started {
-            self.link.emit([AgentEvent::TurnStarted {
-                origin: TurnOrigin::User,
-            }]);
+        let taken = self
+            .control(request, TAKE_BACK)
+            .await
+            .is_ok_and(|answer| answer["cancelled"] == true);
+        if taken {
+            self.link.with(|p| p.forget_input(input));
         }
-        if let Err(error) = self.link.send(&frame).await {
-            self.link.with(|p| {
-                p.pending_context_bytes.remove(&input.id);
-                p.pending.retain(|id| *id != input.id);
-                p.control_inputs.remove(&input.id);
-            });
-            return Err(error);
-        }
-        Ok(catch_up)
+        taken
     }
 
     async fn next_event(&self) -> Option<AgentEvent> {
@@ -704,6 +743,15 @@ impl Agent for ClaudeAdapter {
         if !self.link.with(|p| p.interrupt()) {
             return Err(AgentError::InvalidState("no turn is running"));
         }
+        // The CLI would go on with what it hasn't read, right after the stop.
+        let waiting: Vec<InputId> = self.link.with(|p| p.steered.iter().copied().collect());
+        let taking = async {
+            for input in waiting {
+                self.take_back(input).await;
+            }
+        };
+        // A CLI that doesn't answer mustn't hold up the stop.
+        let _ = tokio::time::timeout(TAKE_BACK, taking).await;
         self.control(json!({ "subtype": "interrupt" }), Duration::from_secs(5))
             .await
             .map(|_| ())
@@ -784,6 +832,8 @@ struct ClaudeProtocol {
     /// Sent but not yet acknowledged, oldest first.
     pending: Vec<InputId>,
     pending_context_bytes: HashMap<InputId, u64>,
+    /// Pending inputs that were sent into a running turn.
+    steered: HashSet<InputId>,
     /// Pending inputs that are control commands, with their text.
     control_inputs: HashMap<InputId, String>,
     requests: HashMap<String, PendingRequest>,
@@ -847,7 +897,16 @@ impl ClaudeProtocol {
         }
     }
 
+    /// Drops an input the CLI didn't get or gave back.
+    fn forget_input(&mut self, id: InputId) {
+        self.pending_context_bytes.remove(&id);
+        self.pending.retain(|pending| *pending != id);
+        self.steered.remove(&id);
+        self.control_inputs.remove(&id);
+    }
+
     fn accept(&mut self, id: InputId, out: &mut Out) {
+        self.steered.remove(&id);
         if let Some(index) = self.pending.iter().position(|pending| *pending == id) {
             self.pending.remove(index);
             if let Some(turn) = &mut self.turn {
@@ -1388,6 +1447,16 @@ impl ClaudeProtocol {
         self.started_tools.clear();
         self.streamed_thinking.clear();
         let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
+        let carried: Vec<InputId> = self
+            .pending
+            .iter()
+            .copied()
+            .filter(|id| self.steered.contains(id))
+            .collect();
+        if !carried.is_empty() {
+            out.events
+                .push(AgentEvent::InputsCarried { inputs: carried });
+        }
         out.events.push(AgentEvent::TurnEnded {
             inputs,
             outcome,

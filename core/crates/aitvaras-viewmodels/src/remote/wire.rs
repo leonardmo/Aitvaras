@@ -13,6 +13,7 @@ use crate::core::QuestionAnswer;
 use crate::error::CoreError;
 use crate::folders::FolderListing;
 use crate::logins::SignInCli;
+use crate::turn_flow::SendTiming;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -534,6 +535,9 @@ pub enum Action {
     SendMessage {
         chat: String,
         text: String,
+        /// An older owner doesn't know it and queues the message.
+        #[serde(default, skip_serializing_if = "SendTiming::is_default")]
+        timing: SendTiming,
     },
     /// Distinct wire tag so an older owner cannot send just the text.
     SendMessageWithAttachments {
@@ -543,6 +547,9 @@ pub enum Action {
         text: String,
         transfer: uuid::Uuid,
         attachments: Vec<OfferedAttachment>,
+        /// An older owner doesn't know it and queues the message.
+        #[serde(default, skip_serializing_if = "SendTiming::is_default")]
+        timing: SendTiming,
     },
     CancelMessage {
         chat: String,
@@ -557,6 +564,9 @@ pub enum Action {
         chat: String,
         id: String,
         text: String,
+        /// An older owner doesn't know it and queues the message.
+        #[serde(default, skip_serializing_if = "SendTiming::is_default")]
+        timing: SendTiming,
     },
     /// Queue, Continue, Retry and the usage-limit options (#202).
     Turn {

@@ -24,6 +24,8 @@ pub struct Queued {
     pub held: bool,
     pub created_ms: u64,
     pub attachments: Vec<AttachmentRef>,
+    /// For the running turn: the agent gets it without waiting for its end.
+    pub into_turn: bool,
 }
 
 fn uuid(bytes: &[u8], what: &str) -> Result<Uuid, StoreError> {
@@ -37,7 +39,8 @@ fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
 /// The chat's queue, in the order it goes out.
 pub fn queue(conn: &Connection, chat: ChatId) -> Result<Vec<Queued>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, text, held, created_ms, attachments FROM chat_queue WHERE chat = ?1 ORDER BY pos",
+        "SELECT id, text, held, created_ms, attachments, into_turn FROM chat_queue \
+         WHERE chat = ?1 ORDER BY into_turn DESC, pos",
     )?;
     let mut rows = statement.query(params![chat.as_bytes().as_slice()])?;
     let mut out = Vec::new();
@@ -49,6 +52,7 @@ pub fn queue(conn: &Connection, chat: ChatId) -> Result<Vec<Queued>, StoreError>
             held: row.get::<_, i64>(2)? != 0,
             created_ms: row.get::<_, i64>(3)? as u64,
             attachments: serde_json::from_str(&row.get::<_, String>(4)?)?,
+            into_turn: row.get(5)?,
         });
     }
     Ok(out)
@@ -65,22 +69,52 @@ pub fn enqueue_with(
     text: &str,
     attachments: &[AttachmentRef],
 ) -> Result<Uuid, StoreError> {
+    enqueue_as(ctx, chat, text, attachments, false)
+}
+
+/// Adds a message. With `into_turn` it goes before those that wait for the
+/// turn's end, behind others like it.
+pub fn enqueue_as(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    text: &str,
+    attachments: &[AttachmentRef],
+    into_turn: bool,
+) -> Result<Uuid, StoreError> {
     let id = ctx.ids().new_uuid();
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
-        "INSERT INTO chat_queue (id, chat, pos, text, held, created_ms, attachments) \
+        "INSERT INTO chat_queue (id, chat, pos, text, held, created_ms, attachments, into_turn) \
          VALUES (?1, ?2, (SELECT coalesce(max(pos), 0) + 1 FROM chat_queue WHERE chat = ?2), \
-                 ?3, 0, ?4, ?5)",
+                 ?3, 0, ?4, ?5, ?6)",
         params![
             id.as_bytes().as_slice(),
             chat.as_bytes().as_slice(),
             text,
             now,
-            serde_json::to_string(attachments)?
+            serde_json::to_string(attachments)?,
+            into_turn
         ],
     )?;
     ctx.changed(Change::Chat(chat));
     Ok(id)
+}
+
+/// The turn stopped or failed: messages meant for it wait like the others,
+/// still ahead of them. None goes into a later turn by itself.
+pub fn leave_turn(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+    let queue = queue(ctx.conn(), chat)?;
+    if !queue.iter().any(|message| message.into_turn) {
+        return Ok(());
+    }
+    for (pos, message) in queue.iter().enumerate() {
+        ctx.conn().execute(
+            "UPDATE chat_queue SET into_turn = 0, pos = ?2 WHERE id = ?1",
+            params![message.id.as_bytes().as_slice(), pos as i64 + 1],
+        )?;
+    }
+    ctx.changed(Change::Chat(chat));
+    Ok(())
 }
 
 /// The next message that may go out: the first one, unless it is held.
@@ -695,6 +729,8 @@ pub struct Outgoing {
     pub attachments: Vec<Uuid>,
     /// That device can't take it any more, so it isn't sent again.
     pub undelivered: bool,
+    /// Not into a running turn: the user chose "Send after this turn".
+    pub after_turn: bool,
 }
 
 /// Puts a message for `chat` on `device` (its hex ID) at the end of its
@@ -704,9 +740,10 @@ pub fn outbox_add(
     device: &str,
     chat: ChatId,
     text: &str,
+    after_turn: bool,
 ) -> Result<Uuid, StoreError> {
     let id = ctx.ids().new_uuid();
-    outbox_add_with(ctx, device, chat, id, text, &[])?;
+    outbox_add_with(ctx, device, chat, id, text, &[], after_turn)?;
     Ok(id)
 }
 
@@ -717,14 +754,15 @@ pub fn outbox_add_with(
     id: Uuid,
     text: &str,
     attachments: &[Uuid],
+    after_turn: bool,
 ) -> Result<(), StoreError> {
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
-        "INSERT INTO remote_outbox (id, device, chat, pos, text, created_ms, attachments) \
+        "INSERT INTO remote_outbox (id, device, chat, pos, text, created_ms, attachments, after_turn) \
          VALUES (?1, ?2, ?3, \
                  (SELECT coalesce(max(pos), 0) + 1 FROM remote_outbox \
                   WHERE device = ?2 AND chat = ?3), \
-                 ?4, ?5, ?6)",
+                 ?4, ?5, ?6, ?7)",
         params![
             id.as_bytes().as_slice(),
             device,
@@ -732,6 +770,7 @@ pub fn outbox_add_with(
             text,
             now,
             serde_json::to_string(attachments)?,
+            after_turn,
         ],
     )?;
     ctx.changed(Change::Chat(chat));
@@ -757,7 +796,7 @@ pub fn outbox(
     chat: Option<ChatId>,
 ) -> Result<Vec<Outgoing>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, chat, text, attachments, undelivered FROM remote_outbox \
+        "SELECT id, chat, text, attachments, undelivered, after_turn FROM remote_outbox \
          WHERE device = ?1 AND (?2 IS NULL OR chat = ?2) ORDER BY chat, pos",
     )?;
     let chat = chat.map(|c| c.as_bytes().to_vec());
@@ -772,6 +811,7 @@ pub fn outbox(
             text: row.get(2)?,
             attachments: serde_json::from_str(&row.get::<_, String>(3)?)?,
             undelivered: row.get(4)?,
+            after_turn: row.get(5)?,
         });
     }
     Ok(out)

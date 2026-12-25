@@ -517,7 +517,11 @@ async fn queued_attachment_only_message_survives_and_retry_reuses_its_file() {
         .stage_attachment_data("notes.txt".into(), b"example".to_vec())
         .await
         .unwrap();
-    let result = s.service.send_with(chat, "", vec![file.id]).await.unwrap();
+    let result = s
+        .service
+        .send_with(chat, "", vec![file.id], Default::default())
+        .await
+        .unwrap();
     let Sent::Queued(queued) = result else {
         panic!("attachment did not queue")
     };
@@ -556,7 +560,12 @@ async fn deleting_a_queued_attachment_removes_its_file() {
         .stage_attachment_data("notes.txt".into(), b"example".to_vec())
         .await
         .unwrap();
-    let Sent::Queued(id) = s.service.send_with(chat, "", vec![file.id]).await.unwrap() else {
+    let Sent::Queued(id) = s
+        .service
+        .send_with(chat, "", vec![file.id], Default::default())
+        .await
+        .unwrap()
+    else {
         panic!("attachment did not queue");
     };
     s.service.delete_queued(chat, id).await.unwrap();

@@ -140,7 +140,8 @@ pub use turn_activity::{
 };
 pub use turn_facts::{CheckResult, FileChange};
 pub use turn_flow::{
-    HandoverChoice, QueuedMessage, ReturnedMessage, StopActions, TurnAction, UsageLimitOptions,
+    HandoverChoice, QueuedMessage, ReturnedMessage, SendTiming, StopActions, TurnAction,
+    UsageLimitOptions,
 };
 pub use usage::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
 

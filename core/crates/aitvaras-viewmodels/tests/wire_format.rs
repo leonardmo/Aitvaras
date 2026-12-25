@@ -203,6 +203,7 @@ async fn chat_patches_as_json() {
         TranscriptPatch::Live {
             live: TranscriptLive {
                 quiet_since_ms: None,
+                takes_messages: true,
                 state: ChatState::Running,
                 context: Some(aitvaras_viewmodels::ContextGauge {
                     used_tokens: Some(71_000),
@@ -217,6 +218,7 @@ async fn chat_patches_as_json() {
                     held: false,
                     waiting_on: Some("server".into()),
                     undelivered: true,
+                    into_turn: true,
                 }],
                 worker: None,
                 proposals: vec![aitvaras_viewmodels::proposals::ProposalView {
@@ -283,6 +285,7 @@ async fn chat_patches_as_json() {
         TranscriptPatch::Live {
             live: TranscriptLive {
                 quiet_since_ms: None,
+                takes_messages: false,
                 state: ChatState::Stopped,
                 context: None,
                 queue: Vec::new(),
@@ -469,6 +472,7 @@ fn remote_messages_as_json() {
                 chat: "c".into(),
                 id: "q".into(),
                 text: "Kept while you were offline".into(),
+                timing: aitvaras_viewmodels::SendTiming::AfterTurn,
             },
         },
         AppMessage::Action {

@@ -20,7 +20,7 @@ use crate::remote::client::RemoteClient;
 use crate::remote::devices::DeviceLink;
 use crate::remote::wire::{Action, Reply};
 use crate::transcript::{TranscriptLive, TranscriptPatch};
-use crate::turn_flow::{QueuedMessage, TurnAction};
+use crate::turn_flow::{QueuedMessage, SendTiming, TurnAction};
 
 async fn read<T: Send + 'static>(
     store: &Store,
@@ -60,6 +60,16 @@ fn project_gone(error: &CoreError) -> bool {
     *error == CoreError::not_found("project")
 }
 
+/// When a kept message goes to the agent. It never stops a turn: the user
+/// didn't see the one that runs by then.
+pub(super) fn kept_timing(message: &Outgoing) -> SendTiming {
+    if message.after_turn {
+        SendTiming::AfterTurn
+    } else {
+        SendTiming::IntoTurn
+    }
+}
+
 impl RemoteClient {
     /// Sends `text` to `chat` on `device`, or keeps it here when the device
     /// is offline or older messages for the chat still wait.
@@ -68,6 +78,7 @@ impl RemoteClient {
         device: DeviceId,
         chat: ChatId,
         text: &str,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         let behind = behind(self.store(), device, chat).await?;
         if self.link(&device) == Some(DeviceLink::Online) && !behind {
@@ -77,6 +88,7 @@ impl RemoteClient {
                     Action::SendMessage {
                         chat: chat.to_string(),
                         text: text.to_owned(),
+                        timing,
                     },
                 )
                 .await?
@@ -107,8 +119,9 @@ impl RemoteClient {
             });
         }
         let (device, text) = (device.to_hex(), text.to_owned());
+        let after_turn = timing == SendTiming::AfterTurn;
         self.store()
-            .write(move |ctx| turns::outbox_add(ctx, &device, chat, &text))
+            .write(move |ctx| turns::outbox_add(ctx, &device, chat, &text, after_turn))
             .await?;
         // The device may be back already, still taking the older ones.
         self.kick.notify_one();
@@ -123,6 +136,7 @@ impl RemoteClient {
         chat: ChatId,
         text: String,
         ids: Vec<uuid::Uuid>,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         if !self.paired().contains(&device) {
             return Err(CoreError::not_found("device"));
@@ -143,7 +157,10 @@ impl RemoteClient {
             let device = device.to_hex();
             let held_ids = ids.clone();
             self.store()
-                .write(move |ctx| turns::outbox_add_with(ctx, &device, chat, id, &text, &held_ids))
+                .write(move |ctx| {
+                    let after_turn = timing == SendTiming::AfterTurn;
+                    turns::outbox_add_with(ctx, &device, chat, id, &text, &held_ids, after_turn)
+                })
                 .await?;
             Ok::<_, CoreError>(())
         }
@@ -236,6 +253,7 @@ impl RemoteClient {
                         chat: message.chat.to_string(),
                         id: message.id.to_string(),
                         text: message.text.clone(),
+                        timing: kept_timing(&message),
                     },
                 )
                 .await
@@ -294,6 +312,7 @@ impl MergeState {
             proposals: Vec::new(),
             queue_paused: false,
             automation_paused: false,
+            takes_messages: false,
             stop: None,
             next_wakeup_ms: None,
             reviewing: Vec::new(),
@@ -373,6 +392,7 @@ impl KeptMerge {
                 held: false,
                 waiting_on: Some(name.clone()),
                 undelivered: k.undelivered,
+                into_turn: false,
             })
             .collect();
         let Ok(mut state) = self.state.lock() else {
@@ -405,12 +425,14 @@ mod tests {
                     held: false,
                     waiting_on: None,
                     undelivered: false,
+                    into_turn: false,
                 })
                 .collect(),
             worker: None,
             proposals: Vec::new(),
             queue_paused: false,
             automation_paused: false,
+            takes_messages: false,
             stop: None,
             next_wakeup_ms: None,
             reviewing: Vec::new(),

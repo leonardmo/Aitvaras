@@ -639,8 +639,8 @@ impl ScreenHost {
                 core.set_chat_archived(&chat, archived).await?;
                 Reply::Done
             }
-            Action::SendMessage { chat, text } => {
-                core.send_from_device(&chat, &text).await?;
+            Action::SendMessage { chat, text, timing } => {
+                core.send_from_device(&chat, &text, timing).await?;
                 Reply::Done
             }
             Action::SendMessageWithAttachments {
@@ -649,6 +649,7 @@ impl ScreenHost {
                 text,
                 transfer,
                 attachments,
+                timing,
             } => {
                 super::attachments::receive_send(
                     &core,
@@ -660,6 +661,7 @@ impl ScreenHost {
                         transfer,
                         attachments,
                         live_send,
+                        timing,
                     },
                 )
                 .await?;
@@ -674,8 +676,13 @@ impl ScreenHost {
                 core.stop_chat(&chat).await?;
                 Reply::Done
             }
-            Action::DeliverQueued { chat, id, text } => {
-                core.deliver_message(&chat, &id, &text).await?;
+            Action::DeliverQueued {
+                chat,
+                id,
+                text,
+                timing,
+            } => {
+                core.deliver_message(&chat, &id, &text, timing).await?;
                 Reply::Done
             }
             Action::Turn { chat, action } => {

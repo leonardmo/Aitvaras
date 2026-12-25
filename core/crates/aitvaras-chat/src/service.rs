@@ -46,6 +46,7 @@ mod changes;
 mod mail;
 mod overlap;
 mod pulse;
+mod steer;
 mod worktrees;
 pub use overlap::Sibling;
 pub use pulse::{Stuck, StuckKind};
@@ -103,7 +104,8 @@ pub use switch::{
 };
 
 use flow::{Attaching, Opening, TurnStart};
-pub use flow::{CONTINUE_TEXT, QueueHold, Sent};
+pub use flow::{CONTINUE_TEXT, QueueHold, SendTiming, Sent};
+pub use steer::takes_messages;
 
 /// Live tool output and other frequent changes are stored at most this
 /// often; everything else is stored at once.
@@ -325,6 +327,16 @@ struct Session {
     /// The catch-up that went out with this input, until the provider
     /// acknowledges it.
     catch_up_sent: Mutex<Option<(InputId, String)>>,
+    /// Messages the running agent was given during its turn and hasn't read
+    /// ([`steer`]). They stay in the queue until it has.
+    steered: Mutex<HashMap<InputId, steer::Steered>>,
+    /// Those of them the CLI goes on with after the turn that ends now.
+    carried: Mutex<Vec<InputId>>,
+    /// Held while a message goes to the running agent or is taken back, and
+    /// while its turn ends, so that none of them is sent twice.
+    steering: Arc<tokio::sync::Mutex<()>>,
+    /// Messages may wait that the running turn can take.
+    steer_waits: AtomicBool,
 }
 
 /// What the user chose with the mode picker.
@@ -452,6 +464,9 @@ struct SessionState {
     base: u64,
     /// Rows whose last write failed; written again with the next change.
     unsaved: BTreeSet<usize>,
+    /// Queued messages the agent read inside the turn: they leave the queue
+    /// in the write that stores their rows.
+    read: Vec<Uuid>,
     /// When each row of the transcript was first stored.
     started: HashMap<usize, u64>,
     /// Retain the displayed summary through later writes of the same tool.
@@ -948,6 +963,7 @@ impl ChatService {
                 for chat in chats::stop_all_active(ctx)? {
                     let record =
                         chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                    turns::leave_turn(ctx, chat)?;
                     if let Some(json) = chats::edit_audit(ctx.conn(), chat)? {
                         let audit: EditAudit = serde_json::from_str(&json)?;
                         let rows = chats::range(ctx.conn(), chat, audit.first_seq, record.rows)?
@@ -1185,28 +1201,35 @@ impl ChatService {
     /// it joins the queue instead and goes out in order (chat.md, "Queue").
     /// "/compact" during a turn waits for the next turn boundary instead.
     pub async fn send(self: &Arc<Self>, chat: ChatId, text: &str) -> Result<Sent, ChatError> {
-        self.send_with(chat, text, Vec::new()).await
+        self.send_with(chat, text, Vec::new(), SendTiming::IntoTurn)
+            .await
     }
 
     /// Sends a message with staged attachments
     /// ([`ChatService::stage_attachment`]); either may be empty, not both.
     /// Attachments move into the chat when the message joins its queue
-    /// or starts a turn.
+    /// or starts a turn. A running turn takes the message without stopping,
+    /// if its agent can; `timing` can choose otherwise.
     pub async fn send_with(
         self: &Arc<Self>,
         chat: ChatId,
         text: &str,
         attachments: Vec<uuid::Uuid>,
+        timing: SendTiming,
     ) -> Result<Sent, ChatError> {
         let text = validate_message(text, !attachments.is_empty())?;
         self.check_model(chat).await?;
         let start = TurnStart {
             from_user: true,
             attachments: Attaching::Staged(attachments),
+            into_turn: timing == SendTiming::IntoTurn,
             ..TurnStart::default()
         };
-        self.start_turn(chat, text, Opening::User, start, true)
-            .await
+        let sent = self
+            .start_turn(chat, text, Opening::User, start, true)
+            .await?;
+        self.stop_for(chat, sent, timing);
+        Ok(sent)
     }
 
     /// Starts a turn with a note from Aitvaras itself instead of a user
@@ -1296,6 +1319,7 @@ impl ChatService {
                 let queued_text = text.clone();
                 let delivery = start.delivery;
 
+                let into_turn = start.into_turn && steer::takes(&record, &text);
                 let queued_attachments = attachments.clone();
                 let project = record.project;
                 let queued = self
@@ -1314,7 +1338,7 @@ impl ChatService {
                         {
                             turns::pause_automation(ctx, chat, false)?;
                         }
-                        turns::enqueue_with(ctx, chat, &queued_text, &queued_attachments)
+                        turns::enqueue_as(ctx, chat, &queued_text, &queued_attachments, into_turn)
                     })
                     .await;
                 if queued.is_err() && committed_here {
@@ -1452,7 +1476,11 @@ impl ChatService {
             self.note_repository(&session, record.id, record.project)
                 .await;
         }
-        let input = InputId(self.input_ids.new_uuid());
+        // The agent knows a message it already has by its queue ID.
+        let input = InputId(match start.dequeue {
+            Some(id) if start.carried => id,
+            _ => self.input_ids.new_uuid(),
+        });
         let turn = {
             let mut state = session.state.lock().await;
             let compacting = matches!(opening, Opening::User)
@@ -1527,6 +1555,9 @@ impl ChatService {
             }
             turn
         };
+        if start.carried && session.agent().is_some() {
+            return Ok(());
+        }
         let mut turn_input = TurnInput::text(input, text);
         if opening == Opening::User
             && start.from_user
@@ -2420,19 +2451,8 @@ impl ChatService {
             // The grant belongs to one input and one launch, even though
             // the gateway's ordinary tools can carry over to another turn.
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
-            let model = Some(record.running_model());
-            let instructions = self.project_instructions(session.project).await;
-            let hosts = self.project_hosts(session.project).await;
-            // Removed while its agent stayed up between turns: that one
-            // ends, and starting again below says why it can't.
-            let usable = self.check_account(&session.backend).await.is_ok();
             if session.agent().is_some()
-                && (*lock(&session.launched) != Some(wanted)
-                    || *lock(&session.launched_model) != model
-                    || *lock(&session.launched_instructions) != instructions
-                    || *lock(&session.launched_hosts) != hosts
-                    || !usable
-                    || new_title_grant)
+                && (new_title_grant || self.launch_changed(&session, &record).await)
             {
                 self.detach(&session).await;
             }
@@ -2663,11 +2683,29 @@ impl ChatService {
         }
         drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
+        // What it was given and hasn't read is still in the queue.
+        lock(&session.steered).clear();
         *lock(&session.launched) = None;
         self.apply_mode(session);
         if let Some(agent) = agent {
             agent.shutdown().await;
         }
+    }
+
+    /// Whether the next turn needs the agent started again: something it was
+    /// launched with has changed since.
+    async fn launch_changed(&self, session: &Session, record: &ChatRecord) -> bool {
+        let wanted = LaunchMode::of(record, self.web_access().await);
+        let instructions = self.project_instructions(session.project).await;
+        let hosts = self.project_hosts(session.project).await;
+        // Removed while its agent stayed up between turns: that one ends,
+        // and starting again says why it can't.
+        let usable = self.check_account(&session.backend).await.is_ok();
+        *lock(&session.launched) != Some(wanted)
+            || *lock(&session.launched_model) != Some(record.running_model())
+            || *lock(&session.launched_instructions) != instructions
+            || *lock(&session.launched_hosts) != hosts
+            || !usable
     }
 
     /// Starts the chat's agent (resuming its native session if it has one)
@@ -2905,6 +2943,16 @@ impl ChatService {
                 }
             );
             let ended_turn = matches!(event, AgentEvent::TurnEnded { .. });
+            // A moment the running turn may take what it couldn't before.
+            let steers = matches!(
+                event,
+                AgentEvent::InputAccepted { .. }
+                    | AgentEvent::TurnStarted { .. }
+                    | AgentEvent::ToolStarted { .. }
+                    | AgentEvent::ToolFinished { .. }
+                    | AgentEvent::RequestResolved { .. }
+                    | AgentEvent::Compacted { .. }
+            );
             let flush = self.handle(&session, &agent, event).await;
             if (native || ended_turn)
                 && session
@@ -2916,6 +2964,9 @@ impl ChatService {
                 // Its trailing events must not finish a turn on the
                 // replacement process.
                 return;
+            }
+            if steers && session.steer_waits.load(Ordering::SeqCst) {
+                self.kick_queue(session.chat);
             }
             if flush {
                 self.flush_now(&session).await;
@@ -2933,6 +2984,7 @@ impl ChatService {
             let mut current = lock(&session.agent);
             if current.as_ref().is_some_and(|a| Arc::ptr_eq(a, &agent)) {
                 *current = None;
+                lock(&session.steered).clear();
                 drop(lock(&session.tools).take());
             }
         }
@@ -3032,6 +3084,7 @@ impl ChatService {
         } = &event
         {
             session.untouched.store(false, Ordering::SeqCst);
+            self.joined(session, *input).await;
             self.acknowledge(session, *input).await;
             self.catch_up_acknowledged(session, *input).await;
         }
@@ -3101,6 +3154,10 @@ impl ChatService {
                         )
                         .await;
                 }
+                return false;
+            }
+            AgentEvent::InputsCarried { inputs } => {
+                lock(&session.carried).clone_from(inputs);
                 return false;
             }
             AgentEvent::RateLimit(limit) => {
@@ -3334,6 +3391,7 @@ impl ChatService {
             }
             AgentEvent::TurnEnded { outcome, .. } => {
                 let _sending = session.sending.lock().await;
+                let _steering = session.steering.lock().await;
                 self.stop_approvals(session, None).await;
                 {
                     let mut live = lock(&session.live);
@@ -3381,6 +3439,8 @@ impl ChatService {
                 if let Ok(record) = self.record(chat).await {
                     self.settle_sandbox(session, &record).await;
                 }
+                self.go_on_with_carried(session, agent, status == ChatStatus::Idle && !queued)
+                    .await;
                 if queued {
                     let result = match self.record(chat).await {
                         Ok(record) => {
@@ -3934,6 +3994,12 @@ impl ChatService {
         session.stop_tool_calls();
         self.stop_approvals(session, None).await;
         lock(&session.live).open_requests.clear();
+        // The agent didn't end this turn itself, so it may still go on with
+        // what it was given. It ends, and the messages wait in the queue.
+        let given = !lock(&session.steered).is_empty();
+        if given {
+            self.detach(session).await;
+        }
         let hooks = self.hooks_notices(session).await;
         {
             let mut state = session.state.lock().await;
@@ -4001,6 +4067,7 @@ impl ChatService {
             trigger,
         };
         lock(&session.approvals).accepting = true;
+        session.steer_waits.store(true, Ordering::SeqCst);
         if let Err(error) = self
             .flush_with_start(session, state, Some((&audit, start)))
             .await
@@ -4043,7 +4110,11 @@ impl ChatService {
             .map_err(StoreError::from)?;
         let mut changed = std::mem::take(&mut state.unsaved);
         changed.extend(state.transcript.take_changed());
-        if changed.is_empty() && state.unsaved_activity.is_none() && start.is_none() {
+        if changed.is_empty()
+            && state.read.is_empty()
+            && state.unsaved_activity.is_none()
+            && start.is_none()
+        {
             return Ok(());
         }
         let mut rows = Vec::with_capacity(changed.len());
@@ -4062,6 +4133,7 @@ impl ChatService {
         let chat = session.chat;
         let project = session.project;
         let activity = state.unsaved_activity.clone();
+        let read = state.read.clone();
         match self
             .store
             .write(move |ctx| {
@@ -4071,10 +4143,16 @@ impl ChatService {
                 if !rows.is_empty() {
                     chats::write_rows(ctx, chat, &rows)?;
                 }
+                for id in read {
+                    turns::dequeue(ctx, chat, id)?;
+                }
                 if let Some(log) = activity {
                     edit_audit::finish(ctx, chat, log.entries)?;
                     if let Some(status) = log.status {
                         chats::set_status(ctx, chat, status, Some(true))?;
+                        if status != ChatStatus::Idle {
+                            turns::leave_turn(ctx, chat)?;
+                        }
                     }
                 }
                 if let Some((start, text)) = &turn_start {
@@ -4090,6 +4168,7 @@ impl ChatService {
         {
             Ok(()) => {
                 state.unsaved_activity = None;
+                state.read.clear();
                 Ok(())
             }
             Err(error) => {
@@ -4159,6 +4238,7 @@ impl ChatService {
                 transcript: Transcript::default(),
                 base: record.rows,
                 unsaved: BTreeSet::new(),
+                read: Vec::new(),
                 started: HashMap::new(),
                 thinking: HashMap::new(),
                 private_thinking: false,
@@ -4204,6 +4284,10 @@ impl ChatService {
             own_wakeups: Mutex::new(HashSet::new()),
             caught_up: Mutex::new(None),
             catch_up_sent: Mutex::new(None),
+            steered: Mutex::default(),
+            carried: Mutex::default(),
+            steering: Arc::default(),
+            steer_waits: AtomicBool::new(false),
         })
     }
 

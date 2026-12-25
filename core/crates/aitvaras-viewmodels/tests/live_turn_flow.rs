@@ -3,6 +3,9 @@
 //! the queue on Stop, Continue once from a double click with the queue still
 //! paused, send the queued message on Resume, and Retry a stopped turn.
 //!
+//! A second check sends messages into running turns: during a command, while
+//! the agent writes, and right before Stop. Each arrives exactly once.
+//!
 //! Usage limits and wake-ups can't be brought about on demand; recorded
 //! and scripted tests cover them (`aitvaras-chat/tests/turn_flow.rs`).
 //!
@@ -25,7 +28,7 @@ use aitvaras_mesh::MemoryNetwork;
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::turns;
-use aitvaras_viewmodels::{ChatAgent, ChatMode, TurnAction};
+use aitvaras_viewmodels::{ChatAgent, ChatMode, SendTiming, TurnAction};
 use live_common::{Peer, TURN, last_answer, peer, status, until};
 
 /// Long enough that the turn still runs when the test queues and stops.
@@ -106,7 +109,10 @@ async fn turn_flow(agent: ChatAgent) {
         .await
         .unwrap();
     running_a_while(&mac, &chat).await;
-    mac.core.send_message(&chat, QUEUED).await.unwrap();
+    mac.core
+        .send_message_at(&chat, QUEUED, &[], SendTiming::AfterTurn)
+        .await
+        .unwrap();
     assert_eq!(queued(&mac, &chat), 1, "queued behind the running turn");
     stop(&mac, &chat).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -175,4 +181,114 @@ async fn a_claude_code_chat_queues_continues_and_retries() {
 #[ignore = "live: runs Codex on the cheapest model"]
 async fn a_codex_chat_queues_continues_and_retries() {
     turn_flow(ChatAgent::Codex).await;
+}
+
+/// How often the user's message `text` is in the chat: as a row, and as a
+/// row inside a turn that ran.
+fn arrived(peer: &Peer, chat: &str, text: &str) -> (usize, usize) {
+    let rows: Vec<bool> = peer
+        .core
+        .store()
+        .read(|c| chats::range(c, id(chat), 1, u64::MAX >> 2))
+        .unwrap()
+        .into_iter()
+        .filter_map(|r| match serde_json::from_str(&r.json) {
+            Ok(Row::User {
+                text: row,
+                into_turn,
+                ..
+            }) if row == text => Some(into_turn),
+            _ => None,
+        })
+        .collect();
+    (rows.len(), rows.iter().filter(|into| **into).count())
+}
+
+async fn into_turn(agent: ChatAgent) {
+    let net = MemoryNetwork::new();
+    let mac = peer(&net, "Mac").await;
+    let project = mac.core.create_project("Live").await.unwrap().id;
+    let folder = mac.dir.path().join("live");
+    std::fs::create_dir_all(&folder).unwrap();
+    mac.core
+        .set_project_folder(&project, Some(folder.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let ended =
+        |chat: &str| status(&mac, chat) == Some(ChatStatus::Idle) && queued(&mac, chat) == 0;
+
+    // During a command: the same turn answers it.
+    const COMMAND: &str = "Run the shell command `sleep 12` in the foreground, once, and wait \
+                           for it. Then reply with exactly: COMMAND-OK";
+    const ADDED: &str = "Also write STEERED-OK at the end of that reply.";
+    let chat = mac
+        .core
+        .start_chat_in_mode(&project, agent, COMMAND, ChatMode::Auto)
+        .await
+        .unwrap();
+    until("the command runs", TURN, || {
+        mac.core
+            .store()
+            .read(|c| chats::range(c, id(&chat), 1, u64::MAX >> 2))
+            .unwrap()
+            .iter()
+            .any(|r| r.json.contains("sleep 12") && r.json.contains("running"))
+    })
+    .await;
+    mac.core.send_message(&chat, ADDED).await.unwrap();
+    until("the turn ended", TURN * 2, || ended(&chat)).await;
+    let answer = last_answer(&mac, &chat);
+    println!("{agent:?} answered during the command: {answer}");
+    assert!(answer.contains("STEERED-OK"), "{answer}");
+    assert_eq!(arrived(&mac, &chat, ADDED), (1, 1));
+
+    // While it writes: read in this turn or the next one, once.
+    mac.core
+        .send_message(
+            &chat,
+            "Write the numbers from one to eighty in words, one per line.",
+        )
+        .await
+        .unwrap();
+    running_a_while(&mac, &chat).await;
+    mac.core.send_message(&chat, QUEUED).await.unwrap();
+    until("both were answered", TURN * 2, || {
+        ended(&chat) && last_answer(&mac, &chat).contains("QUEUED-OK")
+    })
+    .await;
+    println!(
+        "{agent:?} while writing: {:?}",
+        arrived(&mac, &chat, QUEUED)
+    );
+    assert_eq!(arrived(&mac, &chat, QUEUED).0, 1);
+
+    // Right before Stop: nothing goes on by itself, and it isn't lost.
+    const LAST: &str = "Reply with exactly: AFTER-STOP";
+    mac.core.send_message(&chat, LONG).await.unwrap();
+    running_a_while(&mac, &chat).await;
+    mac.core.send_message(&chat, LAST).await.unwrap();
+    stop(&mac, &chat).await;
+    let rows = last_seq(&mac, &chat);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(status(&mac, &chat), Some(ChatStatus::Stopped));
+    assert_eq!(last_seq(&mac, &chat), rows, "no agent went on");
+    let (sent, _) = arrived(&mac, &chat, LAST);
+    println!(
+        "{agent:?} before Stop: sent {sent}, waits {}",
+        queued(&mac, &chat)
+    );
+    assert_eq!(sent + queued(&mac, &chat), 1);
+    mac.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "live: runs Claude Code on the cheapest model"]
+async fn claude_code_takes_messages_into_a_running_turn() {
+    into_turn(ChatAgent::ClaudeCode).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "live: runs Codex on the cheapest model"]
+async fn codex_takes_messages_into_a_running_turn() {
+    into_turn(ChatAgent::Codex).await;
 }

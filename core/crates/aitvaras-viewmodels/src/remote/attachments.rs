@@ -30,6 +30,7 @@ use super::wire::{
     Action, AppMessage, AttachmentChunk, AttachmentRequest, OfferedAttachment, PartInfo, Reply,
 };
 use crate::accounts::AgentPick;
+use crate::turn_flow::SendTiming;
 use crate::{ChatMode, Core, CoreError};
 
 pub(crate) const CHUNK: usize = 512 * 1024;
@@ -306,6 +307,7 @@ impl RemoteClient {
         chat: ChatId,
         text: String,
         ids: Vec<Uuid>,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         let text = text.trim().to_owned();
         validate_text(&text)?;
@@ -314,7 +316,7 @@ impl RemoteClient {
         let behind = super::outbox::behind(self.store(), device, chat).await?;
         if !behind && self.link(&device) != Some(DeviceLink::Offline) {
             match self
-                .offer_attachments(core, device, chat, text.clone(), prepared, true)
+                .offer_attachments(core, device, chat, text.clone(), prepared, true, timing)
                 .await
             {
                 Ok(()) => {
@@ -327,7 +329,8 @@ impl RemoteClient {
                 Err(_) => {}
             }
         }
-        self.keep_attachments(core, device, chat, text, ids).await
+        self.keep_attachments(core, device, chat, text, ids, timing)
+            .await
     }
 
     pub(super) async fn deliver_attachments(
@@ -352,10 +355,12 @@ impl RemoteClient {
             message.text.clone(),
             prepared,
             false,
+            super::outbox::kept_timing(message),
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn offer_attachments(
         self: &Arc<Self>,
         core: &Core,
@@ -364,6 +369,7 @@ impl RemoteClient {
         text: String,
         prepared: (Vec<OfferedAttachment>, OfferedFiles),
         live_send: bool,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         let (attachments, files) = prepared;
         let client = self.clone();
@@ -384,6 +390,7 @@ impl RemoteClient {
                         text,
                         transfer,
                         attachments,
+                        timing,
                     },
                 )
                 .await?
@@ -630,6 +637,7 @@ pub(super) struct IncomingSend {
     pub transfer: Uuid,
     pub attachments: Vec<OfferedAttachment>,
     pub live_send: bool,
+    pub timing: SendTiming,
 }
 
 pub(super) async fn receive_send(
@@ -644,6 +652,7 @@ pub(super) async fn receive_send(
         transfer,
         attachments,
         live_send,
+        timing,
     } = send;
     validate_offer(&attachments)?;
     validate_text(&text)?;
@@ -697,6 +706,7 @@ pub(super) async fn receive_send(
                     &text,
                     staged.ids.clone(),
                     live_send.then_some(record.stop_revision),
+                    timing.into(),
                 )
                 .await?;
             Ok(())
@@ -1110,6 +1120,7 @@ mod tests {
         let plain = Action::SendMessage {
             chat: "chat".into(),
             text: "hello".into(),
+            timing: SendTiming::AfterTurn,
         };
         let decoded: OldAction =
             serde_json::from_value(serde_json::to_value(plain).expect("encode"))
@@ -1122,6 +1133,7 @@ mod tests {
             text,
             transfer: Uuid::nil(),
             attachments: Vec::new(),
+            timing: SendTiming::default(),
         };
         assert!(
             serde_json::from_value::<OldAction>(serde_json::to_value(with_files).expect("encode"))

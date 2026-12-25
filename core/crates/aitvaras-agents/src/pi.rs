@@ -659,88 +659,12 @@ impl Agent for PiAdapter {
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
-        let (started, commands) = self.link.with(|p| (p.started, p.commands.clone()));
-        if !started {
-            // Nothing reaches the model before the gate reported itself.
-            return Err(AgentError::InvalidState("the session hasn't started"));
-        }
-        let context = MentionContext {
-            commands: &commands,
-            project: &self.spec.cwd,
-        };
-        let segments = input.segments(&context, &|path| path.is_file());
-        let mut text = match input::leading_command(&segments) {
-            Some(Segment::Command { name, .. }) if name == "compact" => {
-                self.compact_now(input.id).await?;
-                return Ok(if input.catch_up.is_some() {
-                    CatchUp::Deferred
-                } else {
-                    CatchUp::None
-                });
-            }
-            // By its path, so that it also works after the facts.
-            Some(Segment::Command {
-                name,
-                path: Some(path),
-                skill: true,
-            }) => format!(
-                "Use the skill {name}: read {path} and follow it.{}",
-                input::resolve_paths(&segments[1..])
-            ),
-            _ => input::resolve_paths(&segments),
-        };
-        let mut added = input
-            .facts
-            .iter()
-            .chain(&input.catch_up)
-            .map(|s| s.len() + 2)
-            .sum::<usize>();
-        let plan = self
-            .link
-            .with(|p| p.turn.is_none() && p.next_policy == PermissionPolicy::Plan);
-        if plan {
-            text = format!("{PLAN_INSTRUCTION}\n\n{text}");
-            added += PLAN_INSTRUCTION.len() + 2;
-        }
-        let (mut message, images) = self.content(&input, text).await?;
-        // Pi runs a message that starts with one of its commands (`/mcp`)
-        // instead of sending it to the model.
-        if message.starts_with('/') {
-            message.insert(0, ' ');
-        }
-        let id = self.id();
-        let begins = self.link.with(|p| {
-            if p.turn.as_ref().is_some_and(|t| t.compaction.is_some()) {
-                return None;
-            }
-            p.pending.push(Pending {
-                prompt: id.clone(),
-                input: Some(input.id),
-                text: message.clone(),
-                added: added as u64,
-                taken: false,
-                stopped: false,
-                waits: false,
-            });
-            Some(p.begin())
-        });
-        match begins {
-            None => {
-                return Err(AgentError::InvalidState(
-                    "the conversation is being compacted",
-                ));
-            }
-            Some(true) => self.link.emit([AgentEvent::TurnStarted {
-                origin: TurnOrigin::User,
-            }]),
-            Some(false) => {}
-        }
-        self.prompt(id, message, images).await?;
-        Ok(if input.catch_up.is_some() {
-            CatchUp::Sent
-        } else {
-            CatchUp::None
-        })
+        self.deliver(input, false).await
+    }
+
+    /// Pi can only clear all its waiting messages, so it gives none back.
+    async fn steer(&self, input: TurnInput) -> Result<(), AgentError> {
+        self.deliver(input, true).await.map(|_| ())
     }
 
     async fn next_event(&self) -> Option<AgentEvent> {
@@ -824,6 +748,96 @@ impl Agent for PiAdapter {
 const SKILL: &str = "skill:";
 
 impl PiAdapter {
+    /// Sends an input: into the running turn only (`steer`), or as a turn.
+    async fn deliver(&self, input: TurnInput, steer: bool) -> Result<CatchUp, AgentError> {
+        let (started, commands) = self.link.with(|p| (p.started, p.commands.clone()));
+        if !started {
+            // Nothing reaches the model before the gate reported itself.
+            return Err(AgentError::InvalidState("the session hasn't started"));
+        }
+        let context = MentionContext {
+            commands: &commands,
+            project: &self.spec.cwd,
+        };
+        let segments = input.segments(&context, &|path| path.is_file());
+        if steer && input::leading_command(&segments).is_some() {
+            return Err(AgentError::InvalidState("a command needs its own turn"));
+        }
+        let mut text = match input::leading_command(&segments) {
+            Some(Segment::Command { name, .. }) if name == "compact" => {
+                self.compact_now(input.id).await?;
+                return Ok(if input.catch_up.is_some() {
+                    CatchUp::Deferred
+                } else {
+                    CatchUp::None
+                });
+            }
+            // By its path, so that it also works after the facts.
+            Some(Segment::Command {
+                name,
+                path: Some(path),
+                skill: true,
+            }) => format!(
+                "Use the skill {name}: read {path} and follow it.{}",
+                input::resolve_paths(&segments[1..])
+            ),
+            _ => input::resolve_paths(&segments),
+        };
+        let mut added = input
+            .facts
+            .iter()
+            .chain(&input.catch_up)
+            .map(|s| s.len() + 2)
+            .sum::<usize>();
+        let plan = self
+            .link
+            .with(|p| p.turn.is_none() && p.next_policy == PermissionPolicy::Plan);
+        if plan {
+            text = format!("{PLAN_INSTRUCTION}\n\n{text}");
+            added += PLAN_INSTRUCTION.len() + 2;
+        }
+        let (mut message, images) = self.content(&input, text).await?;
+        // Pi runs a message that starts with one of its commands (`/mcp`)
+        // instead of sending it to the model.
+        if message.starts_with('/') {
+            message.insert(0, ' ');
+        }
+        let id = self.id();
+        let begins = self.link.with(|p| {
+            if p.turn.as_ref().is_some_and(|t| t.compaction.is_some()) {
+                return Err("the conversation is being compacted");
+            }
+            // Checked in the same step as the input is noted: the turn may
+            // have ended meanwhile, and then the message must not start one.
+            // At a plan card Pi's own turn is over already.
+            let plan = p.requests.values().any(Option::is_none);
+            if steer && (plan || p.turn.as_ref().is_none_or(|t| t.interrupted)) {
+                return Err("no turn is running");
+            }
+            p.pending.push(Pending {
+                prompt: id.clone(),
+                input: Some(input.id),
+                text: message.clone(),
+                added: added as u64,
+                taken: false,
+                stopped: false,
+                waits: false,
+            });
+            Ok(p.begin())
+        });
+        if begins.map_err(AgentError::InvalidState)? {
+            self.link.emit([AgentEvent::TurnStarted {
+                origin: TurnOrigin::User,
+            }]);
+        }
+        self.prompt(id, message, images).await?;
+        Ok(if input.catch_up.is_some() {
+            CatchUp::Sent
+        } else {
+            CatchUp::None
+        })
+    }
+
     /// Sends one message; its [`Pending`] entry is there already.
     async fn prompt(
         &self,
@@ -1055,6 +1069,16 @@ impl PiProtocol {
         // One Pi hasn't answered yet begins a turn of its own.
         self.pending.retain(|pending| !pending.taken);
         let Some(turn) = self.turn.take() else { return };
+        let carried: Vec<InputId> = self
+            .pending
+            .iter()
+            .filter(|pending| !pending.stopped)
+            .filter_map(|pending| pending.input)
+            .collect();
+        if !carried.is_empty() {
+            out.events
+                .push(AgentEvent::InputsCarried { inputs: carried });
+        }
         out.events.push(AgentEvent::TurnEnded {
             inputs: turn.accepted,
             without_answer: outcome == TurnOutcome::Completed && turn.after_tool,
