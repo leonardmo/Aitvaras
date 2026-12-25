@@ -65,6 +65,7 @@ use crate::memory::{
     MemorySubscription, NewMemoryInput,
 };
 use crate::metrics::{Metrics, MetricsSnapshot};
+use crate::model_servers::{ModelServerRow, ModelServersListener};
 use crate::projects::ProjectsPatch;
 use crate::projects::{
     NewChatsRunOn, NewProject, NewProjectFolder, ProjectRow, ProjectStorage, ProjectsListener,
@@ -174,6 +175,8 @@ pub struct CoreConfig {
     pub move_timeout: Duration,
     /// How often a target asks about Moves whose outcome it missed.
     pub move_retry: Duration,
+    /// The network the model servers are in; this device's own when `None`.
+    pub model_network: Option<Arc<dyn aitvaras_models::Network>>,
 }
 
 /// How long a Move may take by default: enough for a large branch.
@@ -233,6 +236,7 @@ impl CoreConfig {
             home: None,
             move_timeout: MOVE_TIMEOUT,
             move_retry: Duration::from_secs(5),
+            model_network: None,
         }
     }
 }
@@ -267,6 +271,7 @@ pub struct Core {
     /// Numbers demo calls ("Note 3"), so their entries can be told apart.
     demo_count: AtomicU64,
     logins: Arc<Logins>,
+    model_servers: Arc<aitvaras_models::ModelServers>,
     /// The devices that asked for a sign-in here: whose sign-ins
     /// [`Core::idle`] looks at.
     sign_in_owners: std::sync::Mutex<BTreeSet<String>>,
@@ -302,10 +307,23 @@ pub struct UpdateWishes {
 /// and at the slowest. The other one also says it at once when it can.
 /// How often the CLIs' model lists are checked again (#282).
 const MODEL_REFRESH: Duration = Duration::from_secs(5 * 60);
+/// How often the model servers are asked again while their list shows.
+const MODEL_SERVERS_REFRESH: Duration = Duration::from_secs(10);
 /// How long asking for a sign-in waits for its approval card.
 const LOGIN_CARD_WAIT: Duration = Duration::from_secs(5);
 const ASK_FIRST: Duration = Duration::from_secs(5);
 const ASK_SLOWEST: Duration = Duration::from_secs(60);
+
+async fn model_servers_changed(changes: &mut tokio::sync::broadcast::Receiver<Change>) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match changes.recv().await {
+            Ok(Change::ModelServers) | Err(RecvError::Lagged(_)) => return,
+            Ok(_) => {}
+            Err(RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
 
 /// The first start with accounts (#344): agents used before stay when
 /// their CLI is installed.
@@ -488,6 +506,16 @@ impl Core {
             logins.clone(),
         ));
         settle_agents(&store, &logins).await?;
+        let model_servers = aitvaras_models::ModelServers::new(
+            store.clone(),
+            config
+                .model_network
+                .unwrap_or_else(|| Arc::new(aitvaras_models::SystemNetwork)),
+        );
+        tools.register(crate::model_servers::ModelServersTool::new(
+            store.clone(),
+            model_servers.clone(),
+        ));
         tools.register(crate::links::LinkTool::new(store.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
@@ -664,6 +692,7 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            model_servers,
             sign_in_owners: std::sync::Mutex::default(),
             installed_agents,
             worker_ready: Default::default(),
@@ -2077,6 +2106,114 @@ impl Core {
                 }
             }
         }))
+    }
+
+    /// This device's model servers with their models. They are asked again
+    /// every few seconds while someone looks, and not otherwise.
+    pub fn subscribe_model_servers(&self, listener: Arc<dyn ModelServersListener>) -> Subscription {
+        let (store, servers) = (self.store.clone(), self.model_servers.clone());
+        Subscription::from_task(self.runtime.spawn(async move {
+            let mut answers = servers.watch();
+            let mut stored = store.subscribe();
+            // A new server is asked at once; ends with this task.
+            let again = tokio::sync::Notify::new();
+            let asking = async {
+                loop {
+                    let _ = servers.refresh(true).await;
+                    tokio::select! {
+                        () = tokio::time::sleep(MODEL_SERVERS_REFRESH) => {}
+                        () = again.notified() => {}
+                    }
+                }
+            };
+            tokio::pin!(asking);
+            let mut last: Option<Vec<ModelServerRow>> = None;
+            loop {
+                answers.mark_unchanged();
+                if let Ok(listed) = servers.list().await {
+                    let rows: Vec<_> = listed.into_iter().map(crate::model_servers::row).collect();
+                    if last.as_ref() != Some(&rows) {
+                        listener.on_model_servers(rows.clone());
+                        last = Some(rows);
+                    }
+                }
+                tokio::select! {
+                    r = answers.changed() => if r.is_err() { return },
+                    () = model_servers_changed(&mut stored) => again.notify_one(),
+                    () = &mut asking => {}
+                }
+            }
+        }))
+    }
+
+    /// Adds a server the user entered; its host and port stand in for an
+    /// empty name. Agents don't call this: their changes are proposals (D16).
+    pub async fn add_model_server(&self, name: &str, address: &str) -> Result<(), CoreError> {
+        // Read before anything is logged: a login or a key somebody typed
+        // into it isn't part of an address.
+        let address =
+            aitvaras_model::model_server::ServerAddress::parse(address).map_err(|error| {
+                CoreError::Invalid {
+                    message: error.to_string(),
+                }
+            })?;
+        self.change_model_servers(crate::model_servers::Change::Add {
+            name: name.to_owned(),
+            address: address.to_string(),
+        })
+        .await
+    }
+
+    pub async fn remove_model_server(&self, server: &str) -> Result<(), CoreError> {
+        let (server, name) = self.model_server(server).await?;
+        self.change_model_servers(crate::model_servers::Change::Remove { server, name })
+            .await
+    }
+
+    /// The user says that this server is their own machine and passes
+    /// nothing on. The app calls this for the user's tap only, with the
+    /// row's `confirmable`: if the server is another one by now, or in
+    /// another network, it is refused.
+    pub async fn confirm_model_server(&self, server: &str, shown: &str) -> Result<(), CoreError> {
+        let (server, name) = self.model_server(server).await?;
+        self.change_model_servers(crate::model_servers::Change::Confirm {
+            server,
+            name,
+            shown: shown.to_owned(),
+        })
+        .await
+    }
+
+    /// Takes the user's word for a server back.
+    pub async fn unconfirm_model_server(&self, server: &str) -> Result<(), CoreError> {
+        let (server, name) = self.model_server(server).await?;
+        self.change_model_servers(crate::model_servers::Change::TakeBack { server, name })
+            .await
+    }
+
+    async fn model_server(&self, server: &str) -> Result<(uuid::Uuid, String), CoreError> {
+        let missing = || CoreError::not_found("model server");
+        let id = uuid::Uuid::parse_str(server).map_err(|_| missing())?;
+        let store = self.store.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_store::model_servers::get(conn, id))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "cancelled".into(),
+        })??;
+        Ok((id, found.ok_or_else(missing)?.name))
+    }
+
+    async fn change_model_servers(
+        &self,
+        change: crate::model_servers::Change,
+    ) -> Result<(), CoreError> {
+        let input = serde_json::to_value(change).map_err(|error| CoreError::Invalid {
+            message: error.to_string(),
+        })?;
+        self.user_call(crate::model_servers::MODEL_SERVERS_TOOL, input, None, None)
+            .await
     }
 
     /// Lets one of the user's devices use this one, or no longer (D35).

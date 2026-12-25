@@ -20,6 +20,7 @@ aitvaras-agents.workspace = true
 aitvaras-chat.workspace = true
 aitvaras-mesh.workspace = true
 aitvaras-model.workspace = true
+aitvaras-models.workspace = true
 aitvaras-peer.workspace = true
 aitvaras-policy.workspace = true
 aitvaras-sandbox.workspace = true

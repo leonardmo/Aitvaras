@@ -165,7 +165,9 @@ fn host(rest: &str) -> Option<&str> {
     Some(authority.split(':').next().unwrap_or(authority))
 }
 
-fn is_private(ip: IpAddr) -> bool {
+/// Whether `ip` is this device or in a private network. Anything else,
+/// reserved addresses included, counts as public.
+pub fn is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_cgnat(v4),
         IpAddr::V6(v6) => v6.is_loopback() || is_unique_local(v6) || is_v6_link_local(v6),

@@ -1,8 +1,9 @@
 # Local models
 
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
-page reading, the Pi adapter with its gate and shipping Pi are built; no app
-offers Pi in a chat yet. The comparison of harnesses, the measurements and
+page reading, the Pi adapter with its gate, shipping Pi and the list of model
+servers ("Model servers") are built; no app offers Pi in a chat or shows the
+list yet. The comparison of harnesses, the measurements and
 the attacks tried are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.
@@ -370,6 +371,40 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **The context size is read, never assumed.** A model with less than 32k
   usable tokens isn't offered for coding chats.
 - **One queue per model.** The user's chats go first, then background jobs.
+
+### Model servers
+
+Built in the core (#508); the apps show them with #511.
+
+- **Each device has its own list** of servers the user already runs: Ollama,
+  LM Studio, llama.cpp, or any other with an OpenAI-compatible model list. It
+  isn't synced, because an address means something else on every device.
+- **The user adds a server by its address; an agent proposes it** (D16). The
+  card shows the address as it will be reached. An address with a login, a
+  key or a path of its own is refused, and one on the internet needs
+  `https://`. Servers that want a key aren't supported yet.
+- **What a server says is read again each time,** while the list shows. The
+  models of a server that is down or answers something else are gone from it.
+  A server that answers like two kinds at once counts as neither.
+- **Context:** the size the model runs with now, and separately the most it
+  could have. Ollama tells the first only while the model is loaded, so until
+  then the model shows as "known once it runs", never with its maximum.
+- **Requests go to the exact address that was checked,** without a proxy or a
+  redirect, so a name can't lead elsewhere in between.
+- **The user's word is for the server they saw:** its kind and its network,
+  as the list showed them when they confirmed. If another kind of server
+  answers there later, it counts as cloud until the user confirms that one.
+- **"Another network" is told by the hardware there.** The user's word for a
+  server is stored with the network it was given in: on a Mac the router's
+  network card, on Linux the server's own card (the router's for a server
+  behind it), in a VPN this device's own address there. Where none of these
+  can be read, the server can't be confirmed. Limits: on a Mac, another
+  machine that takes the server's address in the same network counts as the
+  server, because macOS hides the cards of other machines from self-signed
+  apps; routers that share one address in pairs (VRRP and the like) can't be told
+  apart, so a server there can't be confirmed; a VPN that gives this device the same address as another one looks the
+  same; and a network card's address can be copied.
+- **A name with any public address is public,** also when it leads home too.
 
 ### Engines
 

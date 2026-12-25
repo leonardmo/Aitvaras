@@ -39,6 +39,7 @@ pub mod mcp_sign_in;
 pub mod memory;
 pub mod metrics;
 pub mod mirrors;
+pub mod model_servers;
 pub mod moves;
 mod network;
 mod notify;
@@ -106,6 +107,10 @@ pub use memory::{
 };
 pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;
+pub use model_servers::{
+    MODEL_SERVERS_TOOL, ModelFit, ModelServerKind, ModelServerRow, ModelServerTrust,
+    ModelServersListener, ServerModel,
+};
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
 pub use network::{AddressLabel, AddressRow, NetworkView};
 pub use projects::{
