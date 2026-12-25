@@ -321,10 +321,10 @@ fn remote_messages_as_json() {
         WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
-        AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, ChatMode, CliRow, CoreError,
-        DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch, FolderEntry,
-        FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState, ToolRow,
-        UsageWindow,
+        AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, BundledPi, ChatMode, CliRow,
+        CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch,
+        FolderEntry, FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState,
+        ToolRow, UsageWindow,
     };
 
     let messages = vec![
@@ -628,6 +628,10 @@ fn remote_messages_as_json() {
     let device = vec![DevicePatch::Reset {
         details: DeviceDetails {
             may_use: true,
+            pi: Some(BundledPi {
+                version: "1.11.0".into(),
+                found: true,
+            }),
             access: vec![AccessRow {
                 device: "cd".repeat(32),
                 name: "Laptop".into(),

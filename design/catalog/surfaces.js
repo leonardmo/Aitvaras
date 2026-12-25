@@ -97,7 +97,8 @@ const settingsNav = () => `<nav>${traffic}<span class="s-field s-search">${ic('s
   ${navItem('add', `${ic('plus')}Add device`)}</nav>`;
 const agents = (offline = false) => group('Agents',
   row('Claude Code', 'Signed in, 2.4.1', '', { lead: tile('cloud'), off: offline }),
-  row('Codex', 'Not signed in', btn('Sign In…', 'secondary', { disabled: offline }), { lead: tile('cloud'), off: offline }));
+  row('Codex', 'Not signed in', btn('Sign In…', 'secondary', { disabled: offline }), { lead: tile('cloud'), off: offline }),
+  row('Pi', 'Version 1.11.0. Comes with Aitvaras, for local models.', offline ? '' : btn('Licenses…'), { lead: tile('sparkle'), off: offline }));
 const settingsPages = {
   chats: () => `<h3>Chats</h3>
     ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude, Opus, Medium')), row('Mode', '', popup('Auto')))}

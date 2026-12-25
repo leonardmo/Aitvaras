@@ -20,6 +20,15 @@ extension AppSession {
         }
     }
 
+    /// The Pi that comes with Aitvaras on `place`; `nil` while it isn't
+    /// known, or for a version from before it came along.
+    func pi(on place: Place) -> BundledPi? {
+        switch place {
+        case .mac: agents?.pi
+        case .device(let id): device(id)?.details?.pi
+        }
+    }
+
     /// The agents a chat on `place` can use: all of them until it's known.
     func agents(on place: Place) -> [ChatAgent] {
         guard let accounts = accounts(on: place), !accounts.isEmpty else { return ChatAgent.all }

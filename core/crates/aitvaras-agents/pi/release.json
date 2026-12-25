@@ -1,0 +1,18 @@
+{
+  "version": "1.11.0",
+  "repository": "earendil-works/pi",
+  "files": {
+    "macos-aarch64": {
+      "name": "pi-darwin-arm64.tar.gz",
+      "sha256": "44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621"
+    },
+    "linux-x86_64": {
+      "name": "pi-linux-x64.tar.gz",
+      "sha256": "347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba"
+    },
+    "linux-aarch64": {
+      "name": "pi-linux-arm64.tar.gz",
+      "sha256": "d13dfb0ea87bbac2b740b7a290e44aeded314aef8376a709cb01254528186ca9"
+    }
+  }
+}

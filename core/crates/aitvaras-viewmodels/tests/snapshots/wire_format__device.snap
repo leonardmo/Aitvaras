@@ -89,6 +89,10 @@ expression: device
         "allNetworks": false,
         "fixedAddress": null,
         "problem": null
+      },
+      "pi": {
+        "version": "1.11.0",
+        "found": true
       }
     }
   }
