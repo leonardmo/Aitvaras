@@ -134,7 +134,7 @@ private fun Item(seq: ULong, item: TranscriptItem, inputs: (String) -> CardInput
 private fun UserBubble(seq: ULong, item: TranscriptItem.User, actions: RowActions) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(
-            Modifier.widthIn(max = maxWidth * 0.86f).clip(RoundedCornerShape(20.dp)).background(T.Color.Surface.userBubble())
+            Modifier.widthIn(max = maxWidth * 0.86f).clip(RoundedCornerShape(T.Radius.lgTouch)).background(T.Color.Surface.userBubble())
                 .padding(horizontal = T.Space.lg, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(T.Space.s),
         ) {
@@ -258,7 +258,7 @@ private fun Opens(@DrawableRes symbol: Int, text: String, content: @Composable (
 @Composable
 private fun Terminal(line: String, output: String) = SelectionContainer {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(terminalGround()).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = T.Space.md),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(terminalGround()).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = T.Space.md),
     ) {
         Text(command(line), style = monoText(CODE), softWrap = false)
         if (output.isNotEmpty()) Text(output.removeSuffix("\n"), color = T.Color.Text.terminal(), style = monoText(CODE), softWrap = false)
@@ -270,7 +270,7 @@ internal fun ToolRow(item: TranscriptItem.Tool) {
     var open by rememberSaveable { mutableStateOf(false) }
     val opens = item.output.isNotEmpty() || !item.reason.isNullOrEmpty()
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(T.Color.Surface.code()).padding(horizontal = T.Space.md, vertical = T.Space.xs),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.code()).padding(horizontal = T.Space.md, vertical = T.Space.xs),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { ToolLine(item.name, item.summary, item.state) }

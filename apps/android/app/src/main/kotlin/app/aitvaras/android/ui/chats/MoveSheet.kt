@@ -87,7 +87,7 @@ fun MoveSheet(session: Session, move: MoveRequest) {
             )
             if (differences != null) {
                 val text = MoveWords.differences(differences, target)
-                Box(Modifier.clip(RoundedCornerShape(14.dp))) { RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text") }
+                Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch))) { RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text") }
                 for (path in differences.paths.take(8)) Text(
                     path, color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                     style = TypeRole.Footnote.style().copy(fontFamily = FontFamily.Monospace),

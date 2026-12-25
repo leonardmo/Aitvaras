@@ -41,4 +41,5 @@ composer's row is shortened first (see `composer.md`).
 `radius.sm` (8) for buttons, fields, rows and square chips; `radius.lg` (16) for
 cards, code blocks, the composer, panels, popovers and windows; capsules for
 chips, pills, Send and dots. Nested shapes are concentric (inner radius = outer
-radius − padding). Inline code uses half of `radius.sm`.
+radius − padding). Inline code uses half of `radius.sm`. On phones the same
+parts are rounder (`android.md`, "Different from the Mac on purpose").

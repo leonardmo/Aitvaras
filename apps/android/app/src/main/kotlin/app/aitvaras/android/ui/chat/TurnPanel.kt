@@ -186,7 +186,7 @@ fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boo
     val pillSeen by animateFloatAsState(if (open) 0f else 1f, moves.pill.spec(), label = "pill")
     val panelSeen by animateFloatAsState(if (open) 1f else 0f, moves.surface.spec(), label = "panel")
     val contentSeen by animateFloatAsState(if (open) 1f else 0f, moves.content.spec(), label = "content")
-    val radius = with(LocalDensity.current) { lerp(20.dp.toPx(), T.Radius.lg.toPx(), part.value).toDp() }
+    val radius = with(LocalDensity.current) { lerp(T.Radius.lgTouch.toPx(), T.Radius.lg.toPx(), part.value).toDp() }
     Layout(
         {
             Box(Modifier.graphicsLayer { alpha = pillSeen }.then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) {
@@ -215,7 +215,7 @@ private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?) {
     val now = secondsNow(activity.phase == TurnPhase.WORKING && activity.stoppedMs == null)
     val wash = T.Color.workingWash()
     // Its last sentence may take several lines.
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(T.Radius.lgTouch)
     val ground = when (activity.phase) {
         TurnPhase.WORKING -> Modifier.runningFlow(T.Duration.runningCycle * 2, wash).border(0.5.dp, T.Color.Line.border(), shape)
         TurnPhase.WAITING -> Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash).border(0.5.dp, T.Color.Line.border(), shape)
@@ -227,7 +227,7 @@ private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?) {
             .heightIn(min = 40.dp).padding(start = 14.dp, end = if (open == null) T.Space.lg else 10.dp),
         horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
     ) {
-        StateDot(activity.phase.dot, size = 11.dp)
+        StateDot(activity.phase.dot)
         Text(
             TurnWords.doing(activity), Modifier.weight(1f, fill = false).then(if (over) Modifier.padding(vertical = T.Space.s) else Modifier), color = ink,
             maxLines = if (over) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
@@ -376,13 +376,13 @@ private fun Steps(steps: List<ActivityStep>) {
     }
 }
 
-/** 16 dp: a check, the running dot, or a ring. */
+/** A check, the running dot, or a ring. */
 @Composable
 internal fun StepMark(state: ActivityStepState) {
-    val size = Modifier.size(16.dp)
+    val size = Modifier.size(T.Icon.stepMarkTouch)
     when (state) {
         ActivityStepState.DONE -> Box(size.background(T.Gradient.finished().diagonal(), CircleShape), contentAlignment = Alignment.Center) { Symbol(R.drawable.sym_check, tint = Color.White, size = 12.dp) }
-        ActivityStepState.ACTIVE -> StateDot(ChatState.RUNNING, size = 16.dp)
+        ActivityStepState.ACTIVE -> StateDot(ChatState.RUNNING, size = T.Icon.stepMarkTouch)
         ActivityStepState.PENDING -> Box(size.border(1.5.dp, T.Color.Line.border(), CircleShape))
     }
 }
@@ -514,7 +514,7 @@ private fun Idle(stage: TurnStage) {
     val ground = if (waits) Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash) else Modifier.runningFlow(T.Duration.runningCycle * 3, wash)
     Column(Modifier.fillMaxSize().then(ground).padding(horizontal = T.Space.md, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(T.Space.s)) {
         Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-            StateDot(if (waits) ChatState.NEEDS_YOU else ChatState.RUNNING, size = 11.dp)
+            StateDot(if (waits) ChatState.NEEDS_YOU else ChatState.RUNNING)
             Text(if (waits) "Waiting for you" else "Thinking", color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
             if (!waits) {
                 secondsNow(true)
@@ -608,7 +608,7 @@ private fun History(entries: List<ActivityEntry>, earlier: String?) {
             )
             Box(Modifier.size(16.dp, 18.dp), contentAlignment = Alignment.Center) {
                 if (says) Box(Modifier.size(6.dp).background(T.Gradient.dusk().diagonal(), CircleShape))
-                else Box(Modifier.size(16.dp).background(T.Color.Fill.pressed(), CircleShape), contentAlignment = Alignment.Center) { Symbol(symbolOf(entry.kind, entry.name), size = 11.dp) }
+                else Box(Modifier.size(16.dp).background(T.Color.Fill.pressed(), CircleShape), contentAlignment = Alignment.Center) { Symbol(symbolOf(entry.kind, entry.name)) }
             }
             val state = entry.state?.takeIf { it != ToolRowState.SUCCEEDED && it != ToolRowState.RUNNING }?.word
             Text(
