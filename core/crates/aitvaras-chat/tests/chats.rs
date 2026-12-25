@@ -2482,7 +2482,7 @@ async fn git_asks_where_the_shell_may_be_elsewhere() {
         // It hasn't ended, or nobody said how.
         (&[&[("cd inner", None)]], false),
         (&[&[("cd inner", None)], &[]], false),
-        (&[&[ls, ("ls", None), ("ls", None)], &[], &[back]], true),
+        (&[&[("cd inner", None), ("ls", None)], &[], &[back]], true),
     ];
     for (steps, reads) in table {
         assert_eq!(git_reads_after(steps).await, reads, "{steps:?}");
