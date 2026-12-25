@@ -38,14 +38,18 @@ Read-only, across everything:
   switches on "may go to the cloud" for that scope. It's off by default.
 - Otherwise the model sees a placeholder such as "3 mails hidden, switch to
   a local model to include them".
-- Projects, chats and automations are always visible.
+- Projects, chats and automations are always visible, except chats that
+  received a sensitive memory. A cloud model sees only "1 chat hidden, switch
+  to a local model to include it"
+  ([local-models.md](local-models.md), "Restricted chats").
 
 ## What it may do
 
 The risk isn't the dispatcher itself. It's one agent combining three things:
 all private data, untrusted text written by others (mail, web pages, shared
 input, meeting audio), and a way to act or send data out. A prompt injection
-in an email needs all three. So the limits are enforced by the core, never
+in an email needs all three. The user decides how to use it, with any model, and
+the app warns them. The limits that remain are enforced by the core, never
 by the model:
 
 - **Permission selection like a project.** The default is read plus
@@ -54,10 +58,15 @@ by the model:
   material there without asking (reversible). There's no shell by default;
   the user can switch one on.
 - **Web search and page reading** are allowed.
-- **Taint rule.** Once untrusted content (mail, web, shared input, a meeting
-  transcript) is in the current context, every action beyond reading needs
-  the user's click, whatever the permissions say. That includes a shell
-  command, a web request or search, writing into a chat, and a delegation.
+- **A warning instead of extra clicks.** Text from outside (mail, web, shared
+  input, a meeting transcript) changes no permission. The app says once, when
+  the chat is first used, that such text can hold hidden instructions the
+  model may follow, and again where the user gives it more power: a shell, or
+  starting chats without asking. Each such text reaches the model with a note
+  that it is information (D19). The wording and places are a **Proposal**.
+- **What still holds:** proposals are always cards, and so are delegations unless
+  the user switched that off for a project (below). Sending mail isn't
+  implemented (D18), and it changes only items it created.
 
 ## Delegation
 
@@ -82,7 +91,8 @@ by the model:
 - **Approvals.**
   - Every delegation and proposal needs a click at first.
   - Per project, the user can switch on "dispatcher may start chats here
-    without asking". It's off by default, and the taint rule still applies.
+    without asking". It's off by default, and the switch says
+    that hidden instructions in a mail or page could then start work.
   - Approval by text or voice is a later step. When it comes, Aitvaras
     checks the user's reply itself; the model never decides it was approved.
 

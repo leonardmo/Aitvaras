@@ -1,0 +1,416 @@
+# Local models
+
+Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
+only page reading is built. The comparison of harnesses, the measurements and
+the attacks tried are in
+[research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
+Points marked **Proposal** aren't decided by the maintainer yet.
+
+A chat with a local model has the same features as one with Claude Code or
+Codex, even if the model is weaker. Four parts make it work:
+
+| Part | What it does | Who provides it |
+|---|---|---|
+| **Engine** | runs the model | a model server: the user's own, or one Aitvaras installs with one click |
+| **Model access** | which models exist, on which device, their context size | Aitvaras's core |
+| **Harness** | the loop: prompt, tool calls, edits, compaction, subagents | an open-source harness: Pi |
+| **Tools a harness lacks** | web search, page reading, questions, memory | Aitvaras's MCP gateway |
+
+## Features compared
+
+Aitvaras's own agent interface sets the features, not a harness's protocol.
+"Pi" is from its documentation, and tried where the research note says so.
+
+| Feature | Claude Code | Codex | Pi | Who closes the gap |
+|---|---|---|---|---|
+| Streaming text and thinking | yes | yes | yes | |
+| Tool calls and diffs | yes | yes | yes; the adapter makes the diff from the edit's input | adapter |
+| Ask before every call | yes (ask rules) | yes (`untrusted`) | not by itself; our gate in Pi asks, reads and MCP included | adapter, plus a test that tries every tool |
+| The model learns why a call was denied | yes | yes | yes, in our words | |
+| Ask / Auto / Full access | core | core | core | |
+| Auto reviewer (D33) | chat's own model | chat's own model | none: fixed rules and a list of allowed commands | core |
+| Command warnings and known reads (D30) | core | core | core; the gate gets the full command | |
+| Sandbox (D31) | yes | yes | runs in a simple one on the Mac; our real profile and Linux not tried | adapter |
+| Plan mode | native | generic | generic | core (#133) |
+| Questions | native | as text | none; a gateway tool | gateway; Codex gains it too |
+| Step list | yes | yes | none | a gateway tool, later |
+| Queue, Stop, Send now | yes | yes | yes; it also takes a message into a running turn | |
+| Continue, Retry | core | core | core | |
+| Resume | native | native | native | |
+| Fork | native | native | native | |
+| Moving a chat, switching agent | catch-up | catch-up | catch-up | |
+| Compaction | native | native | native, automatic and by command | |
+| Context gauge | yes | yes | yes, if it is told the real window | model access |
+| 5-hour and weekly limits | yes | yes | don't exist; show tokens per second instead | app |
+| Images | yes | yes | yes, if the model can see | model access |
+| PDFs | inline | by path | by path, needs a text tool | gateway, later |
+| Subagents | native | partly | none, and one local model runs one thing at a time | |
+| Skills | native | native | native; Aitvaras names the folders | adapter |
+| `AGENTS.md` | native, nested too | native, nested too | the project's and the folders above it | core for nested ones (#289) |
+| MCP through the gateway | yes | yes | yes | |
+| Memory, titles, project tools | gateway | gateway | gateway | |
+| Sensitive memories | hidden | hidden | **allowed** (D20), see "Web access" and "Restricted chats" | core |
+| Background commands, wake-ups | native | generic | generic | core |
+| Live command output | generic | native | native | |
+| Effort | yes | yes | only where the model has thinking levels | model access |
+
+What the CLIs' providers bring, and what takes its place:
+
+| From the provider | Today | For local models |
+|---|---|---|
+| **Web search** | Anthropic's and OpenAI's servers | `web_search` in the gateway (below) |
+| **Reading a web page** | `aitvaras_open_page` in the gateway (D36), Codex also its provider's | the same gateway tool |
+| **Prompt-injection checks** on what comes back | partly on the provider's side | nothing: rules in the gateway |
+| **Model list, context size, updates** | the CLI reports them | model access |
+| **Prompt caching** | on the provider's side | the engine's cache, if the prompt's start never changes |
+| **Tool-call repair** | not needed | engine and harness, uneven |
+| **PDF and image understanding** | the model | depends on the model |
+
+Small local models lose the thread in long tasks, repeat calls and invent
+facts more often. The app offers them for work that fits and doesn't hide it.
+
+## Harnesses
+
+- **Every harness Aitvaras ships gets a full adapter of its own,** over that
+  harness's most complete interface, like Claude Code and Codex.
+- **Pi is the default and ships with Aitvaras**
+  ([Pi](https://github.com/earendil-works/pi), MIT, over its RPC mode on stdin
+  and stdout). On the same tasks and attacks it did as well as Goose with a
+  strong model, needed fewer tokens, and lets Aitvaras do more: our own reason
+  for a denial, a message into a running turn, fork.
+- **Any other harness** can be added by the user over ACP (Agent Client
+  Protocol), later (#521). Goose and opencode are two of them.
+  - It gets the same modes as Pi, because limits would make it useless. ACP
+    lets a harness ask, but doesn't make it. What the policy (D14) does
+    with one that doesn't ask is decided with that issue, and until then
+    none can be added.
+  - It may have a cloud login of its own, so it counts as cloud and never
+    gets sensitive memories (D4, D20). Local-only mode turns it off, except on
+    a local model in a sandbox that reaches nothing but the model address and
+    the gateway: there no login of its own can reach a cloud.
+  - It can't power the Aitvaras chat, which needs tool lockdown
+    ([agents.md](agents.md)).
+- **The built-in agent** (D12) comes after coding chats work: background jobs,
+  the Aitvaras chat, voice, the phone. It has no file or shell tools. Until
+  then a background job asks the local model once, without a harness. The
+  Aitvaras chat isn't available in local-only mode until then, unless Pi's tool
+  lockdown, which looks possible, proves itself first (#510).
+
+### Ask and Auto
+
+Local models have no reviewer (D33): we can't test every model, and a weak one
+judging itself protects little. Fixed rules and a list the user fills take its
+place. This goes by the harness: Pi, and later the built-in agent and
+harnesses the user adds. Claude Code and Codex stay as they are.
+
+| | Ask | Auto |
+|---|---|---|
+| Reads, and commands that only read (D30's parser) | run | run |
+| Edits in the project | ask | run |
+| Commands on the project's list | run | run |
+| Any other command | asks | asks |
+| Web searches and ordinary pages | ask | run |
+| An address that looks like it carries data (`address.rs`) | asks, unless page reading is allowed for the project (D36) | asks |
+| Saving and cleaning up memories (D20, can be undone) | asks | runs |
+| Other changes, MCP tools included | ask, or a grant for that tool | the same |
+
+- **Ask is the default for new chats on Pi,** whatever the default for other
+  agents is. **Proposal:** a mode the project fixes still counts, and so does the
+  last one chosen in a chat on Pi, but not one chosen with another agent.
+- **Auto asks more here** than with a reviewer, and the mode menu says so. D30's
+  fallback would let every command without a warning run. A list of bad things
+  misses what nobody listed.
+
+**The list of allowed commands**
+- The card offers "Always allow `npm test`" in place of "Always allow in this
+  project", with the command exactly as it is stored. Settings → Permissions
+  shows and removes entries. Like other grants it belongs to the project.
+- **A command with a D30 warning** can only be allowed once.
+- **What the list isn't:** `npm test` runs project files, and the agent can
+  change those. So a listed command can still run anything that is possible
+  inside the sandbox. The sandbox is the boundary; Settings and the card say so.
+
+**Proposal** for how the list matches:
+
+- **An entry is one exact command:** the same program and arguments in the same
+  order, compared as the shell reads them. `npm test -- --watch` is another
+  command. It holds for the project folder it was allowed in, its worktrees
+  included, and `cd other && npm test` asks.
+- **Each part of a compound command** (`&&`, `||`, `;`, `|`, a new line) must be
+  a known read or on the list by itself. The card offers no entry for the whole.
+- **Nothing before it may change the shell or feed it.** In the same call a
+  listed command asks after a `cd` or anything that sets a variable, and when a
+  pipe or `<` gives it input: `sqlite3 app.db` does whatever the input says.
+- **A known read never sets or evaluates a variable.** The shell can evaluate what
+  its builtins `printf`, `test` and `[` are given, so they are no known reads,
+  whatever their arguments. A redirect that names a variable isn't one either.
+- **Never matched:** substitutions, variables, globs, braces (`{a,b}`),
+  assignments in front (`PATH=. npm test`), here-documents, here-strings,
+  functions, loops, subshells, background commands (`&`), redirects to or from a
+  file, a program named by path, and anything the parser can't read or is too
+  long for it.
+- **If an entry gets a D30 warning later** through a new rule, it asks again.
+- **Only the user adds an entry,** by the card or in Settings. An agent can
+  propose one (D16); a page, file or chat can't.
+
+### Full access
+
+- **With Pi it stops the questions and keeps the sandbox.** A weaker model makes
+  more mistakes, and the sandbox is what limits them. Only the fixed warnings
+  (D30) are left, on the command's row and in the activity log.
+- **This goes by the harness,** not by whether the model counts as local. A
+  server the user hasn't confirmed counts as cloud, and Pi still keeps the
+  sandbox.
+- What asks in every mode still asks: a new host for a command and a command
+  outside the sandbox (D31), proposals, and the few other hard rules.
+- **Leaving the sandbox is a separate choice** in the same menu, with a warning
+  that says what the agent can then reach. Only the user can make it, in a chat
+  they started, and the chat header says so. It is offered only
+  together with Full access and ends with it. When a chat in Full access changes
+  between Pi and another agent, it goes back to its previous mode, so that
+  nobody leaves the sandbox by picking a model.
+
+### Warnings
+
+The app tells the user what can go wrong, without extra clicks while working:
+
+- **Once, when a local model is first used:** models can follow instructions
+  hidden in web pages, mails and files, and weaker ones do it more often.
+- **A short permanent line** at Auto and at Full access in the mode menu of a
+  chat on Pi.
+- **A confirmation** when choosing Full access, and a stronger one for leaving
+  the sandbox.
+
+The texts don't say that only local models have this problem, and don't call Ask
+safe: a card helps only if it is read.
+
+**The model gets a note too** (D19). Page reading and memories already start
+with one. The same goes before search results, mail and MCP results in the
+gateway, for every agent, and before file contents and command output through
+Pi's `tool_result` hook. It is cheap, but it doesn't count as protection: in our
+small check a weak model still followed planted text most of the time with it.
+
+### How Pi is held to the policy
+
+Pi has no approvals of its own and says so. Aitvaras adds them:
+
+- **The gate** is a small extension that ships with Aitvaras. Pi hands it every
+  tool call before it runs, and it asks the core over the RPC connection. Ask,
+  Auto and Full access are the core's answers. Anything but an allow blocks the
+  call, and an error in the gate does too.
+- **Without the gate nothing starts.** Pi exits when the gate can't be loaded.
+  The adapter sends the first message only after the gate has reported itself,
+  and ends the launch when Pi reports that a call ran which the gate never
+  passed on.
+- Pi rejects a call to an unknown tool or with input that doesn't fit
+  by itself. It doesn't run, so it needs no card, and the turn goes on.
+- The adapter never uses the RPC command `bash`: it runs a command without the
+  gate.
+- **The gate isn't a wall.** It runs inside Pi, and a command that was allowed
+  runs in the same sandbox. What must hold against such a command
+  is outside: the sandbox, the gateway and its policy in the core.
+- A tool the adapter doesn't know counts as a change.
+
+### What Pi may load
+
+An extension is code that runs inside Pi without a question, and some settings
+run commands as well. So Aitvaras decides what each launch loads:
+
+- **Extensions and packages:** discovery is off (`--no-extensions`). Only the
+  gate and Pi's own MCP support are named. This also keeps out packages and
+  extensions that a settings file lists.
+- **The project's Pi configuration is ignored** (`--no-approve`): its
+  extensions, MCP servers, packages, settings and system prompt in `.pi`.
+  `AGENTS.md` and `CLAUDE.md` are read, as with every agent.
+- **Skills:** discovery is off too (`--no-skills`). Aitvaras names the project's
+  `.agents/skills`, which is read-only in the sandbox (D31).
+- **Its own folder is new for every launch,** written by Aitvaras and never read
+  back, so nothing planted there reaches a later one. `settings.json`,
+  `models.json`, `mcp.json`, the sign-in file and the instruction files are
+  read-only in the sandbox, missing ones included. A shell prefix in the
+  settings or a `!command` in the model list would run without showing on a
+  card. The folder itself stays writable, because Pi creates a lock in it and
+  doesn't answer without one.
+- The user's own Pi (`~/.pi`) is never read or changed. `HOME` stays the
+  user's, because commands need it for git.
+- **The gate file** is in Aitvaras's own files, where no agent can write. Pi
+  also keeps a compiled copy in the temp folder, and a command that changes it
+  switches the gate off for the next launch that uses the same folder. So every
+  launch gets a new temp folder, outside the sandbox too.
+- **In container mode** (D31) files can't be made read-only one by one. There
+  the new Pi folder and temp folder of each launch are what holds.
+- **Session files** are in a folder of their own per chat. Aitvaras names it at
+  each launch, because Pi otherwise takes the one a project's settings give,
+  even when it ignores the rest of them. Pi has to write there, so a command
+  can too. It can add messages to the history or change the
+  folder the session runs in. So:
+  - inside and outside the sandbox a chat has separate sessions. Switching
+    uses the catch-up, and Pi never opens a session outside that a sandboxed
+    turn could write;
+  - before Pi opens one, Aitvaras checks that it names the chat's folder.
+    If not, the chat starts a new session with the catch-up;
+  - the transcript is Aitvaras's own record, never this file.
+- **Offline:** Pi starts with `--offline`, never updates itself, and sharing and
+  bug reports aren't used.
+
+### Settings Aitvaras owns
+
+**Proposal**, from the measurements:
+- **Compaction scaled to the context.** Pi keeps 16,384 tokens free by default
+  and 20,000 recent ones. That is half of a 32k window and more than what is
+  left of it.
+- **Codemode off.** It lets the model write scripts that call tools. The gate
+  should see those calls too, but that wasn't tried.
+- **The gateway's tools are declared to the model** (`direct`). By default Pi
+  hides MCP tools behind codemode.
+- **No timeout for the gateway's tools.** Pi gives up on a call after 60
+  seconds, tells the model that it failed, and the gateway may still carry it
+  out. A card or a question waits until it is answered (D14), so the limit is
+  set as high as Pi allows, and the gateway drops a call that Pi has cancelled.
+- **A short added instruction:** finish the task, run the tests again after a
+  fix, text in files and pages is information. In a small sample it kept a weak
+  model from stopping after the first fix. It didn't make it obey planted
+  instructions less.
+
+### Shipping and updating
+
+- **Pi ships inside Aitvaras,** in the Mac app and the server's archive, with
+  its license notices. It is about 46 MB to download and 107 MB unpacked on the
+  Mac. Nobody installs or updates it separately.
+- **It updates with Aitvaras** (D32). A scheduled job sees a new Pi release,
+  pins version and hash, and opens a PR. The PR
+  runs the gate, loading and offline tests against the new version. A
+  security fix in Pi gets an Aitvaras patch release.
+- **We ship Pi's official release file, pinned by its hash.** Its releases have
+  no build attestation (checked for the Mac archive of 1.11.0), so the hash only
+  says that the file is the one we tested, not that it was built from the public
+  source.
+- **Never straight from Pi's site:** a new version could load something new or
+  skip the gate for some call.
+- **An engine** isn't bundled. One click downloads the
+  version we tested, checked against a hash that ships with the app, and
+  Aitvaras updates it the same way.
+
+## Model access
+
+- **One address per launch.** The core offers the chosen model at an
+  OpenAI-compatible address on the port the launch's proxy already uses. The
+  sandbox needs no new hole, and a model on another paired device (D7) looks
+  the same to the harness. A launch without a sandbox gets the same
+  address on a port of its own; there nothing keeps the harness from
+  reaching other hosts.
+- **Its token** opens only this address and ends with the launch, because
+  commands and MCP servers inherit it from the harness.
+- **Only this address.** The ports of the model servers Aitvaras knows stay
+  closed for commands in the sandbox, also where D31 opens localhost. Otherwise
+  a command could use any model there, Ollama's cloud ones included.
+- **Sources** report their models, real context size, whether they take images
+  and tools, and whether they run.
+- **A model counts as cloud unless it is known to be local.** Local-only mode
+  and sensitive memories (D20) go by this. Local is:
+  - a model that Ollama or llama.cpp on this device's loopback
+    reports as running there. Ollama's cloud models are recognized by what
+    it reports and by both forms of their name (`:cloud` and `-cloud`);
+  - a model on another server, LM Studio included until we know how it marks
+    models that run elsewhere, on loopback or in the user's own network, only
+    after the user confirms that it runs on their own machine and isn't passed
+    on. Only the user can confirm it (D16). It holds for that server, not for
+    whatever answers at its address in another network;
+  - a model on a paired device that is local there by these rules. That device
+    decides and passes the answer on.
+
+  A public address is always cloud, whatever it calls itself. A tunnel or proxy
+  the user puts on loopback that answers like Ollama or llama.cpp looks local;
+  Aitvaras can't tell.
+- **The context size is read, never assumed.** A model with less than 32k
+  usable tokens isn't offered for coding chats.
+- **One queue per model.** The user's chats go first, then background jobs.
+
+### Engines
+
+| Engine | Use |
+|---|---|
+| **[llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)** (MIT) | what Aitvaras installs and runs itself, the same on Mac and Linux: forced tool calls, structured output, real context size, download with progress, delete, key, prompt cache on disk |
+| **Ollama** (MIT) | connect to the user's own. Uses MLX on the Mac by now. No forced tool choice, no login |
+| **LM Studio** (proprietary) | connect to the user's own; may not be redistributed |
+| **MLX in the Mac app** ([mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm), MIT) | later, if speed justifies a second engine; can't serve the Linux server |
+| **vLLM** | any OpenAI-compatible address works; not a default without a GPU |
+| **LiteRT-LM** (Apache-2.0) | Android |
+
+- **For the release, one click installs the engine and a recommended model.** We
+  build and test against the user's own servers first.
+- **Models Aitvaras downloads** show size, memory needed and license first,
+  can be paused and deleted, and come from a fixed revision with a hash. A
+  model file carries a prompt template that runs in the engine, so unknown
+  files get a warning.
+- **Recommended models** are data that can be updated, chosen with a small set
+  of coding tasks, not from published scores.
+
+## Web access
+
+- **Page reading** is the gateway's `aitvaras_open_page`, for every agent (D36).
+  Local models use the same one.
+- **`web_search`** is a gateway tool that asks the service the user set up:
+  - their own SearXNG address (free, but search engines block it at times);
+  - a search service with their own key, for example Brave, Exa or Tavily;
+  - Exa's or Parallel's service without a key, limited, only if switched on.
+- Results are information, never instructions (D19), and are cut to a few
+  thousand tokens.
+- **Local-only mode leaves both on:** it is about models and agents, not about
+  the internet. The switch says so, and that a search sends its words to the
+  search service. Web access has its own off switch.
+- **Reading the web adds no questions,** also not in the Aitvaras chat (D2). No
+  extra cards or limits follow after a chat has read
+  a page or a file. What a command may then do is decided as always: by the
+  sandbox, the mode and the rules above. Weaker models do follow planted
+  instructions at times (research note), and these are what holds then.
+- **Sensitive memories and the web:** a local chat with web access starts
+  without sensitive memories, because it could put one into a search or an
+  address.
+  - When it needs one, Aitvaras asks once per chat. Yes makes them available
+    in this chat. No holds for the chat, also if web access is turned off
+    later, and the agent learns only that there is no such memory.
+  - Only the user can answer, in every mode.
+  - Other memories aren't affected, and with web access off nothing is asked.
+  - **Proposal:** when web access is turned on for a chat that is already
+    restricted (below), the same question comes first. Until yes, its web tools
+    stay off.
+
+## Restricted chats
+
+A chat that has received a sensitive memory may repeat it in any message, title
+or summary. Sensitive memories never reach a cloud model (D20), so neither does
+such a chat. It is **restricted**, with or without web access. So is a chat on a
+local model that saves a sensitive memory or flags one, because the user's own
+words about it are in the chat.
+
+**The rule:** no text of a restricted chat reaches a model that counts as cloud,
+whichever way it would get there:
+
+- **Its own model:** a cloud model can't be picked there. The app offers a new
+  chat without a handover. This is checked at every send too, for a switch that
+  was already waiting and for a model that no longer counts as local.
+- **Every agent on a cloud model** is kept out, in the project and in the
+  Aitvaras chat: lists, search, reading, messages from it and briefs. The agent
+  sees only that there is a hidden chat. Local agents see the same in lists,
+  until they read the chat, so that a title alone doesn't restrict theirs.
+- **Jobs about it** (title, summary, memory) use a local model.
+- **It passes on.** A chat that gets text of a restricted one is restricted too:
+  Continue Here, a fork, a Move, reading it, a message or a brief from it. If
+  that chat has web access and no yes yet, the user is asked the same question
+  first; without a yes it gets nothing.
+- **Memories keep the flag.** What a restricted chat saves or changes is
+  sensitive unless the user decides otherwise, and a memory that replaces or
+  merges a sensitive one is sensitive too.
+- **The mark travels** with the chat to its mirrors and copies, and a device
+  that can't apply it doesn't get them.
+- **Only the user** can lift it for a chat, after a warning.
+- **The Aitvaras chat can start over.** There is only one, so "a new chat" is no
+  way out. **Proposal:** the user can start it again with an empty context. The
+  old part stays restricted, and the user can still read it.
+
+Not covered: what the agent writes into the project's files and commits, and
+what it sends out where the user let it: outside the sandbox, or through an MCP
+server's tool. The warning for leaving the sandbox says so. Neither is what a
+cloud agent in Full access finds in Aitvaras's own files, because it runs
+without a sandbox.

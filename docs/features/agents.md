@@ -10,8 +10,8 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
 | Claude Code | `claude` stream-json + control protocol (permissions, MCP, plan, questions) | peers with the CLI |
 | Codex | `codex app-server` | peers with the CLI |
 | GitHub Copilot | Copilot CLI over ACP | peers with the CLI |
-| opencode (local coding) | `opencode serve` HTTP API, local models only | peers with the CLI and a local model server |
-| Other agents | ACP | peers with the CLI |
+| Pi (local coding, [local-models.md](local-models.md)) | its RPC mode, ships with Aitvaras | Mac and server peers with a local model |
+| Harnesses the user adds (later, #521) | ACP | peers with the harness |
 
 - **Each agent declares a capability table**, with one entry per feature:
   attachments, native resume, native fork, native compaction, plan mode,
@@ -69,7 +69,7 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
   pending wake-ups last) and resume their native session on the next Send.
 - **The built-in agent** handles assistant work, voice, background jobs and
   devices without CLI agents. It is not a coding harness: local coding goes
-  through opencode, sandboxed to the project folders and loopback-only.
+  through Pi ([local-models.md](local-models.md)).
 - **The sandbox** is Aitvaras's own, the same for every agent and provider
   (D31). See "Sandbox" below.
 
@@ -81,12 +81,14 @@ Every agent process starts through one place (`ProcessSpec` in
 - **What it's built from:** the chat's mode, the project's folders, the
   agent's CLI home and the host's deny list (`sandbox::for_launch`). Ask,
   Auto and Plan write in the project; Lockdown and background jobs don't;
-  Full access in a chat the user started has no sandbox.
+  Full access in a chat the user started has no sandbox. With Pi it keeps
+  Auto's, unless the user also chose to leave it.
 - **Read-only inside the project** (D31): `PROTECTED` and git's control
   files (`sandbox::git_protected`) in each writable project folder, a
   symlinked one at its target. Subfolders aren't searched: their
   repositories and CLI folders are ordinary work. In Auto the
-  reviewer (D33) watches writes there.
+  reviewer (D33) watches writes there; with Pi, which has none, a command that
+  isn't a known read or on the project's list asks.
 - **Package caches** (D31): cargo, npm, pnpm, Yarn, pip, uv, Go, Bundler,
   Gradle and Homebrew keep theirs in `<state>/caches/<project>`, set through
   their variables (`sandbox::CACHE_ENV`), and reach their registries
@@ -227,10 +229,11 @@ title generation, routine review, drafting a proposal, and the like.
 
 - Per task (chat, voice, triage, titles, extraction, consolidation, planning,
   embeddings), the user chooses a provider + model with a local fallback.
-- **Local model sources:** the built-in MLX engine on the Mac, plus Ollama, LM
-  Studio and llama.cpp servers on loopback. On Android, LiteRT or llama.cpp.
+- **Local model sources:** the user's own Ollama, LM Studio and llama.cpp
+  servers, or a llama.cpp server Aitvaras installs. On Android, LiteRT or llama.cpp.
   Paired devices offer theirs over the mesh (`inference`, D7), usable by the
-  built-in agent and opencode; they count as local.
+  built-in agent and Pi; whether one counts as local is D15's
+  rule, applied by the device that has it.
   - Each source reports its models and status.
   - Nothing is downloaded or bundled without the user asking.
 - **The router enforces scopes:** a task that touches local-only data never

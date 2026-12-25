@@ -26,6 +26,8 @@ issues from that app that are still wanted.
       session that can't be resumed is replaced by a fresh one with a full
       handover (not built yet: #351). A backend that left without a
       session starts fresh on the whole chat.
+    - A restricted chat (it received a sensitive memory) isn't handed to a
+      cloud model ([local-models.md](local-models.md), "Restricted chats").
     - The handover holds user messages and answers in full and one line per
       tool call ("Edited src/a.rs", "Ran cargo test: failed"); tool output
       and thinking stay out. **Budget:** a quarter of the new model's
@@ -43,6 +45,10 @@ issues from that app that are still wanted.
       queues. Wake-ups the old agent set are fired by the core on the new
       one. Mode, Plan, the chat's folder or worktree, attachments, grants,
       the sandbox and the gateway's MCP servers stay with the chat.
+      Exception: Pi keeps the sandbox in Full access and other agents don't,
+      so changing between Pi and another agent in Full access must never
+      leave it without the user's own choice
+      ([local-models.md](local-models.md), "Full access").
     - While a switch is pending, a quiet line above the editor says how
       much the new backend catches up on, and whether that is over budget.
       The Model chip's menu marks backends with a session in this chat
@@ -267,7 +273,8 @@ issues from that app that are still wanted.
 - **New chats** start with the agent, model, effort and mode last chosen in
   that project on this device, unless the project page fixes them. A project
   without a choice uses the defaults in Settings → Chats; the mode there is
-  Auto until it's changed.
+  Auto until it's changed. On Pi it is Ask
+  ([local-models.md](local-models.md), "Ask and Auto").
 - **The mode is saved per chat:** Ask / Auto / Full access (D14), the same
   modes as everywhere in the app; Plan is a separate toggle (#133). The mode
   covers the agent's own tools and MCP tools alike. Ask and Auto switch from
@@ -345,7 +352,8 @@ issues from that app that are still wanted.
     grant covers. Any other tool asks, and a project grant covers it as
     before. Where the launcher has no reviewer, a change that is a command
     with a warning, or isn't a command, asks the same way (D30's
-    fallback).
+    fallback). On Pi every command that isn't a known read or on the project's
+    list asks (D33).
   - Successful native file edits without a card appear as a single Activity
     entry per turn. Its details list the distinct paths reported by the CLI.
   - Full access skips routine confirmations. It never drops project instructions,
@@ -373,7 +381,9 @@ issues from that app that are still wanted.
     Hour, which extends from the later of now and the current end.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
-    In chats Aitvaras started it stays inside.
+    In chats Aitvaras started it stays inside, and with Pi too, unless
+    the user makes that separate choice
+    ([local-models.md](local-models.md), "Full access").
 - **Queue.** While a turn runs, Send queues the message, pinned above the
   composer with "Send now".
   - "Send now" stops the running turn and sends that message as the next
@@ -533,7 +543,9 @@ while it runs.
   For an agent's tool, Always allow covers that tool by name in the project
   (all of `claude.Bash`, say), not one command: CLIs don't describe their
   tools, and narrower grants push people to full access or to clicking
-  through without reading. Plain-language explanations and warnings on
+  through without reading. On Pi, which has no reviewer, it covers the one
+  command shown ([local-models.md](local-models.md), "Ask and Auto").
+  Plain-language explanations and warnings on
   commands are what help people judge a request (D30, #126).
 - **Command warnings** (D30) come from fixed rules in the core
   (`aitvaras-commands`) that parse the command as a shell would, so
@@ -547,7 +559,8 @@ while it runs.
     machine itself don't count as sending data out. A script's contents, or
     a command a program only builds while running, can't be seen.
   - They only inform. In Auto they go to the reviewer (D33); alone they ask
-    only for D30's fixed list, or when there is no reviewer model. The
+    only for D30's fixed list, or when the reviewer is turned off. On Pi a
+    command with a warning can only be allowed once. The
     one-sentence explanation isn't built yet (#126).
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They
@@ -778,6 +791,8 @@ files. This includes idle chats and eligible copies of offline chats.
 Archived chats and older mirrors with unknown archive status require
 `includeArchived` on both search and read. In
 General, access is off until the user enables it in Settings > Chats.
+Agents on cloud models don't get restricted chats, which received a sensitive
+memory ([local-models.md](local-models.md), "Restricted chats").
 
 The agent-facing part of the shared SQLite FTS5 index covers titles, accepted
 user messages, final assistant messages and selected native tool calls.

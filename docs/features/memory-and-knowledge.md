@@ -76,7 +76,13 @@ searching.
   similar memory or in an error. They can't change or trash one either, not
   even in the chat that saved it: the tool says only that there is no such
   memory. Agents on local models can do all of it; the first build has none.
-- **Only the user** can take the flag off, at any time.
+- **A local chat with web access** starts without them, like a cloud one, and
+  asks the user once per chat when it needs one
+  ([local-models.md](local-models.md), "Web access"). A chat that has received
+  one is restricted to local models (same page, "Restricted chats").
+- **Only the user** can take the flag off, at any time. A memory that replaces
+  or merges a sensitive one keeps it, and so does anything saved from a
+  restricted chat ([local-models.md](local-models.md), "Restricted chats").
 
 ### Staying small
 
