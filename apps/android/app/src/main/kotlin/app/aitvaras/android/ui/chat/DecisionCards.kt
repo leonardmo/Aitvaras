@@ -181,7 +181,7 @@ private fun well(content: @Composable () -> Unit) = Box(Modifier.clip(RoundedCor
 
 /** A change to settings, servers or permissions an agent asks for (D16). Nothing changes before Approve. */
 @Composable
-private fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView) {
+internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView) {
     // Secrets: only here, until they are sent or the card changes.
     val credentials = remember(proposal.status) { mutableStateMapOf<ProposalFieldView, String>() }
     val inputs = remember(proposal.status) { CardInputs() }
@@ -362,7 +362,7 @@ object HandoverWords {
 
 /** The message waits for the user's choice (transcript-and-cards.md, "Catch-up over budget"). */
 @Composable
-private fun Handover(handover: HandoverView, answer: (HandoverChoice) -> Unit) {
+internal fun Handover(handover: HandoverView, answer: (HandoverChoice) -> Unit) {
     val card = handover.card ?: return
     val from = handover.from.title
     val inputs = remember(card) { CardInputs() }

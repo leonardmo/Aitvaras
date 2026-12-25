@@ -1,0 +1,65 @@
+import AitvarasTokens
+import AppKit
+import SwiftUI
+import XCTest
+@testable import AitvarasMacUI
+
+/// The states of design/samples.json, which every app draws, so they can be
+/// looked at side by side (`make samples`). Nothing is compared here: that is
+/// for the eye.
+@MainActor
+final class SharedSamplesTests: XCTestCase {
+    private static let root = (1...6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+
+    private struct Section: Decodable { let states: [String: String] }
+
+    func testEverySharedStateIsDrawn() throws {
+        let data = try Data(contentsOf: Self.root.appendingPathComponent("design/samples.json"))
+        let wanted = try JSONDecoder().decode([String: Section].self, from: data)
+            .flatMap { section, content in content.states.keys.map { "\(section)-\($0)" } }
+        let samples = samples
+        XCTAssertEqual(samples.keys.sorted(), wanted.sorted(), "design/samples.json and this list name other states")
+        let output = ProcessInfo.processInfo.environment["AITVARAS_SAMPLES_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        for (name, sample) in samples {
+            for dark in [false, true] {
+                let image = try Snapshots.render(
+                    sample.view.padding(AitvarasTokens.Space.lg).background(AitvarasTokens.Color.Surface.content),
+                    width: sample.width, dark: dark)
+                XCTAssertGreaterThan(image.pixelsHigh, 100, name)
+                guard let output else { continue }
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
+    private var samples: [String: (view: AnyView, width: CGFloat)] {
+        var all: [String: (AnyView, CGFloat)] = [:]
+        for case let (name?, panel) in GallerySample.panels {
+            all["activity-\(name)"] = (
+                panel.activity.phase.isActive
+                    ? AnyView(TurnPanel(model: panel).frame(height: panel.height)) : AnyView(TurnSummary(model: panel)),
+                760)
+        }
+        let cards = GallerySample.cards
+        for (name, index) in [
+            "command": 0, "risky": 1, "outside-sandbox": 2, "stopped-by-reviewer": 3, "question": 6, "plan": 7,
+        ] {
+            all["cards-\(name)"] = (AnyView(AskCard(content: cards[index].0, inputs: cards[index].1)), 760)
+        }
+        all["cards-proposal"] = (
+            AnyView(ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { nil }), 760)
+        all["cards-handover"] = (AnyView(ComposerSection.card(blocked: nil, summarizing: false)), 760)
+        all["chats-list"] = (
+            AnyView(
+                SidebarContent(
+                    model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
+                    projectMenu: { _, _ in EmptyView() }, collapsed: ["recipes", "travel"])
+                    .frame(width: AitvarasTokens.Layout.sidebarWidth, height: 540)
+                    .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }),
+            AitvarasTokens.Layout.sidebarWidth + 2 * AitvarasTokens.Space.lg)
+        all["composer-row"] = (AnyView(ComposerSection().row), 700)
+        return all
+    }
+}

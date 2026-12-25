@@ -244,7 +244,8 @@ they are there:
 - `Not on <app>: #n`: read the issue. One that doesn't name this change is a
   Should fix.
 - Both apps changed: compare what they show with the spec (words, states,
-  symbols, order). A difference the spec doesn't mention is a Should fix.
+  symbols, order). For what `design/samples.json` names, `make samples` draws
+  both apps' pictures into `design/.samples/`. A difference the spec doesn't mention is a Should fix.
 
 ## 4. Report
 

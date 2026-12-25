@@ -18,6 +18,7 @@ while IFS= read -r file; do
         # Before *.md: a component spec is part of the design system.
         design/generated/kotlin/*) design=true; android=true ;;
         design/generated/swift/*) design=true; mac=true ;;
+        design/samples.json) design=true; mac=true; android=true ;;
         design/*) design=true ;;
         "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/*) ;;
         .github/workflows/ci.yml | scripts/ci-changes.sh) code=true; core=true; design=true; mac=true; android=true ;;

@@ -1,0 +1,36 @@
+{
+  "activity": {
+    "title": "Activity panel", "catalog": ["activity"], "spec": "activity-panel.md",
+    "states": {
+      "working": "Open, a command runs",
+      "thinking": "Open, between two calls",
+      "compact": "Closed while it works",
+      "waiting": "Closed, waits for you",
+      "silent": "Open, nothing heard for a while",
+      "finished": "Finished, everything passed",
+      "failed-check": "Finished, a check failed and one command was risky",
+      "stopped": "Stopped"
+    }
+  },
+  "cards": {
+    "title": "Cards", "catalog": ["cards", "phone-asks"], "spec": "transcript-and-cards.md",
+    "states": {
+      "command": "A command",
+      "risky": "A risky command",
+      "outside-sandbox": "A command outside the sandbox",
+      "stopped-by-reviewer": "Stopped by the Auto reviewer",
+      "question": "A question, one answer picked",
+      "plan": "A plan",
+      "proposal": "Configuration changes",
+      "handover": "Catch-up over budget"
+    }
+  },
+  "chats": {
+    "title": "Chat list", "catalog": ["shell", "phone-home"], "spec": "shell-and-sidebar.md",
+    "states": { "list": "Projects with chats in every state" }
+  },
+  "composer": {
+    "title": "Composer", "catalog": ["composer", "phone-composer"], "spec": "composer.md",
+    "states": { "row": "The controls, with usage and context" }
+  }
+}

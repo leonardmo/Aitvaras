@@ -125,7 +125,7 @@ private const val TOOLS = 4
  * and the keyboard. Send is the dock's button, at the right.
  */
 @Composable
-private fun Writer(
+internal fun Writer(
     text: String, change: (String) -> Unit, hint: String, files: Attachments, attach: @Composable () -> Unit, model: @Composable () -> Unit,
     tools: @Composable RowScope.() -> Unit,
 ) {

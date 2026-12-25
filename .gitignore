@@ -31,6 +31,8 @@ dist/
 
 # Design tooling (Style Dictionary)
 /design/node_modules/
+# What the apps drew for the side-by-side page (make samples)
+/design/.samples/
 
 # A worktree whose builds scripts/clean-worktrees.sh must keep
 .keep-builds
