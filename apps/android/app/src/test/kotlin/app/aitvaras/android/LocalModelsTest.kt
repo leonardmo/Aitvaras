@@ -7,6 +7,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.LocalModel
+import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.ModelFit
 import uniffi.aitvaras_viewmodels.ModelServerKind
 import uniffi.aitvaras_viewmodels.ModelServerRow
@@ -53,6 +55,13 @@ class LocalModelsTest {
         assertEquals(false, LocalModels.any(null))
         assertEquals(false, LocalModels.any(listOf(modelServer(), modelServer(serverModel("a", unusable = "No tools")))))
         assertEquals(true, LocalModels.any(listOf(modelServer(), modelServer(serverModel("a")))))
+    }
+
+    @Test
+    fun theChipSaysWhereItsModelIs() {
+        assertEquals("Mine", LocalModels.stands(LocalModel("a", "Mine", LocalModelState.READY, false)))
+        assertEquals("Mine, can't be reached, counts as cloud", LocalModels.stands(LocalModel("a", "Mine", LocalModelState.UNREACHABLE, true)))
+        assertEquals("", LocalModels.stands(LocalModel("a", null, LocalModelState.GONE, false)))
     }
 
     @Test

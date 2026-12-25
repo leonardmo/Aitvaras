@@ -42,6 +42,7 @@ import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.UsageReading
+import app.aitvaras.android.ui.SHEET_TEXT
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.horizontal
@@ -119,7 +120,7 @@ internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now
         )
         // A local model has no limits; how fast it is stands in their place.
         context.tokensPerSecond?.let {
-            Text("Last answer: ${speed(it)}", Modifier.padding(start = 10.dp, end = 10.dp, bottom = 20.dp), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+            Text("Last answer: ${speed(it)}", Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, bottom = T.Space.xl), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
         }
     }
 }
@@ -134,7 +135,7 @@ private fun Bar(share: Double, fill: Brush, modifier: Modifier) = Box(modifier.f
 /** One limit: how much is used, and a tick for how much of its time has passed. */
 @Composable
 private fun Meter(name: String, value: String, share: Double, fill: Brush, note: String, pace: String? = null, passed: Float? = null) = Column(
-    Modifier.padding(start = 10.dp, end = 10.dp, bottom = 20.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(T.Space.sm),
+    Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, bottom = T.Space.xl).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(T.Space.sm),
 ) {
     Row {
         Text(name, Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))

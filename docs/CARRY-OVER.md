@@ -140,6 +140,8 @@ marked `→ #n` moved into a new issue for the rewrite.
   LM Studio, llama.cpp as sources. Assign provider + model per task (local
   coding, assistant and routines, embeddings, voice). Avoid holding the same
   model twice in two formats where possible.
+  Built with #511: the sources, and a local model per chat and project. Still
+  open: a model per other task, and the note about holding one twice.
 - [ ] **Quiet background work** (#13): on by default. Duty-cycled decoding,
   prefill in chunks, one background job at a time, back off on thermal
   pressure and Low Power Mode, yield immediately to chat and voice.

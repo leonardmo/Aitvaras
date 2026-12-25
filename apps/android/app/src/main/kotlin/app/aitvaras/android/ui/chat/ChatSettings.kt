@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -224,7 +226,8 @@ fun agentTitle(device: PairedDevice?, choice: AgentChoice): String =
 /** What answers, beside the text while the user writes. */
 @Composable
 fun ModelChip(settings: RunSettings, open: () -> Unit) = Box(
-    Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch),
+    Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
+        .semantics { settings.local?.let { stateDescription = LocalModels.stands(it) } },
     contentAlignment = Alignment.Center,
 ) {
     Row(
@@ -352,8 +355,11 @@ internal fun LocalTiles(servers: List<ModelServerRow>?, chosen: String?, addServ
     }
 }
 
+/** Text between the tiles starts where theirs does. */
+private val TILE_TEXT = 14.dp
+
 @Composable
-private fun LocalNote(text: String) = Text(text, Modifier.padding(horizontal = 14.dp, vertical = T.Space.xs), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+private fun LocalNote(text: String) = Text(text, Modifier.padding(horizontal = TILE_TEXT, vertical = T.Space.xs), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
 
 @Composable
 private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
@@ -361,7 +367,7 @@ private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
     val model = settings.chosen(models)
     var all by remember(settings.agent) { mutableStateOf(false) }
     if (models.isEmpty()) return Text(
-        (result.exceptionOrNull() as? Exception)?.words() ?: "This device hasn't sent its models yet.", Modifier.padding(horizontal = 14.dp, vertical = T.Space.md),
+        (result.exceptionOrNull() as? Exception)?.words() ?: "This device hasn't sent its models yet.", Modifier.padding(horizontal = TILE_TEXT, vertical = T.Space.md),
         color = T.Color.Text.secondary(), style = TypeRole.Body.style(),
     )
     val first = models.filterNot { it.more }.ifEmpty { models }
@@ -383,7 +389,7 @@ private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
         SheetGroupTitle("Effort")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) { for (one in options) Chip(one.title, on = one.value == chosen, height = 40.dp) { settings.setEffort(one.value) } }
     } else Row(
-        Modifier.padding(start = 14.dp, top = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
+        Modifier.padding(start = TILE_TEXT, top = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Effort", color = T.Color.Text.primary(), style = TypeRole.Body.style())
         Segments(options, chosen, Modifier.weight(1f), small = true, pick = settings.setEffort)
@@ -393,7 +399,7 @@ private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
 /** A line of a sheet that says something and may have a button. */
 @Composable
 fun SheetLine(content: @Composable RowScope.() -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(start = 14.dp, top = T.Space.sm).heightIn(min = T.Control.touch), horizontalArrangement = Arrangement.spacedBy(T.Space.md),
+    Modifier.fillMaxWidth().padding(start = TILE_TEXT, top = T.Space.sm).heightIn(min = T.Control.touch), horizontalArrangement = Arrangement.spacedBy(T.Space.md),
     verticalAlignment = Alignment.CenterVertically, content = content,
 )
 

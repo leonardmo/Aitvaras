@@ -18,6 +18,7 @@ import app.aitvaras.android.session.LocalModels
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.words
+import app.aitvaras.android.ui.SHEET_TEXT
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.AskText
@@ -97,7 +98,7 @@ internal fun ModelServerRows(servers: List<ModelServerRow>, open: (ModelServerRo
 /** What the Mac has in the row's button and menu. */
 @Composable
 private fun ModelServerSheet(server: ModelServerRow, close: () -> Unit, confirm: () -> Unit, unconfirm: () -> Unit, remove: () -> Unit) = Sheet(server.name, close) {
-    AskText(LocalModels.hint(server), Modifier.padding(start = 10.dp, end = 10.dp, bottom = T.Space.sm))
+    AskText(LocalModels.hint(server), Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, bottom = T.Space.sm))
     if (server.confirmable != null) MenuRow("My own machine…", R.drawable.sym_verified, onClick = confirm)
     if (server.trust == ModelServerTrust.CONFIRMED || server.trust == ModelServerTrust.CONFIRMED_ELSEWHERE) {
         MenuRow("No longer my own machine", R.drawable.sym_cloud, onClick = unconfirm)

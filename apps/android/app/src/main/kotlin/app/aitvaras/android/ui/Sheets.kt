@@ -72,6 +72,8 @@ import app.aitvaras.tokens.LocalDarkAppearance
 
 private val SHEET_RADIUS = 36.dp
 private val WELL_RADIUS = 14.dp
+/** Text in a sheet starts where its title does. */
+val SHEET_TEXT = 10.dp
 
 /** What a popover or a menu is on the Mac: a sheet that floats near the bottom edge (android.md, "Sheets and dialogs"). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -86,7 +88,7 @@ fun Sheet(name: String, close: () -> Unit, title: String? = name, content: @Comp
         Box(Modifier.imePadding().padding(start = T.Space.sm, end = T.Space.sm, bottom = maxOf(T.Space.sm, systemBottom - T.Space.s2xl)).semantics { paneTitle = name }) {
             SheetCard { Column(Modifier.heightIn(max = 720.dp).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 22.dp, bottom = T.Space.s3xl)) {
                 if (title != null) Text(
-                    title, Modifier.padding(start = 10.dp, end = 10.dp, top = T.Space.s, bottom = 14.dp).semantics { heading() }, color = T.Color.Text.primary(),
+                    title, Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, top = T.Space.s, bottom = 14.dp).semantics { heading() }, color = T.Color.Text.primary(),
                     style = TypeRole.Title2.style(T.FontWeight.bold),
                 )
                 content()

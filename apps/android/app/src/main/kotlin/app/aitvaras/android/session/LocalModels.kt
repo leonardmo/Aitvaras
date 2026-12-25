@@ -42,6 +42,11 @@ object LocalModels {
         else -> R.drawable.sym_memory
     }
 
+    /** What the chip's symbol says, spelled out: the server, and whether it answers. */
+    fun stands(model: LocalModel): String = listOfNotNull(
+        model.server, if (model.state == LocalModelState.UNREACHABLE) "can't be reached" else null, if (model.cloud) "counts as cloud" else null,
+    ).joinToString(", ")
+
     /** Below the server's name when it lists no models. */
     fun note(server: ModelServerRow): String? = when {
         server.checking -> "Checking…"
