@@ -2774,10 +2774,10 @@ impl ChatService {
         // The mode may have changed while the agent started: its calls
         // follow the change, and the header says where this process runs.
         self.apply_mode(session);
-        if let Ok(now) = self.record(session.chat).await {
-            if self.sandbox(&now).1.is_some() {
-                self.store.announce(Change::Chats);
-            }
+        if let Ok(now) = self.record(session.chat).await
+            && self.sandbox(&now).1.is_some()
+        {
+            self.store.announce(Change::Chats);
         }
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
