@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use aitvaras_commands::{Place, is_read};
+use aitvaras_commands::{Place, ends_in_project, is_read};
 
 #[allow(dead_code, unreachable_pub)]
 #[path = "../src/split.rs"]
@@ -349,10 +349,8 @@ fn the_check_notices_what_a_command_does() {
     }
 }
 
-/// Every builtin of every shell, with every short option, given a variable's
-/// name that runs code and an assignment where a number could be.
-#[test]
-fn builtins_that_count_as_reads_only_read() {
+/// The names of every builtin of every shell.
+fn builtins() -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for shell in shells() {
         let list = if shell.name.contains("zsh") {
@@ -370,6 +368,14 @@ fn builtins_that_count_as_reads_only_read() {
         assert!(output.lines().count() > 40, "{}: no builtins", shell.name);
         names.extend(output.lines().map(str::to_owned));
     }
+    names
+}
+
+/// Every builtin of every shell, with every short option, given a variable's
+/// name that runs code and an assignment where a number could be.
+#[test]
+fn builtins_that_count_as_reads_only_read() {
+    let names = builtins();
     let array = format!("'PATH[$({TOUCH})]'");
     let letters: Vec<char> = ('a'..='z').chain('A'..='Z').collect();
     let mut commands = Vec::new();
@@ -663,6 +669,152 @@ fn unseen(shell: &Shell, commands: &[String]) -> Vec<String> {
         }
     }
     wrong
+}
+
+/// Writes the folder the shell is in after each command.
+const FOLLOWER: &str = r#"
+AIT_i=0
+run() {
+  ( cd "$AIT_DIR/$2" && eval "$1" < /dev/null && pwd -P > "$AIT_DIR/state/$AIT_i" ) > /dev/null 2>&1
+  AIT_i=$((AIT_i + 1))
+}
+. "$AIT_DIR/script"
+printf '%s' "$AIT_i" > "$AIT_DIR/done"
+"#;
+
+/// The chat goes by `ends_in_project` to know where git runs: when it says
+/// a command certainly ends in the project, the shell is there. Every
+/// builtin and keyword of every shell gets a chance to hide a `cd`.
+#[test]
+fn a_shell_is_where_the_check_says() {
+    let mut words = builtins();
+    let keywords = "if then else elif fi for do done case esac select function { } \
+        [[ ]] ! time coproc repeat foreach end nocorrect noglob - in echo nodir";
+    words.extend(keywords.split_whitespace().map(str::to_owned));
+    // It would stop the test itself. `while` and `until` are below: in these
+    // forms they may never end.
+    words.remove("suspend");
+    // Each with whether the shell starts in a subfolder. `@` is the project.
+    let mut commands: Vec<(bool, String)> = Vec::new();
+    for word in &words {
+        for form in [
+            "W cd sub",
+            "W 'cd sub'",
+            "W sub",
+            "W; cd sub",
+            "W cd sub; done",
+            "W ./go.sh",
+            "W 1 cd sub",
+            "W x=cd; x sub",
+            "cd sub && W cd ..",
+            "cd sub; W; cd ..",
+            "W true; then cd sub; fi",
+            "W x in a; do cd sub; done",
+            "W -P; cd link && cd ..",
+            "W; ls || cd sub",
+        ] {
+            commands.push((false, form.replace('W', word)));
+        }
+        for form in [
+            "W\ncd @",
+            "W false; then\ncd @\nfi",
+            "W cd @",
+            "W; cd @; ls",
+            "cd @; W",
+            "cd @; W; ls",
+            "false && W\ncd @\n}",
+            "true || W ls; cd @; }",
+            "W false; do\ncd @\ndone",
+        ] {
+            commands.push((true, form.replace('W', word)));
+        }
+    }
+    for command in [
+        "cd sub || cd ..",
+        "cd nodir; cd ..",
+        "cd sub; cd ..",
+        "cd sub && cd ..",
+        "cd file/..",
+        "cd sub/..",
+        "cd link && cd ..",
+        "{cd,sub}",
+        "x=cd; $x sub",
+        "CDPATH=..; cd work && cd ..",
+        "cd sub | cat",
+        "cd sub & cd ..",
+        "! cd sub",
+        "! cd sub && cd ..",
+        "\\cd sub",
+        "c'd' sub",
+        "cd file sub; ls",
+        "cd ''",
+        "f() { cd sub; }; f",
+        "while true; do cd sub; break; done",
+        "until cd sub; do ls; done",
+    ] {
+        commands.push((false, command.to_owned()));
+    }
+    for command in [
+        "cd @",
+        "cd @; ls",
+        "cd @ && ls | cat",
+        "cd @/nodir/..; ls",
+        "cd @/file/..; ls",
+        "cd @ < nodir; ls",
+        "true || cd @",
+        "false && cd @; ls",
+        "cd @ | cat",
+        "cd @ && ls &",
+        "cd ..",
+        "cd ../sub/..; ls",
+    ] {
+        commands.push((true, command.to_owned()));
+    }
+    let certain = |room: &Room, (moved, command): &(bool, String)| {
+        let place = Place {
+            moved: *moved,
+            ..Place::new(&room.path().join("work"))
+        };
+        ends_in_project(&room.here(command), &place)
+    };
+    let mut wrong = Vec::new();
+    for shell in shells() {
+        let room = Room::new();
+        let work = room.path().join("work");
+        fs::write(work.join("go.sh"), "cd sub\n").expect("a file");
+        std::os::unix::fs::symlink("../home", work.join("link")).expect("a link");
+        fs::create_dir(room.path().join("state")).expect("a folder");
+        let commands: Vec<_> = commands
+            .iter()
+            .filter(|command| certain(&room, command))
+            .collect();
+        assert!(commands.len() > 200, "only {} are certain", commands.len());
+        let script: String = commands
+            .iter()
+            .map(|(moved, command)| {
+                let from = if *moved { "work/sub" } else { "work" };
+                format!(
+                    "run '{}' {from}\n",
+                    room.here(command).replace('\'', r"'\''")
+                )
+            })
+            .collect();
+        fs::write(room.path().join("script"), script).expect("a script");
+        room.drive(&shell, FOLLOWER);
+        let done = fs::read_to_string(room.path().join("done")).unwrap_or_default();
+        assert_eq!(done, commands.len().to_string(), "{}", shell.name);
+        let project = fs::canonicalize(&work).expect("the folder");
+        for (at, command) in commands.iter().enumerate() {
+            // No folder: it failed, so the chat keeps what it knew.
+            let ended = fs::read_to_string(room.path().join("state").join(at.to_string()));
+            if let Ok(ended) = ended
+                && Path::new(ended.trim_end()) != project
+            {
+                wrong.push(format!("{}: {command:?} ends in {ended:?}", shell.name));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A small generator (xorshift): the same commands on every run.

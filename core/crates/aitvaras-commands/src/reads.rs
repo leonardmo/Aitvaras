@@ -226,15 +226,102 @@ pub fn is_read_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
     is_read(&quoted.join(" "), place)
 }
 
+/// Words that start or hide other commands, or change how the shell runs
+/// them or finds folders. After one of these, a list of programs doesn't
+/// say where the shell ends. `tests/shells.rs` tries every word shells have.
+const SHELL_WORDS: &[&str] = &[
+    "-",
+    ".",
+    "[[",
+    "]]",
+    "alias",
+    "autoload",
+    "bindkey",
+    "break",
+    "builtin",
+    "case",
+    "chdir",
+    "command",
+    "continue",
+    "coproc",
+    "declare",
+    "disable",
+    "do",
+    "done",
+    "elif",
+    "else",
+    "emulate",
+    "enable",
+    "end",
+    "esac",
+    "eval",
+    "exec",
+    "exit",
+    "export",
+    "fc",
+    "fi",
+    "float",
+    "for",
+    "foreach",
+    "function",
+    "functions",
+    "if",
+    "integer",
+    "kill",
+    "let",
+    "local",
+    "logout",
+    "noglob",
+    "nocorrect",
+    "private",
+    "read",
+    "readonly",
+    "repeat",
+    "return",
+    "sched",
+    "select",
+    "set",
+    "setopt",
+    "shopt",
+    "source",
+    "suspend",
+    "then",
+    "time",
+    "trap",
+    "typeset",
+    "unalias",
+    "unfunction",
+    "unhash",
+    "unset",
+    "unsetopt",
+    "until",
+    "vared",
+    "while",
+    "zmodload",
+    "zle",
+    "{",
+    "}",
+];
+
 /// The folders a shell may be in, `None` for one that isn't known.
 type Folders = BTreeSet<Option<PathBuf>>;
 
 /// Whether a shell is certainly in the project folder after `command`,
-/// whichever of its parts run and succeed. `None` for a command the
-/// splitter doesn't understand.
+/// whichever of its parts run and succeed. `None` for a command that isn't a
+/// plain list of programs.
 pub(crate) fn ends_in_project(command: &str, place: &Place) -> Option<bool> {
     let folder = place.folder.as_deref().map(normal);
     let commands = split::commands(command)?;
+    for command in &commands {
+        let name = command.words.iter().find(|word| word.text != "!")?;
+        // `{cd,src}`, and zsh's `function; cd src`, which calls it at once.
+        if (name.glob && name.text != "{" && name.text != "[[") || name.text == "function" {
+            return Some(false);
+        }
+        if name.text.contains('=') || SHELL_WORDS.contains(&name.text.as_str()) {
+            return None;
+        }
+    }
     // `&` takes the whole `cd a && b` before it along.
     let background = commands
         .iter()
@@ -275,7 +362,10 @@ pub(crate) fn ends_in_project(command: &str, place: &Place) -> Option<bool> {
             // The folder above and the project's are there.
             let there = target.is_some_and(|target| {
                 target.split('/').all(|part| part == "..")
-                    || (target.starts_with('/') && folder == Some(normal(Path::new(target))))
+                    // Not through a folder that may be missing (`/project/x/..`).
+                    || (target.starts_with('/')
+                        && !target.split('/').any(|part| part == "..")
+                        && folder == Some(normal(Path::new(target))))
             });
             if there && command.redirects.is_empty() {
                 stay.clear();

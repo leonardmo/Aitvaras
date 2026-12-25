@@ -61,6 +61,10 @@ pub fn always_asks_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
 /// afterwards, whichever of its parts fail. For shells that keep their
 /// folder between commands.
 pub fn ends_in_project(command: &str, place: &Place) -> bool {
+    // Changes where `cd src` leads.
+    if command.contains("CDPATH") || command.contains("cdpath") {
+        return false;
+    }
     if let Some(certain) = reads::ends_in_project(command, place) {
         return certain;
     }

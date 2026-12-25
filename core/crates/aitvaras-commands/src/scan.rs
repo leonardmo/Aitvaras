@@ -211,10 +211,14 @@ impl<'a> Scan<'a> {
         if name.downloaded || (name.text.contains('/') && self.was_downloaded(name)) {
             self.warn(CommandWarning::RunsDownload);
         }
+        // `$X src` may be a `cd` as well; `$X build src` isn't one.
+        let hidden = !name.literal && !name.text.contains('/') && args.len() < 2;
         let name = program(name);
         self.depth += 1;
         self.rules(name, args, command.fed);
-        if matches!(name, "cd" | "pushd" | "popd") {
+        if hidden || moves_unseen(name) {
+            self.strayed = true;
+        } else if matches!(name, "cd" | "pushd" | "popd") {
             self.strayed |= self.cwd != self.place.folder.as_deref().map(crate::place::normal);
         }
         self.depth -= 1;
@@ -344,6 +348,23 @@ impl<'a> Scan<'a> {
         };
         crate::place::normal(&path)
     }
+}
+
+/// Whether a program may move the shell without a `cd` to be seen, some of
+/// them only in zsh, whose syntax the grammar doesn't know.
+fn moves_unseen(name: &str) -> bool {
+    matches!(
+        name,
+        "." | "source"
+            | "eval"
+            | "chdir"
+            | "alias"
+            | "autoload"
+            | "-"
+            | "repeat"
+            | "foreach"
+            | "coproc"
+    )
 }
 
 pub(crate) fn is_shell(name: &str) -> bool {
