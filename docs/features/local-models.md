@@ -136,10 +136,9 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 - **Nothing before it may change the shell or feed it.** In the same call a
   listed command asks after a `cd` or anything that sets a variable, and when a
   pipe or `<` gives it input: `sqlite3 app.db` does whatever the input says.
-- **A known read never sets or evaluates a variable.** The shell's own builtins
-  on the parser's list, such as `printf`, `test` and `[`, count as reads only
-  with options and format letters that are known to be harmless, as `find` does
-  with its options already. Anything else asks.
+- **A known read never sets or evaluates a variable.** The shell can evaluate what
+  its builtins `printf`, `test` and `[` are given, so they are no known reads,
+  whatever their arguments. A redirect that names a variable isn't one either.
 - **Never matched:** substitutions, variables, globs, braces (`{a,b}`),
   assignments in front (`PATH=. npm test`), here-documents, here-strings,
   functions, loops, subshells, background commands (`&`), redirects to or from a
