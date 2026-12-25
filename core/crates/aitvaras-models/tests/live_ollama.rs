@@ -10,7 +10,10 @@ use std::sync::Arc;
 
 use aitvaras_model::RandomIds;
 use aitvaras_model::model_server::ServerAddress;
-use aitvaras_models::{Model, ModelServers, Network, ServerKind, SystemNetwork, Trust};
+use aitvaras_models::{
+    Model, ModelServers, Network, Priority, ServerKind, SystemNetwork, Trust, Wanted,
+};
+use aitvaras_sandbox::proxy::{HostList, Proxy};
 use aitvaras_store::{Store, StoreConfig, model_servers};
 use aitvaras_testkit::ManualClock;
 use serde_json::json;
@@ -35,10 +38,8 @@ async fn keep(model: &str, keep_alive: serde_json::Value) {
     assert!(request.send().await.unwrap().status().is_success());
 }
 
-#[tokio::test]
-#[ignore = "live: loads a model in the user's Ollama and unloads it again"]
-async fn the_users_ollama_reports_its_context() {
-    let id = std::env::var("AITVARAS_LIVE_MODEL").expect("AITVARAS_LIVE_MODEL");
+/// A list of its own with the user's Ollama.
+async fn servers() -> (Arc<ModelServers>, uuid::Uuid, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(StoreConfig {
         path: dir.path().join("core.sqlite"),
@@ -48,11 +49,16 @@ async fn the_users_ollama_reports_its_context() {
     })
     .unwrap();
     let address = ServerAddress::parse(OLLAMA).unwrap();
-    store
-        .write(move |ctx| model_servers::add(ctx, "", &address))
-        .await
-        .unwrap();
-    let servers = ModelServers::new(store, Arc::new(SystemNetwork));
+    let added = store.write(move |ctx| model_servers::add(ctx, "", &address));
+    let id = added.await.unwrap().id;
+    (ModelServers::new(store, Arc::new(SystemNetwork)), id, dir)
+}
+
+#[tokio::test]
+#[ignore = "live: loads a model in the user's Ollama and unloads it again"]
+async fn the_users_ollama_reports_its_context() {
+    let id = std::env::var("AITVARAS_LIVE_MODEL").expect("AITVARAS_LIVE_MODEL");
+    let (servers, _, _dir) = servers().await;
     let before = model(&servers, &id).await;
     println!("not loaded: {before:?}, {:?}", before.coding());
     assert_eq!(before.running, Some(false), "in use: not touched");
@@ -64,6 +70,56 @@ async fn the_users_ollama_reports_its_context() {
     println!("loaded: {loaded:?}, {:?}", loaded.coding());
     assert_eq!(loaded.running, Some(true));
     assert!(loaded.context_tokens.is_some());
+}
+
+/// A launch that finds the model unloaded: it is loaded, answers at the
+/// launch's own address, and a stopped answer leaves it free for the next.
+#[tokio::test]
+#[ignore = "live: loads a model in the user's Ollama and unloads it again"]
+async fn a_launch_chats_with_the_users_ollama() {
+    let id = std::env::var("AITVARAS_LIVE_MODEL").expect("AITVARAS_LIVE_MODEL");
+    let (servers, server, _dir) = servers().await;
+    let before = model(&servers, &id).await;
+    assert_eq!(before.running, Some(false), "in use: not touched");
+    let route = servers.route(Wanted {
+        server,
+        model: id.clone(),
+        min_context_tokens: 32_000,
+        priority: Priority::Chat,
+    });
+    let route = route.await.unwrap();
+    println!(
+        "context {}, local {}",
+        route.context_tokens(),
+        route.local()
+    );
+    let token = route.token().to_owned();
+    let proxy = Proxy::with_model(HostList::default(), None, Some(Arc::new(route))).unwrap();
+    let ask = |model: &str, words: &str| {
+        let body = json!({"model": model, "stream": true, "think": false,
+                          "messages": [{"role": "user", "content": words}]});
+        reqwest::Client::new()
+            .post(format!("{}/v1/chat/completions", proxy.url()))
+            .bearer_auth(&token)
+            .body(body.to_string())
+            .send()
+    };
+    let mut long = ask(&id, "Count from 1 to 5000.").await.unwrap();
+    assert_eq!(long.status(), 200);
+    long.chunk().await.unwrap();
+    drop(long);
+    let started = std::time::Instant::now();
+    let short = ask(&id, "Say only: hello").await.unwrap();
+    let short = short.text().await.unwrap();
+    println!(
+        "after a stop: {:?}, {} bytes",
+        started.elapsed(),
+        short.len()
+    );
+    let other = ask("another:cloud", "Hi").await.unwrap().status();
+    keep(&id, json!(0)).await;
+    assert!(short.contains("content") && short.trim_end().ends_with("[DONE]"));
+    assert_eq!(other, 400);
 }
 
 /// Prints no address or card of this network, only whether they are found.
