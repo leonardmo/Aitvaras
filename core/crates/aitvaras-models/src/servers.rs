@@ -2,7 +2,8 @@
 //! list.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::net::SocketAddr;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use aitvaras_store::model_servers::{self, ModelServer};
@@ -13,6 +14,7 @@ use uuid::Uuid;
 
 use crate::place::{self, Network, Place, Unreachable};
 use crate::probe::{self, Found, ProbeError};
+use crate::queue::Queue;
 use crate::trust::{Trust, confirmation};
 
 /// A list this fresh isn't read again.
@@ -83,6 +85,8 @@ pub struct ModelServers {
     /// When the last round began and ended; held during one, so that there
     /// is only one.
     round: Mutex<Option<(Instant, Instant)>>,
+    /// One line per model, wherever its server is listed.
+    queues: std::sync::Mutex<HashMap<(SocketAddr, String), Queue>>,
 }
 
 impl ModelServers {
@@ -92,6 +96,7 @@ impl ModelServers {
             network,
             states: watch::Sender::new(HashMap::new()),
             round: Mutex::new(None),
+            queues: std::sync::Mutex::default(),
         })
     }
 
@@ -100,7 +105,18 @@ impl ModelServers {
         self.states.subscribe()
     }
 
-    async fn stored(&self) -> Result<Vec<ModelServer>, StoreError> {
+    pub(crate) fn network(&self) -> &dyn Network {
+        self.network.as_ref()
+    }
+
+    /// The line for one model of the server at `at`.
+    pub(crate) fn queue(&self, at: SocketAddr, model: &str) -> Queue {
+        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        queues.retain(|_, queue| queue.in_use());
+        queues.entry((at, model.to_owned())).or_default().clone()
+    }
+
+    pub(crate) async fn stored(&self) -> Result<Vec<ModelServer>, StoreError> {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || store.read(model_servers::list))
             .await

@@ -13,9 +13,14 @@
 //! [`GATEWAY_HOST`] goes to the gateway's Unix socket, so no sandbox has to
 //! allow a Unix socket (on Linux only Landlock ABI 9 could limit those to
 //! one path). The gateway still wants the launch's token first.
+//!
+//! For a launch on a local model it also passes requests for [`MODEL_PATH`]
+//! on its own port to whatever answers for that model ([`Answers`]), which
+//! wants a token of its own.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -41,6 +46,18 @@ const MAX_REFUSED: usize = 32;
 /// The name a tunnel asks for to reach the MCP gateway (port 443). It
 /// never resolves: `.invalid` is reserved, and the proxy answers it itself.
 pub const GATEWAY_HOST: &str = "gateway.aitvaras.invalid";
+
+/// Requests that start here are for the launch's model, not for a host.
+pub const MODEL_PATH: &str = "/v1/";
+
+/// What answers for a launch's model: an HTTP server for one connection.
+/// Anything in the sandbox can connect, so it has to check who asks.
+pub trait Answers: std::fmt::Debug + Send + Sync {
+    /// Handles `stream`, of which `start` was already read, until it ends.
+    /// Dropped with the proxy.
+    fn answer(&self, stream: TcpStream, start: Vec<u8>)
+    -> Pin<Box<dyn Future<Output = ()> + Send>>;
+}
 
 /// Which hosts a launch may reach. An entry is a host name (`github.com`)
 /// or a suffix (`*.anthropic.com`, which doesn't include `anthropic.com`).
@@ -131,6 +148,15 @@ impl Proxy {
     /// Starts a proxy on a free loopback port. Call inside a Tokio runtime.
     /// `gateway` is the MCP gateway's socket, reached as [`GATEWAY_HOST`].
     pub fn start(hosts: HostList, gateway: Option<PathBuf>) -> std::io::Result<Self> {
+        Self::with_model(hosts, gateway, None)
+    }
+
+    /// The same, with the launch's model.
+    pub fn with_model(
+        hosts: HostList,
+        gateway: Option<PathBuf>,
+        model: Option<Arc<dyn Answers>>,
+    ) -> std::io::Result<Self> {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
@@ -138,7 +164,11 @@ impl Proxy {
         let refused = Arc::new(Mutex::new(Vec::new()));
         let task = tokio::spawn(serve(
             listener,
-            Arc::new(Targets { hosts, gateway }),
+            Arc::new(Targets {
+                hosts,
+                gateway,
+                model,
+            }),
             refused.clone(),
         ));
         Ok(Self {
@@ -155,6 +185,11 @@ impl Proxy {
     /// The URL for `HTTPS_PROXY` and friends.
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// Ends it and every connection through it, before it is dropped.
+    pub fn stop(&self) {
+        self.task.abort();
     }
 
     /// Hosts the proxy refused, most recent last.
@@ -177,6 +212,7 @@ impl Drop for Proxy {
 struct Targets {
     hosts: HostList,
     gateway: Option<PathBuf>,
+    model: Option<Arc<dyn Answers>>,
 }
 
 async fn serve(listener: TcpListener, targets: Arc<Targets>, refused: Arc<Mutex<Vec<String>>>) {
@@ -210,6 +246,14 @@ async fn tunnel(
         Ok(Ok(parts)) => parts,
         _ => return Ok(()),
     };
+    let path = head.split(' ').nth(1);
+    if let Some(model) = &targets.model
+        && path.is_some_and(|path| path.starts_with(MODEL_PATH))
+    {
+        let start = [head.as_bytes(), &rest].concat();
+        model.answer(client, start).await;
+        return Ok(());
+    }
     let target = parse_connect(&head);
     if let (Some((host, HTTPS_PORT)), Some(gateway)) = (&target, &targets.gateway)
         && host == GATEWAY_HOST

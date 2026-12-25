@@ -214,7 +214,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
     and device.
   - **Unreachable device:** a call to an offline device fails fast with a
     clear "device offline" result: connecting gives up after 3 seconds, and
-    for 10 seconds after that, calls fail at once. It never hangs a turn.
+    for 1 second after that (longer each time it fails again, up to 10
+    seconds), calls fail at once. It never hangs a turn.
 - **Phones in the background.** Android keeps a lightweight connection while
   allowed. iOS (later) is woken by Apple push for a request and answers within
   its background window. Some capabilities, like file access, may need the app

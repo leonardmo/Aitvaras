@@ -375,11 +375,13 @@ impl MemoryMesh {
         }
         self.offline.check(&to)?;
         let Some((inbox, their_trust, _)) = self.net.lookup(&to) else {
-            self.offline.mark_failed(to, MeshError::Offline(to));
+            self.offline
+                .mark_failed(to, MeshError::Offline(to), self.offline.look());
             return Err(MeshError::Offline(to));
         };
         if !self.net.can_reach(&me, &to) {
-            self.offline.mark_failed(to, MeshError::Offline(to));
+            self.offline
+                .mark_failed(to, MeshError::Offline(to), self.offline.look());
             return Err(MeshError::Offline(to));
         }
         // QUIC reports this state (refused in the handshake) the same way.
