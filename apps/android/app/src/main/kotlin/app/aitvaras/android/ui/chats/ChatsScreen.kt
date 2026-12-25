@@ -245,7 +245,7 @@ private fun notices(session: Session): List<Notice> {
 
 /** Only of a device whose chats are in the list: that another phone is off says nothing. */
 private fun PairedDevice.trouble(copies: Boolean) = when (row.link) {
-    DeviceLink.OFFLINE -> (if (row.syncsThrough == null) "${row.name} is offline" else "Can't reach ${row.name} from here").takeIf { copies || chats.rows.isNotEmpty() || row.hasScreen == false }
+    DeviceLink.OFFLINE -> (if (row.syncsThrough == null) "${row.name} is offline" else "Can't reach ${row.name}").takeIf { copies || chats.rows.isNotEmpty() || row.hasScreen == false }
     DeviceLink.UPDATE_NEEDED -> "${row.name} needs an update"
     else -> null
 }

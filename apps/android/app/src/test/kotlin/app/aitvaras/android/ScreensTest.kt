@@ -34,6 +34,7 @@ import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.cardRoom
 import app.aitvaras.android.ui.chat.shortened
+import app.aitvaras.android.ui.settings.outOfReach
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +141,14 @@ class ScreensTest {
         core.devices.onPatches(listOf(DevicesPatch.Reset(listOf("1", "2").map { DeviceRow(it, "Server", false, DeviceLink.OFFLINE, null, false, null, null) })))
         compose.setContent { AitvarasTheme(dark = false) { CompositionLocalProvider(LocalDock provides DockState()) { BackLayer(session) } } }
         assertEquals(2, compose.onAllNodes(hasText("Server is offline")).fetchSemanticsNodes().size)
+    }
+
+    /** Asleep or on another network: the phone can't tell, so the words must hold for both. */
+    @Test
+    fun aDeviceThatSyncsThroughAServerIsNotCalledUnreachableForSure() {
+        val mac = DeviceRow("1", "Mac", true, DeviceLink.OFFLINE, null, false, "Server", null)
+        assertTrue(mac.outOfReach!!.startsWith("It's off or asleep, or this phone can't reach it."))
+        assertEquals("nothing syncs: it is offline", null, mac.copy(syncsThrough = null).outOfReach)
     }
 
     /** After a restart the Keystore can be busy: that must not switch "Stay connected" off, which nothing but the open app would undo. */

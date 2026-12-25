@@ -148,5 +148,9 @@ class ChatFoldersTest {
         val chats = (1..8).map { chat("$it", "a", (100 - it).toULong(), if (it == 7) ChatState.NEEDS_YOU else ChatState.SEEN) }
         val folder = folders(listOf(project("a")), DeviceChats("mac", "Mac", chats)).single()
         assertEquals(listOf("1", "2", "3", "4", "5", "7"), folder.recent.map { it.chat.id })
+        // An open proposal waits too, whatever the turn does.
+        val proposal = chats.map { it.copy(state = ChatState.SEEN, proposalWaits = it.id == "8") }
+        val asking = folders(listOf(project("a")), DeviceChats("mac", "Mac", proposal)).single()
+        assertEquals(listOf("1", "2", "3", "4", "5", "8"), asking.recent.map { it.chat.id })
     }
 }

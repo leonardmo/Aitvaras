@@ -287,7 +287,7 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
             // Its list says a moment after the connection whether it still has the chat.
             Reach.CURRENT -> if (owner.chats.hasLoaded) "A copy. $name runs this chat." else "A copy. Getting the chat from $name…"
             Reach.NOT_ALLOWED -> "A copy. $name doesn't allow this phone."
-            else -> if (owner?.row?.syncsThrough == null) "A copy. $name is offline." else "A copy. This phone can't reach $name directly."
+            else -> if (owner?.row?.syncsThrough == null) "A copy. $name is offline." else "A copy. $name is offline, or this phone can't reach it."
         },
         Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),

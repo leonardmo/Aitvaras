@@ -121,8 +121,9 @@ The one entry for everything the user wants done.
   full contrast. A row is there once: the chat itself while its device can be
   reached, else the copy.
 - **A device that syncs through a server** but can't be reached from the phone
-  isn't called offline: the notice line and the copy's bar say that this phone
-  can't reach it, and lead to its page, which says what to change.
+  may be asleep, or on another network: the phone can't tell which. The notice
+  line and the copy's bar say that it can't be reached, and lead to its page,
+  which says what to check if it's awake.
 - **Search:** the dock becomes the field, above the keyboard, and the hits
   replace the list, with the same options as on the Mac. A hit opens the chat at the match, with the find bar open; back
   returns to the hits.
