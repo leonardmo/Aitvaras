@@ -181,7 +181,8 @@ The [roadmap](docs/ROADMAP.md) has the details, and the
 You need an Apple Silicon Mac with macOS 27, and Claude Code or Codex.
 [Installing Aitvaras](docs/INSTALL.md) covers the Mac app, the server and
 pairing. To build and run a debug version from source (Xcode 27, Rust 1.92 and
-`xcodegen`), with its data in a folder of its own:
+`xcodegen`), with its database and settings in a folder of
+its own (new projects still go to `~/Aitvaras/Projects`):
 
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git
