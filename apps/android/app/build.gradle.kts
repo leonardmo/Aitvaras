@@ -31,6 +31,13 @@ android {
     }
     sourceSets["main"].kotlin.directories.add("../../../design/generated/kotlin")
     testOptions.unitTests.isIncludeAndroidResources = true
+    // The states every app draws (SharedSamplesTest).
+    testOptions.unitTests.all {
+        val samples = rootDir.resolve("../../design/samples.json")
+        it.inputs.file(samples)
+        it.systemProperty("aitvaras.samples", samples.path)
+        it.inputs.property("samplesDir", providers.environmentVariable("AITVARAS_SAMPLES_DIR").orElse(""))
+    }
 }
 
 dependencies {

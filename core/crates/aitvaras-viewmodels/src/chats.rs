@@ -4,16 +4,17 @@
 use std::sync::Arc;
 
 use aitvaras_chat::{agent_title, parse_agent};
-use aitvaras_model::Mode;
+use aitvaras_model::{Mode, ProjectId};
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::mirrors;
 use aitvaras_store::worktrees::{self, WorktreeRecord};
-use aitvaras_store::{Change, Store, StoreError, turns};
+use aitvaras_store::{Change, Store, StoreError, drafts, turns};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{Edit, keyed_diff};
 use crate::mirrors::MirroredChat;
 use crate::subscription::Screen;
+use crate::transcript::AttachmentView;
 
 /// One state per look (chat.md, "One color and one shape per state").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +105,52 @@ impl From<ChatMode> for Mode {
     }
 }
 
+/// Whose message field a draft is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum DraftPlace {
+    Chat {
+        id: String,
+    },
+    /// A chat not started yet; `None` is General.
+    NewChat {
+        project: Option<String>,
+    },
+}
+
+impl From<drafts::Place> for DraftPlace {
+    fn from(place: drafts::Place) -> Self {
+        match place {
+            drafts::Place::Chat(chat) => DraftPlace::Chat {
+                id: chat.to_string(),
+            },
+            drafts::Place::NewChat(project) => DraftPlace::NewChat {
+                project: (project != ProjectId::GENERAL).then(|| project.to_string()),
+            },
+        }
+    }
+}
+
+/// A message the user hasn't sent yet, on this device (chat.md, "Drafts").
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ChatDraft {
+    pub place: DraftPlace,
+    pub text: String,
+    /// Staged, ready to be sent.
+    pub attachments: Vec<AttachmentView>,
+}
+
+/// Without what was typed: it never belongs in a log.
+impl std::fmt::Debug for ChatDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatDraft")
+            .field("place", &self.place)
+            .field("attachments", &self.attachments.len())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
@@ -165,6 +212,16 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub pending_mode: Option<ChatMode>,
+    /// A configuration proposal waits for the user, whatever the chat's
+    /// turn does. An older peer sends none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub proposal_waits: bool,
+    /// The running turn doesn't get on (chat.md, "Is it really working?").
+    /// An older peer sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub stuck: Option<crate::StuckKind>,
 }
 
 /// One model an agent CLI offers on this device (#282), for the Model chip.
@@ -262,13 +319,25 @@ impl ChatSummary {
     }
 }
 
+/// An older version let agents give a chat the folder, which looks like a
+/// project; it shows what fits its title instead.
+fn chat_glyph(record: &ChatRecord) -> String {
+    use aitvaras_tools::glyphs;
+    if record.glyph == glyphs::FOLDER {
+        return glyphs::matching(&record.title)
+            .unwrap_or(glyphs::PLAIN)
+            .to_owned();
+    }
+    record.glyph.clone()
+}
+
 impl From<&ChatRecord> for ChatSummary {
     fn from(record: &ChatRecord) -> Self {
         ChatSummary {
             id: record.id.to_string(),
             project_id: record.project.to_string(),
             title: record.title.clone(),
-            glyph: record.glyph.clone(),
+            glyph: chat_glyph(record),
             archived: record.archived,
             agent_title: parse_agent(&record.agent).map_or_else(
                 |_| record.agent.clone(),
@@ -293,6 +362,8 @@ impl From<&ChatRecord> for ChatSummary {
                 .then_some(record.full_access_until_ms)
                 .flatten(),
             pending_mode: record.mode_next.map(Into::into),
+            proposal_waits: false,
+            stuck: None,
         }
     }
 }
@@ -318,6 +389,7 @@ pub trait ChatsListener: Send + Sync {
 }
 
 pub(crate) struct ChatsScreen {
+    pub(crate) service: Arc<aitvaras_chat::ChatService>,
     pub(crate) listener: Arc<dyn ChatsListener>,
 }
 
@@ -351,7 +423,8 @@ impl Screen for ChatsScreen {
     type Patch = ChatsPatch;
 
     fn cares(&self, change: Change) -> bool {
-        change == Change::Chats
+        // An approved proposal waits until its server is set up or deleted.
+        matches!(change, Change::Chats | Change::McpServers)
     }
 
     fn update(
@@ -376,6 +449,12 @@ impl Screen for ChatsScreen {
                     }
                     .with_links(conn)?;
                     row.keep_awake = awake.contains(&record.id);
+                    row.proposal_waits =
+                        aitvaras_store::proposals::has_unresolved(conn, record.id)?;
+                    if record.status == ChatStatus::Running {
+                        let stuck = self.service.live(record.id).stuck;
+                        row.stuck = stuck.map(|stuck| stuck.kind.into());
+                    }
                     Ok(row)
                 })
                 .collect()

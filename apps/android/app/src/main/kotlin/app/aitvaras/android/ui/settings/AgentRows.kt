@@ -88,13 +88,13 @@ fun AgentRows(session: Session, device: PairedDevice) {
                 SignInState.API_KEY -> "Signed in with an API key. Sign In switches to your subscription."
                 SignInState.MISSING -> "Not installed"
                 // Not checked yet: never shown as signed out.
-                SignInState.UNKNOWN -> "Checking…"
+                SignInState.UNKNOWN -> account.problem ?: "Checking…"
             },
             symbol = R.drawable.sym_cloud, onClick = { options = account },
-        ) { SignInStatus(account.state, signIns.isBusy(account.agent.cli, account.id)) { signIns.start(account.agent.cli, account.id) } }
+        ) { SignInStatus(account.state, account.problem != null, signIns, signIns.isBusy(account.agent.cli, account.id)) { signIns.start(account.agent.cli, account.id) } }
         details.clis.firstOrNull { it.cli == SignInCli.GIT_HUB && it.state != SignInState.MISSING }?.let { gitHub ->
-            ListRow(gitHub.title, "For pull requests and private repositories", symbol = R.drawable.sym_commit) {
-                SignInStatus(gitHub.state, signIns.isBusy(SignInCli.GIT_HUB, null)) { signIns.start(SignInCli.GIT_HUB, null) }
+            ListRow(gitHub.title, gitHub.problem ?: "For pull requests and private repositories", symbol = R.drawable.sym_commit) {
+                SignInStatus(gitHub.state, gitHub.problem != null, signIns, signIns.isBusy(SignInCli.GIT_HUB, null)) { signIns.start(SignInCli.GIT_HUB, null) }
             }
         }
         ListRow("Add agent", if (details.accounts.isEmpty()) "Chats on ${device.row.name} need one." else "", symbol = R.drawable.sym_add, onClick = { adding = true }) { Next() }
@@ -134,7 +134,8 @@ fun AgentRows(session: Session, device: PairedDevice) {
 
 /** Only what can be done; the row says how it stands. */
 @Composable
-private fun SignInStatus(state: SignInState, busy: Boolean, signIn: () -> Unit) {
+private fun SignInStatus(state: SignInState, unchecked: Boolean, signIns: SignIns, busy: Boolean, signIn: () -> Unit) {
+    if (unchecked) return AitvarasButton("Try Again", small = true, onClick = { signIns.checkAgain() })
     if (state == SignInState.API_KEY || state == SignInState.SIGNED_OUT) AitvarasButton("Sign In…", enabled = !busy, small = true, onClick = signIn)
 }
 

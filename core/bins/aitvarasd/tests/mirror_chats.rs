@@ -256,6 +256,8 @@ async fn chat_on(mac: &Mac, project: &str, title: &str) -> String {
         commentary: false,
         input: None,
     });
+    // The user's own name, so no name of Aitvaras's own replaces it later.
+    mac.core.rename_chat(&chat, title).await.expect("rename");
     agent.end_turn();
     let id: ChatId = chat.parse().expect("chat id");
     eventually("the turn ends", || {

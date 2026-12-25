@@ -28,7 +28,8 @@ expression: later
                 "/tmp/project/build.log"
               ],
               "state": "succeeded",
-              "detail": "error: missing semicolon"
+              "detail": "error: missing semicolon",
+              "result": "1 line"
             },
             {
               "seq": 4,
@@ -47,7 +48,11 @@ expression: later
           "thinking": null,
           "startedMs": 1796083200000,
           "stoppedMs": 1796083200000,
-          "waitedMs": 0
+          "waitedMs": 0,
+          "first": 1,
+          "below": 5,
+          "commands": 0,
+          "memories": 0
         }
       }
     ]
@@ -220,11 +225,32 @@ expression: later
               "label": "Light or dark",
               "before": "system",
               "after": "dark",
-              "warning": null
+              "warning": null,
+              "connect": {
+                "name": "tracker",
+                "address": "https://mcp.example.com/mcp",
+                "scope": "This project",
+                "location": "this device",
+                "headers": [
+                  "X-Region: eu"
+                ]
+              }
             }
           ],
           "fields": [],
-          "servers": []
+          "servers": [
+            {
+              "id": "00000000-0000-0000-0000-00000000000b",
+              "name": "tracker",
+              "status": "unchecked",
+              "tools": [],
+              "hosted": true,
+              "needsSignIn": false,
+              "keys": [
+                "Authorization"
+              ]
+            }
+          ]
         }
       ],
       "queuePaused": false,
@@ -278,7 +304,8 @@ expression: later
           "continueWith": [
             "codex"
           ]
-        }
+        },
+        "reason": "Usage limit reached"
       },
       "nextWakeupMs": 1796087000000
     }

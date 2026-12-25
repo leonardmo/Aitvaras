@@ -18,15 +18,16 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     AccessRow, ActivityListener, ActivitySearch, AgentPick, AgentSource, AgentsListener,
     AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
-    ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core, CoreConfig,
-    CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets, DevicesListener,
-    FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput,
-    McpServersListener, McpSignInsListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
-    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
-    MoveStarted, NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
-    RemoteDevice, ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction,
-    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
+    CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
+    DevicesListener, DraftPlace, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
+    LoginRequest, McpServerInput, McpServersListener, McpSignInsListener, MemoryChangeRow,
+    MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot,
+    MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView, NewChatsRunOn,
+    NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
+    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
+    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -447,6 +448,26 @@ impl AitvarasCore {
             .await
     }
 
+    /// Every message not sent yet on this device: one per chat, wherever it
+    /// runs, and one per project for a new chat.
+    pub async fn drafts(&self) -> Result<Vec<ChatDraft>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.drafts().await }).await
+    }
+
+    /// Keeps the text and the staged attachments (their IDs) of a message
+    /// not sent yet; an empty one is removed. Stays on this device.
+    pub async fn save_draft(
+        &self,
+        place: DraftPlace,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.save_draft(place, text, attachments).await })
+            .await
+    }
+
     /// Starts a chat, in a worktree of its own when `worktree` is set (git
     /// projects only), with staged attachments. `mode` `None` takes the
     /// project's.
@@ -730,6 +751,11 @@ impl AitvarasCore {
             .await
     }
 
+    /// Asks the agents' CLIs again after a check that couldn't tell.
+    pub fn retry_sign_in_check(&self) {
+        self.core.retry_sign_in_check();
+    }
+
     pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.cancel_login(&login).await })
@@ -990,6 +1016,17 @@ impl AitvarasCore {
         .await
     }
 
+    /// Sets the project's icon on every device; `None` lets Aitvaras pick.
+    pub async fn set_project_glyph(
+        &self,
+        project_id: String,
+        glyph: Option<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_project_glyph(&project_id, glyph.as_deref()).await })
+            .await
+    }
+
     /// Sets what every agent in the project is told (replicated).
     pub async fn set_project_instructions(
         &self,
@@ -1212,6 +1249,57 @@ impl AitvarasCore {
             .await
     }
 
+    pub async fn enter_server_key(
+        &self,
+        proposal: String,
+        server: String,
+        keys: Vec<aitvaras_viewmodels::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.enter_server_key(&proposal, &server, keys).await })
+            .await
+    }
+
+    /// The servers the chat's project lists in its `.mcp.json`, while the
+    /// user hasn't answered the offer to look at them.
+    pub async fn listed_servers(&self, chat: String) -> Result<Vec<String>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.listed_servers(&chat).await })
+            .await
+    }
+
+    /// Review gives each its own card in the chat; how many there are.
+    pub async fn answer_listed_servers(
+        &self,
+        chat: String,
+        review: bool,
+    ) -> Result<u32, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.answer_listed_servers(&chat, review).await })
+            .await
+    }
+
+    /// Settings: tries a server, and starts its browser sign-in if it
+    /// wants one.
+    pub async fn connect_mcp_server(
+        &self,
+        server_id: String,
+    ) -> Result<aitvaras_viewmodels::McpConnection, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.connect_mcp_server(&server_id).await })
+            .await
+    }
+
+    pub async fn set_mcp_server_key(
+        &self,
+        server_id: String,
+        key: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_mcp_server_key(&server_id, key).await })
+            .await
+    }
+
     pub async fn review_proposal_server(
         &self,
         proposal: String,
@@ -1357,6 +1445,24 @@ impl AitvarasCore {
         });
         self.run(async move { core.connect_devices(keys, peers_path.into(), info).await })
             .await
+    }
+
+    /// The app went off the screen for a while (`true`) or is back on it.
+    /// While it's away, only what can become a notification reaches this
+    /// device, with as few packets as possible.
+    pub fn set_resting(&self, resting: bool) {
+        self.core.set_resting(resting);
+    }
+
+    /// Finds out now which devices are there and what changed on them: after
+    /// a sleep or a change of network. Takes about 12 s at most.
+    pub async fn look_for_devices(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.look_for_devices().await;
+            Ok(())
+        })
+        .await
     }
 
     /// This device's id, once it connects to others. Pairing changes it
@@ -1772,6 +1878,17 @@ impl RemoteCore {
             .await
     }
 
+    pub async fn enter_server_key(
+        &self,
+        proposal: String,
+        server: String,
+        keys: Vec<aitvaras_viewmodels::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.enter_server_key(proposal, server, keys).await })
+            .await
+    }
+
     pub async fn review_proposal_server(
         &self,
         proposal: String,
@@ -1928,6 +2045,12 @@ impl RemoteCore {
         let r = self.remote.clone();
         self.run(async move { r.paste_login_code(&login, &code).await })
             .await
+    }
+
+    /// Asks that device's CLIs again after a check that couldn't tell.
+    pub async fn retry_sign_in_check(&self) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.retry_sign_in_check().await }).await
     }
 
     pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {

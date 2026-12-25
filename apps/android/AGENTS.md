@@ -15,8 +15,13 @@ component's own spec, which the Mac app follows too.
   - `device/`: what only Android has: Keystore, the user's check,
     permissions, notifications, files from other apps.
   - `ui/`: screens. Shared rows, sheets and dialogs are in `ui/Parts.kt`.
-- Colors, sizes and text come from `design/generated/kotlin` (`make tokens`),
+- Colors, sizes, text and motion come from `design/generated/kotlin` (`make tokens`;
+  an animation the choreography names uses its track, `AitvarasMotion`),
   symbols from `design/scripts/android-symbols.mjs`.
+
+A change to what the user sees starts in the spec and reaches the Mac app too,
+or the PR says `Not on Mac: #<issue>` (`AGENTS.md`, "One design, every app").
+For something new on the screen, look first at how the Mac shows it.
 
 ## Commands
 

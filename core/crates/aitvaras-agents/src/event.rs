@@ -198,9 +198,29 @@ pub struct SetupReport {
     pub mcp_servers: Vec<McpServerInfo>,
 }
 
+/// Why the CLI tries its request to the provider again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryCause {
+    /// No connection.
+    Network,
+    /// The provider answered with an error.
+    Provider,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "event")]
 pub enum AgentEvent {
+    /// The provider can't be reached or fails; the CLI goes on trying. The
+    /// next event of another kind means it worked again.
+    Retrying {
+        cause: RetryCause,
+    },
+    /// The CLI shortens its context, which can take minutes without news.
+    /// [`AgentEvent::Compacted`] ends it too.
+    Compacting {
+        running: bool,
+    },
     /// The native session ID, needed to resume or fork later.
     SessionStarted {
         session: String,

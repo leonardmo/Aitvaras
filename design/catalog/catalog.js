@@ -10,7 +10,8 @@ import { card, command } from './cards.js';
 import { addPhone, bindPhone, phoneGroups } from './phone.js';
 
 const state = {
-  appearance: 'both',
+  // ?theme=light or dark shows one appearance.
+  appearance: { light: 'light', dark: 'dark' }[new URLSearchParams(location.search).get('theme')] ?? 'both',
   platform: new URLSearchParams(location.search).get('platform') === 'android' ? 'android' : 'mac',
   tokens: [],
   byKey: new Map(),
@@ -42,6 +43,7 @@ function badgeHtml(kind, size = '') {
     case 'finished': return `<span class="${c} finished" aria-label="Finished, new"></span>`;
     // Dots that carry a glyph always use the regular size: a glyph needs room.
     case 'failed': return `<span class="badge failed" aria-label="Failed">${dotGlyph('exclamation')}</span>`;
+    case 'stuck': return `<span class="badge stuck" aria-label="Not responding">${dotGlyph('ellipsis')}</span>`;
     case 'stopped': return `<span class="badge stopped" aria-label="Stopped">${dotGlyph('pause')}</span>`;
     default: return '';
   }
@@ -57,6 +59,9 @@ const chats = [
 ];
 
 const chatRow = (c, { selected = false } = {}) => h`<div class="chat-row ${c.state === 'needs' ? 'needs-row' : ''} ${selected ? 'selected' : ''}" title="${c.title}">${glyph(c.glyph, c.state === 'seen' ? null : c.state)}<span class="title">${c.title}</span>${c.meta ? `<span class="meta">${c.meta}</span>` : ''}</div>`;
+
+/** A project's heading: its icon, its name, how many chats run or wait. */
+const projectHead = (name, symbol, { running = 0, waiting = 0, open = true } = {}) => h`<div class="folder-head">${glyph(symbol)}<span>${name}</span>${running + waiting ? `<span class="active-count ${waiting ? 'waits' : ''}" title="${[waiting && `${waiting} waiting`, running && `${running} running`].filter(Boolean).join(', ')}">${running + waiting}</span>` : ''}${icon(open ? 'chevronDown' : 'chevronRight', { size: 14, cls: 'chev agg' })}</div>`;
 
 // ---------- sections ----------
 
@@ -205,13 +210,13 @@ const sidebar = ({ aitvaras = false, first = false, rows = null, notice = '', wa
     ${first ? '' : `<button class="aitvaras-row ${aitvaras ? 'selected' : ''}" title="Aitvaras: one chat above all projects">${dragon('headCut', 16, { fill: 'ember' })}<span class="name">Aitvaras</span><span class="wait-count" title="2 waiting for you">2</span></button>`}
     <button class="btn plain new-chat">${icon('compose')}New chat</button>
     <div class="scroll">${rows ?? h`
-      <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Website</span></div>
+      <div class="project-box">${projectHead('Website', 'globe', { running: 1, waiting: 1 })}
       ${chatRow(chats[0], { selected: !aitvaras && !page })}${chatRow(chats[1])}${chatRow(chats[3])}
-      <div class="show-more">Show more</div>
-      <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Garden planner</span></div>
-      ${chatRow(chats[2])}${chatRow(chats[4])}${chatRow(chats[5])}
-      <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Recipes app</span><span class="agg glyph" style="width:16px;height:16px">${badgeHtml('needs', 'sm').replace('class="badge', 'style="position:static;border:0" class="badge')}</span></div>
-      <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Travel 2027</span></div>
+      <div class="show-more">Show more</div></div>
+      <div class="project-box">${projectHead('Garden planner', 'home')}
+      ${chatRow(chats[2])}${chatRow(chats[4])}${chatRow(chats[5])}</div>
+      <div class="project-box">${projectHead('Recipes app', 'food', { waiting: 1, open: false })}</div>
+      <div class="project-box">${projectHead('Travel 2027', 'trip', { open: false })}</div>
 `}</div>${notice}
     <div class="bottom-row">
       <button class="btn plain ${page === 'memory' ? 'is-on' : ''}" title="Memory">${icon('memory')}</button>
@@ -716,6 +721,8 @@ function bind() {
     for (const b of e.currentTarget.children) b.setAttribute('aria-pressed', String(b.dataset.v === v));
     render();
   });
+  if (state.appearance === 'dark') document.documentElement.dataset.theme = 'dark';
+  for (const b of document.getElementById('appearance').children) b.setAttribute('aria-pressed', String(b.dataset.v === state.appearance));
   const platform = document.getElementById('platform');
   const showPlatform = () => { for (const b of platform.children) b.setAttribute('aria-pressed', String(b.dataset.v === state.platform)); };
   showPlatform();
@@ -932,6 +939,7 @@ async function main() {
   bind();
   render();
   renderControls();
+  document.body.classList.toggle('embedded', window.top !== window); // side-by-side.html
 }
 
 main();

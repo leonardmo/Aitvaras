@@ -44,6 +44,11 @@ impl Sink {
         }
     }
 
+    /// What it answers to a frame, for a sink around this one.
+    pub fn reply(&self, frame: &Value) -> Vec<Value> {
+        (self.respond)(frame)
+    }
+
     pub fn sent(&self) -> Vec<Value> {
         lock(&self.sent).clone()
     }

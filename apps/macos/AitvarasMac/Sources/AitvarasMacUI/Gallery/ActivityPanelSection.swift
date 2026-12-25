@@ -12,13 +12,17 @@ struct ActivityPanelSection: View {
                 .buttonStyle(.aitvaras(.secondary, size: .sm))
             if let run {
                 TurnPanel(model: run)
-                    .frame(height: run.height)
+                    .frame(height: run.activity.phase.isActive ? run.height : nil)
                     .id(ObjectIdentifier(run))
                     .task(id: ObjectIdentifier(run)) { await play(run) }
             }
             ForEach(GallerySample.panels.indices, id: \.self) { index in
-                let panel = GallerySample.panels[index]
-                TurnPanel(model: panel).frame(height: panel.height)
+                let panel = GallerySample.panels[index].model
+                if panel.activity.phase.isActive {
+                    TurnPanel(model: panel).frame(height: panel.height)
+                } else {
+                    TurnSummary(model: panel)
+                }
             }
         }
     }
@@ -60,7 +64,7 @@ extension GallerySample {
             (3, news(2, all + [running], "Running the sync test 20 times.")),
             (1.5, news(2, all + [half], "Running the sync test 20 times.")),
             (1.5, news(3, all + [passed], "Running the sync test 20 times.")),
-            (3, activity(.finished, steps: 4, entries: all + [passed], narration: "Finished: the test passes every time.")),
+            (3, summary(entries: all + [passed])),
         ]
     }
 
@@ -70,12 +74,12 @@ extension GallerySample {
 
     static func call(
         _ seq: UInt64, _ kind: ActivityKind, _ name: String, _ text: String, _ state: ToolRowState = .succeeded,
-        detail: String = ""
+        detail: String = "", result: String? = nil
     ) -> ActivityEntry {
         ActivityEntry(
             seq: seq, at: UInt32(seq * 7), kind: kind, name: name, text: text,
             files: kind == .read || kind == .edit ? [text] : [],
-            state: kind == .narration ? nil : state, detail: detail)
+            state: kind == .narration ? nil : state, detail: detail, result: result)
     }
 
     static func activity(
@@ -92,12 +96,27 @@ extension GallerySample {
             stoppedMs: phase == .working ? nil : start + 104_000, waitedMs: 0)
     }
 
-    @MainActor static var panels: [TurnPanelModel] {
+    /// A finished turn with every kind of fact.
+    static func summary(entries: [ActivityEntry]) -> TurnActivity {
+        var done = activity(
+            .finished, steps: 4, entries: entries,
+            narration: "Finished: The sync test waits for the merged event instead of a fixed 200 ms, "
+                + "and passed 20 times in a row. The same wait is still in two other tests.")
+        done.changes = [
+            FileChange(path: "sync_test.rs", added: 14, removed: 6), FileChange(path: "sync_events.rs", added: 3, removed: 0),
+        ]
+        done.checks = [CheckResult(command: "cargo test sync", passed: true)]
+        done.commands = 7
+        return done
+    }
+
+    /// Named where both apps draw the same state (design/samples.json).
+    @MainActor static var panels: [(name: String?, model: TurnPanelModel)] {
         let entries = [
             call(1, .narration, "", "Reading the failing sync test to see what it waits for."),
-            call(2, .read, "Read", "sync_test.rs"), call(3, .search, "Grep", "merged"),
+            call(2, .read, "Read", "sync_test.rs", result: "84 lines"), call(3, .search, "Grep", "merged", result: "8 results"),
             call(4, .narration, "", "Replacing the fixed wait with the merged event."),
-            call(5, .edit, "Edit", "sync_test.rs"), call(6, .terminal, "Bash", "cargo test merge", .failed, detail: "1 failed"),
+            call(5, .edit, "Edit", "sync_test.rs", result: "+14 −6"), call(6, .terminal, "Bash", "cargo test merge", .failed, detail: "1 failed"),
         ]
         func panel(_ activity: TurnActivity, open: Bool = true) -> TurnPanelModel {
             let model = TurnPanelModel(activity, clock: clock, automatic: false)
@@ -108,19 +127,44 @@ extension GallerySample {
             7, .terminal, "Bash", "cargo test sync", .running,
             detail: "running 20 tests\ntest merge_waits_for_event ... ok\ntest merge_times_out_cleanly ... ok")
         let saying = "Running the sync test 20 times to check the fix holds on slow runners."
-        let history = panel(activity(.working, entries: entries, narration: saying))
-        history.showsHistory = true
-        let done = activity(.finished, steps: 4, entries: entries, narration: "Finished: the test waits for the merged event.")
+        let details = panel(activity(.working, entries: entries, narration: saying))
+        details.detailsOpen = true
+        var rough = activity(.finished, steps: 2, entries: entries, narration: "Finished: The change is in, but one test still fails.")
+        rough.changes = (1...6).map { FileChange(path: "src/module_\($0)/very_long_file_name_\($0).rs", added: 10, removed: 2) }
+        rough.files = 6
+        rough.checks = [
+            CheckResult(command: "cargo clippy", passed: nil), CheckResult(command: "cargo test", passed: false),
+        ]
+        rough.alerts = ["rm -rf target: Deletes files"]
+        rough.commands = 1
+        rough.memories = 1
+        func stuck(_ kind: StuckKind, _ note: String? = nil, open: Bool = true) -> TurnPanelModel {
+            var turn = activity(.working, entries: entries, narration: saying)
+            turn.stuck = TurnStuck(kind: kind, sinceMs: start - 30_000, note: note)
+            let model = panel(turn, open: open)
+            model.stopAndContinue = {}
+            return model
+        }
+        let stopped = activity(.stopped, steps: 4, entries: entries, narration: nil)
         return [
-            panel(activity(.working, entries: entries + [running], narration: saying)),
-            panel(activity(
+            ("working", panel(activity(.working, entries: entries + [running], narration: saying))),
+            ("thinking", panel(activity(
                 .working, entries: entries, narration: saying,
-                thinking: "Twenty runs in a row should surface the old flake if it is still there.")),
-            history,
-            panel(done),
-            panel(activity(.working, entries: entries, narration: saying), open: false),
-            panel(activity(.waiting, entries: entries, narration: saying), open: false),
-            panel(done, open: false),
+                thinking: "Twenty runs in a row should surface the old flake if it is still there."))),
+            (nil, details),
+            ("finished", panel(summary(entries: entries), open: false)),
+            ("failed-check", panel(rough, open: false)),
+            ("stopped", panel(stopped, open: false)),
+            ("compact", panel(activity(.working, entries: entries, narration: saying), open: false)),
+            ("waiting", panel(activity(.waiting, entries: entries, narration: saying), open: false)),
+            // Nothing done yet: the plan's next step.
+            (nil, panel(activity(.working, steps: 0, entries: [], narration: nil))),
+            // A command that runs long is no silence.
+            (nil, panel(activity(.working, entries: entries + [running], narration: saying), open: false)),
+            ("silent", stuck(.silent)),
+            (nil, stuck(.silent, open: false)),
+            (nil, stuck(.network, "No network. Waiting to reconnect", open: false)),
+            (nil, stuck(.provider, "Anthropic isn't responding, retrying", open: false)),
         ]
     }
 }

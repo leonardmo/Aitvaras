@@ -39,39 +39,6 @@ struct ChatPane: View {
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
-            if !displaysChanges, !projectUnavailable, let chat = session.openChat, !chat.isMirror {
-                if let worker = chat.transcript.state.live.worker, worker.creator == chat.id {
-                    WorkerStartCard(card: worker) { edit in
-                        switch chat.target {
-                        case .mac(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
-                        case .device(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
-                        }
-                    }
-                    .id(worker.id)
-                }
-                let proposals = chat.transcript.state.live.proposals
-                if !proposals.isEmpty {
-                    ConfigurationProposals(proposals: proposals, target: chat.target)
-                        .id(ObjectIdentifier(chat))
-                }
-                // Cards the policy asks for on this chat's gateway calls
-                // (run_outside_sandbox and other Aitvaras tools). Shown
-                // here, not only on the Activity page: unseen, they waited
-                // until a new message stopped the turn (S1).
-                let cards = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
-                if !cards.isEmpty {
-                    ScrollView {
-                        VStack(spacing: AitvarasTokens.Space.md) {
-                            ForEach(cards) { ApprovalCardBox(card: $0, session: session) }
-                        }
-                        .frame(maxWidth: Appearance.shared.chatSize * AitvarasTokens.ChatRatio.columnWidth)
-                        .padding(AitvarasTokens.Space.lg)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .frame(maxHeight: 360)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
             if displaysChanges, let changes {
                 ChangesPane(model: changes, session: session)
                     .task(id: summary?.state) { await changes.refresh() }
@@ -111,7 +78,8 @@ struct ChatPane: View {
                 if let chat = session.openChat {
                     // Keyed by the object, not the chat's ID: a chat and its
                     // copy share the ID but not the transcript view.
-                    TranscriptArea(chat: chat, bottomInset: barHeight)
+                    TranscriptArea(session: session, chat: chat, bottomInset: barHeight, showsCards: !projectUnavailable,
+                        project: summary?.projectId)
                         .id(ObjectIdentifier(chat))
                 } else {
                     emptyTranscript.padding(.bottom, barHeight)
@@ -136,25 +104,25 @@ struct ChatPane: View {
                 get: { dropping }, set: { dropping = $0 && takesFiles })
             ) { providers in
                 guard takesFiles else { return false }
-                Self.attach(providers, to: session)
+                Self.attach(providers, to: session.draft, in: session)
                 return true
             }
     }
 
     /// Files, or pictures without a file (dragged from some apps).
-    private static func attach(_ providers: [NSItemProvider], to session: AppSession) {
+    private static func attach(_ providers: [NSItemProvider], to draft: Draft, in session: AppSession) {
         for provider in providers {
             if provider.canLoadObject(ofClass: URL.self) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url, url.isFileURL else { return }
-                    Task { @MainActor in session.attach(files: [url]) }
+                    Task { @MainActor in session.attach(files: [url], to: draft) }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     guard let data,
                           let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
                     else { return }
-                    Task { @MainActor in session.attach(picture: png) }
+                    Task { @MainActor in session.attach(picture: png, to: draft) }
                 }
             }
         }
@@ -243,7 +211,7 @@ struct ChatPane: View {
     private var header: some View {
         PaneHeader {
             if let summary {
-                GlyphIcon(name: summary.glyph, state: DotState(summary.state))
+                GlyphIcon(name: summary.glyph, state: summary.dot)
                 PaneTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)")
                 if let worktree = summary.worktree, !worktree.gone {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
@@ -484,14 +452,42 @@ extension View {
 
 /// The transcript list with "Jump to latest" while scrolled back.
 private struct TranscriptArea: View {
+    let session: AppSession
     let chat: OpenChat
     let bottomInset: CGFloat
+    let showsCards: Bool
+    let project: String?
+    /// Servers the project's `.mcp.json` lists, while the user hasn't
+    /// answered that offer. Only for chats on this Mac: the file and its
+    /// commands are on the device the chat runs on.
+    @State private var offered: [String] = []
 
     private var follow: TranscriptFollowState { chat.transcript.state }
 
+    /// Cards that aren't rows of the transcript. A copy of another device's
+    /// chat has none.
+    private var cards: ChatCards? {
+        guard showsCards, !chat.isMirror else { return nil }
+        let live = follow.live
+        let worker = live.worker.flatMap { $0.creator == chat.id ? $0 : nil }
+        let approvals = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
+        let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
+        guard worker != nil || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
+        else { return nil }
+        return ChatCards(
+            session: session, chat: chat, worker: worker, proposals: live.proposals, signIns: signIns,
+            approvals: approvals, offered: offered, answerOffer: answerOffer)
+    }
+
+    private func answerOffer(_ review: Bool) async throws {
+        guard case .mac(let core) = chat.target else { return }
+        _ = try await core.answerListedServers(chat: chat.id, review: review)
+        offered = []
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            TranscriptListView(controller: chat.transcript, bottomInset: bottomInset)
+            TranscriptListView(controller: chat.transcript, bottomInset: bottomInset, cards: cards)
                 .padding(.top, AitvarasTokens.Space.sm)
             if !follow.isFollowing {
                 JumpToLatest(newer: follow.newer) { chat.transcript.jumpToLatest() }
@@ -501,15 +497,24 @@ private struct TranscriptArea: View {
             }
         }
         .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .linear(duration: AitvarasTokens.Duration.fast), value: follow.isFollowing)
+        .task {
+            // A file that can't be read is no offer.
+            guard case .mac(let core) = chat.target, !chat.isMirror else { return }
+            offered = (try? await core.listedServers(chat: chat.id)) ?? []
+        }
     }
 }
 
 struct TranscriptListView: NSViewRepresentable {
     let controller: TranscriptListController
     var bottomInset: CGFloat = 0
+    var cards: ChatCards?
 
     func makeNSView(context: Context) -> NSScrollView { controller.scrollView }
-    func updateNSView(_ view: NSScrollView, context: Context) { controller.bottomInset = bottomInset }
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        controller.bottomInset = bottomInset
+        controller.setFooter(cards.map { AnyView($0) }, cards: cards?.count ?? 0)
+    }
 }
 
 /// The message field, the agent for a new chat, and Send or Stop.
@@ -529,7 +534,6 @@ struct Composer: View {
     @State private var place: Place?
     /// The device the open chat is about to move to (the Move sheet).
     @State private var moving: Place?
-    @State private var sending = false
     @State private var requestingCompaction = false
     @State private var draftMode: ChatMode?
     /// A change into or out of Full access the core keeps until the turn
@@ -556,6 +560,10 @@ struct Composer: View {
     /// The edit of a queued message. Here, because the queue strip goes
     /// away with the last queued message.
     @State private var queueEdit = QueueEdit()
+
+    /// The open chat's own; a send or file on its way keeps the one it
+    /// started from.
+    private var draft: Draft { session.draft }
 
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
@@ -637,7 +645,7 @@ struct Composer: View {
             }
             .help(modeHelp(mode, minutes: minutes))
         }
-        .disabled(selectedMode == nil || sending || settingMode)
+        .disabled(selectedMode == nil || draft.sending || settingMode)
     }
 
     private func modeHelp(_ mode: ChatMode, minutes: Int?) -> String {
@@ -661,22 +669,22 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        let staged = session.staged
+        let staged = draft.staged
         let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
-        let text = !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return !sending && !settingMode && !isMoving && !adding && !modelRetired && (text || ready)
+        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired && (draft.hasText || ready)
     }
 
     /// The system's file picker; what's chosen is attached.
     private func pickFiles() {
+        let draft = draft
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = "Attach"
         panel.begin { response in
             guard response == .OK else { return }
-            session.attach(files: panel.urls)
+            session.attach(files: panel.urls, to: draft)
         }
     }
 
@@ -692,9 +700,6 @@ struct Composer: View {
             }
             if let chat = session.openChat, let stop = live?.stop, !isWorking {
                 StopRow(session: session, chat: chat, stop: stop) { moving = $0 }
-            }
-            if let quiet = live?.quietSinceMs, isWorking {
-                QuietTurnLine(since: quiet) { session.stopOpenChat() }
             }
             if let reviews = live?.reviewing, !reviews.isEmpty {
                 ReviewStrip(reviews: reviews)
@@ -712,29 +717,31 @@ struct Composer: View {
                     CatchUpLine(handover: handover)
                 }
             }
-            if !session.staged.isEmpty {
+            if !draft.staged.isEmpty {
                 AttachmentTiles(
-                    tiles: session.staged.map(AttachmentTileModel.init),
+                    tiles: draft.staged.map(AttachmentTileModel.init),
                     open: { tile in UUID(uuidString: tile.id).map(session.preview(staged:)) },
                     remove: { tile in UUID(uuidString: tile.id).map(session.removeStaged) })
                     .padding(.top, AitvarasTokens.Space.xs)
                     .padding(.trailing, AitvarasTokens.Space.sm)
             }
             ComposerEditor(
-                text: Bindable(session).draft, focusRequest: focusRequest, submit: send,
+                text: Bindable(draft).text, focusRequest: focusRequest, submit: send,
                 pasteFiles: { urls in
-                    session.attach(files: urls)
+                    session.attach(files: urls, to: draft)
                     return true
                 },
                 pastePicture: { png in
-                    session.attach(picture: png)
+                    session.attach(picture: png, to: draft)
                     return true
                 },
                 fontSize: Appearance.shared.chatSize)
+                // A field per chat, so Undo never brings another chat's text.
+                .id(draft.place)
                 .frame(height: editorHeight)
                 .background(alignment: .top) { textMeasure }
                 .overlay(alignment: .topLeading) {
-                    if session.draft.isEmpty {
+                    if draft.text.isEmpty {
                         Text(isMoving ? "Moving to another device…" : isWorking ? "Queue a message for after this turn" : "Message")
                             .font(.system(size: Appearance.shared.chatSize))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
@@ -829,9 +836,9 @@ struct Composer: View {
             worktree = await session.suggestsWorktree(in: id)
         }
         .onChange(of: QueueEdit.Shown(chat: session.openChat?.id, queue: live?.queue.map(\.id) ?? [])) { _, shown in
-            session.keepTyped(queueEdit.changed(chat: shown.chat, queue: shown.queue))
+            session.keepTyped(queueEdit.changed(chat: shown.chat, queue: shown.queue), in: queueEdit.chat)
         }
-        .onDisappear { session.keepTyped(queueEdit.abandon()) }
+        .onDisappear { session.keepTyped(queueEdit.abandon(), in: queueEdit.chat) }
         .onChange(of: session.pendingMove, initial: true) {
             guard let destination = session.pendingMove, session.openChat != nil else { return }
             session.pendingMove = nil
@@ -851,7 +858,7 @@ struct Composer: View {
 
     /// The draft as the editor wraps it, to know how high it is.
     private var textMeasure: some View {
-        Text(session.draft.isEmpty || session.draft.hasSuffix("\n") ? session.draft + " " : session.draft)
+        Text(draft.text.isEmpty || draft.text.hasSuffix("\n") ? draft.text + " " : draft.text)
             .font(.system(size: Appearance.shared.chatSize))
             .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1110,7 +1117,7 @@ struct Composer: View {
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
                 }
-                .disabled(isMoving || sending || !isReachable(chat.place))
+                .disabled(isMoving || draft.sending || !isReachable(chat.place))
             }
         }
         .task(id: chat.place) { refreshModels(on: chat.place) }
@@ -1235,45 +1242,34 @@ struct Composer: View {
                 ForEach(session.blockedDevices.filter { .device($0.id) != chat.place }, content: blockedDevice(close))
             }
         }
-        .disabled((targets.isEmpty && session.blockedDevices.isEmpty) || isMoving || sending)
+        .disabled((targets.isEmpty && session.blockedDevices.isEmpty) || isMoving || draft.sending)
         .help(targets.isEmpty ? "Runs on \(session.name(of: chat.place))" : "Move to another device")
     }
 
     private func send() {
         guard canSend else { return }
-        let mode = selectedMode
-        let message = session.draft
-        let attachments = session.staged.compactMap(\.core?.id)
-        let startsChat = session.openChat == nil
-        sending = true
-        Task {
-            let sent: Bool
-            if session.openChat == nil {
-                // With no model named, another device applies its own
-                // project default, which an older one also understands.
-                let choice = newChoice
-                sent = await session.startChat(
-                    in: newChatProject, on: runOn, agent: choice.agent, text: message, mode: mode,
-                    worktree: offersWorktree && worktree == true, attachments: attachments,
-                    model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
-            } else {
-                sent = await session.send(message, attachments: attachments)
+        // Everything the send needs is read now: another chat may be open
+        // by the time it is through.
+        let draft = draft
+        let chat = session.openChat
+        let (mode, choice, project, place) = (selectedMode, newChoice, newChatProject, runOn)
+        let inWorktree = offersWorktree && worktree == true
+        let session = session
+        draft.send { message, attachments in
+            if let chat { return await session.send(message, attachments: attachments, to: chat) }
+            // With no model named, another device applies its own
+            // project default, which an older one also understands.
+            let started = await session.startChat(
+                from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
+                worktree: inWorktree, attachments: attachments,
+                model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
+            // The project remembers the choice now. One made meanwhile for
+            // another project's new chat stays.
+            if started, session.openChat != nil || newChatProject == project {
+                draftChoice = nil
+                agentPicked = false
             }
-            // A refused message stays in the field, with its files.
-            if sent {
-                if session.draft == message { session.draft = "" }
-                // The project remembers it now.
-                if startsChat { draftChoice = nil; agentPicked = false }
-                // The sent ones and the refused ones; any still being added stay.
-                session.staged.removeAll { item in
-                    switch item.state {
-                    case .staging: false
-                    case .refused: true
-                    case .ready(let view): attachments.contains(view.id)
-                    }
-                }
-            }
-            sending = false
+            return started
         }
     }
 }
@@ -1349,44 +1345,4 @@ private struct AgentDefaultKey: Equatable {
     let project: String?
     let place: Place
     let models: [ChatAgent: [ChatModel]]
-}
-
-/// A running turn the agent has said nothing in for a while (S4): how long,
-/// counting live, and Stop. Nothing for the first three minutes, and
-/// nothing while a card waits (the core sends no time then).
-struct QuietTurnLine: View {
-    /// When the agent last said anything (Unix ms).
-    let since: UInt64
-    let stop: () -> Void
-
-    /// Silence shorter than this is normal (a long build, a slow model).
-    static let threshold: TimeInterval = 180
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let quiet = context.date.timeIntervalSince1970 - Double(since) / 1000
-            if quiet >= Self.threshold {
-                HStack(spacing: AitvarasTokens.Space.sm) {
-                    Image(systemName: "clock")
-                    Text("No output for \(Self.duration(quiet))")
-                        .monospacedDigit()
-                    Spacer()
-                    Button("Stop", action: stop)
-                        .buttonStyle(.aitvaras(.secondary, size: .sm))
-                }
-                .font(.system(size: AitvarasTokens.Text.footnote))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .accessibilityElement(children: .combine)
-            }
-        }
-    }
-
-    /// "3:05", "1:02:09".
-    static func duration(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds)
-        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
-        return h > 0
-            ? String(format: "%d:%02d:%02d", h, m, s)
-            : String(format: "%d:%02d", m, s)
-    }
 }

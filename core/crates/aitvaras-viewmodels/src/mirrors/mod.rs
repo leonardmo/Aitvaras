@@ -80,6 +80,8 @@ const CALL_DEADLINE: Duration = Duration::from_secs(20);
 const HINT_DEADLINE: Duration = Duration::from_secs(5);
 /// Pull at least this often while nothing else asks.
 const PULL_EVERY: Duration = Duration::from_secs(60);
+/// The same while this device rests.
+const PULL_RESTING: Duration = Duration::from_secs(15 * 60);
 /// One round with one device, so one that never finishes answering can't
 /// hold up the others. Chats fetched by then are kept.
 const PULL_DEADLINE: Duration = Duration::from_secs(300);
@@ -249,7 +251,11 @@ impl Mirrorer {
                 mirrorer.pull_all().await;
                 let kick = mirrorer.kick.notified();
                 tokio::pin!(kick);
-                let wait = tokio::time::sleep(PULL_EVERY);
+                let wait = tokio::time::sleep(if mirrorer.client.rests() {
+                    PULL_RESTING
+                } else {
+                    PULL_EVERY
+                });
                 tokio::pin!(wait);
                 // Only a kick, the minute or a change to the projects'
                 // settings starts the next round; other writes don't.
@@ -282,7 +288,12 @@ impl Mirrorer {
                 let Some(mirrorer) = weak.upgrade() else {
                     return;
                 };
+                let resting = mirrorer.mesh.resting().borrow().clone();
                 for device in mirrorer.peers() {
+                    // It asks by itself once it's in use again.
+                    if resting.contains(&device) {
+                        continue;
+                    }
                     let mesh = mirrorer.mesh.clone();
                     tokio::spawn(async move {
                         let body =
@@ -314,7 +325,12 @@ impl Mirrorer {
     pub(crate) async fn pull_all(&self) {
         let _round = self.pulling.lock().await;
         let _ = self.prune().await;
+        let resting = self.mesh.resting().borrow().clone();
         for device in self.peers() {
+            // Its chats wait until it's in use again.
+            if resting.contains(&device) {
+                continue;
+            }
             // An offline or older device is tried again next round.
             let _ = tokio::time::timeout(PULL_DEADLINE, self.pull_from(device)).await;
         }
@@ -701,19 +717,26 @@ impl Mirrorer {
         let Some(line) = proof::checked_tombstone(&tomb) else {
             return Ok(false);
         };
-        Ok(self
+        let chat = tomb.chat;
+        let (changed, drafted) = self
             .store
             .write(move |ctx| {
                 if !counts(ctx.conn(), &line)? {
-                    return Ok(false);
+                    return Ok((false, Vec::new()));
                 }
                 let held = stored::get(ctx.conn(), tomb.chat)?;
                 let drop = held.is_some_and(|m| {
                     proof::checked_head(&m.head).is_none_or(|held| proof::continues(&held, &line))
                 });
-                stored::bury(ctx, &tomb, drop)
+                let changed = stored::bury(ctx, &tomb, drop)?;
+                // What the user was writing here for it goes too.
+                Ok((changed, aitvaras_store::drafts::forget_deleted(ctx, chat)?))
             })
-            .await?)
+            .await?;
+        if let Some(core) = self.core.upgrade() {
+            core.chats().discard_attachments(drafted).await;
+        }
+        Ok(changed)
     }
 
     /// Fetches the rows of `head` changed after `since` from `device`.

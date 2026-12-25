@@ -236,6 +236,17 @@ Now read the PR description and commit bodies. Check each claim like
 against the diff and the reviewer's report. A claim the diff doesn't back
 is a Question; a false claim about a hard rule is a Must fix.
 
+If the diff changes an app's UI, a component spec or the catalog, check the
+design lines too (`AGENTS.md`, "One design, every app"); CI only sees that
+they are there:
+- `No visible change` or `Spec unchanged` on a diff that changes what the user
+  sees beyond the spec: Must fix, the line is false.
+- `Not on <app>: #n`: read the issue. One that doesn't name this change is a
+  Should fix.
+- Both apps changed: compare what they show with the spec (words, states,
+  symbols, order). For what `design/samples.json` names, `make samples` draws
+  both apps' pictures into `design/.samples/`. A difference the spec doesn't mention is a Should fix.
+
 ## 4. Report
 
 Merge the reviewer's findings with yours, drop duplicates and anything in

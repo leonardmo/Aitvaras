@@ -419,7 +419,10 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
     assert_eq!(lockdown["sandbox"]["enabled"], json!(false));
     assert_eq!(
         lockdown["permissions"]["deny"],
-        json!(["mcp__aitvaras__run_outside_sandbox"])
+        json!([
+            "mcp__aitvaras__run_outside_sandbox",
+            "mcp__aitvaras__run_with_hosts"
+        ])
     );
     assert!(lockdown["permissions"]["allow"].is_null());
     for policy in [
@@ -881,4 +884,20 @@ fn codex_one_shot_has_no_gateway_and_no_shell() {
             .iter()
             .any(|arg| arg.contains("mcp_servers.aitvaras."))
     );
+}
+
+/// Both CLIs leave the thinking out unless they are asked for it. A
+/// background job has nobody to show it to.
+#[test]
+fn a_chat_asks_for_thinking_summaries() {
+    let mut chat = spec(PermissionPolicy::Auto);
+    for asked in [true, false] {
+        chat.one_shot = !asked;
+        let args = claude::arguments(&chat, &SessionStart::New);
+        let settings: Value =
+            serde_json::from_str(&value_after(&args, "--settings").unwrap()).unwrap();
+        assert_eq!(settings["showThinkingSummaries"] == true, asked);
+        let summary = "model_reasoning_summary=\"auto\"".to_owned();
+        assert_eq!(codex::arguments(&chat).contains(&summary), asked);
+    }
 }

@@ -39,18 +39,27 @@ struct SignInProblem: Equatable {
 struct AccountSignIn: Equatable {
     var login: LoginRow?
     var problem: String?
+    /// The problem is that the device couldn't tell whether it is signed in:
+    /// Try Again asks its CLI again and starts no sign-in.
+    var checksAgain = false
 
-    init(login: LoginRow? = nil, problem: String? = nil) {
+    init(login: LoginRow? = nil, problem: String? = nil, checksAgain: Bool = false) {
         self.login = login
         self.problem = problem
+        self.checksAgain = checksAgain
     }
 
-    init(_ spot: SignInSpot, state: SignInState, logins: [LoginRow], problem: SignInProblem?) {
+    /// `unchecked`: why the device couldn't tell its state.
+    init(
+        _ spot: SignInSpot, state: SignInState, unchecked: String? = nil, logins: [LoginRow], problem: SignInProblem?
+    ) {
         let own = logins.filter(spot.isSigned(by:))
         if let open = own.last(where: { !$0.stage.ended }) {
             self.init(login: open, problem: problem?.login == open.id ? problem?.text : nil)
         } else if state == .signedIn {
             self.init()
+        } else if let unchecked {
+            self.init(problem: unchecked, checksAgain: true)
         } else {
             let couldntStart = problem.flatMap { problem in
                 problem.login == nil && (own.isEmpty || own.last?.id == problem.after) ? problem.text : nil
@@ -72,6 +81,7 @@ struct AccountSignIn: Equatable {
 /// What an account's row can do about signing in.
 struct SignInActions {
     var start: () -> Void = {}
+    var checkAgain: () -> Void = {}
     var cancel: (LoginRow) -> Void = { _ in }
     var openBrowser: (LoginRow) -> Void = { _ in }
     var openCodePage: (LoginRow) -> Void = { _ in }
@@ -141,9 +151,11 @@ struct AccountRow<Options: View, Approval: View>: View {
             case .missing:
                 Text("Not installed")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            case .unknown where signIn.checksAgain:
+                Button("Try Again", action: actions.checkAgain)
+                    .buttonStyle(.aitvaras(.secondary, size: .sm))
             case .unknown:
-                // Not checked yet, or the check didn't answer: never shown as
-                // signed out (P3), the next check settles it.
+                // Not checked yet: never shown as signed out (P3).
                 Text("Checking…")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             case .apiKey, .signedOut:

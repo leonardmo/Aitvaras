@@ -129,6 +129,17 @@ Every agent process starts through one place (`ProcessSpec` in
   from its launch spec (`sandbox::may_leave_sandbox`: the Workspace preset
   inside the sandbox), which the gateway's launch context is built from.
   In Lockdown both adapters also decline the tool by name, before a card.
+- **One command with another host:** the gateway tool `run_with_hosts` (D31,
+  `aitvaras-tools/src/network.rs`) runs one `/bin/sh -c` command in the
+  project folder, in a sandbox of its own (`sandbox::for_command`) whose
+  proxy also lets the named hosts through. In Auto the reviewer judges it
+  (D33); in Ask it is a card, whose "Always allow this host" adds the host to
+  the project's list (a grant named `network.host.<host>`). A project's hosts
+  are read at launch, and a chat's agent starts again, resuming, with the
+  next message after they changed. Both CLIs hear of the tool when they start
+  (`HOSTS` in `launcher.rs`), because a refused `curl` only says "403". It
+  has the timeout and output limits of `run_outside_sandbox`, and its answer
+  lists the hosts the proxy refused.
 - **Escape tests** (`aitvaras-sandbox/tests/escape.rs` and, per adapter,
   `aitvaras-agents/tests/sandbox.rs`) try every way out found so far:
   writes outside the project (directly, through a symlink, through `..`),
@@ -159,6 +170,10 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   login, which has no accounts here.
 - **Sign-in state** comes from the CLI's own status command, read like the
   agent setup check: an API-key login shows as "API key", not as signed in.
+  A check that can't tell (the CLI's folder can't be cleaned, the CLI doesn't
+  answer) ends with the reason in the row and Try Again, which checks again.
+  It never shows as signed out, and the CLI never runs on a folder that isn't
+  clean (#396).
 - **In the account's row** (`design/components/devices-and-sign-in.md`): the
   approval, the link, the code and what went wrong. A device lists a
   sign-in in progress and how each account's last one ended, never a history.
@@ -298,7 +313,8 @@ title generation, routine review, drafting a proposal, and the like.
   Set `wakeOnReceipt` to wake on receipt or failure. See
   [chat.md](chat.md#conversations-305).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
-  first turn. It needs no card and changes only the chat's own label.
+  first turn. It needs no card. Besides the chat's own label it can only
+  pick an icon for a project that has none yet.
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is
   added with `Gateway::add_tool`. Its risk level decides about cards and the
   activity log, so it needs no policy code of its own.

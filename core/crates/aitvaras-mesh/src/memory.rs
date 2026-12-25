@@ -6,7 +6,7 @@
 //! server) is reached only over a connection it opened. It is never used
 //! between real devices.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,6 +50,8 @@ pub struct MemoryNetwork {
     nodes: Arc<Mutex<HashMap<DeviceId, Node>>>,
     /// Open connections, as (opened by, to). Either side uses one.
     links: Arc<Mutex<HashMap<(DeviceId, DeviceId), Link>>>,
+    /// The devices that rest, connected to anyone or not.
+    resting: Arc<watch::Sender<BTreeSet<DeviceId>>>,
 }
 
 impl std::fmt::Debug for MemoryNetwork {
@@ -426,6 +428,21 @@ impl Mesh for MemoryMesh {
             certificate: identity.certificate_der(),
             signature: identity.sign(message)?,
         })
+    }
+
+    fn set_resting(&self, resting: bool) {
+        let me = self.id();
+        self.net.resting.send_if_modified(|devices| {
+            if resting {
+                devices.insert(me)
+            } else {
+                devices.remove(&me)
+            }
+        });
+    }
+
+    fn resting(&self) -> watch::Receiver<BTreeSet<DeviceId>> {
+        self.net.resting.subscribe()
     }
 
     async fn request_with_check(

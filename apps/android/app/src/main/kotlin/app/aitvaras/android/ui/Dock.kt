@@ -77,6 +77,7 @@ import app.aitvaras.android.ui.chat.Composer
 import app.aitvaras.android.ui.chat.InsteadOfComposer
 import app.aitvaras.android.ui.chat.StartComposer
 import app.aitvaras.android.ui.chat.runs
+import app.aitvaras.tokens.AitvarasMotion
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.math.roundToInt
 
@@ -238,7 +239,7 @@ private fun Glass(session: Session, source: BlurSource, state: DockState, curren
 private fun Face(on: Boolean, state: DockState, bar: Boolean, gone: () -> Unit, content: @Composable () -> Unit) {
     val alpha = remember { Animatable(if (on && state.target == 0) 1f else 0f) }
     LaunchedEffect(on) {
-        alpha.animateTo(if (on) 1f else 0f, Motion.quickFade(if (on) 80 else 0))
+        alpha.animateTo(if (on) 1f else 0f, (if (on) AitvarasMotion.Phone.OpenChat.dockComposerOpacity else AitvarasMotion.Phone.OpenChat.dockPlacesOpacity).spec())
         if (!on) gone()
     }
     Box(

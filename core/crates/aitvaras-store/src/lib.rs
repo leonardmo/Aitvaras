@@ -19,6 +19,7 @@
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
+//! - [`drafts`]: messages not sent yet (this device's own).
 //! - [`usage`]: the last usage limits each agent reported (owned).
 //! - [`replication`]: what a peer sends another so op logs converge.
 //! - [`backup`]: a copy before each migration, restored if one fails.
@@ -37,6 +38,7 @@ pub mod backup;
 pub mod chats;
 pub mod conversation;
 pub mod devices;
+pub mod drafts;
 mod error;
 pub mod find;
 pub mod history;

@@ -1,0 +1,106 @@
+import AitvarasCore
+import Foundation
+import XCTest
+@testable import AitvarasMacUI
+
+@MainActor
+final class ConnectTests: XCTestCase {
+    private func server(
+        _ status: String, needsSignIn: Bool = false, keys: [String] = [], tools: [String] = []
+    ) -> ProposalServerView {
+        ProposalServerView(
+            id: "s", name: "Tracker", status: status, tools: tools.map { ToolMarkView(tool: $0, mark: .read) },
+            hosted: true, needsSignIn: needsSignIn, keys: keys)
+    }
+
+    private func signIn(_ status: McpSignInStatus, problem: String? = nil) -> McpSignIn {
+        let page = status == .waiting
+        return McpSignIn(
+            serverId: "s", status: status, host: page ? "auth.example.com" : nil,
+            url: page ? "https://auth.example.com/authorize" : nil, problem: problem)
+    }
+
+    func testAProposalsServerGoesStepByStep() {
+        XCTAssertEqual(ConnectStep(server("waiting"), signIn: nil, here: true), .connecting)
+        XCTAssertEqual(
+            ConnectStep(server("failed", needsSignIn: true), signIn: signIn(.waiting), here: true),
+            .open(host: "auth.example.com", url: "https://auth.example.com/authorize"))
+        XCTAssertEqual(
+            ConnectStep(server("failed", needsSignIn: true), signIn: signIn(.failed, problem: "Cancelled"), here: true),
+            .failed("Cancelled"))
+        XCTAssertEqual(ConnectStep(server("failed", keys: ["X-Key"]), signIn: nil, here: true), .keys(["X-Key"]))
+        XCTAssertEqual(
+            ConnectStep(server("enabled", tools: ["find"]), signIn: signIn(.signedIn), here: true), .connected(["find"]))
+    }
+
+    /// Another device's sign-in never opens a page on this Mac.
+    func testAnotherDevicesSignInStaysThere() {
+        XCTAssertEqual(
+            ConnectStep(server("failed", needsSignIn: true), signIn: signIn(.waiting), here: false), .elsewhere)
+    }
+
+    func testOnlyWebPagesOpen() {
+        for page in ["https://auth.example.com/a", "http://127.0.0.1:4000/a", "http://localhost/a"] {
+            XCTAssertTrue(SettingsModel.mayOpen(URL(string: page)!), page)
+        }
+        for page in ["http://auth.example.com/a", "file:///etc/hosts", "tracker://sign-in", "http://localhost.example.com"] {
+            XCTAssertFalse(SettingsModel.mayOpen(URL(string: page)!), page)
+        }
+    }
+
+    func testAProjectsListIsCounted() {
+        XCTAssertEqual(ListedServersCard.title(1), "This project lists an MCP server")
+        XCTAssertEqual(ListedServersCard.title(3), "This project lists 3 MCP servers")
+    }
+
+    /// "1 of 3" counts what the user still has to do.
+    func testAConnectedServerNoLongerWaits() {
+        func proposal(_ status: String, _ server: ProposalServerView?, changes: Int = 1) -> ProposalView {
+            let connect = ProposalConnectView(
+                name: "Tracker", address: "https://mcp.example.com/mcp", scope: "Website", location: "all your devices",
+                headers: [])
+            let change = ProposalChangeView(label: "", before: "", after: "", warning: nil, connect: connect)
+            return ProposalView(
+                id: "p", revision: 1, status: status, mayRepeat: false, changes: Array(repeating: change, count: changes), fields: [],
+                servers: server.map { [$0] } ?? [])
+        }
+        XCTAssertTrue(proposal("pending", nil).waits)
+        XCTAssertTrue(proposal("approved", server("failed", needsSignIn: true)).waits)
+        XCTAssertFalse(proposal("approved", server("enabled")).waits)
+        XCTAssertTrue(proposal("approved", server("failed"), changes: 2).waits)
+        XCTAssertFalse(proposal("approved", server("enabled"), changes: 2).waits, "several changes, all done")
+        XCTAssertTrue(GallerySample.proposal.waits)
+    }
+
+    func testALongToolListIsCut() {
+        let tools = (1...10).map { "tool\($0)" }
+        XCTAssertTrue(ConnectSteps.list(tools).hasSuffix("tool8 and 2 more"))
+        XCTAssertLessThan(ConnectSteps.list([String(repeating: "x", count: 500)]).count, 50)
+    }
+
+    func testTheSignInSaysWhoGetsTheAccess() {
+        XCTAssertTrue(ConnectSteps.advice("https://mcp.example.com/mcp").contains("mcp.example.com can use"))
+        XCTAssertTrue(ConnectSteps.advice("http://127.0.0.1:4000/mcp").contains("127.0.0.1:4000 can use"))
+    }
+
+    func testAProblemReadsAsASentence() {
+        XCTAssertEqual(ConnectSteps.sentence("the sign-in was cancelled"), "The sign-in was cancelled.")
+        XCTAssertEqual(ConnectSteps.sentence("It failed."), "It failed.")
+    }
+
+    func testSettingsShowsWhatTheUserHasToDo() {
+        func state(
+            _ signIn: McpSignIn? = nil, _ connection: McpConnection? = nil, problem: String? = nil
+        ) -> HostedState {
+            HostedState(signIn: signIn, connection: connection, connecting: false, problem: problem)
+        }
+        XCTAssertEqual(state(), .untried)
+        XCTAssertEqual(state(signIn(.signedIn)), .signedIn)
+        XCTAssertEqual(state(signIn(.signedIn), .connected(tools: 2)), .connected(tools: 2))
+        // A sign-in that ended wins over an earlier success.
+        XCTAssertEqual(state(signIn(.again), .connected(tools: 2)), .step(.signIn(again: true)))
+        // The failed sign-in only says it has none.
+        XCTAssertEqual(state(signIn(.failed), .needsKey), .step(.keys(["Authorization"])))
+        XCTAssertEqual(state(problem: "Offline"), .step(.failed("Offline")))
+    }
+}

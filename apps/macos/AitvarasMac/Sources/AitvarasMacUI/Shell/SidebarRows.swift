@@ -2,6 +2,50 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
+/// How a project's box is laid out (shell-and-sidebar.md, "Projects as
+/// boxes").
+enum ProjectBox {
+    /// Between the box's edge and its rows.
+    static let inset = AitvarasTokens.Space.xs
+    /// Its corners follow those of the rows inside.
+    static let radius = AitvarasTokens.Radius.sm + inset
+    /// Where the project's name starts, and below it its chats' glyphs.
+    static let indent = AitvarasTokens.Space.sm + AitvarasTokens.Icon.frameMd + AitvarasTokens.Space.s
+}
+
+/// How many of a project's chats run or wait for the user, beside its name.
+struct ActiveCount: View {
+    let running: Int
+    let waiting: Int
+
+    var words: String {
+        [waiting > 0 ? "\(waiting) waiting" : nil, running > 0 ? "\(running) running" : nil]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        if waiting + running > 0 {
+            Text("\(waiting + running)")
+                .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
+                .monospacedDigit()
+                .foregroundStyle(waiting > 0 ? AitvarasTokens.Palette.Neutral.ink : AitvarasTokens.Color.Text.secondary)
+                .padding(.horizontal, AitvarasTokens.Space.xs)
+                .frame(minWidth: AitvarasTokens.Icon.frameSm, minHeight: AitvarasTokens.Icon.frameSm)
+                .background {
+                    if waiting > 0 {
+                        Capsule().fill(LinearGradient(
+                            gradient: AitvarasTokens.Gradient.needsYou, startPoint: .topLeading,
+                            endPoint: .bottomTrailing))
+                    } else {
+                        Capsule().fill(AitvarasTokens.Color.Fill.secondary)
+                    }
+                }
+                .help(words)
+                .accessibilityLabel(words)
+        }
+    }
+}
+
 /// The highlight of a sidebar row: selected, hovered or waiting.
 struct SidebarRowStyle: ButtonStyle {
     var selected = false
@@ -52,10 +96,13 @@ struct RowMarks: Equatable {
     var offline = false
     /// That device is online but doesn't let this Mac in (D35).
     var notAllowed = false
+    /// Something written here waits to be sent.
+    var draft = false
 
-    init(device: String? = nil, copy: Bool = false, reach: DeviceReach = .current) {
+    init(device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, draft: Bool = false) {
         self.device = device
         self.copy = copy
+        self.draft = draft
         offline = reach == .offline
         notAllowed = reach == .notAllowed
     }
@@ -80,7 +127,7 @@ struct ChatRowLabel: View {
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            GlyphIcon(name: chat.glyph, state: DotState(chat.state))
+            GlyphIcon(name: chat.glyph, state: chat.dot)
             Text(chat.title)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
@@ -89,6 +136,9 @@ struct ChatRowLabel: View {
                     value: chat.title)
             Spacer(minLength: 0)
             Group {
+                if marks.draft {
+                    mark("pencil.line", "Has an unsent draft")
+                }
                 if chat.state == .moving {
                     mark("arrow.left.arrow.right", "Moving to another device")
                 }

@@ -20,9 +20,9 @@ use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::{LoginRunner, SignOut};
 use aitvaras_viewmodels::{
-    AgentSource, ChatAgent, ChatMode, Core, CoreConfig, CoreError, DeviceDetails, DeviceLink,
-    DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage, MeshSetup,
-    SignInCli, SignInState, WindowRequest,
+    AgentSource, ChatAgent, ChatMode, Checked, Core, CoreConfig, CoreError, DeviceDetails,
+    DeviceLink, DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage,
+    MeshSetup, SignInCli, SignInState, WindowRequest,
 };
 use async_trait::async_trait;
 use common::chat::{ChatsMirror, FakeLauncher, TranscriptMirror, message};
@@ -104,11 +104,11 @@ impl LoginRunner for FakeRunner {
             scratch,
         })
     }
-    async fn check(&self, _cli: LoginCli, _account: Option<&str>) -> SignInState {
+    async fn check(&self, _cli: LoginCli, _account: Option<&str>) -> Checked {
         if self.done.exists() {
-            SignInState::SignedIn
+            SignInState::SignedIn.into()
         } else {
-            SignInState::SignedOut
+            SignInState::SignedOut.into()
         }
     }
 }
@@ -158,8 +158,12 @@ enum Intercept {
     },
     /// Hands the first start of a chat to the test instead of the core.
     TakeStart(Mutex<Option<tokio::sync::oneshot::Sender<aitvaras_mesh::Incoming>>>),
+    /// While set, sync requests fail.
+    FailSync(Arc<std::sync::atomic::AtomicBool>),
     /// Keeps a copy of every request.
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
+    /// The same, and each request waits this many milliseconds.
+    Slow(Arc<Mutex<Vec<Vec<u8>>>>, Arc<std::sync::atomic::AtomicU64>),
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
@@ -222,6 +226,11 @@ async fn peer_with(
                     Intercept::Record(requests) => {
                         requests.lock().unwrap().push(incoming.body.clone());
                     }
+                    Intercept::Slow(requests, slow) => {
+                        requests.lock().unwrap().push(incoming.body.clone());
+                        let wait = slow.load(std::sync::atomic::Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(wait)).await;
+                    }
                     _ => {}
                 }
                 let answer_as = match &intercept {
@@ -241,6 +250,14 @@ async fn peer_with(
                     };
                     let reply = Envelope { protocol, body };
                     incoming.reply(serde_json::to_vec(&reply).unwrap());
+                } else if let Intercept::FailSync(fail) = &intercept
+                    && body.contains("\"syncPu")
+                    && fail.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let failed = Response::Error {
+                        message: "disk full".into(),
+                    };
+                    incoming.reply(Envelope::new(failed).encode());
                 } else if matches!(intercept, Intercept::Before17)
                     && (body.contains("\"startChatWithModel\"")
                         || body.contains("\"startChatWithOptions\"")
@@ -4027,6 +4044,9 @@ struct AccountRunner {
     signed_in: Mutex<Vec<Option<String>>>,
     signed_out: Mutex<Vec<Option<String>>>,
     stuck: std::sync::atomic::AtomicBool,
+    /// No account's sign-in can be checked.
+    broken: std::sync::atomic::AtomicBool,
+    checks: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait]
@@ -4062,14 +4082,85 @@ impl LoginRunner for AccountRunner {
             scratch,
         })
     }
-    async fn check(&self, _cli: LoginCli, account: Option<&str>) -> SignInState {
+    async fn check(&self, _cli: LoginCli, account: Option<&str>) -> Checked {
+        self.checks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Checked {
+                state: SignInState::Unknown,
+                problem: Some("Its folder is broken.".to_owned()),
+            };
+        }
         let account = account.map(str::to_owned);
         if self.signed_in.lock().unwrap().contains(&account) {
-            SignInState::SignedIn
+            SignInState::SignedIn.into()
         } else {
-            SignInState::SignedOut
+            SignInState::SignedOut.into()
         }
     }
+}
+
+/// A check that fails there shows its reason here, and asking again from
+/// here settles it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_sign_in_check_is_retried_from_another_device() {
+    let runner = Arc::new(AccountRunner::default());
+    runner
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (server, mac, _net) = pair(Some(runner.clone()), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let account = || {
+        let details = details.lock().unwrap();
+        details.as_ref().and_then(|d| d.accounts.first().cloned())
+    };
+    remote.add_agent(ChatAgent::ClaudeCode, "").await.unwrap();
+    wait_on(&mut rx, || account().is_some_and(|a| a.problem.is_some())).await;
+    let failed = account().unwrap();
+    assert_eq!(failed.state, SignInState::Unknown);
+    assert_eq!(failed.problem.as_deref(), Some("Its folder is broken."));
+
+    runner
+        .broken
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    remote.retry_sign_in_check().await.unwrap();
+    wait_on(&mut rx, || {
+        account().is_some_and(|a| a.state == SignInState::SignedOut)
+    })
+    .await;
+    assert_eq!(account().unwrap().problem, None);
+
+    // Neither without access (D35) nor once unpaired.
+    runner
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = || async {
+        let here = server.core.check_accounts(Duration::from_secs(10)).await;
+        here.unwrap()[0].problem.is_some()
+    };
+    assert!(failed().await);
+    let asked = runner.checks.load(std::sync::atomic::Ordering::SeqCst);
+    let mac_id = device(2).to_hex();
+    server
+        .core
+        .set_device_access(&mac_id, false, None)
+        .await
+        .unwrap();
+    assert!(remote.retry_sign_in_check().await.is_err());
+    server.core.unpair(&mac_id).await.unwrap();
+    assert!(remote.retry_sign_in_check().await.is_err());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        runner.checks.load(std::sync::atomic::Ordering::SeqCst),
+        asked,
+        "a refused device made the CLIs run"
+    );
 }
 
 /// Another device changes the server's accounts: the server's policy and
@@ -4195,4 +4286,496 @@ async fn a_devices_agents_are_managed_from_another_one() {
         .filter(|e| e.tool == aitvaras_viewmodels::ACCOUNTS_TOOL)
         .collect();
     assert!(changes.len() >= 3, "every change is in the server's log");
+}
+
+/// While the app isn't on screen only what can become a notification
+/// reaches the device; back on screen, everything else catches up (D9).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_hears_only_what_a_chat_needs_and_catches_up_later() {
+    let (server, phone, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = phone.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    let open = TranscriptMirror::new();
+    let _open = remote.subscribe_transcript(&chat, TAIL, open.clone());
+    open.deliveries.until(|| open.window().total >= 1).await;
+    let state = || chats.get(&chat).map(|c| c.state);
+    eventually("it runs", || {
+        state() == Some(aitvaras_viewmodels::ChatState::Running)
+    })
+    .await;
+
+    phone.core.set_resting(true);
+    // The transcript's subscription ends there; give that a moment.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let before = (open.window().total, chats.deliveries.count());
+    agent.emit(message("m1", "For the screen only"));
+    server.core.rename_chat(&chat, "New name").await.unwrap();
+    let theirs = ChatsMirror::new();
+    let _theirs = server.core.subscribe_chats(theirs.clone());
+    theirs
+        .deliveries
+        .until(|| theirs.get(&chat).is_some_and(|c| c.title == "New name"))
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        (open.window().total, chats.deliveries.count()),
+        before,
+        "nothing of it was worth waking a phone"
+    );
+
+    agent.emit(aitvaras_agents::AgentEvent::TurnEnded {
+        inputs: Vec::new(),
+        outcome: aitvaras_agents::TurnOutcome::Completed,
+        without_answer: false,
+        fork_point: None,
+    });
+    eventually("the end is news", || {
+        state() == Some(aitvaras_viewmodels::ChatState::Finished)
+    })
+    .await;
+    assert_eq!(
+        chats.get(&chat).unwrap().title,
+        "New name",
+        "what waited came with it, in order"
+    );
+    assert_eq!(open.window().total, before.0, "still only for the screen");
+
+    phone.core.set_resting(false);
+    eventually("the open chat catches up", || {
+        open.window().total > before.0
+    })
+    .await;
+    server.core.rename_chat(&chat, "Newer").await.unwrap();
+    eventually("and hears everything again", || {
+        chats.get(&chat).is_some_and(|c| c.title == "Newer")
+    })
+    .await;
+}
+
+/// The server's own rounds and hints pass a resting device by, whatever
+/// changes. That a device was removed it still hears at once (D9).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let mac = peer(&net, 3, false, None, window).await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let phone = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("phone")),
+        Vec::new(),
+        Intercept::Record(requests.clone()),
+    )
+    .await;
+    for other in [&mac, &phone] {
+        let link = server.mesh.open_pairing().encode();
+        other.core.pair(&link).await.unwrap();
+    }
+    approving::let_in(&mac.core, &phone.core).await;
+    approving::may_use_each_other(&[&server.core, &mac.core, &phone.core]).await;
+    let remote = phone.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    eventually("the phone has it", || chats.get(&chat).is_some()).await;
+    let _agent = server.launcher.latest().await;
+
+    phone.core.set_resting(true);
+    let count = || requests.lock().unwrap().len();
+    // What was on its way comes first.
+    let mut before = usize::MAX;
+    for _ in 0..20 {
+        if std::mem::replace(&mut before, count()) == count() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    requests.lock().unwrap().clear();
+    // Each of these starts a round of the server with its devices.
+    server.core.create_project("Garden").await.unwrap();
+    server.core.rename_chat(&chat, "New name").await.unwrap();
+    mac.core.create_project("Kitchen").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let sent: Vec<String> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| String::from_utf8_lossy(body).into_owned())
+        .collect();
+    assert!(sent.is_empty(), "{sent:#?}");
+
+    // Connected anew, it may have been updated: it's asked once.
+    phone.mesh.set_resting(false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    phone.mesh.set_resting(true);
+    eventually("asked for its version", || {
+        let requests = requests.lock().unwrap();
+        requests
+            .iter()
+            .any(|body| String::from_utf8_lossy(body).contains("\"hello\""))
+    })
+    .await;
+
+    let gone = device(3).to_hex();
+    server.core.unpair(&gone).await.unwrap();
+    eventually("the phone knows that it's gone", || {
+        let standing = |c: &_| aitvaras_store::devices::standing(c, &gone);
+        phone.core.store().read(standing).unwrap() == aitvaras_store::devices::Standing::Removed
+    })
+    .await;
+}
+
+/// A removal the resting device couldn't take is told again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_is_told_again_what_it_failed_to_take() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let mac = peer(&net, 3, false, None, window).await;
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let phone = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("phone")),
+        Vec::new(),
+        Intercept::FailSync(fail.clone()),
+    )
+    .await;
+    for other in [&mac, &phone] {
+        let link = server.mesh.open_pairing().encode();
+        other.core.pair(&link).await.unwrap();
+    }
+    approving::let_in(&mac.core, &phone.core).await;
+    phone.core.set_resting(true);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let gone = device(3).to_hex();
+    server.core.unpair(&gone).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    // The next round, whatever starts it.
+    server.core.create_project("Garden").await.unwrap();
+    eventually("the phone knows that it's gone", || {
+        let standing = |c: &_| aitvaras_store::devices::standing(c, &gone);
+        phone.core.store().read(standing).unwrap() == aitvaras_store::devices::Standing::Removed
+    })
+    .await;
+}
+
+/// How often `requests` were asked to sync: once per round.
+fn rounds(requests: &Mutex<Vec<Vec<u8>>>) -> usize {
+    let requests = requests.lock().unwrap();
+    let hello = |body: &&Vec<u8>| String::from_utf8_lossy(body).contains("\"hello\"");
+    requests.iter().filter(hello).count()
+}
+
+/// A streamed answer changes the chat many times a second. None of that is
+/// synced, so it starts no round with the other devices, while a setting or
+/// a memory changed meanwhile goes out at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_what_devices_sync_starts_a_round() {
+    use aitvaras_store::Change;
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let asked = [Arc::new(Mutex::new(Vec::new())), Arc::default()];
+    let mut others = Vec::new();
+    for (n, requests) in [2, 3].into_iter().zip(&asked) {
+        let other = peer_with(
+            &net,
+            n,
+            false,
+            None,
+            window,
+            Arc::new(Info("other")),
+            Vec::new(),
+            Intercept::Record(requests.clone()),
+        )
+        .await;
+        let link = server.mesh.open_pairing().encode();
+        other.core.pair(&link).await.unwrap();
+        others.push(other);
+    }
+    approving::let_in(&others[0].core, &others[1].core).await;
+    let all = || asked.iter().map(|r| rounds(r)).sum::<usize>();
+    let quiet = async || {
+        let mut before = usize::MAX;
+        while std::mem::replace(&mut before, all()) != all() {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        before
+    };
+
+    let chat = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let before = quiet().await;
+    let id = aitvaras_model::ChatId(chat.parse().unwrap());
+    let stream = async |until: Duration| {
+        let end = tokio::time::Instant::now() + until;
+        while tokio::time::Instant::now() < end {
+            for change in [
+                Change::Chat(id),
+                Change::Chats,
+                Change::Activity,
+                Change::Approvals,
+                Change::Usage,
+                Change::Agents,
+            ] {
+                server.core.store().announce(change);
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    };
+    stream(Duration::from_secs(3)).await;
+    assert_eq!(all() - before, 0, "rounds started by a streamed answer");
+
+    // While it goes on, what is synced doesn't wait for the next tick.
+    let web = aitvaras_model::settings::id::WEB_ACCESS;
+    let changed = async {
+        let set = server.core.set_setting(web, None, Some("false"), None);
+        set.await.unwrap();
+        for other in &others {
+            eventually_within(Duration::from_secs(3), "the setting", || {
+                let read = |c: &_| aitvaras_store::settings::value(c, web, None);
+                other.core.store().read(read).unwrap() == serde_json::json!(false)
+            })
+            .await;
+        }
+    };
+    tokio::select! {
+        () = changed => {}
+        () = stream(Duration::from_secs(20)) => panic!("the setting never arrived"),
+    }
+    let before = quiet().await;
+    server.core.store().announce(Change::Memories);
+    eventually_within(Duration::from_secs(3), "a round for a memory", || {
+        all() >= before + 2
+    })
+    .await;
+}
+
+/// An answer streamed while a round waits for a slow device doesn't make
+/// another one follow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_streamed_during_a_slow_round_starts_no_other() {
+    use aitvaras_store::Change;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer(&net, 1, true, None, window).await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let slow = Arc::new(AtomicU64::new(0));
+    let other = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("other")),
+        Vec::new(),
+        Intercept::Slow(requests.clone(), slow.clone()),
+    )
+    .await;
+    let link = server.mesh.open_pairing().encode();
+    other.core.pair(&link).await.unwrap();
+    let mut before = usize::MAX;
+    while std::mem::replace(&mut before, rounds(&requests)) != rounds(&requests) {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+
+    // A burst of changes makes one round.
+    for _ in 0..3 {
+        server.core.store().announce(Change::Memories);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    before += 1;
+    assert_eq!(rounds(&requests), before);
+
+    slow.store(2000, Ordering::SeqCst);
+    server.core.store().announce(Change::Memories);
+    eventually("the round", || rounds(&requests) == before + 1).await;
+    // More than the store keeps for a listener that is busy.
+    let chat = aitvaras_model::ChatId(uuid::Uuid::from_u128(7));
+    for _ in 0..150 {
+        for _ in 0..20 {
+            server.core.store().announce(Change::Chat(chat));
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    slow.store(0, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(rounds(&requests), before + 1);
+
+    // What changes meanwhile and is synced makes one follow.
+    slow.store(2000, Ordering::SeqCst);
+    server.core.store().announce(Change::Memories);
+    eventually("the round", || rounds(&requests) == before + 2).await;
+    server.core.store().announce(Change::Settings);
+    slow.store(0, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(rounds(&requests), before + 3);
+}
+
+/// The device is back and still takes an older kept message: one sent then
+/// goes out right behind it, not a minute later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_kept_behind_one_being_delivered_goes_out_at_once() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let slow = Arc::new(AtomicU64::new(0));
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        Arc::new(Info("server")),
+        Vec::new(),
+        Intercept::Slow(requests.clone(), slow.clone()),
+    )
+    .await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let _agent = server.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
+    mirror.deliveries.until(|| mirror.window().total >= 1).await;
+
+    net.set_online(device(1), false);
+    assert!(remote.rename_chat(&chat, "Unreachable").await.is_err());
+    // A check that was under way may still mark the server online once: the
+    // send then fails without having reached it, and the next one waits.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = remote.send_message(&chat, "kept-first").await {
+        assert!(matches!(error, CoreError::Unreachable { .. }), "{error}");
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
+    }
+    let arrived = |text: &str| {
+        let requests = requests.lock().unwrap();
+        requests
+            .iter()
+            .any(|body| String::from_utf8_lossy(body).contains(text))
+    };
+    slow.store(700, Ordering::SeqCst);
+    net.set_online(device(1), true);
+    let limit = Duration::from_secs(30);
+    eventually_within(limit, "the first", || arrived("kept-first")).await;
+    // Coming back may itself have asked for one more round, which takes the
+    // second; nothing but the message asks for the third's.
+    remote.send_message(&chat, "kept-second").await.unwrap();
+    eventually_within(limit, "the second", || arrived("kept-second")).await;
+    remote.send_message(&chat, "kept-third").await.unwrap();
+    slow.store(0, Ordering::SeqCst);
+    eventually("the third", || arrived("kept-third")).await;
+}
+
+/// What the user changed just before locking the phone doesn't wait for its
+/// next look.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_change_before_resting_still_goes_out() {
+    let (server, phone, _net) = pair(None, Duration::from_secs(60)).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let web = aitvaras_model::settings::id::WEB_ACCESS;
+    phone
+        .core
+        .set_setting(web, None, Some("false"), None)
+        .await
+        .unwrap();
+    phone.core.set_resting(true);
+    eventually("the server knows", || {
+        let read = |c: &_| aitvaras_store::settings::value(c, web, None);
+        server.core.store().read(read).unwrap() == serde_json::json!(false)
+    })
+    .await;
+}
+
+/// A chat that is deleted takes its notification with it, also while the
+/// phone rests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_device_hears_that_a_chat_is_deleted() {
+    let (server, phone, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = phone.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    agent.emit(aitvaras_agents::AgentEvent::TurnEnded {
+        inputs: Vec::new(),
+        outcome: aitvaras_agents::TurnOutcome::Completed,
+        without_answer: false,
+        fork_point: None,
+    });
+    let finished = aitvaras_viewmodels::ChatState::Finished;
+    eventually("the phone has it", || {
+        chats.get(&chat).is_some_and(|c| c.state == finished)
+    })
+    .await;
+    phone.core.set_resting(true);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let card = server.core.delete_chat(&chat).await.unwrap();
+    server.core.approve(&card, false).await.unwrap();
+    eventually("the chat to go", || chats.get(&chat).is_none()).await;
+}
+
+/// The device was away: asked to look, it has the news when that returns,
+/// without waiting for its own rare tries.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looking_for_devices_brings_the_news_of_a_connection_that_died() {
+    let (server, phone, net) = pair(None, Duration::from_secs(60)).await;
+    let remote = phone.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    chats
+        .deliveries
+        .until(|| chats.deliveries.count() > 0)
+        .await;
+    phone.core.set_resting(true);
+    net.set_online(device(1), false);
+    phone.core.look_for_devices().await;
+    let missed = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Meanwhile")
+        .await
+        .unwrap();
+    net.set_online(device(1), true);
+    phone.core.look_for_devices().await;
+    eventually_within(Duration::from_secs(5), "the news", || {
+        chats.get(&missed).is_some()
+    })
+    .await;
 }

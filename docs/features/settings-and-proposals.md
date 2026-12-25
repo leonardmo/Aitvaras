@@ -87,6 +87,12 @@ the cutoff stay. The activity log records how many entries were cleared.
   notification when the user isn't looking.
 - **One card per request,** however many changes it has, each as old → new.
   The whole card is approved or rejected.
+- **An open proposal is a card that needs the user** like any other in the
+  chat: below the activity panel, counted with the others ("1 of 3"), and the
+  chat says "Needs you". It stays after the turn until it's answered. Once
+  approved or rejected it is gone, on every device and after a restart; the
+  turn's details keep it with the answer. An approved one stays while a server
+  it added still has to be checked and turned on.
 - **A card is always needed.** Full access never skips it. The agent goes on
   meanwhile, an ignored card changes nothing, and a card whose old values
   changed in the meantime has to be reviewed again.
@@ -124,8 +130,8 @@ The gateway offers `aitvaras_read_settings` and
 `aitvaras_propose_configuration`. A proposal belongs to one turn on the
 chat's owning device. It stays in the chat after the turn ends. Repeated
 identical drafts reuse their pending card. An identical rejected draft is
-refused in that chat. The user can reopen the rejected card and allow the
-agent to draft it again.
+refused in that chat. "Allow Proposal Again", on the rejected proposal in the
+turn's details, lets the agent draft it once more.
 
 The native Approve action compares the stored old values in the same writer
 transaction that applies the batch. If a value changed, the card refreshes
@@ -140,12 +146,12 @@ the Mac one Keychain item, so a self-signed update asks once, D32). They
 are available once the app has read that entry with the user's OK; until
 then a server's credential counts as missing and a new one can't be saved. A
 server that uses plaintext HTTP cannot take credentials. An approved server
-starts disabled. Its connection check lists the discovered tools and the
-user can confirm or tighten their marks before turning the server on.
+starts disabled. For a command, the connection check lists the discovered
+tools and the user can confirm or tighten their marks before turning the
+server on. A hosted server connects from its card (next section).
 The app keeps the definition on this device until that review finishes.
 Servers assigned to this device keep their definition and project scope here.
-Servers with a browser sign-in: [agents.md](agents.md#mcp-gateway),
-"Signing in to an MCP server". Forwarding a device's server to other devices
+Forwarding a device's server to other devices
 is tracked in #123.
 
 ## Home and attention
@@ -162,3 +168,70 @@ is tracked in #123.
 - **On this device** (its own page only, never another device's): notifications
   on or off, and their sound. Nothing is posted for the chat the user is
   looking at. Agents can't propose turning them off.
+
+### Connecting a hosted MCP server
+
+"Connect <service>" in a chat, or Add Server in Settings > MCP servers.
+
+1. **One card** shows the name, the whole address, the projects and the
+   devices, and every header value the agent chose. The address is the one
+   really reached: look-alike letters show as `xn--…`. Connect approves exactly
+   that; Not Now rejects it. The agent can't put a key field on it.
+2. **Aitvaras tries the server.** If it wants a sign-in, the card shows the
+   host of the sign-in page in large type and which server gets the access,
+   and Sign In opens the page in the browser. Two clicks on purpose: the host
+   is known only after the server was asked, and nothing opens without a click.
+   How the sign-in works:
+   [agents.md](agents.md#mcp-gateway), "Signing in to an MCP server".
+3. **A key field appears only** if the server has no browser sign-in, or if it
+   failed and the agent named another header for its key. The key goes into
+   this device's secret store. If it doesn't work, the card asks again.
+4. **Connected:** the server turns on by itself, and the card lists its tools.
+   Each tool's mark follows the server's annotations, or the agent's proposal
+   where that is stricter; the agent can't loosen one. A command never turns on
+   by itself. The card stays until the user's next message; after that the
+   proposal is only in the details.
+5. **The agent carries on** in the same chat: a note tells it that the server is
+   connected, once its turn has ended. It waits at most ten minutes and doesn't
+   start a chat the user stopped; there, the tools are ready for the next
+   message.
+
+- **When a sign-in ends or is missing on this Mac,** the tools return an error
+  that says so, and chats whose project uses the server show a card to sign in.
+- **In Settings,** each hosted server has a line for this Mac: Connect, Sign In,
+  the key, Try Again or Sign Out. Every device signs in for itself. Connecting
+  and saving a key are in the activity log. A server whose card still waits in
+  a chat gets its key there.
+- **A chat on another device** needs that device's sign-in; its card says so.
+
+### A project's own list
+
+Some repositories list MCP servers in `.mcp.json`. Chats don't load that
+file. Instead, a chat on this Mac in such a project offers once to look at
+them: Review or Not Now, remembered per project folder on this device.
+
+- **The file is untrusted input.** Reading it adds and starts nothing. Review
+  puts an ordinary card in the chat for each server, for this project on this
+  device only, and approving works as for any other: a command is shown in full
+  and turns on only after a look at its tools.
+- **Read narrowly:** only a regular file in the project's folder, at most 64 KB
+  and 10 servers. A link, a pipe or broken JSON is no offer.
+- **No values from the file.** A card and the database never hold what the file
+  sets for a header or an environment variable. A command's card asks for each
+  variable (empty ones aside), whatever its name. A web server is tried without
+  its key first, as always; one with any other header is left out.
+- **Only plain addresses and arguments,** because the card and the database hold
+  them in full. A server is offered only if each argument is a known flag, a
+  switch, or a plain value: a path, a word, a package or image with its version,
+  a web address without login, query or fragment, or `-e NAME` for a variable the
+  file sets. A flag Aitvaras doesn't know may not have a value
+  (`VALUE_FLAGS` in `repo_servers.rs`). Words such as `key` or `password` and parts
+  that look generated leave the server out, as do SSE and plain HTTP with
+  headers. So some harmless servers aren't offered; an agent can still propose
+  them. Limit: a short password that stands alone or under a harmless name
+  can't be told from other text.
+- **Names** have up to 24 lowercase letters, digits, `-` and `_`, as everywhere.
+  Others, such as `GitHub`, and ones already in use are left out.
+- **Review needs room for all of them** (ten open cards per chat); until then the
+  offer stays.
+- Chats on other devices don't offer it yet.

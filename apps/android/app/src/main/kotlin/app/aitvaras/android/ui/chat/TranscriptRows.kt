@@ -183,7 +183,7 @@ fun RequestCard(
     if (request.risky) CardTone.Risk else CardTone.NeedsYou,
     buildList {
         // Letting two chats talk is another question than running a tool.
-        if (forProject) add(CardButton(if (conversation) "Allow across project" else "Always allow in this project", ButtonKind.Plain) { approve(true) })
+        if (forProject) add(CardButton(if (conversation) "Allow across project" else request.always, ButtonKind.Plain) { approve(true) })
         add(CardButton("Deny", ButtonKind.Secondary) { deny() })
         add(CardButton(if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },

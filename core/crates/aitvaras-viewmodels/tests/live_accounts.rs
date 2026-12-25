@@ -29,8 +29,8 @@ use aitvaras_store::{accounts, agent_models};
 use aitvaras_testkit::record::{CLAUDE_MODEL, CODEX_MODEL};
 use aitvaras_viewmodels::logins::{InstalledLogins, LoginRunner, SignOut};
 use aitvaras_viewmodels::{
-    AgentPick, AgentSource, AgentsListener, AgentsView, ChatAgent, ChatMode, Core, CoreConfig,
-    LoginStage, SignInCli, SignInState,
+    AgentPick, AgentSource, AgentsListener, AgentsView, ChatAgent, ChatMode, Checked, Core,
+    CoreConfig, LoginStage, SignInCli, SignInState,
 };
 use async_trait::async_trait;
 use live_common::{TURN, until};
@@ -62,11 +62,11 @@ impl LoginRunner for OwnOnly {
         }
         self.0.command(cli, account, scratch)
     }
-    async fn check(&self, cli: LoginCli, account: Option<&str>) -> SignInState {
+    async fn check(&self, cli: LoginCli, account: Option<&str>) -> Checked {
         if ours(account) {
             self.0.check(cli, account).await
         } else {
-            SignInState::Unknown
+            SignInState::Unknown.into()
         }
     }
     async fn sign_out(&self, cli: LoginCli, account: Option<&str>) -> SignOut {
@@ -430,7 +430,10 @@ async fn two_accounts(agent: ChatAgent) {
         ChatAgent::Codex => LoginCli::Codex,
     };
     let runner = InstalledLogins::with_env(std::env::vars().collect(), Some(live.root.clone()));
-    assert_eq!(runner.check(cli, Some(b)).await, SignInState::SignedOut);
+    assert_eq!(
+        runner.check(cli, Some(b)).await.state,
+        SignInState::SignedOut
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -181,7 +181,7 @@ private fun well(content: @Composable () -> Unit) = Box(Modifier.clip(RoundedCor
 
 /** A change to settings, servers or permissions an agent asks for (D16). Nothing changes before Approve. */
 @Composable
-private fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView) {
+internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView) {
     // Secrets: only here, until they are sent or the card changes.
     val credentials = remember(proposal.status) { mutableStateMapOf<ProposalFieldView, String>() }
     val inputs = remember(proposal.status) { CardInputs() }
@@ -249,21 +249,37 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
     val marks = remember { mutableStateMapOf<String, ToolMarkKind>() }
     var choosing by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
-    fun submit(picks: List<ProposalToolChoice>?) {
+    val keys = remember(server.keys) { mutableStateMapOf<String, String>() }
+    fun run(work: suspend () -> Unit) {
         working = true
         session.act {
             try {
-                core.reviewProposalServer(proposal, server.id, picks)
+                work()
             } finally {
                 working = false
             }
         }
     }
+    fun submit(picks: List<ProposalToolChoice>?) = run { core.reviewProposalServer(proposal, server.id, picks) }
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         Text(server.name, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
-        when (server.status) {
-            "enabled" -> QuietLine(R.drawable.sym_check_circle, "Server is on")
-            "ready" -> {
+        when {
+            server.status == "enabled" -> QuietLine(R.drawable.sym_check_circle, "Server is on")
+            // Hosted servers turn on by themselves once these are done.
+            server.keys.isNotEmpty() -> {
+                Text("It has no browser sign-in. The key stays on the device the chat runs on.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                for (header in server.keys) SecretField(if (server.keys.size == 1) "Key" else header, keys[header].orEmpty()) { keys[header] = it }
+                AitvarasButton("Connect", kind = ButtonKind.Primary, enabled = !working && server.keys.all { keys[it].orEmpty().isNotBlank() }) {
+                    val entered = server.keys.map { ProposalCredential(server.name, it, keys[it].orEmpty()) }
+                    keys.clear()
+                    run { core.enterServerKey(proposal, server.id, entered) }
+                }
+            }
+            server.needsSignIn -> Text(
+                "Sign in with Aitvaras on the device the chat runs on: Settings, MCP servers.",
+                color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+            )
+            server.status == "ready" -> {
                 if (server.tools.isEmpty()) Text("The server connected and reported no tools.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
                 for (tool in server.tools) WellRow(tool.tool, ToolMarks.title(marks[tool.tool] ?: tool.mark)) { choosing = tool.tool }
                 AitvarasButton("Turn On Server", kind = ButtonKind.Primary, enabled = !working) {
@@ -346,7 +362,7 @@ object HandoverWords {
 
 /** The message waits for the user's choice (transcript-and-cards.md, "Catch-up over budget"). */
 @Composable
-private fun Handover(handover: HandoverView, answer: (HandoverChoice) -> Unit) {
+internal fun Handover(handover: HandoverView, answer: (HandoverChoice) -> Unit) {
     val card = handover.card ?: return
     val from = handover.from.title
     val inputs = remember(card) { CardInputs() }

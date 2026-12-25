@@ -22,12 +22,13 @@ use crate::capability::{CapabilityTable, Feature, Support};
 use crate::error::AgentError;
 use crate::event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
-    Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
-    ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
+    Question, QuestionOption, RateLimit, RequestId, RequestKind, RetryCause, Role, SetupReport,
+    StepStatus, ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
-    GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach, RUN_OUTSIDE_TOOL, SET_CHAT_TITLE_TOOL,
+    GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach, RUN_OUTSIDE_TOOL,
+    RUN_WITH_HOSTS_TOOL, SET_CHAT_TITLE_TOOL,
 };
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
@@ -106,6 +107,12 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         "sandbox": { "enabled": false },
         "useAutoModeDuringPlan": false,
     });
+    if !spec.one_shot {
+        // Without it, thinking arrives as blocks with no text. The panel
+        // shows the summary (chat.md, "Thinking"). A version that doesn't
+        // know the setting ignores it.
+        settings["showThinkingSummaries"] = json!(true);
+    }
     let mut deny = Vec::new();
     if !spec.web {
         deny.push("WebSearch".to_owned());
@@ -120,7 +127,9 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         // Deny wins over any allow rule in the user's or project's
         // settings, so the adapter's own check (`lockdown_allows`) isn't
         // the only one that keeps it out of the Aitvaras chat (D31).
-        deny.push(format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}"));
+        for tool in [RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL] {
+            deny.push(format!("mcp__{GATEWAY_SERVER}__{tool}"));
+        }
     }
     if !deny.is_empty() {
         settings["permissions"]["deny"] = json!(deny);
@@ -634,6 +643,10 @@ impl Agent for ClaudeAdapter {
         self.link.next_event().await
     }
 
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        self.link.last_sign()
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -763,6 +776,7 @@ struct LocalCommand {
 
 #[derive(Debug, Default)]
 struct ClaudeProtocol {
+    compacting: bool,
     edit_hook: Option<Arc<dyn EditHook>>,
     session: Option<String>,
     commands: Vec<CommandInfo>,
@@ -923,6 +937,23 @@ impl ClaudeProtocol {
                     commands: self.commands.clone(),
                     mcp_servers,
                 }));
+            }
+            // The status is null when no answer came at all.
+            Some("api_retry") if self.turn.is_some() || !self.pending.is_empty() => {
+                out.events.push(AgentEvent::Retrying {
+                    cause: if frame["error_status"].is_null() {
+                        RetryCause::Network
+                    } else {
+                        RetryCause::Provider
+                    },
+                });
+            }
+            // "compacting", then null, also when it failed.
+            Some("status") if self.compacting || frame["status"] == "compacting" => {
+                self.compacting = frame["status"] == "compacting";
+                out.events.push(AgentEvent::Compacting {
+                    running: self.compacting,
+                });
             }
             Some("compact_boundary") => {
                 if let Some(turn) = &mut self.turn {
@@ -1453,6 +1484,13 @@ impl Protocol for ClaudeProtocol {
         }))
     }
 
+    fn is_sign(&self, frame: &Value) -> bool {
+        !matches!(
+            frame["type"].as_str(),
+            Some("control_response" | "keep_alive")
+        ) && frame["subtype"] != "api_retry"
+    }
+
     fn on_frame(&mut self, frame: Value, out: &mut Out) {
         if self.refused {
             return;
@@ -1527,12 +1565,14 @@ impl Protocol for ClaudeProtocol {
 const LOCKDOWN_REASON: &str = "Not available in the Aitvaras chat.";
 
 /// Tools the lockdown lets through: Aitvaras's MCP tools (the gateway
-/// applies its own policy) and web search. Never `run_outside_sandbox`,
-/// even if the gateway listed it (D31).
+/// applies its own policy) and web search. Never `run_outside_sandbox` or
+/// `run_with_hosts`, even if the gateway listed them (D31).
 fn lockdown_allows(tool: &str) -> bool {
-    use crate::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
     let gateway = format!("mcp__{GATEWAY_SERVER}__");
-    if tool.strip_prefix(&gateway) == Some(RUN_OUTSIDE_TOOL) {
+    if matches!(
+        tool.strip_prefix(&gateway),
+        Some(RUN_OUTSIDE_TOOL | RUN_WITH_HOSTS_TOOL)
+    ) {
         return false;
     }
     tool.starts_with(&gateway) || tool == "WebSearch"
@@ -1874,5 +1914,22 @@ mod edit_checks {
         frame["request"]["callback_id"] = json!(EDIT_HOOK);
         frame["request"]["subtype"] = json!("can_use_tool");
         assert!(protocol.advisory(&frame).is_none());
+    }
+
+    #[test]
+    fn only_news_of_the_work_is_a_sign_of_life() {
+        let is_sign = |frame: Value| ClaudeProtocol::default().is_sign(&frame);
+        for quiet in [
+            json!({ "type": "control_response", "response": {} }),
+            json!({ "type": "keep_alive" }),
+            json!({ "type": "system", "subtype": "api_retry", "error_status": 529 }),
+        ] {
+            assert!(!is_sign(quiet.clone()), "{quiet}");
+        }
+        assert!(is_sign(json!({ "type": "stream_event" })));
+        // A subagent's step has no event.
+        assert!(is_sign(
+            json!({ "type": "assistant", "parent_tool_use_id": "t" })
+        ));
     }
 }

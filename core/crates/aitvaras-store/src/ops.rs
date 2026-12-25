@@ -105,17 +105,7 @@ pub struct Op {
 impl Op {
     fn change(&self) -> Change {
         match (self.kind, self.field.as_str()) {
-            (
-                EntityKind::ToolMark,
-                field::MESH_ID
-                | field::PAIRED_MS
-                | field::REVOKED_MS
-                | field::KNOWN
-                | field::REPLACED_BY
-                | field::ADDRS
-                | field::SIGNED
-                | field::REMOVED_BY,
-            ) => Change::Devices,
+            (EntityKind::ToolMark, name) if field::OF_DEVICES.contains(&name) => Change::Devices,
             (
                 EntityKind::ToolMark,
                 field::SETTING | field::SETTING_PROJECT | field::SETTING_VALUE,
@@ -128,6 +118,17 @@ impl Op {
 
 /// Field names. Kept in one place so a typo can't create a second field.
 pub(crate) mod field {
+    /// The fields of device records ([`crate::devices`]).
+    pub const OF_DEVICES: [&str; 8] = [
+        MESH_ID,
+        PAIRED_MS,
+        REVOKED_MS,
+        KNOWN,
+        REPLACED_BY,
+        ADDRS,
+        SIGNED,
+        REMOVED_BY,
+    ];
     pub const DELETED: &str = "deleted";
     pub const NAME: &str = "name";
     pub const CREATED_MS: &str = "createdMs";
@@ -144,6 +145,10 @@ pub(crate) mod field {
     pub const RUNS_ON: &str = "runsOn";
     pub const MIRRORS: &str = "mirrors";
     pub const INSTRUCTIONS: &str = "instructions";
+    /// The icon the user chose, and the one an agent picked. Two fields, so
+    /// an agent's pick on one device never beats the user's on another.
+    pub const GLYPH: &str = "glyph";
+    pub const GLYPH_PICKED: &str = "glyphPicked";
     pub const MESH_ID: &str = "meshId";
     pub const PAIRED_MS: &str = "pairedMs";
     pub const REVOKED_MS: &str = "revokedMs";
@@ -378,6 +383,7 @@ impl WriteCtx<'_> {
             return Err(StoreError::Refused("General can't be deleted"));
         }
         self.local_op(EntityKind::Project, id.0, field::DELETED, Value::Bool(true))?;
+        crate::drafts::forget(self, crate::drafts::Place::NewChat(id))?;
         crate::memory::trash_project(self, id)
     }
 
@@ -428,6 +434,25 @@ impl WriteCtx<'_> {
             field::INSTRUCTIONS,
             Value::from(instructions),
         )?;
+        Ok(())
+    }
+
+    /// Sets the project's icon, a name of the design set (empty: Aitvaras
+    /// picks one). The caller checks the name.
+    pub fn set_project_glyph(&mut self, id: ProjectId, glyph: &str) -> Result<(), StoreError> {
+        self.project_glyph(id, field::GLYPH, glyph)
+    }
+
+    /// Stores the icon an agent picked. The user's own stays in front.
+    pub fn pick_project_glyph(&mut self, id: ProjectId, glyph: &str) -> Result<(), StoreError> {
+        self.project_glyph(id, field::GLYPH_PICKED, glyph)
+    }
+
+    fn project_glyph(&mut self, id: ProjectId, field: &str, glyph: &str) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        self.local_op(EntityKind::Project, id.0, field, Value::from(glyph))?;
         Ok(())
     }
 
@@ -688,6 +713,39 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
     Ok(settings)
 }
 
+/// A project's stored icons; empty and unreadable ones count as none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectGlyphs {
+    pub chosen: Option<String>,
+    pub picked: Option<String>,
+}
+
+pub fn project_glyphs(conn: &Connection, id: ProjectId) -> Result<ProjectGlyphs, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
+         AND field IN (?2, ?3)",
+    )?;
+    let mut rows = statement.query(params![
+        id.0.as_bytes().as_slice(),
+        field::GLYPH,
+        field::GLYPH_PICKED
+    ])?;
+    let mut glyphs = ProjectGlyphs::default();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let value: String = row.get(1)?;
+        let glyph = serde_json::from_str::<String>(&value)
+            .ok()
+            .filter(|glyph| !glyph.is_empty());
+        if name == field::GLYPH {
+            glyphs.chosen = glyph;
+        } else {
+            glyphs.picked = glyph;
+        }
+    }
+    Ok(glyphs)
+}
+
 /// Names the devices of a mirror setting by the keys they use now.
 fn follow_keys(conn: &Connection, setting: &mut MirrorSetting) -> Result<(), StoreError> {
     if let MirrorSetting::Selected { devices: named } = setting {
@@ -857,4 +915,45 @@ pub(crate) fn device_from(bytes: &[u8]) -> Result<u128, StoreError> {
 
 pub(crate) fn uuid_from(bytes: &[u8]) -> Result<Uuid, StoreError> {
     Uuid::from_slice(bytes).map_err(|_| StoreError::Corrupt("id is not 16 bytes".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every operation is for the other devices too, so whatever it
+    /// announces has to start a round with them.
+    #[test]
+    fn every_operation_announces_a_synced_change() {
+        let marks = field::OF_DEVICES.into_iter().chain([
+            field::SETTING,
+            field::SETTING_PROJECT,
+            field::SETTING_VALUE,
+            field::LINK_ON,
+        ]);
+        let kinds = [
+            EntityKind::Project,
+            EntityKind::Grant,
+            EntityKind::McpServer,
+            EntityKind::McpServerProject,
+            EntityKind::ToolMark,
+            EntityKind::Memory,
+        ];
+        let any = kinds.into_iter().map(|kind| (kind, "name"));
+        for (kind, name) in any.chain(marks.map(|name| (EntityKind::ToolMark, name))) {
+            let op = Op {
+                id: Uuid::nil(),
+                ts: Timestamp {
+                    wall_ms: 0,
+                    counter: 0,
+                    device: DeviceId(0),
+                },
+                kind,
+                entity: Uuid::nil(),
+                field: name.to_owned(),
+                value: Value::Null,
+            };
+            assert!(op.change().is_synced(), "{kind:?} {name}");
+        }
+    }
 }

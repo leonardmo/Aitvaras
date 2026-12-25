@@ -141,7 +141,7 @@ issues from that app that are still wanted.
   exception is the Aitvaras chat, which sits above all projects
   ([dispatcher.md](dispatcher.md)). With nothing
   selected, Chat shows an empty transcript and a ready composer. The first
-  Send creates the chat, so abandoned drafts leave nothing behind.
+  Send creates the chat, so an abandoned draft never leaves an empty one.
 - **Sidebar.** Projects and their chats share one list.
   - Each project shows its five most recent chats, plus every running or
     waiting one, with Show more / Show less.
@@ -181,12 +181,22 @@ issues from that app that are still wanted.
 - **Titles.** On first Send, a placeholder from the first meaningful words
   appears. The chat's own model replaces it: its first turn's instructions
   ask it to call the gateway tool `aitvaras_set_title` once, with a 2–4 word
-  title and a glyph name (`design/components/shell-and-sidebar.md`). No
-  separate model runs for titles, local or cloud.
-  - The call needs no card; it changes only the chat's own label.
+  title and a glyph name (`design/components/shell-and-sidebar.md`).
+  - **An agent can skip the call,** so after a turn that left the chat
+    unnamed Aitvaras names it, by what it turned out to be about: it asks the
+    chat's own agent once more, on the chat's model, in a run without tools
+    that gets only the messages as data. Without a usable answer (offline, a limit, a small local
+    model) the words used most name the chat, with no model at all. This is
+    the only separate run for titles, and a chat that has a name never
+    causes one.
+  - The call needs no card. It changes the chat's own label and, where the
+    project has no icon of its own yet, that icon.
   - The tool is scoped to the chat and the first meaningful user message.
     A command or attachment alone leaves the title at "New chat" until
-    there is text to use. If the agent never calls it, the placeholder stays.
+    there is text to use, from the user or in the agent's answer. After a turn that failed or was stopped, Aitvaras
+    names the chat at the end of the next one.
+  - A title or glyph the user sets while the chat is being named stays.
+  - No chat has the folder glyph, which would look like a project.
   - Once set, title and glyph don't change on their own. A rename by the user
     always wins. The user can rename from the sidebar or send
     `/rename <request>` to let the agent choose a new title and glyph.
@@ -301,6 +311,13 @@ issues from that app that are still wanted.
     of what such a call does. Reads run, and a tool marked destructive or
     always asking gets its card without a review. The agents' other native
     tools ask as before.
+  - A command that needs a host the sandbox keeps closed comes through the
+    gateway's `run_with_hosts` (D31). In Auto the reviewer judges command and
+    hosts together; sending data, running a download and D30's fixed list are
+    cards by fixed rules, and with web access off every one is. In Ask each is a card titled "Run a command with
+    access to <host>", with "Always allow this host" in place of "Always allow
+    in this project": it opens the host for the project's commands, and the
+    next `run_with_hosts` still asks.
   - While the reviewer runs, the call's row says "Reviewing" with the stage
     (quick check, then taking a closer look) and the time so far, and the
     chat isn't waiting for the user: only a block's card makes it wait. A
@@ -424,8 +441,9 @@ issues from that app that are still wanted.
     limit in the message: 100 MB for any file, 64 MB and 64 megapixels for
     an image.
   - **Cleanup.** Deleting a chat deletes its attachments. Attached but
-    never sent: removed when taken off the message, and at the next start.
-    Archived chats keep theirs, like their transcript.
+    never sent: removed when taken off the message, and at the next start
+    unless a draft has them. Archived chats keep theirs, like their
+    transcript.
   - Attachments enter the chat's folder when its owner queues or starts the
     message. A queued file survives a restart and is removed if the message
     is deleted. Retry uses the attachments from the original message.
@@ -455,15 +473,60 @@ issues from that app that are still wanted.
     cannot take over a chat that has attachments.
 - Dictation and voice mode are in [voice-and-meetings.md](voice-and-meetings.md).
 
+### Drafts
+
+What is written and not sent yet belongs to its chat, with its attached files.
+
+- **One per chat**, and one per project for a new chat. Switching away keeps
+  it, switching back shows it again; a chat without one has an empty field.
+  A chat's copy from another device and the chat itself share one, and a
+  chat that moves keeps it.
+- **Only a sent message leaves its draft.** One that fails stays in its chat
+  with its files, also when another chat is open by then. What was typed
+  while it went out stays too; while a new chat starts, it goes along into
+  that chat's field. Emptying the field removes the draft.
+- **Kept across closing and updating the app.** The core stores drafts within
+  a second of a change, on leaving the chat and on quitting. A file that was
+  refused isn't kept.
+- **Only on the device they are typed on**: in its database, never synced,
+  in a copy, moved along with a chat or logged. (Syncing them is a later
+  idea.)
+- **Archiving** a chat keeps its draft. **Deleting** a chat or project
+  deletes its draft and the draft's files, also when another device deleted
+  it, as soon as this one hears of it.
+- The sidebar shows a pencil on a chat with a draft.
+
+The Mac app does all of this. The Android app keeps one text per chat only
+while it runs.
+
 ## Turns, activity and cards
 
-- **Live work is visual and calm:**
-  - a step list (from the agent's plan/todo events),
-  - one activity panel per turn with the latest tool call and counts,
-  - an inline terminal for the running command,
-  - result cards for finished work.
-  Final answers and approval cards stay directly visible. Nothing jumps,
-  flashes or steals focus. Reduce Motion is respected.
+- **A turn is easy to read.** The chat holds only the user's messages, what
+  needs the user, a summary and the answer. The rest is one click away.
+  - **While the agent works,** one activity panel is always at the end of the
+    chat: the step list, the current action (an inline terminal for a
+    command), the progress and the time. Commands, searches and results are
+    not rows in the chat; they're in the turn's **details**, closed until the
+    user opens them from the panel. The agent's short messages in between go
+    there too, and show in the panel as what it does now.
+  - **What needs the user** (approvals, questions, plans, configuration
+    proposals) is directly below the panel, at the most recent place. When
+    several wait, each says "1 of 3". An answered card moves into the details,
+    with the answer. A proposal still open when the turn ends stays at the end
+    of the chat until it's answered, and the chat keeps saying "Needs you".
+  - **After the turn** the panel becomes a short summary: what was done, which
+    files changed with + and − lines, what was checked, what is open. The
+    answer follows below it.
+  - **Facts come from Aitvaras, words from the agent.** Files, lines, checks,
+    commands and the time are read from the calls; the agent writes two or
+    three sentences, the "Finished:" paragraph, which shows only in the
+    summary. There is no extra model call. What isn't known isn't claimed: a
+    test whose result can't be told is never "passed".
+  - **Steps are the agent's.** Aitvaras asks it for a step list on longer
+    tasks and never invents one. Without one the panel shows the current
+    action alone.
+  - Nothing jumps, flashes or steals focus. Reduce Motion is respected. Look
+    and behavior: `design/components/activity-panel.md`.
 - **Approval cards** show the full request and reason, with Allow once,
   Always allow in this project, and Deny. They wait until answered (D14).
   Plans and questions from agents render as their own cards.
@@ -562,13 +625,36 @@ issues from that app that are still wanted.
   from other devices and chats running elsewhere have no file here: the
   core names no file for their tool rows and panels, so
   their paths stay text. Diffs stay in the Changes view.
+- **Thinking.** Aitvaras asks both CLIs for summaries of the model's thinking,
+  since neither sends any otherwise (Claude Code: `showThinkingSummaries`;
+  Codex: `model_reasoning_summary="auto"`, its models default to none). Claude
+  writes sentences, Codex short headings. The panel shows them while the agent
+  thinks, and the last calls with their results when none come: a model may
+  answer without thinking. Background jobs don't ask.
+- **Is it really working?** A running turn that doesn't get on says so in its
+  panel, in the sidebar and, when it lasts 2 minutes, in one notification.
+  - **Silence** under 2 minutes looks like work: no time, no hint. From then
+    on the animation stops, the panel turns orange and counts: "No sign of life
+    for 2:14". The only button is **Stop and continue**: it ends the turn and
+    its agent process, which may hang, and goes on in the same session. A
+    message the agent never took is sent again instead, and a handover
+    summary is asked for again. The user's own Stop in between wins.
+  - Anything the CLI sends is a sign of life, also what the chat doesn't show.
+    The next one turns the panel back to normal by itself.
+  - **Not silence:** a running command (from 10 seconds on, its running time
+    shows beside its name), a card that waits for the user, the Auto reviewer,
+    a compaction, and the time the device sleeps.
+  - **What the agent's CLI knows shows at once:** "No network. Waiting to
+    reconnect" and "Anthropic isn't responding, retrying" (or OpenAI). Both
+    CLIs report each retry (Claude Code as `api_retry`, Codex as an `error`
+    with `willRetry`) and go on by themselves, so there is no button. A retry
+    is no sign of life. An agent process that ends is "Stopped unexpectedly",
+    with Retry.
+  - **Aitvaras never stops a silent turn by itself.**
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
   Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details
   copies only the category). An agent process that ends without a word is
-  Connection lost, too.
-  - **A silent agent:** after 3 minutes without any output, and with no card
-    waiting, the turn shows "No output for 3:04", counting up, beside Stop. It
-    isn't stopped by itself: a long build says nothing either.
+  "Stopped unexpectedly".
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
   - **Retry** resends what the stopped turn started with: the user's

@@ -133,6 +133,12 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "retrySignInCheck"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "setAccess",
       "device": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
       "allowed": true

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use aitvaras_model::{MirrorSetting, Project, ProjectId, RunsOn, StorageMode};
-use aitvaras_store::{Change, Store, StoreError, chats, ops};
+use aitvaras_store::{Change, Store, StoreError, chats, drafts, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::chats::ChatMode;
@@ -41,6 +41,15 @@ pub struct ProjectRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub links: Vec<crate::ProjectLink>,
+    /// Its icon, a name of the design set. Empty from an older peer: the
+    /// app shows a folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub glyph: String,
+    /// The user chose the icon; otherwise Aitvaras picked it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub glyph_chosen: bool,
 }
 
 /// A project as the project page creates it: everything at once, so a
@@ -182,6 +191,8 @@ impl From<&Project> for ProjectRow {
             mirrors: Some(ProjectMirrors::AllDevices),
             instructions: String::new(),
             links: Vec::new(),
+            glyph: aitvaras_tools::glyphs::unset(project).to_owned(),
+            glyph_chosen: false,
         }
     }
 }
@@ -236,6 +247,7 @@ impl Screen for ProjectsScreen {
                 .iter()
                 .map(|project| {
                     let settings = ops::project_settings(conn, project.id)?;
+                    let glyph = aitvaras_tools::glyphs::of_project(conn, project)?;
                     Ok(ProjectRow {
                         folder: chats::folder(conn, project.id)?,
                         mode: Some(chats::project_mode(conn, project.id)?.into()),
@@ -244,6 +256,8 @@ impl Screen for ProjectsScreen {
                         mirrors: Some(settings.mirrors.into()),
                         instructions: settings.instructions,
                         links: crate::links::of(conn, project.id)?,
+                        glyph: glyph.name.to_owned(),
+                        glyph_chosen: glyph.chosen,
                         ..ProjectRow::from(project)
                     })
                 })
@@ -322,6 +336,7 @@ impl ProjectDeletion {
 #[derive(Debug)]
 struct DeleteProject {
     store: Store,
+    chats: Arc<aitvaras_chat::ChatService>,
     preview: Arc<ProjectDeletion>,
     definition: aitvaras_model::ToolDefinition,
 }
@@ -341,7 +356,8 @@ impl aitvaras_model::Tool for DeleteProject {
         _: serde_json::Value,
     ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
         let preview = Arc::clone(&self.preview);
-        self.store
+        let drafted = self
+            .store
             .write(move |ctx| {
                 let current = ProjectDeletion::load(ctx.conn(), preview.project)?;
                 if current != *preview {
@@ -349,7 +365,10 @@ impl aitvaras_model::Tool for DeleteProject {
                         "The project or its memory list changed. Reopen Delete Project to check the new count.",
                     ));
                 }
-                ctx.delete_project(preview.project)
+                let place = drafts::Place::NewChat(preview.project);
+                let drafted = drafts::forget(ctx, place)?;
+                ctx.delete_project(preview.project)?;
+                Ok(drafted)
             })
             .await
             .map_err(|error| {
@@ -360,6 +379,7 @@ impl aitvaras_model::Tool for DeleteProject {
                 };
                 aitvaras_model::ToolError::Failed(message.into())
             })?;
+        self.chats.discard_attachments(drafted).await;
         Ok(aitvaras_model::ToolOutput {
             summary: self.preview.summary(),
             detail: None,
@@ -397,6 +417,7 @@ impl crate::Core {
         let invocation = InvocationId::new(store.ids().as_ref());
         let tool = Arc::new(DeleteProject {
             store,
+            chats: self.chats().clone(),
             preview,
             definition: ToolDefinition {
                 name: "project.delete".into(),

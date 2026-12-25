@@ -215,6 +215,7 @@ pub mod id {
     pub const UPDATES_AUTOMATIC: &str = "device.updates.automatic";
     pub const NOTIFICATIONS: &str = "device.notifications";
     pub const NOTIFICATIONS_SOUND: &str = "device.notifications.sound";
+    pub const STAY_CONNECTED: &str = "device.stayConnected";
     pub const NETWORK_ADDRESSES: &str = "device.network.addresses";
     pub const NETWORK_PORT: &str = "device.network.port";
     pub const UPDATES_KEEP_VERSION: &str = "device.updates.keepVersion";
@@ -337,6 +338,22 @@ const MODE: SettingDef = SettingDef {
     ..BASE
 };
 
+/// Only phones have it: a computer's app keeps running by itself. Shown and
+/// stored nowhere else.
+pub const STAY_CONNECTED: SettingDef = SettingDef {
+    id: id::STAY_CONNECTED,
+    name: "Stay connected in the background",
+    hint: "Without it, notifications stop soon after you leave the app.",
+    search: &["battery", "background", "notifications", "connection"],
+    value: ValueType::Bool,
+    default: DefaultValue::Bool(true),
+    place: NOTIFY,
+    kind: SettingKind::ThisDevice,
+    // An agent must not be able to keep its approval cards from arriving.
+    class: SettingClass::UserOnly,
+    ..BASE
+};
+
 /// Every setting. Order is the order on each page.
 pub const REGISTRY: &[SettingDef] = &[
     AGENT,
@@ -441,6 +458,8 @@ pub const REGISTRY: &[SettingDef] = &[
         class: SettingClass::UserOnly,
         ..BASE
     },
+    #[cfg(target_os = "android")]
+    STAY_CONNECTED,
     SettingDef {
         id: id::NOTIFICATIONS_SOUND,
         name: "Play a sound",

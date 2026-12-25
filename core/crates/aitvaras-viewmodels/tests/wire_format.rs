@@ -229,9 +229,24 @@ async fn chat_patches_as_json() {
                         before: "system".into(),
                         after: "dark".into(),
                         warning: None,
+                        connect: Some(aitvaras_viewmodels::proposals::ProposalConnectView {
+                            name: "tracker".into(),
+                            address: "https://mcp.example.com/mcp".into(),
+                            scope: "This project".into(),
+                            location: "this device".into(),
+                            headers: vec!["X-Region: eu".into()],
+                        }),
                     }],
                     fields: Vec::new(),
-                    servers: Vec::new(),
+                    servers: vec![aitvaras_viewmodels::proposals::ProposalServerView {
+                        id: "00000000-0000-0000-0000-00000000000b".into(),
+                        name: "tracker".into(),
+                        status: "unchecked".into(),
+                        tools: Vec::new(),
+                        hosted: true,
+                        needs_sign_in: false,
+                        keys: vec!["Authorization".into()],
+                    }],
                 }],
                 queue_paused: false,
                 automation_paused: false,
@@ -278,6 +293,7 @@ async fn chat_patches_as_json() {
                 queue_paused: true,
                 automation_paused: false,
                 stop: Some(StopActions {
+                    reason: "Usage limit reached".into(),
                     after_seq: 41,
                     can_retry: true,
                     usage_limit: Some(UsageLimitOptions {
@@ -395,6 +411,9 @@ fn remote_messages_as_json() {
                 account: "codex@ab12".into(),
                 name: "Office".into(),
             },
+        },
+        AppMessage::Action {
+            action: Action::RetrySignInCheck,
         },
         AppMessage::Action {
             action: Action::SetAccess {
@@ -624,6 +643,7 @@ fn remote_messages_as_json() {
                 title: "Codex (Work)".into(),
                 name: "Work".into(),
                 state: SignInState::SignedIn,
+                problem: None,
                 version: Some("1.2.3".into()),
                 models: vec![],
             }],
@@ -640,6 +660,7 @@ fn remote_messages_as_json() {
                 cli: SignInCli::Codex,
                 title: "Codex".into(),
                 state: SignInState::SignedOut,
+                problem: None,
             }],
             logins: vec![LoginRow {
                 account: None,
@@ -696,6 +717,8 @@ fn older_project_rows_leave_mode_unspecified() {
     });
     let row: aitvaras_viewmodels::ProjectRow = serde_json::from_value(old).unwrap();
     assert_eq!(row.mode, None);
+    // The app shows a folder then.
+    assert!(row.glyph.is_empty() && !row.glyph_chosen);
 }
 
 /// A device one minor version older (same protocol major) sends chats and

@@ -7,6 +7,7 @@ pub mod history;
 mod live_setup;
 #[cfg(test)]
 mod live_workers;
+pub mod mcp_connect;
 pub mod presence;
 pub mod workers;
 
@@ -29,7 +30,9 @@ use aitvaras_model::{
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
 use aitvaras_store::accepted::{self, DeviceRole};
-use aitvaras_store::{SharedClock, Store, StoreConfig, StoreError, activity, devices, memory};
+use aitvaras_store::{
+    Change, SharedClock, Store, StoreConfig, StoreError, activity, devices, drafts, memory,
+};
 use aitvaras_sync::SystemClock;
 use aitvaras_tools::devices::DevicesTool;
 use aitvaras_tools::memory::MemoryTool;
@@ -43,7 +46,9 @@ use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
 use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
-use crate::chats::{ChatAgent, ChatMode, ChatModel, ChatsListener, ChatsScreen};
+use crate::chats::{
+    ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPlace,
+};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
 use crate::folders::{
@@ -253,7 +258,7 @@ pub struct Core {
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
     chats: Arc<ChatService>,
     /// The MCP gateway every chat launch gets its tools through.
-    mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
+    pub(crate) mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
     device_secrets: Option<Arc<crate::DeviceSecrets>>,
     gateway: Option<Arc<Gateway>>,
     runtime: Handle,
@@ -503,6 +508,13 @@ impl Core {
             })
             .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
         let installed_agents = matches!(&config.agents, AgentSource::Installed);
+        let new_gateway = || {
+            Arc::new(Gateway::new(
+                store.clone(),
+                engine.clone(),
+                mcp_secrets.clone(),
+            ))
+        };
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
@@ -527,11 +539,7 @@ impl Core {
                     launcher = launcher.with_profile(profile, model);
                 }
                 if let Some(helper) = config.gateway_helper {
-                    let running = Arc::new(Gateway::new(
-                        store.clone(),
-                        engine.clone(),
-                        mcp_secrets.clone(),
-                    ));
+                    let running = new_gateway();
                     let dir = state_dir.clone().unwrap_or_default().join("gateway");
                     launcher = launcher.with_gateway(Arc::new(ChatGateway::new(
                         running.clone(),
@@ -546,7 +554,12 @@ impl Core {
             AgentSource::Custom {
                 launcher,
                 input_ids,
-            } => (launcher, input_ids),
+            } => {
+                // Its agents don't reach it, but its servers and sign-ins
+                // work.
+                gateway = config.gateway_helper.map(|_| new_gateway());
+                (launcher, input_ids)
+            }
         };
         // Agents of General's projects read their folders inside the
         // state folder, so files from there may be attached.
@@ -567,6 +580,26 @@ impl Core {
         // shows as gone. A repository that can't be read now is checked
         // again before each turn and git action, so this never blocks.
         let _ = chats.reconcile_worktrees().await;
+        // A project deleted on another device takes its draft along here.
+        {
+            let chats = Arc::downgrade(&chats);
+            let mut changes = store.subscribe();
+            tokio::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    match changes.recv().await {
+                        Ok(Change::Projects) | Err(RecvError::Lagged(_)) => {}
+                        Ok(_) => continue,
+                        Err(RecvError::Closed) => return,
+                    }
+                    let Some(chats) = chats.upgrade() else {
+                        return;
+                    };
+                    // Tried again at the next start.
+                    let _ = chats.prune_drafts().await;
+                }
+            });
+        }
         // The Model chip's lists (#282): read at start and again every few
         // minutes, so a CLI installed, updated or signed in while the
         // device runs shows up (a server runs for weeks). A read only
@@ -672,6 +705,7 @@ impl Core {
             }
         }
         core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
+        core.finish_sign_ins();
         core.start_mail();
         core.start_workers();
         core.keep_memories_tidy();
@@ -1362,6 +1396,34 @@ impl Core {
         Ok(me)
     }
 
+    /// The app went off the screen for a while (`true`) or is back. While
+    /// it's away this device only hears what can become a notification, and
+    /// its devices send it as little as they can. Does nothing before
+    /// [`Core::connect_devices`].
+    pub fn set_resting(&self, resting: bool) {
+        let Some(mesh) = self.link.get() else { return };
+        if mesh.client.set_resting(resting) && !resting {
+            let (client, mirrorer) = (mesh.client.clone(), mesh.mirrorer.clone());
+            self.runtime.spawn(async move {
+                client.wake_up().await;
+                mirrorer.kick();
+            });
+        }
+    }
+
+    /// Finds out now which devices are there and what changed on them, for
+    /// after a sleep or a change of network. Returns when they answered,
+    /// after about 12 s at the latest.
+    pub async fn look_for_devices(&self) {
+        let Some(mesh) = self.link.get() else { return };
+        let (client, mirrorer) = (mesh.client.clone(), mesh.mirrorer.clone());
+        let look = self.runtime.spawn(async move {
+            client.look_now().await;
+            mirrorer.kick();
+        });
+        let _ = look.await;
+    }
+
     /// This device's key from `secrets`, made on first use. Finishes a
     /// change of keys that broke off, and remembers `secrets` for the next
     /// one. `peers_file` is the one [`MeshSetup`] gets.
@@ -1927,6 +1989,12 @@ impl Core {
         self.logins.cancel(login, &self.store.device_hex()).await
     }
 
+    /// Asks the CLIs again after a check that couldn't tell. The rows show
+    /// the answer.
+    pub fn retry_sign_in_check(&self) {
+        self.logins.retry(&self.runtime);
+    }
+
     /// This device's accounts, with each sign-in asked for now. A CLI that
     /// doesn't answer `within` this time shows its last known state.
     pub async fn check_accounts(
@@ -2224,18 +2292,11 @@ impl Core {
             let id = id.to_owned();
             self.runtime.spawn(async move {
                 if let Ok(proposal) = core.load_proposal(&id).await {
-                    let checks = proposal.servers.iter().map(|server| {
-                        crate::proposals::review_server(
-                            &core,
-                            gateway.clone(),
-                            proposal.clone(),
-                            server.id,
-                            None,
-                        )
-                    });
                     // A slow server does not hold up the approval response.
-                    for check in checks {
-                        let _ = check.await;
+                    for server in &proposal.servers {
+                        let _ = core
+                            .check_proposed(gateway.clone(), proposal.id, server.id)
+                            .await;
                     }
                 }
             });
@@ -2306,7 +2367,7 @@ impl Core {
     }
 
     pub async fn review_proposal_server(
-        &self,
+        self: &Arc<Self>,
         proposal: &str,
         server: &str,
         picks: Option<Vec<crate::proposals::ProposalToolChoice>>,
@@ -2314,7 +2375,11 @@ impl Core {
         let proposal = self.load_proposal(proposal).await?;
         let server = uuid::Uuid::parse_str(server).map_err(|_| CoreError::not_found("server"))?;
         let gateway = self.running_gateway()?;
-        crate::proposals::review_server(self, gateway, proposal, server, picks).await
+        let Some(picks) = picks else {
+            return self.check_proposed(gateway, proposal.id, server).await;
+        };
+        let step = crate::proposals::ServerStep::turn_on(picks)?;
+        crate::proposals::review_server(self, gateway, proposal, server, step).await
     }
 
     pub fn subscribe_projects(&self, listener: Arc<dyn ProjectsListener>) -> Subscription {
@@ -2873,7 +2938,10 @@ impl Core {
         let (_keep, request) = watch::channel(());
         spawn(
             &self.runtime,
-            ChatsScreen { listener },
+            ChatsScreen {
+                service: self.chats.clone(),
+                listener,
+            },
             self.store.clone(),
             request,
             self.frame,
@@ -3328,6 +3396,44 @@ impl Core {
         Ok(self.chats.discard_attachment(id).await?)
     }
 
+    /// Every message not sent yet on this device (chat.md, "Drafts"): one
+    /// per chat, wherever it runs, and one per project for a new chat.
+    pub async fn drafts(&self) -> Result<Vec<ChatDraft>, CoreError> {
+        let drafts = self.chats.drafts().await?;
+        Ok(drafts
+            .into_iter()
+            .map(|draft| ChatDraft {
+                place: draft.place.into(),
+                text: draft.text,
+                attachments: draft
+                    .attachments
+                    .iter()
+                    .map(|staged| self.staged_view(staged))
+                    .collect(),
+            })
+            .collect())
+    }
+
+    /// Keeps the text and the staged attachments (their IDs) of a message
+    /// not sent yet; an empty one is removed. Stays on this device. Nothing
+    /// is kept for a chat or project that was deleted.
+    pub async fn save_draft(
+        &self,
+        place: DraftPlace,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let place = match place {
+            DraftPlace::Chat { id } => drafts::Place::Chat(chat_id(&id)?),
+            DraftPlace::NewChat { project: None } => drafts::Place::NewChat(ProjectId::GENERAL),
+            DraftPlace::NewChat { project: Some(id) } => {
+                drafts::Place::NewChat(id.parse().map_err(|_| CoreError::not_found("project"))?)
+            }
+        };
+        let attachments = attachment_ids(&attachments)?;
+        Ok(self.chats.save_draft(place, text, attachments).await?)
+    }
+
     pub(crate) fn staged_view(&self, staged: &aitvaras_agents::AttachmentRef) -> AttachmentView {
         let path = self.chats.attachments().staged_file(staged);
         AttachmentView::new(staged, path)
@@ -3585,6 +3691,27 @@ impl Core {
         let name = project_name(name)?;
         self.store
             .write(move |ctx| ctx.rename_project(project, &name))
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the project's icon on every device; `None` lets Aitvaras pick.
+    pub async fn set_project_glyph(
+        &self,
+        project: &str,
+        glyph: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let glyph = match glyph {
+            None => "",
+            Some(name) => {
+                aitvaras_tools::glyphs::known(name).ok_or_else(|| CoreError::Invalid {
+                    message: "That icon isn't in the set.".into(),
+                })?
+            }
+        };
+        self.store
+            .write(move |ctx| ctx.set_project_glyph(project, glyph))
             .await?;
         Ok(())
     }
@@ -4169,6 +4296,21 @@ impl RemoteDevice {
             proposal,
             server,
             picks,
+        })
+        .await
+    }
+
+    /// Sent directly like a decision's credentials, never queued.
+    pub async fn enter_server_key(
+        &self,
+        proposal: String,
+        server: String,
+        keys: Vec<crate::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::EnterServerKey {
+            proposal,
+            server,
+            keys,
         })
         .await
     }
@@ -4804,6 +4946,10 @@ impl RemoteDevice {
             code: code.to_owned(),
         })
         .await
+    }
+
+    pub async fn retry_sign_in_check(&self) -> Result<(), CoreError> {
+        self.done(Action::RetrySignInCheck).await
     }
 
     pub async fn cancel_login(&self, login: &str) -> Result<(), CoreError> {

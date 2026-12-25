@@ -10,7 +10,7 @@ enum GallerySample {
     static var sidebar: SidebarModel {
         SidebarModel(
             projects: [
-                project("website", "Website", [
+                project("website", "Website", "globe", [
                     chat("c1", "Fix flaky sync test", "bug", .running),
                     chat("c2", "Draft release notes", "document", .needsYou),
                     chat("c3", "Branch cleanup", "branch", .seen, days: 2),
@@ -18,22 +18,23 @@ enum GallerySample {
                     chat("c5", "Speed up the search", "search", .seen, days: 9),
                     chat("c6", "Old launch plan", "flag", .seen, days: 30),
                 ]),
-                project("garden", "Garden planner", [
+                project("garden", "Garden planner", "house", [
                     chat("c7", "Plan the week", "calendar", .finished),
                     chat("c8", "Usage chart for the dashboard", "chart", .failed),
                     chat("c9", "Migrate build script", "terminal", .stopped),
                 ]),
-                project("recipes", "Recipes app", [chat("c10", "Import recipes", "food", .needsYou)]),
-                project("travel", "Travel 2027", []),
+                project("recipes", "Recipes app", "food", [chat("c10", "Import recipes", "food", .needsYou)]),
+                project("travel", "Travel 2027", "trip", []),
             ],
-            selection: .chat("c1"), waiting: 1, now: now)
+            selection: .chat("c1"), waiting: 1,
+            marks: { RowMarks(draft: $0.chat.id == "c5") }, now: now)
     }
 
-    private static func project(_ id: String, _ name: String, _ chats: [PlacedChat]) -> SidebarModel.Project {
+    private static func project(_ id: String, _ name: String, _ glyph: String, _ chats: [PlacedChat]) -> SidebarModel.Project {
         SidebarModel.Project(
             row: ProjectRow(
                 id: id, name: name, isGeneral: false, folder: nil, mode: nil, storage: nil, runsOn: nil,
-                mirrors: nil),
+                mirrors: nil, glyph: glyph),
             chats: chats)
     }
 

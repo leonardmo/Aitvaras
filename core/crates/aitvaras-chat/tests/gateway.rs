@@ -96,7 +96,7 @@ impl Launcher for ToolLauncher {
         let _slow = self.slow.lock().await;
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
         spec.policy = mode.policy();
-        let opened = self.gateway.get().unwrap().open(&spec, kind, chat);
+        let opened = self.gateway.get().unwrap().open(&spec, kind, chat, None);
         let agent = FakeAgent::new();
         let (entry, connection, missing_tools) = match opened {
             Ok((entry, connection)) => (Some(entry), Some(connection), None),
@@ -110,8 +110,19 @@ impl Launcher for ToolLauncher {
         })
     }
 
-    fn reviewer(&self, backend: &aitvaras_chat::Backend) -> Option<aitvaras_review::agent::Launch> {
-        self.reviews.reviewer(backend)
+    async fn models(
+        &self,
+        backend: &aitvaras_chat::Backend,
+    ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
+        self.reviews.models(backend).await
+    }
+
+    fn reviewer(
+        &self,
+        backend: &aitvaras_chat::Backend,
+        model: &str,
+    ) -> Option<aitvaras_review::agent::Launch> {
+        self.reviews.reviewer(backend, model)
     }
 }
 
@@ -714,6 +725,40 @@ async fn a_turn_sent_while_the_agent_starts_gets_its_own_calls() {
     assert_eq!(reads[0].turn, common::input(2).0.to_string());
 }
 
+/// A chat still without a name after its first turn isn't asked again: the
+/// grant would start its agent anew in every turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_first_turn_offers_the_title_tool() {
+    use aitvaras_agents::TurnOutcome;
+    use aitvaras_testkit::agent::turn_ended;
+
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    t.ready(0).await;
+    let agent = t.launcher.agent(0);
+    let offers = || {
+        let given = agent.catch_ups();
+        given
+            .iter()
+            .flatten()
+            .filter(|facts| facts.contains(launch::SET_CHAT_TITLE_TOOL))
+            .count()
+    };
+    assert_eq!(offers(), 1);
+    // A failed turn names nothing, so the chat stays unnamed.
+    agent.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+    t.s.finish_turn(chat, None).await;
+    assert!(t.s.chat(chat).title_pending);
+
+    t.s.service.send(chat, "go on").await.unwrap();
+    t.s.wait_until("the second message", |_| {
+        (t.launcher.launched() > 1 || agent.sent().len() == 2).then_some(())
+    })
+    .await;
+    assert_eq!(t.launcher.launched(), 1);
+    assert_eq!(offers(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_explicit_rename_uses_a_fresh_launch_and_its_own_input() {
     use aitvaras_agents::launch::SET_CHAT_TITLE_TOOL;
@@ -803,6 +848,38 @@ async fn an_auto_change_through_the_gateway_waits_for_the_reviewer() {
             decided_by: DecidedBy::Reviewer
         }
     ));
+}
+
+/// A gateway call is reviewed on the model the chat's agent runs on (D33).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_review_runs_on_the_chats_model() {
+    let t = tools().await;
+    let reviews = &t.launcher.reviews;
+    reviews.says(common::Says::Allow);
+    *reviews.models.lock().unwrap() = ["big-1", "small-1"]
+        .map(|id| aitvaras_agents::ModelInfo {
+            id: id.into(),
+            aliases: Vec::new(),
+            name: id.into(),
+            description: String::new(),
+            efforts: Vec::new(),
+            default_effort: None,
+            default: id == "big-1",
+            more: false,
+        })
+        .to_vec();
+    t.s.service.refresh_models(CLAUDE, true).await.unwrap();
+    let chat = t.chat(Mode::Auto).await;
+    t.launcher.agent(0).end_turn();
+    t.s.finish_turn(chat, None).await;
+    t.s.service.set_model(chat, "small-1", "").await.unwrap();
+    t.s.service.send(chat, "Go on").await.unwrap();
+    t.ready(1).await;
+    reviews.review_models.lock().unwrap().clear();
+    let client = t.connect(1).await;
+    let said = start_call(&client, "aitvaras_draft").await.unwrap();
+    assert_eq!(text(&said), "published");
+    assert_eq!(*reviews.review_models.lock().unwrap(), ["small-1"]);
 }
 
 /// A block is the user's card with the reviewer's reason, and the chat

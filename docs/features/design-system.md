@@ -7,16 +7,18 @@ Decisions: D23, D24.
 | Piece | Format | Generates / used by |
 |---|---|---|
 | Tokens | W3C design-tokens JSON: color (light/dark), type, spacing, radii, elevation, materials, motion | Style Dictionary → SwiftUI, Compose, CSS |
+| Choreography | `motion/choreography.json`: what moves, how and in which order | SwiftUI, Compose (`AitvarasMotion`), the catalog |
 | Component specs | one short Markdown file per component: anatomy, states, tokens used, platform differences | humans and agents building any app |
 | Catalog | web page: every component in every state, light and dark, with live token controls that save back to the tokens file | the user's single place to look and adjust |
 | Reference screenshots | PNG per component state, rendered from the catalog | comparing with an app by eye |
 
 **Rules:**
 - **Apps never hard-code** a color, size, radius or duration. They use
-  generated tokens. `make design` counts the hard-coded values left in the
-  Mac app per file (`design/scripts/hardcoded.mjs`) and fails when a file
-  gains one; after removing some, lower `design/hardcoded-baseline.json`
-  with `node scripts/hardcoded.mjs --update`.
+  generated tokens. `make design` and CI count the hard-coded values left in
+  each app per file (`design/scripts/hardcoded.mjs`) and fail when a file
+  gains one; after removing some, lower the baselines
+  (`design/hardcoded-baseline*.json`) with
+  `node scripts/hardcoded.mjs --update`.
 - **A new component starts as a spec.** Then the catalog, then the apps.
 - **Platform differences are written into the spec once**, for example:
   translucent material on Mac; solid surface on Android unless blur is
@@ -26,6 +28,13 @@ Decisions: D23, D24.
 
 ## Checks
 
+- **No ignored core state.** `design/scripts/core-state.mjs` (`make design`, CI)
+  compares which fields of the core's view models each app reads. One that an
+  app shows and another never reads fails, unless
+  `design/core-state-baseline.json` names its issue or the reason it doesn't
+  apply. An entry goes away with its gap
+  (`node scripts/core-state.mjs --update`). It reads source text, so it is
+  quiet rather than complete; the top of the script lists what it can't see.
 - **Gallery.** Each app has a gallery screen rendering every component state
   from the specs. A component is added when its first screen is built.
 - **Snapshot tests** compare the gallery against the app's own checked-in
@@ -35,6 +44,17 @@ Decisions: D23, D24.
   screenshots next to the catalog's, and the maintainer approves them.
   Nothing compares an app with the catalog automatically: a browser and a
   native app never draw the same pixels.
+- **Both apps or an issue.** A PR that changes one app's UI, a component spec
+  or the catalog changes the other apps and the spec too, or its description
+  names the issue or the reason (`AGENTS.md`, "One design, every app";
+  `scripts/check-both-apps.py`). It sees which files change, not whether the
+  apps end up the same; that is for the review.
+- **Side by side.** Both apps draw the states named in `design/samples.json`,
+  light and dark, with the same contents. `make samples` writes the pictures
+  to `design/.samples/` (not checked in); with `make catalog` running,
+  `/catalog/side-by-side.html` shows Mac, Android and the catalog next to each
+  other. A PR that changes one of these parts looks at them. A state one app
+  doesn't draw fails that app's tests; how it looks is for the eye only.
 - **Generated code drift.** Generated token code is checked in, and CI fails
   if regenerating it changes anything.
 

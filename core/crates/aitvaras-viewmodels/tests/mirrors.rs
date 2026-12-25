@@ -25,7 +25,8 @@ use aitvaras_store::mirrors::{self, Head, MirrorRow};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::mirrors::{MAX_MIRRORED_OUTPUT, SHORTENED};
 use aitvaras_viewmodels::{
-    AgentSource, Core, CoreConfig, MeshSetup, MoveOptions, ProjectMirrors, ProjectStorage,
+    AgentSource, Core, CoreConfig, DraftPlace, MeshSetup, MoveOptions, ProjectMirrors,
+    ProjectStorage,
 };
 
 fn device(n: u8) -> DeviceId {
@@ -1182,6 +1183,25 @@ async fn a_delete_from_another_device_asks_on_the_owner() {
             .is_some()
     };
 
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    let staged = file.path.unwrap();
+    let place = DraftPlace::Chat {
+        id: chat.to_string(),
+    };
+    mac.core
+        .save_draft(place.clone(), "Half a thought".into(), vec![file.id])
+        .await
+        .unwrap();
+    assert_eq!(mac.core.drafts().await.unwrap()[0].place, place);
+    assert!(
+        server.core.drafts().await.unwrap().is_empty(),
+        "a draft stays on its device"
+    );
+
     let card = remote.delete_chat(&chat.to_string()).await.unwrap();
     server.core.deny(&card, None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1192,6 +1212,11 @@ async fn a_delete_from_another_device_asks_on_the_owner() {
     server.core.approve(&card, false).await.unwrap();
     eventually(|| !exists(&server)).await;
     assert!(server.deleted(chat));
+
+    // What was being written here for it goes with it.
+    eventually(|| mac.deleted(chat)).await;
+    assert!(mac.core.drafts().await.unwrap().is_empty());
+    assert!(!std::path::Path::new(&staged).exists());
 
     // A chat the server doesn't own (the Mac's) can't be deleted there.
     let mine = mac.chat(&project, "Mac work", vec![user("Hi")]).await;
@@ -1278,6 +1303,44 @@ async fn a_continued_full_access_chat_starts_in_auto() {
         .unwrap()
         .unwrap();
     assert_eq!(record.mode, Mode::Auto);
+}
+
+/// A project deleted on another device takes the draft for a new chat in
+/// it along here, with its files, without a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_deleted_elsewhere_takes_its_draft_along() {
+    use aitvaras_store::replication::{ops_missing, version_vector};
+    let (server, mac, _phone, _net, project) = three().await;
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    let staged = std::path::PathBuf::from(file.path.unwrap());
+    let place = DraftPlace::NewChat {
+        project: Some(project.to_string()),
+    };
+    mac.core
+        .save_draft(place, "Half a thought".into(), vec![file.id])
+        .await
+        .unwrap();
+    let id: ProjectId = project.parse().unwrap();
+    server
+        .store()
+        .write(move |ctx| ctx.delete_project(id))
+        .await
+        .unwrap();
+    let known = mac.store().read(version_vector).unwrap();
+    let (ops, _) = server
+        .store()
+        .read(|conn| ops_missing(conn, &known, 1000))
+        .unwrap();
+    mac.store()
+        .write(move |ctx| ctx.merge_remote(&ops))
+        .await
+        .unwrap();
+    eventually(|| !staged.exists()).await;
+    assert!(mac.core.drafts().await.unwrap().is_empty());
 }
 
 /// The project was deleted on another device, and its tombstone reached
@@ -2670,6 +2733,60 @@ async fn offline_attachment_waits_behind_the_outbox_and_delivers_on_reconnect() 
     let mut order = users;
     order.extend(queued_at_owner.iter().map(|message| message.text.clone()));
     assert_eq!(order, ["First", "Second"]);
+}
+
+/// A message that can't be delivered holds up the ones behind it. Once the
+/// user deletes it, they go out at once, not with the next round.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_stuck_message_sends_the_ones_behind_it() {
+    use aitvaras_store::turns;
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![]).await;
+    let server_id = server.id();
+    let remote = mac.core.on(&server_id).unwrap();
+    net.set_online(server.mesh.local_id(), false);
+    let id = chat.to_string();
+    assert!(remote.rename_chat(&id, "Unreachable").await.is_err());
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"lost later".to_vec())
+        .await
+        .unwrap();
+    // As above: a check under way may let the first tries fail.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = remote
+        .send_message_with(&id, "Stuck", std::slice::from_ref(&file.id))
+        .await
+    {
+        assert!(
+            matches!(error, aitvaras_viewmodels::CoreError::Unreachable { .. }),
+            "{error}"
+        );
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
+    }
+    remote.send_message(&id, "Behind").await.unwrap();
+    let queued = || {
+        mac.store()
+            .read(|conn| turns::outbox(conn, &server_id, Some(chat)))
+            .unwrap()
+    };
+    let stuck = queued()[0].id.to_string();
+    let kept = mac.dir.path().join("attachments/outbox").join(&stuck);
+    std::fs::remove_dir_all(kept).unwrap();
+
+    net.bring_back(server.mesh.local_id());
+    mac.core.look_for_devices().await;
+    // Until the rounds that coming back asked for are over.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(queued().len(), 2, "the first holds up the second");
+    remote
+        .turn_action(
+            &id,
+            aitvaras_viewmodels::TurnAction::DeleteQueued { id: stuck },
+        )
+        .await
+        .unwrap();
+    eventually(|| queued().is_empty()).await;
 }
 
 /// #345: messages kept here for a chat whose project was deleted on its

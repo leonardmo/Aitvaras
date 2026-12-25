@@ -62,7 +62,7 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
         when (asking) {
             Asking.Menu, Asking.Name -> Menu(session, device, chat, close) { asking = it }
             Asking.Glyph -> FlowRow(Modifier.fillMaxWidth()) {
-                for (glyph in AitvarasGlyph.entries) Box(if (glyph.id == chat.glyph) Modifier.background(T.Color.Surface.selection(), CircleShape) else Modifier) {
+                for (glyph in AitvarasGlyph.entries.filter { it != AitvarasGlyph.Folder }) Box(if (glyph.id == chat.glyph) Modifier.background(T.Color.Surface.selection(), CircleShape) else Modifier) {
                     IconAction(glyph.drawable, glyph.use) {
                         close()
                         session.act { device.core.setChatGlyph(chat.id, glyph.id) }

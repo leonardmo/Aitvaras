@@ -466,6 +466,96 @@ ${out}}
 `;
 }
 
+// The same tracks for Compose. Its springs can't wait, so a track's spec does.
+export function kotlinMotion(choreo, tokens) {
+  const springs = Object.fromEntries(tokens.filter((t) => t.type === 'spring').map((t) => [t.path.at(-1), t.light]));
+  const value = (v) => (v === undefined ? 'null' : typeof v === 'number' ? `Value.Number(${float(v)})` : `Value.Named(${JSON.stringify(v).replaceAll('$', '\\$')})`);
+  const comment = (text) => text.replaceAll('*/', '* /');
+  const groups = {};
+  for (const [key, c] of Object.entries(choreo)) {
+    if (key.startsWith('$')) continue;
+    const [group, ...rest] = key.split('.');
+    (groups[group] ??= []).push([key, rest.join('.'), c]);
+  }
+  let out = '';
+  for (const [group, entries] of Object.entries(groups)) {
+    out += `\n    object ${typeName(group)} {\n`;
+    for (const [key, name, c] of entries) {
+      out += `        /** ${comment(c.description)} */\n        object ${typeName(camel(name))} {\n`;
+      const members = new Set();
+      for (const t of c.tracks) {
+        const member = camel(`${t.target}.${t.property}`);
+        if (members.has(member)) throw new Error(`motion/choreography.json ${key}: two tracks for ${t.target} ${t.property}`);
+        members.add(member);
+        const drive = t.spring
+          ? `Drive.Spring(AitvarasTokens.Spring.${kotlinName(t.spring)})`
+          : `Drive.Curve(AitvarasTokens.Duration.${kotlinName(t.duration)}, AitvarasTokens.Easing.${kotlinName(t.easing)})`;
+        if (t.note) out += `            /** ${comment(t.note)} */\n`;
+        out += `            val ${kotlinName(member)} = Track(${value(t.from)}, ${value(t.to)}, ${Math.round(delaySeconds(t.delay, springs) * 1000)}, ${drive})\n`;
+      }
+      out += '        }\n';
+    }
+    out += '    }\n';
+  }
+  return `// ${header.replace('design/tokens', 'design/motion/choreography.json').replace('change the tokens', 'change that file')}
+@file:Suppress("ktlint", "unused")
+
+package app.aitvaras.tokens
+
+import androidx.compose.animation.core.AnimationVector
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.TwoWayConverter
+import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
+import androidx.compose.animation.core.tween
+
+/**
+ * What moves, how and in which order (design/motion/README.md). Animations in
+ * the app take their values from here, never from numbers of their own.
+ */
+object AitvarasMotion {
+    /** A number, or the name of a token, an element or "auto". */
+    sealed interface Value {
+        data class Number(val value: Float) : Value
+        data class Named(val name: String) : Value
+    }
+
+    sealed interface Drive {
+        data class Spring(val style: SpringStyle) : Drive
+        data class Curve(val millis: Int, val easing: Easing) : Drive
+    }
+
+    /** \`delay\` is in milliseconds; \`spec()\` already waits this long. */
+    data class Track(val from: Value?, val to: Value?, val delay: Int, val drive: Drive) {
+        /** Where the track starts and ends, for tracks that say it as a number. */
+        val start: Float get() = (from as Value.Number).value
+        val end: Float get() = (to as Value.Number).value
+
+        fun <T> spec(): FiniteAnimationSpec<T> = when (drive) {
+            is Drive.Curve -> tween(drive.millis, delay, drive.easing)
+            is Drive.Spring -> if (delay == 0) drive.style.spec() else Later(drive.style.spec(), delay * 1_000_000L)
+        }
+    }
+
+    /** A spec that starts after \`wait\` nanoseconds. */
+    private data class Later<T>(val spec: FiniteAnimationSpec<T>, val wait: Long) : FiniteAnimationSpec<T> {
+        override fun <V : AnimationVector> vectorize(converter: TwoWayConverter<T, V>): VectorizedFiniteAnimationSpec<V> {
+            val inner = spec.vectorize(converter)
+            return object : VectorizedFiniteAnimationSpec<V> {
+                private fun at(nanos: Long) = (nanos - wait).coerceAtLeast(0)
+                override fun getValueFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V) =
+                    inner.getValueFromNanos(at(playTimeNanos), initialValue, targetValue, initialVelocity)
+                override fun getVelocityFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V) =
+                    inner.getVelocityFromNanos(at(playTimeNanos), initialValue, targetValue, initialVelocity)
+                override fun getDurationNanos(initialValue: V, targetValue: V, initialVelocity: V) =
+                    inner.getDurationNanos(initialValue, targetValue, initialVelocity) + wait
+            }
+        }
+    }
+${out}}
+`;
+}
+
 export async function generate() {
   const tokens = await loadTokens();
   const glyphs = await loadGlyphs();
@@ -480,6 +570,7 @@ export async function generate() {
       'generated/swift/AitvarasMotion.swift': swiftMotion(choreo, tokens),
       'generated/kotlin/app/aitvaras/tokens/AitvarasTokens.kt': kotlin(tokens),
       'generated/kotlin/app/aitvaras/tokens/AitvarasGlyphs.kt': kotlinGlyphs(glyphs),
+      'generated/kotlin/app/aitvaras/tokens/AitvarasMotion.kt': kotlinMotion(choreo, tokens),
       'generated/catalog/tokens.json': catalog(tokens),
       'generated/catalog/glyphs.json': catalogGlyphs(glyphs),
     },

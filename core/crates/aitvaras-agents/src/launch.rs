@@ -431,6 +431,10 @@ pub const GATEWAY_SERVER: &str = "aitvaras";
 /// and their adapters refuse it by name as well.
 pub const RUN_OUTSIDE_TOOL: &str = "run_outside_sandbox";
 
+/// The gateway's tool that runs one command with hosts the sandbox doesn't
+/// reach (D31).
+pub const RUN_WITH_HOSTS_TOOL: &str = aitvaras_model::RUN_WITH_HOSTS_TOOL;
+
 /// The gateway's one-turn chat label tool.
 pub const SET_CHAT_TITLE_TOOL: &str = "aitvaras_set_title";
 

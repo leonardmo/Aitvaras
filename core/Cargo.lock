@@ -61,6 +61,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "url",
  "uuid",
 ]
@@ -171,6 +172,7 @@ name = "aitvaras-sandbox"
 version = "0.1.0"
 dependencies = [
  "aitvaras-sandbox",
+ "if-addrs",
  "landlock",
  "libc",
  "rustix",
@@ -197,6 +199,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "url",
  "uuid",
 ]
 
@@ -242,7 +245,6 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "html5ever",
- "if-addrs",
  "reqwest",
  "rmcp",
  "rusqlite",
@@ -279,6 +281,7 @@ dependencies = [
  "ignore",
  "imagesize",
  "insta",
+ "libc",
  "proptest",
  "pulldown-cmark",
  "rusqlite",

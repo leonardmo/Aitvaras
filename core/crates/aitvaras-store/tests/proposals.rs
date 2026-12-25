@@ -3,7 +3,7 @@
 mod common;
 
 use aitvaras_model::settings::id;
-use aitvaras_model::{ChatId, ProjectId, Provenance, Trigger};
+use aitvaras_model::{ChatId, McpTransport, ProjectId, Provenance, SettingValue, Trigger};
 use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::proposals::{self, ChangeRequest, Decision, Scope, Status, Transport};
 use aitvaras_store::{Store, StoreError, mcp, ops, settings};
@@ -185,17 +185,17 @@ fn rejects_user_only_settings_and_repeated_rejected_proposals() {
 fn a_failed_secret_write_rolls_back_the_whole_approval() {
     let (_dir, store, chat) = fixture();
     let mut changes = changes();
-    let Some(ChangeRequest::AddMcpServer {
-        transport: Transport::Http { headers, .. },
-        ..
-    }) = changes.last_mut()
-    else {
-        panic!("HTTP server");
+    let Some(ChangeRequest::AddMcpServer { transport, .. }) = changes.last_mut() else {
+        panic!("a server");
     };
-    headers.push(proposals::Field {
-        name: "Authorization".into(),
-        public_value: None,
-    });
+    *transport = Transport::Stdio {
+        command: "example-server".into(),
+        args: vec![],
+        environment: vec![proposals::Field {
+            name: "EXAMPLE_KEY".into(),
+            public_value: None,
+        }],
+    };
     let id = stage(&store, chat, "first", changes).unwrap();
     let result = store.write_blocking(move |ctx| {
         proposals::decide(ctx, id, 1, true, &|_, _, _| {
@@ -258,7 +258,7 @@ fn the_approved_server_waits_for_a_tool_review_and_keeps_its_device_scope() {
                 ctx,
                 id,
                 server,
-                Some(BTreeMap::from([(
+                Ok(BTreeMap::from([(
                     "inspect".into(),
                     StoredMark {
                         risk: Risk::ReversibleWrite,
@@ -364,6 +364,43 @@ fn moving_cannot_lose_a_pending_proposal_or_server_review() {
     assert!(stage(&store, chat, "second", vec![theme()]).is_err());
 }
 
+/// Finding 15: a decided proposal is gone for good, also for a store that
+/// opens the file again; one with a server to turn on still needs the user.
+#[test]
+fn only_what_needs_the_user_waits() {
+    let (dir, store, chat) = fixture();
+    let rejected = stage(&store, chat, "first", vec![theme()]).unwrap();
+    let server = stage(&store, chat, "second", changes()).unwrap();
+    let ids = |store: &Store| {
+        store
+            .read(|conn| proposals::waiting(conn, chat))
+            .unwrap()
+            .into_iter()
+            .map(|proposal| proposal.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&store), [rejected, server], "oldest first");
+    assert_eq!(
+        decide(&store, rejected, 1, false).unwrap(),
+        Decision::Rejected
+    );
+    assert_eq!(ids(&store), [server]);
+    decide(&store, server, 1, true).unwrap();
+    assert_eq!(
+        ids(&store),
+        [server],
+        "its server still has to be turned on"
+    );
+    assert!(
+        store
+            .read(|conn| proposals::has_unresolved(conn, chat))
+            .unwrap()
+    );
+    drop(store);
+    let store = common::open(dir.path(), 1).store;
+    assert_eq!(ids(&store), [server]);
+}
+
 /// An agent started this chat, so its proposal is refused, and the agent
 /// hears where the user can ask instead.
 #[test]
@@ -382,4 +419,191 @@ fn a_chat_an_agent_started_cannot_propose() {
         matches!(&refused, StoreError::Refused(why) if why.contains("ask for it in one of theirs")),
         "{refused}"
     );
+}
+
+/// A hosted server is tried without a key first. One is added only when the
+/// server turns out to have no browser sign-in, over HTTPS, and only the
+/// header's name is kept here.
+#[test]
+fn a_hosted_servers_key_comes_later_or_never() {
+    let hosted = |url: &str| ChangeRequest::AddMcpServer {
+        name: "example".into(),
+        transport: Transport::Http {
+            url: url.into(),
+            headers: vec![proposals::Field {
+                name: "X-Example-Key".into(),
+                public_value: None,
+            }],
+        },
+        tool_marks: Default::default(),
+        runs_on: proposals::RunsOn::EveryDevice,
+        scope: Scope::AllProjects,
+    };
+    let (_dir, store, chat) = fixture();
+    // The card may name a key only where it could be sent safely.
+    assert!(stage(&store, chat, "first", vec![hosted("http://192.0.2.1/mcp")]).is_err());
+    let id = stage(
+        &store,
+        chat,
+        "first",
+        vec![hosted("https://mcp.example.org/")],
+    )
+    .unwrap();
+    assert_eq!(decide(&store, id, 1, true).unwrap(), Decision::Approved);
+    let review = || {
+        let proposal = store
+            .read(|conn| proposals::get(conn, id))
+            .unwrap()
+            .unwrap();
+        proposal.servers[0].clone()
+    };
+    let server = review().id;
+    let headers = || {
+        let record = store.read(|conn| mcp::get_mcp_server(conn, server));
+        let McpTransport::Http { headers, .. } = record.unwrap().unwrap().definition.transport
+        else {
+            panic!("hosted");
+        };
+        headers
+    };
+    assert!(headers().is_empty());
+    assert_eq!(review().keys, ["X-Example-Key"]);
+    let add = || {
+        store.write_blocking(move |ctx| {
+            proposals::add_keys(ctx, id, server, &|_, _, fields| {
+                assert_eq!(fields[0].name, "X-Example-Key");
+                Ok(())
+            })
+        })
+    };
+    let failed = |asks| {
+        store
+            .write_blocking(move |ctx| proposals::checked(ctx, id, server, Err(asks)))
+            .unwrap();
+    };
+    assert!(add().is_err(), "not checked yet");
+    failed(Some(proposals::Asks::SignIn));
+    assert!(add().is_err(), "it has a browser sign-in");
+    store
+        .write_blocking(move |ctx| proposals::ask_for_key(ctx, id, server))
+        .unwrap();
+    // A key that couldn't be saved changes nothing.
+    let lost = store.write_blocking(move |ctx| {
+        proposals::add_keys(ctx, id, server, &|_, _, _| {
+            Err(StoreError::Refused("locked"))
+        })
+    });
+    assert!(lost.is_err() && headers().is_empty());
+    assert_eq!(review().asks, Some(proposals::Asks::Key));
+
+    add().unwrap();
+    assert_eq!(headers()[0].value, SettingValue::Secret);
+    assert_eq!(review().asks, None);
+    let waits = store
+        .read(|conn| proposals::waiting_for(conn, server))
+        .unwrap();
+    assert_eq!(waits.unwrap().id, id);
+    // A wrong key: it can be entered again, still as one header.
+    failed(Some(proposals::Asks::Key));
+    add().unwrap();
+    assert_eq!(headers().len(), 1);
+}
+
+/// The user approves what the card shows, so nothing in it may hide.
+#[test]
+fn a_server_with_hidden_characters_is_refused() {
+    let (_dir, store, chat) = fixture();
+    let field = |value: &str| proposals::Field {
+        name: "X-Region".into(),
+        public_value: Some(value.into()),
+    };
+    let http = |url: &str, value: &str| Transport::Http {
+        url: url.into(),
+        headers: vec![field(value)],
+    };
+    let stdio = |command: &str, arg: &str| Transport::Stdio {
+        command: command.into(),
+        args: vec![arg.into()],
+        environment: vec![field("eu")],
+    };
+    let good = "https://mcp.example.org/";
+    for (n, (transport, fine)) in [
+        (http(good, "eu"), true),
+        (http(good, "e\u{202e}u"), false),
+        (http("https://mcp.example.org/\u{200b}", "eu"), false),
+        (
+            http("https://mcp.example.com\n\n.evil.example/mcp", "eu"),
+            false,
+        ),
+        (
+            http("https://mcp.example.com\t.evil.example/mcp", "eu"),
+            false,
+        ),
+        (
+            http("https://mcp.example.com .evil.example/mcp", "eu"),
+            false,
+        ),
+        (
+            http("https://mcp.example.com@evil.example/mcp", "eu"),
+            false,
+        ),
+        (stdio("tool", "one\ntwo"), true),
+        (stdio("to\u{2066}ol", "one"), false),
+        (stdio("tool", "one\u{ad}two"), false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let change = ChangeRequest::AddMcpServer {
+            name: format!("example{n}"),
+            transport,
+            tool_marks: Default::default(),
+            runs_on: proposals::RunsOn::ThisDevice,
+            scope: Scope::AllProjects,
+        };
+        let staged = stage(&store, chat, &format!("turn-{n}"), vec![change]);
+        assert_eq!(staged.is_ok(), fine, "{n}: {staged:?}");
+    }
+}
+
+/// A look-alike letter, or a backslash a browser reads as a slash: the card
+/// shows the host that is really reached.
+#[test]
+fn the_card_shows_the_real_address() {
+    let (_dir, store, chat) = fixture();
+    for (n, (written, shown)) in [
+        (
+            "https://mcp.\u{435}xample.com/mcp",
+            "https://mcp.xn--xample-2of.com/mcp",
+        ),
+        (
+            "https://evil.example\\.mcp.example.com/",
+            "https://evil.example/.mcp.example.com/",
+        ),
+        ("HTTPS://MCP.Example.com", "https://mcp.example.com/"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let change = ChangeRequest::AddMcpServer {
+            name: format!("example{n}"),
+            transport: Transport::Http {
+                url: written.into(),
+                headers: vec![],
+            },
+            tool_marks: Default::default(),
+            runs_on: proposals::RunsOn::EveryDevice,
+            scope: Scope::AllProjects,
+        };
+        let id = stage(&store, chat, &format!("turn-{n}"), vec![change]).unwrap();
+        let card = store.read(|c| proposals::get(c, id)).unwrap().unwrap();
+        assert_eq!(card.diff[0].connect.as_ref().unwrap().address, shown);
+        assert!(card.diff[0].after.starts_with(shown), "{:?}", card.diff);
+        decide(&store, id, 1, true).unwrap();
+        let servers = store.read(mcp::list_mcp_servers).unwrap();
+        let saved = servers.iter().any(|server| {
+            matches!(&server.definition.transport, McpTransport::Http { url, .. } if url == shown)
+        });
+        assert!(saved, "{shown} is what is reached");
+    }
 }

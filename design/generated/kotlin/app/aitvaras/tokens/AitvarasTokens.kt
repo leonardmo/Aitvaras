@@ -126,6 +126,11 @@ object AitvarasTokens {
             listOf(0f to ComposeColor(0xFFFF9A76), 1f to ComposeColor(0xFFEE6055)),
             listOf(0f to ComposeColor(0xFFFF9A76), 1f to ComposeColor(0xFFEE6055)),
         )
+        /** A running turn that doesn't get on: nothing heard, no network, or the provider doesn't answer. Orange, between needs-you amber and failed red. */
+        val stuck = Adaptive(
+            listOf(0f to ComposeColor(0xFFFFA25C), 1f to ComposeColor(0xFFE8702A)),
+            listOf(0f to ComposeColor(0xFFFFA25C), 1f to ComposeColor(0xFFE8702A)),
+        )
         val gaugeHigh = Adaptive(
             listOf(0f to ComposeColor(0xFFF062A6), 0.5f to ComposeColor(0xFFE42E77), 1f to ComposeColor(0xFFF46A50)),
             listOf(0f to ComposeColor(0xFFF062A6), 0.5f to ComposeColor(0xFFE42E77), 1f to ComposeColor(0xFFF46A50)),
@@ -360,6 +365,8 @@ object AitvarasTokens {
             val content = Adaptive(ComposeColor(0xFFFFFFFF), ComposeColor(0xFF161618))
             /** Tint over the backdrop where the platform has no sidebar material (web, Android without blur). */
             val sidebarTint = Adaptive(ComposeColor(0x9EF6F6F8), ComposeColor(0x941E1E20))
+            /** A project's box in the sidebar, over the sidebar material: just enough to hold its chats together. */
+            val sidebarBox = Adaptive(ComposeColor(0x99FFFFFF), ComposeColor(0x38000000))
             /** Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text. */
             val glass = Adaptive(ComposeColor(0x9EFFFFFF), ComposeColor(0x942C2C30))
             /** Specular rim on the lit (top) edge of glass. */

@@ -880,6 +880,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func answerHandover(chatId: String, choice: HandoverChoice) async throws  -> ReturnedMessage?
     
+    /**
+     * Review gives each its own card in the chat; how many there are.
+     */
+    func answerListedServers(chat: String, review: Bool) async throws  -> UInt32
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -938,6 +943,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * device's id. Once per core.
      */
     func connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) async throws  -> String
+    
+    /**
+     * Settings: tries a server, and starts its browser sign-in if it
+     * wants one.
+     */
+    func connectMcpServer(serverId: String) async throws  -> McpConnection
     
     /**
      * Continues a mirrored chat whose device is offline in a new chat
@@ -1005,9 +1016,17 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func discardChanges(chatId: String, paths: [String]) async throws 
     
     /**
+     * Every message not sent yet on this device: one per chat, wherever it
+     * runs, and one per project for a new chat.
+     */
+    func drafts() async throws  -> [ChatDraft]
+    
+    /**
      * Changes the fields that are set in `input`.
      */
     func editMemory(memoryId: String, input: MemoryEditInput) async throws 
+    
+    func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
     /**
      * "Delete Now": erases the memory on every device. Can't be undone.
@@ -1018,6 +1037,18 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * This device's folders (the folder picker for a local project).
      */
     func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
+    
+    /**
+     * The servers the chat's project lists in its `.mcp.json`, while the
+     * user hasn't answered the offer to look at them.
+     */
+    func listedServers(chat: String) async throws  -> [String]
+    
+    /**
+     * Finds out now which devices are there and what changed on them: after
+     * a sleep or a change of network. Takes about 12 s at most.
+     */
+    func lookForDevices() async throws 
     
     /**
      * The user looked at the chat.
@@ -1125,12 +1156,23 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func restoreMemory(memoryId: String) async throws 
     
+    /**
+     * Asks the agents' CLIs again after a check that couldn't tell.
+     */
+    func retrySignInCheck() 
+    
     func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
     
     /**
      * Starts a demo tool call; returns its invocation ID.
      */
     func runDemo(action: DemoAction, projectId: String?) throws  -> String
+    
+    /**
+     * Keeps the text and the staged attachments (their IDs) of a message
+     * not sent yet; an empty one is removed. Stays on this device.
+     */
+    func saveDraft(place: DraftPlace, text: String, attachments: [String]) async throws 
     
     func searchActivity(query: String, limit: UInt32) async throws  -> ActivitySearch
     
@@ -1182,6 +1224,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func setDeviceAccess(device: String, allowed: Bool) async throws 
     
+    func setMcpServerKey(serverId: String, key: String) async throws 
+    
     /**
      * Switches a server on or off in one project.
      */
@@ -1191,6 +1235,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Sets or removes the folder a project's agents work in on this device.
      */
     func setProjectFolder(projectId: String, folder: String?) async throws 
+    
+    /**
+     * Sets the project's icon on every device; `None` lets Aitvaras pick.
+     */
+    func setProjectGlyph(projectId: String, glyph: String?) async throws 
     
     /**
      * Sets what every agent in the project is told (replicated).
@@ -1218,6 +1267,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setProjectStorage(projectId: String, storage: ProjectStorage) async throws 
     
     func setProjectWorktreeRoot(projectId: String, folder: String?) async throws 
+    
+    /**
+     * The app went off the screen for a while (`true`) or is back on it.
+     * While it's away, only what can become a notification reaches this
+     * device, with as few packets as possible.
+     */
+    func setResting(resting: Bool) 
     
     /**
      * Changes a setting, or with `value_json` `None` resets it. It passes
@@ -1616,6 +1672,25 @@ open func answerHandover(chatId: String, choice: HandoverChoice)async throws  ->
         )
 }
     
+    /**
+     * Review gives each its own card in the chat; how many there are.
+     */
+open func answerListedServers(chat: String, review: Bool)async throws  -> UInt32  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_listed_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chat),FfiConverterBool.lower(review)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_u32,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_u32,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_u32,
+            liftFunc: FfiConverterUInt32.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1866,6 +1941,26 @@ open func connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: St
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Settings: tries a server, and starts its browser sign-in if it
+     * wants one.
+     */
+open func connectMcpServer(serverId: String)async throws  -> McpConnection  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_mcp_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeMcpConnection_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2133,6 +2228,26 @@ open func discardChanges(chatId: String, paths: [String])async throws   {
 }
     
     /**
+     * Every message not sent yet on this device: one per chat, wherever it
+     * runs, and one per project for a new chat.
+     */
+open func drafts()async throws  -> [ChatDraft]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_drafts(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeChatDraft.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Changes the fields that are set in `input`.
      */
 open func editMemory(memoryId: String, input: MemoryEditInput)async throws   {
@@ -2141,6 +2256,22 @@ open func editMemory(memoryId: String, input: MemoryEditInput)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(
                         self.uniffiCloneHandle(),FfiConverterString.lower(memoryId),FfiConverterTypeMemoryEditInput_lower(input)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func enterServerKey(proposal: String, server: String, keys: [ProposalCredential])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(proposal),FfiConverterString.lower(server),FfiConverterSequenceTypeProposalCredential.lower(keys)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2185,6 +2316,46 @@ open func listFolder(path: String?, hidden: Bool)async throws  -> FolderListing 
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeFolderListing_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The servers the chat's project lists in its `.mcp.json`, while the
+     * user hasn't answered the offer to look at them.
+     */
+open func listedServers(chat: String)async throws  -> [String]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_listed_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chat)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Finds out now which devices are there and what changed on them: after
+     * a sleep or a change of network. Takes about 12 s at most.
+     */
+open func lookForDevices()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_look_for_devices(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2652,6 +2823,17 @@ open func restoreMemory(memoryId: String)async throws   {
         )
 }
     
+    /**
+     * Asks the agents' CLIs again after a check that couldn't tell.
+     */
+open func retrySignInCheck()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_sign_in_check(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
 open func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -2680,6 +2862,26 @@ open func runDemo(action: DemoAction, projectId: String?)throws  -> String  {
         FfiConverterOptionString.lower(projectId),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Keeps the text and the staged attachments (their IDs) of a message
+     * not sent yet; an empty one is removed. Stays on this device.
+     */
+open func saveDraft(place: DraftPlace, text: String, attachments: [String])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(
+                        self.uniffiCloneHandle(),FfiConverterTypeDraftPlace_lower(place),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
 open func searchActivity(query: String, limit: UInt32)async throws  -> ActivitySearch  {
@@ -2894,6 +3096,22 @@ open func setDeviceAccess(device: String, allowed: Bool)async throws   {
         )
 }
     
+open func setMcpServerKey(serverId: String, key: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(key)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * Switches a server on or off in one project.
      */
@@ -2922,6 +3140,25 @@ open func setProjectFolder(projectId: String, folder: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_folder(
                         self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(folder)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets the project's icon on every device; `None` lets Aitvaras pick.
+     */
+open func setProjectGlyph(projectId: String, glyph: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_glyph(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(glyph)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3041,6 +3278,20 @@ open func setProjectWorktreeRoot(projectId: String, folder: String?)async throws
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * The app went off the screen for a while (`true`) or is back on it.
+     * While it's away, only what can become a notification reaches this
+     * device, with as few packets as possible.
+     */
+open func setResting(resting: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_set_resting(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(resting),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -4889,6 +5140,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func deny(cardId: String, reason: String?) async throws 
     
+    func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
+    
     func id()  -> String
     
     /**
@@ -4923,6 +5176,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func renameAgent(account: String, name: String) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
+    
+    /**
+     * Asks that device's CLIs again after a check that couldn't tell.
+     */
+    func retrySignInCheck() async throws 
     
     func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
     
@@ -5314,6 +5572,22 @@ open func deny(cardId: String, reason: String?)async throws   {
         )
 }
     
+open func enterServerKey(proposal: String, server: String, keys: [ProposalCredential])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(proposal),FfiConverterString.lower(server),FfiConverterSequenceTypeProposalCredential.lower(keys)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func id() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
@@ -5486,6 +5760,25 @@ open func renameChat(chatId: String, title: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(title)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Asks that device's CLIs again after a check that couldn't tell.
+     */
+open func retrySignInCheck()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_retry_sign_in_check(
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6630,6 +6923,31 @@ fileprivate struct FfiConverterSequenceTypeAccessRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChatDraft: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatDraft]
+
+    public static func write(_ value: [ChatDraft], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatDraft.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatDraft] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatDraft]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatDraft.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeChatMatches: FfiConverterRustBuffer {
     typealias SwiftType = [ChatMatches]
 
@@ -6947,6 +7265,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_handover() != 21589) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_listed_servers() != 53401) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan() != 21418) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6990,6 +7311,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() != 49384) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_mcp_server() != 24155) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_continue_from_mirror() != 34852) {
@@ -7037,13 +7361,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() != 12080) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts() != 17094) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() != 41384) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() != 39959) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder() != 33367) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_listed_servers() != 52258) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_look_for_devices() != 19449) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen() != 64076) {
@@ -7124,10 +7460,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() != 6260) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check() != 60620) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server() != 11933) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() != 60587) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() != 8164) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() != 23544) {
@@ -7166,10 +7508,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access() != 16750) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key() != 32159) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() != 13107) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_folder() != 5555) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_glyph() != 4091) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_instructions() != 21939) {
@@ -7188,6 +7536,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_worktree_root() != 15659) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_resting() != 36660) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() != 34927) {
@@ -7367,6 +7718,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_deny() != 131) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() != 26702) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_id() != 20622) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7398,6 +7752,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat() != 30450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check() != 57522) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_review_proposal_server() != 23460) {

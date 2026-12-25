@@ -18,12 +18,12 @@ use aitvaras_peer::{PeerClient, PeerHost};
 use aitvaras_store::{Change, Store, StoreError, approvals, chats, mirrors, moves, turns};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::accounts::AgentPick;
 use crate::approvals::{ApprovalsListener, ApprovalsPatch};
-use crate::chats::{ChatMode, ChatsListener, ChatsPatch};
+use crate::chats::{ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 use crate::core::Core;
 use crate::error::CoreError;
 use crate::logins::Logins;
@@ -41,7 +41,10 @@ pub const MAX_SUBSCRIPTIONS: usize = 64;
 const QUEUE: usize = 128;
 /// How long one batch may take to reach the subscriber.
 const SEND_DEADLINE: Duration = Duration::from_secs(10);
-/// How long a login request waits for its card to exist.
+/// The same for a device that rests, which has to wake up first.
+const SEND_RESTING: Duration = Duration::from_secs(60);
+/// Changes held back for a device that rests, at most.
+const HELD: usize = 512;
 /// How often the Device screen re-checks the CLIs while someone watches.
 const DEVICE_REFRESH: Duration = Duration::from_secs(60);
 
@@ -88,17 +91,65 @@ impl std::fmt::Debug for ScreenHost {
 /// Forwards a screen's batches to the forwarding task.
 struct Forward {
     conversations: bool,
-    tx: mpsc::Sender<serde_json::Value>,
+    tx: mpsc::Sender<Batch>,
     overflow: Arc<AtomicBool>,
+    /// The list as it was last sent on, for [`Forward::is_news`].
+    told: Mutex<Vec<Told>>,
+}
+
+/// What a chat's row says that can be news: its state, and whether it's
+/// unseen.
+type Told = (String, (ChatState, bool));
+
+/// One screen update on its way to another device.
+struct Batch {
+    patches: serde_json::Value,
+    /// Worth waking a device that rests.
+    news: bool,
 }
 
 impl Forward {
     fn push<P: Serialize>(&self, patches: Vec<P>) {
-        let Ok(value) = serde_json::to_value(patches) else {
+        self.push_as(patches, true);
+    }
+
+    /// Whether a chat now waits, runs, ended or was seen, or is new or
+    /// gone. A new time, title or place in the list isn't news.
+    fn is_news(&self, patches: &[ChatsPatch]) -> bool {
+        let row = |chat: &ChatSummary| (chat.id.clone(), (chat.state, chat.unseen));
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let before: HashMap<_, _> = told.iter().cloned().collect();
+        let mut news = false;
+        for patch in patches {
+            match patch {
+                ChatsPatch::Reset { chats } => {
+                    news = true;
+                    *told = chats.iter().map(row).collect();
+                }
+                ChatsPatch::Insert { index, chat } => {
+                    let at = (*index as usize).min(told.len());
+                    told.insert(at, row(chat));
+                }
+                ChatsPatch::Update { index, chat } => match told.get_mut(*index as usize) {
+                    Some(old) => *old = row(chat),
+                    None => news = true,
+                },
+                ChatsPatch::Remove { index } if (*index as usize) < told.len() => {
+                    told.remove(*index as usize);
+                }
+                ChatsPatch::Remove { .. } => news = true,
+            }
+        }
+        // A chat that only moved was taken out and put in again.
+        news || before != told.iter().cloned().collect::<HashMap<_, _>>()
+    }
+
+    fn push_as<P: Serialize>(&self, patches: Vec<P>, news: bool) {
+        let Ok(patches) = serde_json::to_value(patches) else {
             self.overflow.store(true, Ordering::Relaxed);
             return;
         };
-        if self.tx.try_send(value).is_err() {
+        if self.tx.try_send(Batch { patches, news }).is_err() {
             self.overflow.store(true, Ordering::Relaxed);
         }
     }
@@ -111,7 +162,8 @@ impl ProjectsListener for Forward {
 }
 impl ChatsListener for Forward {
     fn on_patches(&self, patches: Vec<ChatsPatch>) {
-        self.push(patches);
+        let news = self.is_news(&patches);
+        self.push_as(patches, news);
     }
 }
 impl ApprovalsListener for Forward {
@@ -365,6 +417,7 @@ impl ScreenHost {
             ),
             tx,
             overflow: overflow.clone(),
+            told: Mutex::default(),
         });
         let handle = match screen {
             ScreenSpec::Projects => Handle::Plain(core.subscribe_projects(forward)),
@@ -669,6 +722,15 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::EnterServerKey {
+                proposal,
+                server,
+                keys,
+            } => {
+                core.enter_server_key_for(&proposal, &server, keys, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::DecideWorker { creator, id, edit } => {
                 core.worker_decision(&creator, &id, edit, Some(from))
                     .await?;
@@ -746,6 +808,10 @@ impl ScreenHost {
                 self.logins.paste(&login, &from.to_hex(), &code).await?;
                 Reply::Done
             }
+            Action::RetrySignInCheck => {
+                core.retry_sign_in_check();
+                Reply::Done
+            }
             Action::CancelLogin { login } => {
                 self.logins.cancel(&login, &from.to_hex()).await?;
                 // Its card, if it still waits, goes too: cards never time
@@ -799,11 +865,48 @@ pub(crate) async fn send(
     message: &AppMessage,
 ) -> Result<(), ()> {
     let body = serde_json::to_value(message).map_err(|_| ())?;
-    PeerClient::new(mesh.clone(), to, SEND_DEADLINE)
+    let deadline = if mesh.resting().borrow().contains(&to) {
+        SEND_RESTING
+    } else {
+        SEND_DEADLINE
+    };
+    PeerClient::new(mesh.clone(), to, deadline)
         .app(body)
         .await
         .map(|_| ())
         .map_err(|_| ())
+}
+
+/// Holds back what isn't news while `to` rests, and adds what comes
+/// meanwhile: it goes out with the next news, or when the device is in use
+/// again. `None` when the screen closed.
+async fn until_news(
+    first: Batch,
+    rx: &mut mpsc::Receiver<Batch>,
+    resting: &mut watch::Receiver<BTreeSet<DeviceId>>,
+    to: &DeviceId,
+) -> Option<serde_json::Value> {
+    let Batch {
+        mut patches,
+        mut news,
+    } = first;
+    while !news && patches.as_array().is_some_and(|all| all.len() < HELD) {
+        tokio::select! {
+            // Checked first: a device in use waits for nothing.
+            biased;
+            _ = resting.wait_for(|devices| !devices.contains(to)) => break,
+            more = rx.recv() => {
+                let more = more?;
+                news = more.news;
+                if let (Some(all), serde_json::Value::Array(more)) =
+                    (patches.as_array_mut(), more.patches)
+                {
+                    all.extend(more);
+                }
+            }
+        }
+    }
+    Some(patches)
 }
 
 async fn forward_batches(
@@ -812,11 +915,15 @@ async fn forward_batches(
     to: DeviceId,
     sub: u64,
     generation: u64,
-    mut rx: mpsc::Receiver<serde_json::Value>,
+    mut rx: mpsc::Receiver<Batch>,
     overflow: Arc<AtomicBool>,
 ) {
     let mut seq = 0u64;
-    while let Some(patches) = rx.recv().await {
+    let mut resting = mesh.resting();
+    while let Some(first) = rx.recv().await {
+        let Some(patches) = until_news(first, &mut rx, &mut resting, &to).await else {
+            break;
+        };
         if overflow.load(Ordering::Relaxed) {
             let _ = send(&mesh, to, &AppMessage::Ended { sub }).await;
             break;
@@ -956,9 +1063,11 @@ async fn notify_ops(host: Weak<ScreenHost>, mut changes: broadcast::Receiver<Cha
         tokio::time::sleep(Duration::from_millis(200)).await;
         while changes.try_recv().is_ok() {}
         let Some(host) = host.upgrade() else { return };
-        let devices = host.devices_with_subscriptions();
+        let mut devices = host.devices_with_subscriptions();
         let mesh = host.mesh.clone();
         drop(host);
+        // It syncs by itself once it's in use again.
+        devices.retain(|device| !mesh.resting().borrow().contains(device));
         for device in devices {
             let _ = send(&mesh, device, &AppMessage::OpsChanged).await;
         }
@@ -976,10 +1085,12 @@ mod conversation_tests {
             conversations: false,
             tx,
             overflow: Arc::new(AtomicBool::new(false)),
+            told: Mutex::default(),
         };
         let row = TranscriptRow {
             seq: 1,
             grouped: false,
+            details: false,
             activity: None,
             item: TranscriptItem::Conversation {
                 id: "example".into(),
@@ -990,6 +1101,6 @@ mod conversation_tests {
         };
         TranscriptListener::on_patches(&forward, vec![TranscriptPatch::Append { rows: vec![row] }]);
         let batch = rx.try_recv().expect("batch");
-        assert_eq!(batch[0]["rows"][0]["item"]["type"], "marker");
+        assert_eq!(batch.patches[0]["rows"][0]["item"]["type"], "marker");
     }
 }

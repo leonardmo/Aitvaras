@@ -145,6 +145,41 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(Motion.alwaysAnimate)
     }
 
+    /// A chat shows the sign-in card whenever its project's server lacks one
+    /// here: it ended, or this Mac never had it. Not Now and Sign Out end it.
+    func testAChatAsksForAMissingSignIn() async throws {
+        let project = try await session.core.createProject(name: "Garden").id
+        let server = try await session.core.addMcpServer(input: McpServerInput(
+            name: "tracker", kind: .http, target: "https://mcp.example.com/mcp", args: [], settings: [],
+            runsLocallyOnly: false, allProjects: true))
+        let settings = session.settings
+        try await until("the server") { settings.mcpServers.rows.contains { $0.id == server } }
+        func state(_ status: McpSignInStatus) {
+            settings.show([McpSignIn(serverId: server, status: status, host: nil, url: nil, problem: nil)])
+        }
+        func asked() -> Bool { !settings.endedSignIns(in: project).isEmpty }
+        XCTAssertFalse(asked())
+        for missing in [McpSignInStatus.needed, .again] {
+            state(missing)
+            XCTAssertTrue(asked(), "\(missing)")
+            XCTAssertTrue(settings.endedSignIns(in: "another project").isEmpty)
+            state(.signedIn)
+            XCTAssertFalse(asked())
+        }
+        // It has no sign-in, and then its key works.
+        state(.needed)
+        state(.failed)
+        settings.show([])
+        XCTAssertFalse(asked())
+        state(.needed)
+        settings.putOffSignIn(server)
+        XCTAssertFalse(asked())
+        state(.signedIn)
+        settings.signOut(server)
+        state(.needed)
+        XCTAssertFalse(asked(), "the user signed out themself")
+    }
+
     /// Dragging across the color picker sends the last color only: it wins,
     /// and the activity log has one entry, not one per step.
     func testQuickChangesSendTheLastOne() async throws {

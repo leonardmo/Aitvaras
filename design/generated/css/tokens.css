@@ -49,6 +49,7 @@
   --gradient-gauge-low: #24C991 0%, #22BE65 50%, #97DC48 100%;
   --gradient-gauge-elevated: #FFD14E 0%, #FFA53C 50%, #F38742 100%;
   --gradient-risk: #FF9A76 0%, #EE6055 100%;
+  --gradient-stuck: #FFA25C 0%, #E8702A 100%;
   --gradient-gauge-high: #F062A6 0%, #E42E77 50%, #F46A50 100%;
   --gradient-running-loop: #3B7FE0 0%, #9C63E0 33%, #F47954 66%, #3B7FE0 100%;
   --backdrop-dusk: #7B93FF 0%, #C1A2FF 100%;
@@ -171,6 +172,7 @@
   --shadow-popover: 0px 10px 36px 0px rgba(0, 0, 0, 0.18);
   --color-surface-content: #FFFFFF;
   --color-surface-sidebar-tint: rgba(246, 246, 248, 0.62);
+  --color-surface-sidebar-box: rgba(255, 255, 255, 0.60);
   --color-surface-glass: rgba(255, 255, 255, 0.62);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.95);
   --color-surface-card-well: rgba(0, 0, 0, 0.045);
@@ -219,6 +221,7 @@
 [data-theme="dark"] {
   --color-surface-content: #161618;
   --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
+  --color-surface-sidebar-box: rgba(0, 0, 0, 0.22);
   --color-surface-glass: rgba(44, 44, 48, 0.58);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
   --color-surface-card-well: rgba(0, 0, 0, 0.24);
@@ -268,6 +271,7 @@
   :root:not([data-theme="light"]) {
     --color-surface-content: #161618;
     --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
+    --color-surface-sidebar-box: rgba(0, 0, 0, 0.22);
     --color-surface-glass: rgba(44, 44, 48, 0.58);
     --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
     --color-surface-card-well: rgba(0, 0, 0, 0.24);

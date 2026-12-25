@@ -21,7 +21,8 @@ expression: "*projects.batches.lock().unwrap()"
           },
           "mirrors": {
             "on": "allDevices"
-          }
+          },
+          "glyph": "house"
         },
         {
           "id": "00000000-0000-0000-0000-000000000004",
@@ -37,7 +38,8 @@ expression: "*projects.batches.lock().unwrap()"
           },
           "mirrors": {
             "on": "allDevices"
-          }
+          },
+          "glyph": "house"
         }
       ]
     }

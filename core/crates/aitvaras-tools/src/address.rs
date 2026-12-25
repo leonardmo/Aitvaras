@@ -46,7 +46,7 @@ const SECRET_ENDS: &[&str] = &[
 ];
 
 /// Endings of names that aren't public websites.
-const PRIVATE_ENDS: &[&str] = &[
+pub(crate) const PRIVATE_ENDS: &[&str] = &[
     "localhost",
     "local",
     "localdomain",

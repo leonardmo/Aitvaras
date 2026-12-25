@@ -15,6 +15,7 @@ import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.mergedChats
 import app.aitvaras.android.ui.group
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -333,12 +334,42 @@ class Session(
         followChat()
         for (chat in change.settled) notifier.withdraw(device.id, chat)
         val on = settings.rows.firstOrNull { it.id == "device.notifications" }?.let { SettingValues.bool(it.valueJson) } ?: true
-        if (!on) return
-        for (chat in change.news) if (!(inFront && this.chat?.id == chat.id)) notifier.post(device.id, device.row.name, chat)
+        // Whoever opens the app sees how things stand.
+        if (!on || (change.standing && inFront)) return
+        for (chat in change.news) if (!(inFront && this.chat?.id == chat.id)) notifier.post(device.id, device.row.name, chat, quietIfShown = change.standing)
     }
 
     /** A chat to open once its device has been read from the core (a tapped notification). */
     private var wanted: Pair<String, String>? = null
+
+    /** Whether the list of paired devices has been read. */
+    private var knowsDevices by mutableStateOf(false)
+
+    /**
+     * Whether to stay connected in the background: with a device to hear from, unless the user switched it off. Null
+     * until that is known, also while the device key can't be read: that may pass, and must not switch it off for good.
+     */
+    val staysConnected: Boolean?
+        get() = when {
+            !settings.hasLoaded -> null
+            settings.rows.firstOrNull { it.id == STAY_CONNECTED }?.let { SettingValues.bool(it.valueJson) } == false -> false
+            devicesProblem != null || !knowsDevices -> null
+            else -> devices.isNotEmpty()
+        }
+
+    /** The app is off the screen: its devices send only what can become a notification. */
+    fun rest(resting: Boolean) = core.setResting(resting)
+
+    /** Asks the devices for news now. */
+    suspend fun look() {
+        try {
+            core.lookForDevices()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Nothing to tell: the devices show as offline.
+        }
+    }
 
     fun openWhenKnown(device: String, chat: String) {
         wanted = device to chat
@@ -389,6 +420,7 @@ class Session(
     }
 
     private fun show(rows: List<DeviceRow>) {
+        knowsDevices = true
         val known = devices.associateBy { it.row.id }
         val gone = known.keys - rows.map { it.id }.toSet()
         devices = rows.mapNotNull { row ->
@@ -433,6 +465,7 @@ class Session(
 
     companion object {
         private const val AWAY_MS = 4_000L
+        const val STAY_CONNECTED = "device.stayConnected"
 
         /** The text of the message the card is about. */
         fun waitingText(live: TranscriptLive): String? =
@@ -517,8 +550,7 @@ class PairedDevice(
                     val known = chats.hasLoaded
                     val before = chats.rows
                     chats.apply(patches.map { it.edit() })
-                    // The first list is where things stand, not news.
-                    if (known) tell(this@PairedDevice, ChatNews.between(before, chats.rows))
+                    tell(this@PairedDevice, if (known) ChatNews.between(before, chats.rows) else ChatNews.standing(chats.rows))
                 }
             }
         }),

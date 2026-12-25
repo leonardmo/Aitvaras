@@ -107,6 +107,22 @@ pub struct Field {
 }
 
 impl Transport {
+    /// Takes the secret headers out of a hosted server's definition: it is
+    /// tried without a key first. Returns their names.
+    fn take_keys(&mut self) -> Vec<String> {
+        let Self::Http { headers, .. } = self else {
+            return Vec::new();
+        };
+        let (public, secret): (Vec<_>, Vec<_>) = std::mem::take(headers)
+            .into_iter()
+            .partition(|field| field.public_value.is_some());
+        *headers = public;
+        if secret.is_empty() {
+            return vec!["Authorization".into()];
+        }
+        secret.into_iter().map(|field| field.name).collect()
+    }
+
     pub fn fields(&self) -> &[Field] {
         match self {
             Self::Stdio { environment, .. } => environment,
@@ -114,7 +130,41 @@ impl Transport {
         }
     }
 
-    fn definition(&self, name: &str) -> McpServerDefinition {
+    /// The card shows the address as it will be reached: a reader of the raw
+    /// text could take a look-alike letter or a line break for another host.
+    fn show_real_address(&mut self) -> Result<(), StoreError> {
+        let Self::Http { url, .. } = self else {
+            return Ok(());
+        };
+        let refused = StoreError::Refused("Use a plain web address for the server.");
+        if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(refused);
+        }
+        match url::Url::parse(url) {
+            Ok(real) => {
+                *url = real.into();
+                Ok(())
+            }
+            Err(_) => Err(refused),
+        }
+    }
+
+    /// Every text of it the card shows.
+    fn shown(&self) -> impl Iterator<Item = &str> {
+        let (target, args) = match self {
+            Self::Stdio { command, args, .. } => (command, args.as_slice()),
+            Self::Http { url, .. } => (url, &[][..]),
+        };
+        let values = self
+            .fields()
+            .iter()
+            .filter_map(|field| field.public_value.as_deref());
+        std::iter::once(target.as_str())
+            .chain(args.iter().map(String::as_str))
+            .chain(values)
+    }
+
+    pub fn definition(&self, name: &str) -> McpServerDefinition {
         let fields = self
             .fields()
             .iter()
@@ -154,6 +204,21 @@ pub struct Diff {
     /// Retains identity even when a replacement has the same display text.
     snapshot: Value,
     applicable: bool,
+    /// Set for a hosted server: one card with its name, address and scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<Connect>,
+}
+
+/// What the card of a hosted server shows before the user connects it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connect {
+    pub name: String,
+    pub address: String,
+    pub scope: String,
+    pub location: String,
+    /// `name: value` of each header the agent chose a public value for.
+    #[serde(default)]
+    pub headers: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +248,28 @@ pub struct ServerReview {
     pub id: Uuid,
     pub name: String,
     pub check: ServerCheck,
+    /// Hosted: turned on as soon as it connects. A command isn't: the user
+    /// reviews its tools first.
+    #[serde(default)]
+    pub hosted: bool,
+    /// Header names for a key, should the server have no browser sign-in.
+    #[serde(default)]
+    pub keys: Vec<String>,
+    /// What it waits for from the user.
+    #[serde(default)]
+    pub asks: Option<Asks>,
+    /// What it was turned on with.
+    #[serde(default)]
+    pub tools: BTreeMap<String, StoredMark>,
+    /// The chat's last row when it was turned on.
+    #[serde(default)]
+    pub enabled_after: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Asks {
+    SignIn,
+    Key,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +338,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 display(&old)
             };
             Diff {
+                connect: None,
                 label: format!("{}: {target}", def.name),
                 before,
                 after,
@@ -268,6 +356,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .into_iter()
                 .find(|p| p.name.eq_ignore_ascii_case(name));
             Diff {
+                connect: None,
                 label: "Project".into(),
                 before: existing.as_ref().map_or(absent, |p| p.name.clone()),
                 after: name.clone(),
@@ -282,6 +371,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .iter()
                 .any(|other| other.id != *project && other.name.eq_ignore_ascii_case(name));
             Diff {
+                connect: None,
                 label: "Project name".into(),
                 before: existing
                     .as_ref()
@@ -301,6 +391,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                     .map_or("Project unavailable".to_owned(), |p| p.name.clone())
             };
             Diff {
+                connect: None,
                 label: format!("Chats in {} can read", name(&from)),
                 before: if linked { name(&to) } else { absent },
                 after: format!("Files of {}", name(&to)),
@@ -321,6 +412,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
         ChangeRequest::StartChat { project, message } => {
             let target = ops::get_project(conn, *project)?;
             Diff {
+                connect: None,
                 label: format!(
                     "New chat · {}",
                     target.as_ref().map_or("Project unavailable", |p| &p.name)
@@ -335,6 +427,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
         ChangeRequest::RemoveMcpServer { server } => {
             let record = mcp::get_mcp_server(conn, *server)?;
             Diff {
+                connect: None,
                 label: "MCP server".into(),
                 before: record
                     .as_ref()
@@ -366,6 +459,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .as_ref()
                 .map_or("Project unavailable", |project| &project.name);
             Diff {
+                connect: None,
                 label: format!("{name} in {project_name}"),
                 before: display(&json!(was_enabled)),
                 after: display(&json!(enabled)),
@@ -388,6 +482,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .as_ref()
                 .map_or("Server unavailable", |record| &record.definition.name);
             Diff {
+                connect: None,
                 label: format!("{name}: {tool}"),
                 before: mark
                     .as_ref()
@@ -469,7 +564,28 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 }
                 Transport::Http { .. } => None,
             };
+            let connect = match transport {
+                Transport::Http { url, headers } => Some(Connect {
+                    name: name.clone(),
+                    address: url.clone(),
+                    scope: scope_text.clone(),
+                    location: match runs_on {
+                        RunsOn::ThisDevice => "this device",
+                        RunsOn::EveryDevice => "all your devices",
+                    }
+                    .into(),
+                    headers: headers
+                        .iter()
+                        .filter_map(|header| {
+                            let value = header.public_value.as_deref()?;
+                            Some(format!("{}: {value}", header.name))
+                        })
+                        .collect(),
+                }),
+                Transport::Stdio { .. } => None,
+            };
             Diff {
+                connect,
                 label: format!("MCP server {name}"),
                 before: existing
                     .as_ref()
@@ -483,7 +599,9 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                         &marks
                     }
                 ),
-                warning: if tool_marks.values().any(|risk| *risk != Risk::Confirmable) {
+                warning: if matches!(transport, Transport::Stdio { .. })
+                    && tool_marks.values().any(|risk| *risk != Risk::Confirmable)
+                {
                     Some(
                         format!(
                             "{} Proposed permissions may let tools run without asking.",
@@ -502,7 +620,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
     })
 }
 
-fn credential_field(name: &str) -> bool {
+pub fn credential_field(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.split(['_', '-']).any(|word| {
         matches!(
@@ -558,13 +676,114 @@ pub fn stage(
     chat: ChatId,
     project: ProjectId,
     provenance: Provenance,
-    mut requests: Vec<ChangeRequest>,
+    requests: Vec<ChangeRequest>,
 ) -> Result<Uuid, StoreError> {
     if provenance.trigger != aitvaras_model::Trigger::Agent || provenance.chat != Some(chat) {
         return Err(StoreError::Refused(
             "A proposal must belong to its own chat.",
         ));
     }
+    stage_from(ctx, chat, project, provenance, requests)
+}
+
+/// What a proposed server may contain: secrets only as fields the user fills
+/// in, and nothing that hides on the card. Writes a web address the way it
+/// will be reached.
+pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreError> {
+    if transport.fields().iter().any(|field| {
+        if let Some(value) = &field.public_value
+            && (credential_field(&field.name) || value.chars().any(char::is_control))
+        {
+            return true;
+        }
+
+        field.name.is_empty()
+            || !field
+                .name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    }) {
+        return Err(StoreError::Refused(
+            "Check the field names and use secure fields for credentials.",
+        ));
+    }
+    // The user approves what the card shows.
+    if transport.shown().chain([name]).any(|text| {
+        text.contains("\u{fe0f}\u{fe0f}")
+            || text
+                .chars()
+                .any(|c| (c.is_control() && c != '\n' && c != '\t') || hides(c))
+    }) {
+        return Err(StoreError::Refused(
+            "Use plain text without hidden characters for the server.",
+        ));
+    }
+    transport.show_real_address()
+}
+
+/// A card for each server the user asked to see from their project's own
+/// list. Approving one works like any other proposal. Returns how many there
+/// are: a server this chat already turned down gets none. If none is left,
+/// it's refused, and the offer stays.
+pub fn stage_listed(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    project: ProjectId,
+    device: String,
+    servers: Vec<ChangeRequest>,
+) -> Result<usize, StoreError> {
+    // All of them or none: the offer comes only once.
+    if unresolved(ctx.conn(), chat)? + servers.len() > MAX_UNRESOLVED {
+        return Err(StoreError::Refused(
+            "This chat has too many open cards. Answer those first.",
+        ));
+    }
+    let mut staged = 0;
+    let mut refused = None;
+    for server in servers {
+        let provenance = Provenance {
+            chat: Some(chat),
+            input: Some(format!("list:{}", ctx.ids().new_uuid())),
+            device: Some(device.clone()),
+            trigger: aitvaras_model::Trigger::User,
+            ..Provenance::default()
+        };
+        match stage_from(ctx, chat, project, provenance, vec![server]) {
+            Ok(_) => staged += 1,
+            Err(error @ StoreError::Refused(_)) => refused = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    match refused {
+        Some(error) if staged == 0 => Err(error),
+        _ => Ok(staged),
+    }
+}
+
+/// Whether the user already answered the offer for this folder's list.
+pub fn list_offered(conn: &Connection, folder: &str) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM repo_server_offers WHERE folder = ?1)",
+        [folder],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn set_list_offered(ctx: &mut WriteCtx<'_>, folder: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT OR IGNORE INTO repo_server_offers (folder) VALUES (?1)",
+        [folder],
+    )?;
+    Ok(())
+}
+
+fn stage_from(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    project: ProjectId,
+    provenance: Provenance,
+    mut requests: Vec<ChangeRequest>,
+) -> Result<Uuid, StoreError> {
     let turn = provenance
         .input
         .as_deref()
@@ -681,23 +900,7 @@ pub fn stage(
                         return Err(StoreError::Refused("Choose between 1 and 32 projects."));
                     }
                 }
-                if transport.fields().iter().any(|field| {
-                    if let Some(value) = &field.public_value
-                        && (credential_field(&field.name) || value.chars().any(char::is_control))
-                    {
-                        return true;
-                    }
-
-                    field.name.is_empty()
-                        || !field
-                            .name
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-                }) {
-                    return Err(StoreError::Refused(
-                        "Check the field names and use secure fields for credentials.",
-                    ));
-                }
+                check_server(name, transport)?;
                 format!("mcp:{name}")
             }
         };
@@ -740,12 +943,7 @@ pub fn stage(
         }
     }
     drop(prior);
-    let pending: u32 = ctx.conn().query_row(
-        &format!("SELECT count(*) FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED})"),
-        [chat.as_bytes().as_slice()],
-        |row| row.get(0),
-    )?;
-    if pending >= 10 {
+    if unresolved(ctx.conn(), chat)? >= MAX_UNRESOLVED {
         return Err(StoreError::Refused(
             "This chat already has ten pending proposals.",
         ));
@@ -773,6 +971,8 @@ pub fn stage(
         ],
     )?;
     ctx.changed(Change::Chat(chat));
+    // The chat list says whether one waits.
+    ctx.changed(Change::Chats);
     Ok(id)
 }
 
@@ -785,6 +985,49 @@ const UNRESOLVED: &str = "
     )
 ";
 
+/// The proposals that still need the user, oldest first: undecided ones,
+/// and approved ones with a server to check and turn on.
+pub fn waiting(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}) ORDER BY p.rowid"
+    ))?;
+    let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+/// The proposals a chat shows: those that still need the user, and hosted
+/// servers that connected since the user's last message, with their tools.
+pub fn shown(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND (({UNRESOLVED}) OR EXISTS (
+            SELECT 1 FROM json_each(p.proposal, '$.servers') AS server
+            WHERE json_extract(server.value, '$.hosted')
+              AND json_extract(server.value, '$.enabled_after') IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM transcript AS t
+                WHERE t.chat = ?1 AND t.seq > json_extract(server.value, '$.enabled_after')
+                  AND json_extract(t.row, '$.row') = 'user'
+              )
+         )) ORDER BY p.rowid"
+    ))?;
+    let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
+    let mut shown = Vec::new();
+    for row in rows {
+        let proposal: Proposal = serde_json::from_str(&row?)?;
+        // Nothing to tell about servers that were removed since.
+        let mut gone = !proposal.servers.is_empty();
+        for server in &proposal.servers {
+            gone &= server.check == ServerCheck::Enabled
+                && crate::mcp::get_mcp_server(conn, server.id)?.is_none();
+        }
+        if !gone {
+            shown.push(proposal);
+        }
+    }
+    Ok(shown)
+}
+
+/// Every open proposal and the newest decided ones.
 pub fn list(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
     let mut stmt = conn.prepare(&format!(
         "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND (
@@ -809,7 +1052,19 @@ fn require_stable_chat(conn: &Connection, proposal: &Proposal) -> Result<(), Sto
     Ok(())
 }
 
-pub(crate) fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+/// Most open proposals a chat holds.
+const MAX_UNRESOLVED: usize = 10;
+
+fn unresolved(conn: &Connection, chat: ChatId) -> Result<usize, StoreError> {
+    let count: i64 = conn.query_row(
+        &format!("SELECT count(*) FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED})"),
+        [chat.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count).unwrap_or(usize::MAX))
+}
+
+pub fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
     Ok(conn.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}))"),
         [chat.as_bytes().as_slice()],
@@ -859,13 +1114,22 @@ pub fn decide(
                     "One of the proposal's targets is unavailable.",
                 ));
             }
-            for request in &proposal.requests {
-                if let Some(server) = apply(
+            for request in &mut proposal.requests {
+                let (hosted, keys) = match request {
+                    ChangeRequest::AddMcpServer { transport, .. } => (
+                        matches!(transport, Transport::Http { .. }),
+                        transport.take_keys(),
+                    ),
+                    _ => (false, Vec::new()),
+                };
+                if let Some(mut server) = apply(
                     ctx,
                     request,
                     proposal.provenance.device.as_deref(),
                     save_credentials,
                 )? {
+                    server.hosted = hosted;
+                    server.keys = keys;
                     proposal.servers.push(server);
                 }
             }
@@ -965,6 +1229,11 @@ fn apply(
                 id: server,
                 name: name.clone(),
                 check: ServerCheck::Waiting,
+                hosted: false,
+                keys: Vec::new(),
+                asks: None,
+                tools: BTreeMap::new(),
+                enabled_after: None,
             }));
         }
     }
@@ -989,6 +1258,8 @@ fn save(ctx: &mut WriteCtx<'_>, proposal: &Proposal) -> Result<(), StoreError> {
         params![proposal.id.to_string(), serde_json::to_string(proposal)?],
     )?;
     ctx.changed(Change::Chat(chat));
+    // The chat list says whether one waits.
+    ctx.changed(Change::Chats);
     Ok(())
 }
 
@@ -1057,7 +1328,7 @@ pub fn checked(
     ctx: &mut WriteCtx<'_>,
     proposal_id: Uuid,
     server_id: Uuid,
-    result: Option<BTreeMap<String, StoredMark>>,
+    result: Result<BTreeMap<String, StoredMark>, Option<Asks>>,
 ) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
     let server = proposal
@@ -1066,7 +1337,10 @@ pub fn checked(
         .find(|server| server.id == server_id)
         .ok_or(StoreError::NotFound("proposal server"))?;
     if matches!(server.check, ServerCheck::Waiting | ServerCheck::Failed) {
-        server.check = result.map_or(ServerCheck::Failed, ServerCheck::Ready);
+        (server.check, server.asks) = match result {
+            Ok(tools) => (ServerCheck::Ready(tools), None),
+            Err(asks) => (ServerCheck::Failed, asks),
+        };
         save(ctx, &proposal)?;
     }
     Ok(())
@@ -1080,6 +1354,14 @@ pub fn activate(
 ) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
     require_stable_chat(ctx.conn(), &proposal)?;
+    let last_row = match proposal.provenance.chat {
+        Some(chat) => ctx.conn().query_row(
+            "SELECT coalesce(max(seq), 0) FROM transcript WHERE chat = ?1",
+            [chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )?,
+        None => None,
+    };
     let review = proposal
         .servers
         .iter_mut()
@@ -1140,8 +1422,114 @@ pub fn activate(
         }
     }
     ctx.activate_mcp_definition(&stored, matches!(scope, Scope::AllProjects))?;
+    review.tools = tools
+        .iter()
+        .map(|(name, mark)| {
+            let mut mark = mark.clone();
+            mark.risk = picks.get(name).copied().unwrap_or(mark.risk);
+            (name.clone(), mark)
+        })
+        .collect();
     review.check = ServerCheck::Enabled;
+    review.enabled_after = last_row;
     save(ctx, &proposal)
+}
+
+/// The server turned out to have no browser sign-in: its card asks for a
+/// key instead.
+pub fn ask_for_key(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let server = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id && server.hosted)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if server.check == ServerCheck::Failed && server.asks == Some(Asks::SignIn) {
+        server.asks = Some(Asks::Key);
+        save(ctx, &proposal)?;
+    }
+    Ok(())
+}
+
+/// Adds the user's key to a hosted server that has no browser sign-in. The
+/// value goes to `save`, never into the proposal.
+pub fn add_keys(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+    save_credentials: &SaveCredentials<'_>,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let target = server_for_check(ctx.conn(), &proposal, server_id)?;
+    let review = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if review.check != ServerCheck::Failed || review.asks != Some(Asks::Key) {
+        return Err(StoreError::Refused("This server doesn't ask for a key."));
+    }
+    let fields: Vec<_> = review
+        .keys
+        .iter()
+        .map(|name| Field {
+            name: name.clone(),
+            public_value: None,
+        })
+        .collect();
+    let transport = proposal
+        .requests
+        .iter_mut()
+        .find_map(|request| match request {
+            ChangeRequest::AddMcpServer {
+                name,
+                transport: transport @ Transport::Http { .. },
+                ..
+            } if *name == review.name => Some(transport),
+            _ => None,
+        })
+        .ok_or(StoreError::NotFound("proposed server definition"))?;
+    transport.take_keys();
+    if let Transport::Http { headers, .. } = transport {
+        headers.extend(fields.iter().cloned());
+    }
+    let definition = transport.definition(&review.name);
+    if definition.is_unencrypted() {
+        return Err(StoreError::Refused(
+            "A server with credentials needs HTTPS.",
+        ));
+    }
+    definition
+        .validate()
+        .map_err(|error| StoreError::Invalid(error.to_string()))?;
+    ctx.redefine_reserved(target.record.id, &definition)?;
+    save_credentials(server_id, &review.name, &fields)?;
+    review.check = ServerCheck::Waiting;
+    review.asks = None;
+    save(ctx, &proposal)
+}
+
+/// The approved proposal whose server still waits to be turned on. Others
+/// may name the server too, such as one that would remove it.
+pub fn waiting_for(conn: &Connection, server: Uuid) -> Result<Option<Proposal>, StoreError> {
+    let mut query = conn
+        .prepare("SELECT proposal FROM proposals WHERE instr(proposal, ?1) > 0 ORDER BY rowid")?;
+    let texts = query.query_map([server.to_string()], |row| row.get::<_, String>(0))?;
+    for text in texts {
+        let proposal: Proposal = serde_json::from_str(&text?)?;
+        if proposal
+            .servers
+            .iter()
+            .any(|review| review.id == server && review.check != ServerCheck::Enabled)
+        {
+            return Ok(Some(proposal));
+        }
+    }
+    Ok(None)
 }
 
 /// Characters that show nothing or change the order of text, so that what

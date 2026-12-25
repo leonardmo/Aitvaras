@@ -26,17 +26,20 @@ struct ApprovalCardsView: View {
 struct ApprovalCardBox: View {
     let card: PlacedCard
     let session: AppSession
+    /// Its place among a chat's waiting cards.
+    var count: (@MainActor () -> String?)?
     @State private var inputs = CardInputs()
 
     var body: some View {
         let view = card.card
+        let request = RequestContent(
+            tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
+            warnings: view.warnings, hosts: view.hosts).stopped(view.blocked, unreviewed: view.unreviewed)
         AskCard(
             content: CardContent(
-                request: RequestContent(
-                    tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
-                    warnings: view.warnings).stopped(view.blocked, unreviewed: view.unreviewed),
+                request: request,
                 place: Self.place(project: view.projectName, device: card.deviceName),
-                buttons: buttons),
+                buttons: buttons(always: request.always), count: count),
             inputs: inputs)
     }
 
@@ -46,8 +49,8 @@ struct ApprovalCardBox: View {
         return "\(project) on \(device)"
     }
 
-    private var buttons: [RowButton] {
-        let always = RowButton(title: card.card.conversation ? "Allow across project" : "Always allow in this project", kind: .plain) {
+    private func buttons(always title: String) -> [RowButton] {
+        let always = RowButton(title: card.card.conversation ? "Allow across project" : title, kind: .plain) {
             session.approve(card, forProject: true)
         }
         return (card.card.canAllowForProject ? [always] : []) + [

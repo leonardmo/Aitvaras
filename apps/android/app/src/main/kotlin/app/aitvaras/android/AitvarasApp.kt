@@ -1,7 +1,12 @@
 package app.aitvaras.android
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +18,7 @@ import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
@@ -20,7 +26,9 @@ import app.aitvaras.android.session.words
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -49,39 +57,75 @@ class AitvarasApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // No backup copy ever leaves the phone, also from a tool that ignores the manifest.
-        val state = File(noBackupFilesDir, "state")
         main.launch {
             try {
                 val opened = Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this@AitvarasApp), SharedFiles(this@AitvarasApp), main)
                 session = opened
                 main.launch { rememberLook() }
+                main.launch { stayConnected(opened) }
                 ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                     override fun onStart(owner: LifecycleOwner) {
                         opened.inFront = true
-                        // The Keystore may only have been busy, as after a restart.
-                        if (opened.devicesProblem != null) main.launch { connect(opened, state) }
+                        resting?.cancel()
+                        opened.rest(false)
+                        main.launch { connectAfterProblem(opened) }
                     }
 
                     override fun onStop(owner: LifecycleOwner) {
                         opened.inFront = false
+                        // Not at once: picking a photo also leaves the app for a moment.
+                        resting = main.launch {
+                            if (getSystemService(PowerManager::class.java).isInteractive) delay(LEFT_MS)
+                            opened.rest(true)
+                        }
                     }
                 })
+                // The phone sleeps now, and that wait would sleep with it.
+                val dark = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        if (!opened.inFront) opened.rest(true)
+                    }
+                }
+                registerReceiver(dark, IntentFilter(Intent.ACTION_SCREEN_OFF))
                 saved?.let(opened::restore)
                 wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
-                connect(opened, state)
+                connect(opened)
             } catch (error: Exception) {
                 problem = error.words()
             }
         }
     }
 
-    private suspend fun connect(session: Session, state: File) = session.connect(
-        keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
-        peers = File(state, "peers.json"),
-        name = Build.MODEL,
-        version = BuildConfig.VERSION_NAME,
-    )
+    // No backup copy ever leaves the phone, also from a tool that ignores the manifest.
+    private val state by lazy { File(noBackupFilesDir, "state") }
+
+    /** The Keystore may only have been busy, as after a restart. */
+    private suspend fun connectAfterProblem(session: Session) {
+        if (session.devicesProblem != null) connect(session)
+    }
+
+    /** Asks the devices for news now, for the service that keeps the app connected. */
+    suspend fun lookForNews() {
+        val session = session ?: return
+        connectAfterProblem(session)
+        session.look()
+    }
+
+    private suspend fun connect(session: Session) {
+        session.connect(
+            keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
+            peers = File(state, "peers.json"),
+            name = Build.MODEL,
+            version = BuildConfig.VERSION_NAME,
+        )
+        // Started without a screen, as after a restart of the phone.
+        if (!session.inFront) session.rest(true)
+    }
+
+    private var resting: Job? = null
+
+    private suspend fun stayConnected(session: Session) =
+        snapshotFlow { session.staysConnected }.filterNotNull().distinctUntilChanged().collect { StayConnected.set(this, it) }
 
     private suspend fun rememberLook() = snapshotFlow { if (session?.settings?.hasLoaded == true) look else null }.filterNotNull().distinctUntilChanged()
         .collect { remembered.edit().putString(LOOK, it.name.lowercase()).apply() }
@@ -103,6 +147,7 @@ class AitvarasApp : Application() {
 
     private companion object {
         const val LOOK = "mode"
+        const val LEFT_MS = 10_000L
     }
 }
 

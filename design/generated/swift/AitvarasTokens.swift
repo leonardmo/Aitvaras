@@ -120,6 +120,11 @@ public enum AitvarasTokens {
             .init(color: SwiftUI.Color.token(1, 0.6039, 0.4627, 1), location: 0),
             .init(color: SwiftUI.Color.token(0.9333, 0.3765, 0.3333, 1), location: 1),
         ])
+        /// A running turn that doesn't get on: nothing heard, no network, or the provider doesn't answer. Orange, between needs-you amber and failed red.
+        public static let stuck = SwiftUI.Gradient(stops: [
+            .init(color: SwiftUI.Color.token(1, 0.6353, 0.3608, 1), location: 0),
+            .init(color: SwiftUI.Color.token(0.9098, 0.4392, 0.1647, 1), location: 1),
+        ])
         public static let gaugeHigh = SwiftUI.Gradient(stops: [
             .init(color: SwiftUI.Color.token(0.9412, 0.3843, 0.651, 1), location: 0),
             .init(color: SwiftUI.Color.token(0.8941, 0.1804, 0.4667, 1), location: 0.5),
@@ -357,6 +362,8 @@ public enum AitvarasTokens {
             public static let content = SwiftUI.Color.token(light: (1, 1, 1, 1), dark: (0.0863, 0.0863, 0.0941, 1))
             /// Tint over the backdrop where the platform has no sidebar material (web, Android without blur).
             public static let sidebarTint = SwiftUI.Color.token(light: (0.9647, 0.9647, 0.9725, 0.62), dark: (0.1176, 0.1176, 0.1255, 0.58))
+            /// A project's box in the sidebar, over the sidebar material: just enough to hold its chats together.
+            public static let sidebarBox = SwiftUI.Color.token(light: (1, 1, 1, 0.6), dark: (0, 0, 0, 0.22))
             /// Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text.
             public static let glass = SwiftUI.Color.token(light: (1, 1, 1, 0.62), dark: (0.1725, 0.1725, 0.1882, 0.58))
             /// Specular rim on the lit (top) edge of glass.

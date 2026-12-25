@@ -901,3 +901,122 @@ async fn live_command_output() {
     });
     assert_eq!(output.as_deref(), Some("tick 1\ntick 2\ntick 3\n"));
 }
+
+/// Both CLIs say when they can't reach their provider or it fails, and go
+/// on trying. The frames are as Claude Code 2.1 sends them and as Codex's
+/// schema describes them. Only other news counts as a sign of life.
+#[tokio::test]
+async fn retries_are_reported_and_are_no_sign_of_life() {
+    use aitvaras_agents::RetryCause::{Network, Provider};
+
+    async fn causes(agent: &dyn Agent, count: usize) -> Vec<aitvaras_agents::RetryCause> {
+        let mut causes = Vec::new();
+        while causes.len() < count {
+            if let AgentEvent::Retrying { cause } = agent.next_event().await.unwrap() {
+                causes.push(cause);
+            }
+        }
+        causes
+    }
+
+    let base = claude_sink();
+    let sink = Arc::new(Sink::new({
+        let frames = |frame: &Value| {
+            let retry = |status: Value, error: &str| {
+                json!({ "type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10,
+                    "retry_delay_ms": 540, "error_status": status, "error": error })
+            };
+            vec![
+                frame.clone(),
+                retry(Value::Null, "unknown"),
+                retry(json!(529), "overloaded"),
+            ]
+        };
+        move |frame| {
+            if frame["type"] == "user" {
+                frames(frame)
+            } else {
+                base.reply(frame)
+            }
+        }
+    }));
+    let claude = ClaudeAdapter::new(sink, PROJECT, None);
+    claude.start(SessionStart::New).await.unwrap();
+    claude
+        .send(TurnInput::text(input_id(1), "hi"))
+        .await
+        .unwrap();
+    assert_eq!(causes(&claude, 2).await, [Network, Provider]);
+    let sign = claude.last_sign().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert_eq!(claude.last_sign(), Some(sign));
+
+    let base = codex_sink();
+    let codex = Arc::new(Sink::new(move |frame| {
+        let mut reply = base.reply(frame);
+        if frame["method"] == "turn/start" {
+            let turn = reply[0]["result"]["turn"]["id"].clone();
+            for info in [
+                json!({ "responseStreamDisconnected": { "httpStatusCode": null } }),
+                json!({ "responseStreamConnectionFailed": { "httpStatusCode": 503 } }),
+                json!("serverOverloaded"),
+                Value::Null,
+            ] {
+                reply.push(json!({ "method": "error", "params": {
+                    "threadId": "t1", "turnId": turn, "willRetry": true,
+                    "error": { "message": "Reconnecting... 1/5", "codexErrorInfo": info }
+                } }));
+            }
+        }
+        reply
+    }));
+    let codex = CodexAdapter::new(codex, codex_spec(PermissionPolicy::Auto));
+    codex.start(SessionStart::New).await.unwrap();
+    codex
+        .send(TurnInput::text(input_id(1), "hi"))
+        .await
+        .unwrap();
+    assert_eq!(
+        causes(&codex, 4).await,
+        [Network, Provider, Provider, Provider]
+    );
+    assert!(codex.last_sign().is_some());
+}
+
+/// Codex sends a summary as headings, one part each, without a break.
+#[tokio::test]
+async fn codex_reasoning_headings_stay_apart() {
+    let base = codex_sink();
+    let sink = Arc::new(Sink::new(move |frame| {
+        let mut reply = base.reply(frame);
+        if frame["method"] == "turn/start" {
+            let turn = reply[0]["result"]["turn"]["id"].clone();
+            for (item, part, delta) in [
+                ("r1", 0, "**Read"),
+                ("r1", 0, "ing**"),
+                ("r1", 1, "**Checking**"),
+                ("r2", 1, "**Fixing**"),
+            ] {
+                reply.push(
+                    json!({ "method": "item/reasoning/summaryTextDelta", "params": {
+                    "threadId": "t1", "turnId": turn, "itemId": item, "summaryIndex": part,
+                    "delta": delta } }),
+                );
+            }
+        }
+        reply
+    }));
+    let codex = CodexAdapter::new(sink, codex_spec(PermissionPolicy::Auto));
+    codex.start(SessionStart::New).await.unwrap();
+    codex
+        .send(TurnInput::text(input_id(1), "hi"))
+        .await
+        .unwrap();
+    let mut thinking = String::new();
+    while !thinking.ends_with("Fixing**") {
+        if let AgentEvent::ThinkingDelta { text, .. } = codex.next_event().await.unwrap() {
+            thinking.push_str(&text);
+        }
+    }
+    assert_eq!(thinking, "**Reading**\n**Checking**\n**Fixing**");
+}

@@ -18,6 +18,10 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
 - `App/` is only the entry point; `project.yml` generates the Xcode project
   (gitignored).
 
+A change to what the user sees starts in the spec and reaches the Android app
+too, or the PR says `Not on Android: #<issue>` (`AGENTS.md`, "One design,
+every app").
+
 ## Commands
 
 - `make test-mac`: builds the core library and runs the package tests.

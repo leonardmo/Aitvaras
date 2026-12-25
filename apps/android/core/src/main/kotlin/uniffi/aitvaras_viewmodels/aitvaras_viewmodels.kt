@@ -7795,6 +7795,12 @@ data class ActivityEntry (
      * tool's name isn't one.
      */
     var `label`: kotlin.String? = null 
+    , 
+    /**
+     * How a recent call went, in a few words: "8 results", "120 lines", a
+     * command's last line.
+     */
+    var `result`: kotlin.String? = null 
     
 ){
     
@@ -7820,6 +7826,7 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterOptionalTypeToolRowState.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -7832,7 +7839,8 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterSequenceString.allocationSize(value.`files`) +
             FfiConverterOptionalTypeToolRowState.allocationSize(value.`state`) +
             FfiConverterString.allocationSize(value.`detail`) +
-            FfiConverterOptionalString.allocationSize(value.`label`)
+            FfiConverterOptionalString.allocationSize(value.`label`) +
+            FfiConverterOptionalString.allocationSize(value.`result`)
     )
 
     override fun write(value: ActivityEntry, buf: ByteBuffer) {
@@ -7845,6 +7853,7 @@ public object FfiConverterTypeActivityEntry: FfiConverterRustBuffer<ActivityEntr
             FfiConverterOptionalTypeToolRowState.write(value.`state`, buf)
             FfiConverterString.write(value.`detail`, buf)
             FfiConverterOptionalString.write(value.`label`, buf)
+            FfiConverterOptionalString.write(value.`result`, buf)
     }
 }
 
@@ -8143,6 +8152,11 @@ data class AgentAccount (
     var `state`: SignInState
     , 
     /**
+     * Why the last check couldn't tell ([`CliRow::problem`]).
+     */
+    var `problem`: kotlin.String?
+    , 
+    /**
      * The CLI's version, once read.
      */
     var `version`: kotlin.String?
@@ -8173,6 +8187,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterString.read(buf),
             FfiConverterTypeSignInState.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterSequenceTypeChatModel.read(buf),
         )
     }
@@ -8183,6 +8198,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterTypeSignInState.allocationSize(value.`state`) +
+            FfiConverterOptionalString.allocationSize(value.`problem`) +
             FfiConverterOptionalString.allocationSize(value.`version`) +
             FfiConverterSequenceTypeChatModel.allocationSize(value.`models`)
     )
@@ -8193,6 +8209,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`name`, buf)
             FfiConverterTypeSignInState.write(value.`state`, buf)
+            FfiConverterOptionalString.write(value.`problem`, buf)
             FfiConverterOptionalString.write(value.`version`, buf)
             FfiConverterSequenceTypeChatModel.write(value.`models`, buf)
     }
@@ -8352,6 +8369,13 @@ data class ApprovalCardView (
      */
     var `unreviewed`: kotlin.String? = null 
     , 
+    /**
+     * The hosts this one command would reach (`run_with_hosts`, D31);
+     * empty for every other card. From the policy's name for the call,
+     * never from its title, which a connected server chooses.
+     */
+    var `hosts`: List<kotlin.String> = listOf() 
+    , 
     var `createdMs`: kotlin.ULong
     , 
     /**
@@ -8386,6 +8410,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -8402,6 +8427,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.allocationSize(value.`conversation`) +
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
+            FfiConverterSequenceString.allocationSize(value.`hosts`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterOptionalString.allocationSize(value.`chat`)
     )
@@ -8417,6 +8443,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.write(value.`conversation`, buf)
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
+            FfiConverterSequenceString.write(value.`hosts`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterOptionalString.write(value.`chat`, buf)
     }
@@ -8709,6 +8736,55 @@ public object FfiConverterTypeChangesView: FfiConverterRustBuffer<ChangesView> {
             FfiConverterOptionalString.write(value.`disagreement`, buf)
             FfiConverterOptionalString.write(value.`pushRefusal`, buf)
             FfiConverterOptionalTypeForgeName.write(value.`forge`, buf)
+    }
+}
+
+
+
+/**
+ * A message the user hasn't sent yet, on this device (chat.md, "Drafts").
+ */
+data class ChatDraft (
+    var `place`: DraftPlace
+    , 
+    var `text`: kotlin.String
+    , 
+    /**
+     * Staged, ready to be sent.
+     */
+    var `attachments`: List<AttachmentView>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatDraft: FfiConverterRustBuffer<ChatDraft> {
+    override fun read(buf: ByteBuffer): ChatDraft {
+        return ChatDraft(
+            FfiConverterTypeDraftPlace.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeAttachmentView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatDraft) = (
+            FfiConverterTypeDraftPlace.allocationSize(value.`place`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterSequenceTypeAttachmentView.allocationSize(value.`attachments`)
+    )
+
+    override fun write(value: ChatDraft, buf: ByteBuffer) {
+            FfiConverterTypeDraftPlace.write(value.`place`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterSequenceTypeAttachmentView.write(value.`attachments`, buf)
     }
 }
 
@@ -9036,6 +9112,18 @@ data class ChatSummary (
      * A mode chosen during the running turn, which applies when it ends.
      */
     var `pendingMode`: ChatMode? = null 
+    , 
+    /**
+     * A configuration proposal waits for the user, whatever the chat's
+     * turn does. An older peer sends none.
+     */
+    var `proposalWaits`: kotlin.Boolean = false 
+    , 
+    /**
+     * The running turn doesn't get on (chat.md, "Is it really working?").
+     * An older peer sends none.
+     */
+    var `stuck`: StuckKind? = null 
     
 ){
     
@@ -9073,6 +9161,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalTypeChatMode.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeStuckKind.read(buf),
         )
     }
 
@@ -9097,7 +9187,9 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.allocationSize(value.`model`) +
             FfiConverterString.allocationSize(value.`effort`) +
             FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`) +
-            FfiConverterOptionalTypeChatMode.allocationSize(value.`pendingMode`)
+            FfiConverterOptionalTypeChatMode.allocationSize(value.`pendingMode`) +
+            FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
+            FfiConverterOptionalTypeStuckKind.allocationSize(value.`stuck`)
     )
 
     override fun write(value: ChatSummary, buf: ByteBuffer) {
@@ -9122,6 +9214,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.write(value.`effort`, buf)
             FfiConverterOptionalULong.write(value.`fullAccessEndsMs`, buf)
             FfiConverterOptionalTypeChatMode.write(value.`pendingMode`, buf)
+            FfiConverterBoolean.write(value.`proposalWaits`, buf)
+            FfiConverterOptionalTypeStuckKind.write(value.`stuck`, buf)
     }
 }
 
@@ -9176,12 +9270,64 @@ public object FfiConverterTypeChatWorktree: FfiConverterRustBuffer<ChatWorktree>
 
 
 
+/**
+ * A command that tests or checks, with its latest result in the turn.
+ */
+data class CheckResult (
+    var `command`: kotlin.String
+    , 
+    /**
+     * Missing when the command's result isn't the check's own, as in
+     * `cargo test | tail`.
+     */
+    var `passed`: kotlin.Boolean?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCheckResult: FfiConverterRustBuffer<CheckResult> {
+    override fun read(buf: ByteBuffer): CheckResult {
+        return CheckResult(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CheckResult) = (
+            FfiConverterString.allocationSize(value.`command`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`passed`)
+    )
+
+    override fun write(value: CheckResult, buf: ByteBuffer) {
+            FfiConverterString.write(value.`command`, buf)
+            FfiConverterOptionalBoolean.write(value.`passed`, buf)
+    }
+}
+
+
+
 data class CliRow (
     var `cli`: SignInCli
     , 
     var `title`: kotlin.String
     , 
     var `state`: SignInState
+    , 
+    /**
+     * Why the last check couldn't tell, in words for the user; the state is
+     * [`SignInState::Unknown`] then. Not a state of its own: an older device
+     * can't read one it doesn't know.
+     */
+    var `problem`: kotlin.String?
     
 ){
     
@@ -9201,19 +9347,22 @@ public object FfiConverterTypeCliRow: FfiConverterRustBuffer<CliRow> {
             FfiConverterTypeSignInCli.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeSignInState.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: CliRow) = (
             FfiConverterTypeSignInCli.allocationSize(value.`cli`) +
             FfiConverterString.allocationSize(value.`title`) +
-            FfiConverterTypeSignInState.allocationSize(value.`state`)
+            FfiConverterTypeSignInState.allocationSize(value.`state`) +
+            FfiConverterOptionalString.allocationSize(value.`problem`)
     )
 
     override fun write(value: CliRow, buf: ByteBuffer) {
             FfiConverterTypeSignInCli.write(value.`cli`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterTypeSignInState.write(value.`state`, buf)
+            FfiConverterOptionalString.write(value.`problem`, buf)
     }
 }
 
@@ -9470,6 +9619,56 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterBoolean.write(value.`newer`, buf)
             FfiConverterOptionalString.write(value.`syncsThrough`, buf)
             FfiConverterOptionalBoolean.write(value.`mayUse`, buf)
+    }
+}
+
+
+
+/**
+ * One file the turn's edits changed. Files a command changed aren't known.
+ */
+data class FileChange (
+    var `path`: kotlin.String
+    , 
+    /**
+     * Lines added and removed, over all its edits. Missing when an edit
+     * didn't say, such as writing over a file that was there before.
+     */
+    var `added`: kotlin.UInt?
+    , 
+    var `removed`: kotlin.UInt?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFileChange: FfiConverterRustBuffer<FileChange> {
+    override fun read(buf: ByteBuffer): FileChange {
+        return FileChange(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FileChange) = (
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterOptionalUInt.allocationSize(value.`added`) +
+            FfiConverterOptionalUInt.allocationSize(value.`removed`)
+    )
+
+    override fun write(value: FileChange, buf: ByteBuffer) {
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterOptionalUInt.write(value.`added`, buf)
+            FfiConverterOptionalUInt.write(value.`removed`, buf)
     }
 }
 
@@ -11810,6 +12009,17 @@ data class ProjectRow (
      * The projects whose files its chats may read, besides its own.
      */
     var `links`: List<ProjectLink> = listOf() 
+    , 
+    /**
+     * Its icon, a name of the design set. Empty from an older peer: the
+     * app shows a folder.
+     */
+    var `glyph`: kotlin.String = "" 
+    , 
+    /**
+     * The user chose the icon; otherwise Aitvaras picked it.
+     */
+    var `glyphChosen`: kotlin.Boolean = false 
     
 ){
     
@@ -11836,6 +12046,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalTypeProjectMirrors.read(buf),
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeProjectLink.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -11849,7 +12061,9 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalTypeNewChatsRunOn.allocationSize(value.`runsOn`) +
             FfiConverterOptionalTypeProjectMirrors.allocationSize(value.`mirrors`) +
             FfiConverterString.allocationSize(value.`instructions`) +
-            FfiConverterSequenceTypeProjectLink.allocationSize(value.`links`)
+            FfiConverterSequenceTypeProjectLink.allocationSize(value.`links`) +
+            FfiConverterString.allocationSize(value.`glyph`) +
+            FfiConverterBoolean.allocationSize(value.`glyphChosen`)
     )
 
     override fun write(value: ProjectRow, buf: ByteBuffer) {
@@ -11863,6 +12077,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalTypeProjectMirrors.write(value.`mirrors`, buf)
             FfiConverterString.write(value.`instructions`, buf)
             FfiConverterSequenceTypeProjectLink.write(value.`links`, buf)
+            FfiConverterString.write(value.`glyph`, buf)
+            FfiConverterBoolean.write(value.`glyphChosen`, buf)
     }
 }
 
@@ -11876,6 +12092,11 @@ data class ProposalChangeView (
     var `after`: kotlin.String
     , 
     var `warning`: kotlin.String?
+    , 
+    /**
+     * For a hosted server, what its card shows instead of the lines above.
+     */
+    var `connect`: ProposalConnectView?
     
 ){
     
@@ -11896,6 +12117,7 @@ public object FfiConverterTypeProposalChangeView: FfiConverterRustBuffer<Proposa
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeProposalConnectView.read(buf),
         )
     }
 
@@ -11903,7 +12125,8 @@ public object FfiConverterTypeProposalChangeView: FfiConverterRustBuffer<Proposa
             FfiConverterString.allocationSize(value.`label`) +
             FfiConverterString.allocationSize(value.`before`) +
             FfiConverterString.allocationSize(value.`after`) +
-            FfiConverterOptionalString.allocationSize(value.`warning`)
+            FfiConverterOptionalString.allocationSize(value.`warning`) +
+            FfiConverterOptionalTypeProposalConnectView.allocationSize(value.`connect`)
     )
 
     override fun write(value: ProposalChangeView, buf: ByteBuffer) {
@@ -11911,6 +12134,63 @@ public object FfiConverterTypeProposalChangeView: FfiConverterRustBuffer<Proposa
             FfiConverterString.write(value.`before`, buf)
             FfiConverterString.write(value.`after`, buf)
             FfiConverterOptionalString.write(value.`warning`, buf)
+            FfiConverterOptionalTypeProposalConnectView.write(value.`connect`, buf)
+    }
+}
+
+
+
+data class ProposalConnectView (
+    var `name`: kotlin.String
+    , 
+    var `address`: kotlin.String
+    , 
+    var `scope`: kotlin.String
+    , 
+    var `location`: kotlin.String
+    , 
+    /**
+     * `name: value` of each header the agent chose a public value for.
+     */
+    var `headers`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProposalConnectView: FfiConverterRustBuffer<ProposalConnectView> {
+    override fun read(buf: ByteBuffer): ProposalConnectView {
+        return ProposalConnectView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProposalConnectView) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`address`) +
+            FfiConverterString.allocationSize(value.`scope`) +
+            FfiConverterString.allocationSize(value.`location`) +
+            FfiConverterSequenceString.allocationSize(value.`headers`)
+    )
+
+    override fun write(value: ProposalConnectView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`address`, buf)
+            FfiConverterString.write(value.`scope`, buf)
+            FfiConverterString.write(value.`location`, buf)
+            FfiConverterSequenceString.write(value.`headers`, buf)
     }
 }
 
@@ -11997,6 +12277,65 @@ public object FfiConverterTypeProposalFieldView: FfiConverterRustBuffer<Proposal
 
 
 
+/**
+ * A proposal on the row of the call that made it.
+ */
+data class ProposalLineView (
+    var `id`: kotlin.String
+    , 
+    var `revision`: kotlin.UInt
+    , 
+    var `answer`: ProposalAnswer
+    , 
+    /**
+     * The agent may make a rejected proposal again.
+     */
+    var `mayRepeat`: kotlin.Boolean
+    , 
+    var `changes`: List<ProposalChangeView>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProposalLineView: FfiConverterRustBuffer<ProposalLineView> {
+    override fun read(buf: ByteBuffer): ProposalLineView {
+        return ProposalLineView(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterTypeProposalAnswer.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeProposalChangeView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProposalLineView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterUInt.allocationSize(value.`revision`) +
+            FfiConverterTypeProposalAnswer.allocationSize(value.`answer`) +
+            FfiConverterBoolean.allocationSize(value.`mayRepeat`) +
+            FfiConverterSequenceTypeProposalChangeView.allocationSize(value.`changes`)
+    )
+
+    override fun write(value: ProposalLineView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterUInt.write(value.`revision`, buf)
+            FfiConverterTypeProposalAnswer.write(value.`answer`, buf)
+            FfiConverterBoolean.write(value.`mayRepeat`, buf)
+            FfiConverterSequenceTypeProposalChangeView.write(value.`changes`, buf)
+    }
+}
+
+
+
 data class ProposalServerView (
     var `id`: kotlin.String
     , 
@@ -12005,6 +12344,22 @@ data class ProposalServerView (
     var `status`: kotlin.String
     , 
     var `tools`: List<ToolMarkView>
+    , 
+    /**
+     * Hosted servers turn on by themselves once connected.
+     */
+    var `hosted`: kotlin.Boolean
+    , 
+    /**
+     * Waits for a browser sign-in on the device this chat runs on; its
+     * live state is in `subscribe_mcp_sign_ins` there.
+     */
+    var `needsSignIn`: kotlin.Boolean
+    , 
+    /**
+     * Header names to ask a key for: only when it has no browser sign-in.
+     */
+    var `keys`: List<kotlin.String>
     
 ){
     
@@ -12025,6 +12380,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeToolMarkView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -12032,7 +12390,10 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`status`) +
-            FfiConverterSequenceTypeToolMarkView.allocationSize(value.`tools`)
+            FfiConverterSequenceTypeToolMarkView.allocationSize(value.`tools`) +
+            FfiConverterBoolean.allocationSize(value.`hosted`) +
+            FfiConverterBoolean.allocationSize(value.`needsSignIn`) +
+            FfiConverterSequenceString.allocationSize(value.`keys`)
     )
 
     override fun write(value: ProposalServerView, buf: ByteBuffer) {
@@ -12040,6 +12401,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`status`, buf)
             FfiConverterSequenceTypeToolMarkView.write(value.`tools`, buf)
+            FfiConverterBoolean.write(value.`hosted`, buf)
+            FfiConverterBoolean.write(value.`needsSignIn`, buf)
+            FfiConverterSequenceString.write(value.`keys`, buf)
     }
 }
 
@@ -12667,6 +13031,11 @@ data class StopActions (
      * Set when the stop was a usage limit.
      */
     var `usageLimit`: UsageLimitOptions?
+    , 
+    /**
+     * Why it stopped, such as "Stopped by you". Empty from an older peer.
+     */
+    var `reason`: kotlin.String = "" 
     
 ){
     
@@ -12686,19 +13055,22 @@ public object FfiConverterTypeStopActions: FfiConverterRustBuffer<StopActions> {
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeUsageLimitOptions.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: StopActions) = (
             FfiConverterULong.allocationSize(value.`afterSeq`) +
             FfiConverterBoolean.allocationSize(value.`canRetry`) +
-            FfiConverterOptionalTypeUsageLimitOptions.allocationSize(value.`usageLimit`)
+            FfiConverterOptionalTypeUsageLimitOptions.allocationSize(value.`usageLimit`) +
+            FfiConverterString.allocationSize(value.`reason`)
     )
 
     override fun write(value: StopActions, buf: ByteBuffer) {
             FfiConverterULong.write(value.`afterSeq`, buf)
             FfiConverterBoolean.write(value.`canRetry`, buf)
             FfiConverterOptionalTypeUsageLimitOptions.write(value.`usageLimit`, buf)
+            FfiConverterString.write(value.`reason`, buf)
     }
 }
 
@@ -12907,7 +13279,9 @@ data class TranscriptLive (
     var `worker`: WorkerCard? = null 
     , 
     /**
-     * Configuration cards wait independently of the running turn.
+     * Configuration proposals that still need the user, oldest first, and
+     * hosted servers that connected since their last message.
+     * They wait independently of the running turn.
      */
     var `proposals`: List<ProposalView> = listOf() 
     , 
@@ -12949,9 +13323,8 @@ data class TranscriptLive (
     var `sessions`: List<BackendSessionView> = listOf() 
     , 
     /**
-     * A running turn that waits on nothing: when the agent last said
-     * anything (Unix ms). Silent for long, the composer counts from it
-     * (S4). Older peers send none.
+     * Since when a running turn gives no sign of life (Unix ms), for older
+     * apps; the panel has it in [`TurnActivity::stuck`].
      */
     var `quietSinceMs`: kotlin.ULong? = null 
     
@@ -13038,6 +13411,14 @@ data class TranscriptRow (
      * The turn's activity panel, drawn below this row.
      */
     var `activity`: TurnActivity? = null 
+    , 
+    /**
+     * Belongs to its turn's list of details, which a screen with the panel
+     * below the work (`TurnActivity::below`) shows only when asked. Unlike
+     * `grouped`, also set where the row must be found some other way:
+     * calls with a warning, memory lines, answered cards, longer messages.
+     */
+    var `details`: kotlin.Boolean = false 
     
 ){
     
@@ -13058,6 +13439,7 @@ public object FfiConverterTypeTranscriptRow: FfiConverterRustBuffer<TranscriptRo
             FfiConverterTypeTranscriptItem.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeTurnActivity.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -13065,7 +13447,8 @@ public object FfiConverterTypeTranscriptRow: FfiConverterRustBuffer<TranscriptRo
             FfiConverterULong.allocationSize(value.`seq`) +
             FfiConverterTypeTranscriptItem.allocationSize(value.`item`) +
             FfiConverterBoolean.allocationSize(value.`grouped`) +
-            FfiConverterOptionalTypeTurnActivity.allocationSize(value.`activity`)
+            FfiConverterOptionalTypeTurnActivity.allocationSize(value.`activity`) +
+            FfiConverterBoolean.allocationSize(value.`details`)
     )
 
     override fun write(value: TranscriptRow, buf: ByteBuffer) {
@@ -13073,6 +13456,7 @@ public object FfiConverterTypeTranscriptRow: FfiConverterRustBuffer<TranscriptRo
             FfiConverterTypeTranscriptItem.write(value.`item`, buf)
             FfiConverterBoolean.write(value.`grouped`, buf)
             FfiConverterOptionalTypeTurnActivity.write(value.`activity`, buf)
+            FfiConverterBoolean.write(value.`details`, buf)
     }
 }
 
@@ -13130,6 +13514,46 @@ data class TurnActivity (
      * Time spent waiting for the user's answers.
      */
     var `waitedMs`: kotlin.ULong
+    , 
+    /**
+     * The turn's first row, and the one the panel belongs below: after all
+     * the work so far, before a card that waits and before the answer. 0 from
+     * an older peer, whose panel goes below the row that carries it.
+     */
+    var `first`: kotlin.ULong = 0uL 
+    , 
+    var `below`: kotlin.ULong = 0uL 
+    , 
+    /**
+     * The files its edits changed, in the order of their first edit.
+     */
+    var `changes`: List<FileChange> = listOf() 
+    , 
+    /**
+     * The tests and checks it ran, each with its latest result.
+     */
+    var `checks`: List<CheckResult> = listOf() 
+    , 
+    /**
+     * Commands it ran.
+     */
+    var `commands`: kotlin.UInt = 0u 
+    , 
+    /**
+     * What deserved a second look (D30, D33): one line per call that ran
+     * with a warning.
+     */
+    var `alerts`: List<kotlin.String> = listOf() 
+    , 
+    /**
+     * Memories it saved, changed or moved to the trash.
+     */
+    var `memories`: kotlin.UInt = 0u 
+    , 
+    /**
+     * The running turn doesn't get on. An older peer sends none.
+     */
+    var `stuck`: TurnStuck? = null 
     
 ){
     
@@ -13157,6 +13581,14 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterSequenceTypeFileChange.read(buf),
+            FfiConverterSequenceTypeCheckResult.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalTypeTurnStuck.read(buf),
         )
     }
 
@@ -13171,7 +13603,15 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterOptionalString.allocationSize(value.`thinking`) +
             FfiConverterOptionalULong.allocationSize(value.`startedMs`) +
             FfiConverterOptionalULong.allocationSize(value.`stoppedMs`) +
-            FfiConverterULong.allocationSize(value.`waitedMs`)
+            FfiConverterULong.allocationSize(value.`waitedMs`) +
+            FfiConverterULong.allocationSize(value.`first`) +
+            FfiConverterULong.allocationSize(value.`below`) +
+            FfiConverterSequenceTypeFileChange.allocationSize(value.`changes`) +
+            FfiConverterSequenceTypeCheckResult.allocationSize(value.`checks`) +
+            FfiConverterUInt.allocationSize(value.`commands`) +
+            FfiConverterSequenceString.allocationSize(value.`alerts`) +
+            FfiConverterUInt.allocationSize(value.`memories`) +
+            FfiConverterOptionalTypeTurnStuck.allocationSize(value.`stuck`)
     )
 
     override fun write(value: TurnActivity, buf: ByteBuffer) {
@@ -13186,6 +13626,67 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterOptionalULong.write(value.`startedMs`, buf)
             FfiConverterOptionalULong.write(value.`stoppedMs`, buf)
             FfiConverterULong.write(value.`waitedMs`, buf)
+            FfiConverterULong.write(value.`first`, buf)
+            FfiConverterULong.write(value.`below`, buf)
+            FfiConverterSequenceTypeFileChange.write(value.`changes`, buf)
+            FfiConverterSequenceTypeCheckResult.write(value.`checks`, buf)
+            FfiConverterUInt.write(value.`commands`, buf)
+            FfiConverterSequenceString.write(value.`alerts`, buf)
+            FfiConverterUInt.write(value.`memories`, buf)
+            FfiConverterOptionalTypeTurnStuck.write(value.`stuck`, buf)
+    }
+}
+
+
+
+/**
+ * Why a running turn doesn't get on (chat.md, "Is it really working?").
+ */
+data class TurnStuck (
+    var `kind`: StuckKind
+    , 
+    /**
+     * Unix ms.
+     */
+    var `sinceMs`: kotlin.ULong
+    , 
+    /**
+     * The sentence to show. Without one, the app counts from `since_ms`:
+     * "No sign of life for 2:14", with "Stop and continue".
+     */
+    var `note`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTurnStuck: FfiConverterRustBuffer<TurnStuck> {
+    override fun read(buf: ByteBuffer): TurnStuck {
+        return TurnStuck(
+            FfiConverterTypeStuckKind.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TurnStuck) = (
+            FfiConverterTypeStuckKind.allocationSize(value.`kind`) +
+            FfiConverterULong.allocationSize(value.`sinceMs`) +
+            FfiConverterOptionalString.allocationSize(value.`note`)
+    )
+
+    override fun write(value: TurnStuck, buf: ByteBuffer) {
+            FfiConverterTypeStuckKind.write(value.`kind`, buf)
+            FfiConverterULong.write(value.`sinceMs`, buf)
+            FfiConverterOptionalString.write(value.`note`, buf)
     }
 }
 
@@ -14991,6 +15492,95 @@ public object FfiConverterTypeDevicesPatch : FfiConverterRustBuffer<DevicesPatch
 
 
 /**
+ * Whose message field a draft is in.
+ */
+sealed class DraftPlace {
+    
+    data class Chat(
+        val `id`: kotlin.String) : DraftPlace()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A chat not started yet; `None` is General.
+     */
+    data class NewChat(
+        val `project`: kotlin.String?) : DraftPlace()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDraftPlace : FfiConverterRustBuffer<DraftPlace>{
+    override fun read(buf: ByteBuffer): DraftPlace {
+        return when(buf.getInt()) {
+            1 -> DraftPlace.Chat(
+                FfiConverterString.read(buf),
+                )
+            2 -> DraftPlace.NewChat(
+                FfiConverterOptionalString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: DraftPlace): ULong = when(value) {
+        is DraftPlace.Chat -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`id`)
+            )
+        }
+        is DraftPlace.NewChat -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalString.allocationSize(value.`project`)
+            )
+        }
+    }
+
+    override fun write(value: DraftPlace, buf: ByteBuffer) {
+        when(value) {
+            is DraftPlace.Chat -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`id`, buf)
+                Unit
+            }
+            is DraftPlace.NewChat -> {
+                buf.putInt(2)
+                FfiConverterOptionalString.write(value.`project`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
  * How a file changed.
  */
 
@@ -15569,6 +16159,126 @@ public object FfiConverterTypeMarkerTone: FfiConverterRustBuffer<MarkerTone> {
 
     override fun write(value: MarkerTone, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What came of trying a server from Settings.
+ */
+sealed class McpConnection {
+    
+    data class Connected(
+        val `tools`: kotlin.UInt) : McpConnection()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Its page is ready to open: see `subscribe_mcp_sign_ins`.
+     */
+    object SignIn : McpConnection()
+    
+    
+    /**
+     * It has no browser sign-in, so it takes a key.
+     */
+    object NeedsKey : McpConnection()
+    
+    
+    data class Failed(
+        val `problem`: kotlin.String) : McpConnection()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnection>{
+    override fun read(buf: ByteBuffer): McpConnection {
+        return when(buf.getInt()) {
+            1 -> McpConnection.Connected(
+                FfiConverterUInt.read(buf),
+                )
+            2 -> McpConnection.SignIn
+            3 -> McpConnection.NeedsKey
+            4 -> McpConnection.Failed(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: McpConnection): ULong = when(value) {
+        is McpConnection.Connected -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`tools`)
+            )
+        }
+        is McpConnection.SignIn -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is McpConnection.NeedsKey -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is McpConnection.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`problem`)
+            )
+        }
+    }
+
+    override fun write(value: McpConnection, buf: ByteBuffer) {
+        when(value) {
+            is McpConnection.Connected -> {
+                buf.putInt(1)
+                FfiConverterUInt.write(value.`tools`, buf)
+                Unit
+            }
+            is McpConnection.SignIn -> {
+                buf.putInt(2)
+                Unit
+            }
+            is McpConnection.NeedsKey -> {
+                buf.putInt(3)
+                Unit
+            }
+            is McpConnection.Failed -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`problem`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
 
@@ -17913,6 +18623,41 @@ public object FfiConverterTypeProjectsPatch : FfiConverterRustBuffer<ProjectsPat
 
 
 
+enum class ProposalAnswer {
+    
+    WAITING,
+    APPROVED,
+    REJECTED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProposalAnswer: FfiConverterRustBuffer<ProposalAnswer> {
+    override fun read(buf: ByteBuffer) = try {
+        ProposalAnswer.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ProposalAnswer) = 4UL
+
+    override fun write(value: ProposalAnswer, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 enum class ReviewStage {
     
     /**
@@ -18460,7 +19205,7 @@ enum class SignInState {
      */
     API_KEY,
     /**
-     * Not checked yet, or the check didn't answer.
+     * Not checked yet, or the check failed: the row's `problem` says which.
      */
     UNKNOWN;
 
@@ -18643,6 +19388,44 @@ public object FfiConverterTypeStreamChange : FfiConverterRustBuffer<StreamChange
 
 
 
+
+enum class StuckKind {
+    
+    /**
+     * No sign of life for two minutes, and no command runs.
+     */
+    SILENT,
+    NETWORK,
+    PROVIDER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeStuckKind: FfiConverterRustBuffer<StuckKind> {
+    override fun read(buf: ByteBuffer) = try {
+        StuckKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: StuckKind) = 4UL
+
+    override fun write(value: StuckKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 /**
  * A tool's mark, as the settings screen offers it.
  */
@@ -18809,7 +19592,12 @@ sealed class TranscriptItem {
          * The call in plain words, such as "Searched the web", where the
          * tool's name isn't one.
          */
-        val `label`: kotlin.String? = null ) : TranscriptItem()
+        val `label`: kotlin.String? = null , 
+        /**
+         * The configuration proposal this call made, with the user's
+         * answer.
+         */
+        val `proposal`: uniffi.aitvaras_viewmodels.ProposalLineView? = null ) : TranscriptItem()
         
     {
         
@@ -18986,6 +19774,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalTypeMemoryLineView.read(buf),
                 FfiConverterSequenceString.read(buf),
                 FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalTypeProposalLineView.read(buf),
                 )
             4 -> TranscriptItem.Conversation(
                 FfiConverterString.read(buf),
@@ -19070,6 +19859,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterOptionalTypeMemoryLineView.allocationSize(value.`memory`)
                 + FfiConverterSequenceString.allocationSize(value.`files`)
                 + FfiConverterOptionalString.allocationSize(value.`label`)
+                + FfiConverterOptionalTypeProposalLineView.allocationSize(value.`proposal`)
             )
         }
         is TranscriptItem.Conversation -> {
@@ -19176,6 +19966,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalTypeMemoryLineView.write(value.`memory`, buf)
                 FfiConverterSequenceString.write(value.`files`, buf)
                 FfiConverterOptionalString.write(value.`label`, buf)
+                FfiConverterOptionalTypeProposalLineView.write(value.`proposal`, buf)
                 Unit
             }
             is TranscriptItem.Conversation -> {
@@ -19556,6 +20347,13 @@ sealed class TurnAction {
     
     
     /**
+     * Ends a turn that gives no sign of life, with its process, and goes
+     * on in the same session.
+     */
+    object StopAndContinue : TurnAction()
+    
+    
+    /**
      * Sends exactly "Continue where you stopped." to the same session.
      */
     data class Continue(
@@ -19700,39 +20498,40 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
     override fun read(buf: ByteBuffer): TurnAction {
         return when(buf.getInt()) {
             1 -> TurnAction.Resume
-            2 -> TurnAction.Continue(
+            2 -> TurnAction.StopAndContinue
+            3 -> TurnAction.Continue(
                 FfiConverterULong.read(buf),
                 )
-            3 -> TurnAction.Retry(
+            4 -> TurnAction.Retry(
                 FfiConverterULong.read(buf),
                 )
-            4 -> TurnAction.ContinueWith(
+            5 -> TurnAction.ContinueWith(
                 FfiConverterULong.read(buf),
                 FfiConverterTypeChatAgent.read(buf),
                 )
-            5 -> TurnAction.AutoContinue(
+            6 -> TurnAction.AutoContinue(
                 FfiConverterBoolean.read(buf),
                 )
-            6 -> TurnAction.KeepAwake(
+            7 -> TurnAction.KeepAwake(
                 FfiConverterBoolean.read(buf),
                 )
-            7 -> TurnAction.HoldQueued(
+            8 -> TurnAction.HoldQueued(
                 FfiConverterString.read(buf),
                 )
-            8 -> TurnAction.ReleaseQueued(
+            9 -> TurnAction.ReleaseQueued(
                 FfiConverterString.read(buf),
                 )
-            9 -> TurnAction.SaveQueued(
+            10 -> TurnAction.SaveQueued(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            10 -> TurnAction.Handover(
+            11 -> TurnAction.Handover(
                 FfiConverterTypeHandoverChoice.read(buf),
                 )
-            11 -> TurnAction.DeleteQueued(
+            12 -> TurnAction.DeleteQueued(
                 FfiConverterString.read(buf),
                 )
-            12 -> TurnAction.SendQueuedNow(
+            13 -> TurnAction.SendQueuedNow(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -19741,6 +20540,12 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
 
     override fun allocationSize(value: TurnAction): ULong = when(value) {
         is TurnAction.Resume -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is TurnAction.StopAndContinue -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -19833,60 +20638,64 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
                 buf.putInt(1)
                 Unit
             }
-            is TurnAction.Continue -> {
+            is TurnAction.StopAndContinue -> {
                 buf.putInt(2)
-                FfiConverterULong.write(value.`afterSeq`, buf)
                 Unit
             }
-            is TurnAction.Retry -> {
+            is TurnAction.Continue -> {
                 buf.putInt(3)
                 FfiConverterULong.write(value.`afterSeq`, buf)
                 Unit
             }
-            is TurnAction.ContinueWith -> {
+            is TurnAction.Retry -> {
                 buf.putInt(4)
+                FfiConverterULong.write(value.`afterSeq`, buf)
+                Unit
+            }
+            is TurnAction.ContinueWith -> {
+                buf.putInt(5)
                 FfiConverterULong.write(value.`afterSeq`, buf)
                 FfiConverterTypeChatAgent.write(value.`agent`, buf)
                 Unit
             }
             is TurnAction.AutoContinue -> {
-                buf.putInt(5)
-                FfiConverterBoolean.write(value.`on`, buf)
-                Unit
-            }
-            is TurnAction.KeepAwake -> {
                 buf.putInt(6)
                 FfiConverterBoolean.write(value.`on`, buf)
                 Unit
             }
-            is TurnAction.HoldQueued -> {
+            is TurnAction.KeepAwake -> {
                 buf.putInt(7)
-                FfiConverterString.write(value.`id`, buf)
+                FfiConverterBoolean.write(value.`on`, buf)
                 Unit
             }
-            is TurnAction.ReleaseQueued -> {
+            is TurnAction.HoldQueued -> {
                 buf.putInt(8)
                 FfiConverterString.write(value.`id`, buf)
                 Unit
             }
-            is TurnAction.SaveQueued -> {
+            is TurnAction.ReleaseQueued -> {
                 buf.putInt(9)
+                FfiConverterString.write(value.`id`, buf)
+                Unit
+            }
+            is TurnAction.SaveQueued -> {
+                buf.putInt(10)
                 FfiConverterString.write(value.`id`, buf)
                 FfiConverterString.write(value.`text`, buf)
                 Unit
             }
             is TurnAction.Handover -> {
-                buf.putInt(10)
+                buf.putInt(11)
                 FfiConverterTypeHandoverChoice.write(value.`choice`, buf)
                 Unit
             }
             is TurnAction.DeleteQueued -> {
-                buf.putInt(11)
+                buf.putInt(12)
                 FfiConverterString.write(value.`id`, buf)
                 Unit
             }
             is TurnAction.SendQueuedNow -> {
-                buf.putInt(12)
+                buf.putInt(13)
                 FfiConverterString.write(value.`id`, buf)
                 Unit
             }
@@ -20763,6 +21572,70 @@ public object FfiConverterOptionalTypeNetworkView: FfiConverterRustBuffer<Networ
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeProposalConnectView: FfiConverterRustBuffer<ProposalConnectView?> {
+    override fun read(buf: ByteBuffer): ProposalConnectView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProposalConnectView.read(buf)
+    }
+
+    override fun allocationSize(value: ProposalConnectView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProposalConnectView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ProposalConnectView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProposalConnectView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeProposalLineView: FfiConverterRustBuffer<ProposalLineView?> {
+    override fun read(buf: ByteBuffer): ProposalLineView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProposalLineView.read(buf)
+    }
+
+    override fun allocationSize(value: ProposalLineView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProposalLineView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ProposalLineView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProposalLineView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeReviewingView: FfiConverterRustBuffer<ReviewingView?> {
     override fun read(buf: ByteBuffer): ReviewingView? {
         if (buf.get().toInt() == 0) {
@@ -20881,6 +21754,38 @@ public object FfiConverterOptionalTypeTurnActivity: FfiConverterRustBuffer<TurnA
         } else {
             buf.put(1)
             FfiConverterTypeTurnActivity.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeTurnStuck: FfiConverterRustBuffer<TurnStuck?> {
+    override fun read(buf: ByteBuffer): TurnStuck? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTurnStuck.read(buf)
+    }
+
+    override fun allocationSize(value: TurnStuck?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTurnStuck.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TurnStuck?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTurnStuck.write(value, buf)
         }
     }
 }
@@ -21201,6 +22106,38 @@ public object FfiConverterOptionalTypeProjectStorage: FfiConverterRustBuffer<Pro
         } else {
             buf.put(1)
             FfiConverterTypeProjectStorage.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeStuckKind: FfiConverterRustBuffer<StuckKind?> {
+    override fun read(buf: ByteBuffer): StuckKind? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeStuckKind.read(buf)
+    }
+
+    override fun allocationSize(value: StuckKind?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeStuckKind.allocationSize(value)
+        }
+    }
+
+    override fun write(value: StuckKind?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeStuckKind.write(value, buf)
         }
     }
 }
@@ -21719,6 +22656,34 @@ public object FfiConverterSequenceTypeChatSummary: FfiConverterRustBuffer<List<C
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeCheckResult: FfiConverterRustBuffer<List<CheckResult>> {
+    override fun read(buf: ByteBuffer): List<CheckResult> {
+        val len = buf.getInt()
+        return List<CheckResult>(len) {
+            FfiConverterTypeCheckResult.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CheckResult>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCheckResult.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CheckResult>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCheckResult.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeCliRow: FfiConverterRustBuffer<List<CliRow>> {
     override fun read(buf: ByteBuffer): List<CliRow> {
         val len = buf.getInt()
@@ -21765,6 +22730,34 @@ public object FfiConverterSequenceTypeDeviceRow: FfiConverterRustBuffer<List<Dev
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeDeviceRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFileChange: FfiConverterRustBuffer<List<FileChange>> {
+    override fun read(buf: ByteBuffer): List<FileChange> {
+        val len = buf.getInt()
+        return List<FileChange>(len) {
+            FfiConverterTypeFileChange.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FileChange>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFileChange.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FileChange>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFileChange.write(it, buf)
         }
     }
 }

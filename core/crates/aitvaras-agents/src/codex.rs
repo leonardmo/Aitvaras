@@ -20,8 +20,8 @@ use crate::capability::{CapabilityTable, Feature, Support};
 use crate::error::AgentError;
 use crate::event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
-    Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
-    ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
+    Question, QuestionOption, RateLimit, RequestId, RequestKind, RetryCause, Role, SetupReport,
+    StepStatus, ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
@@ -103,6 +103,11 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
         // login shell would put the system's folders first in `PATH`. The
         // launch has the shell's own already ([`crate::user_shell`]).
         set("allow_login_shell".into(), json!(false));
+    }
+    if !spec.one_shot {
+        // Every model's default is none. The panel shows the summary
+        // (chat.md, "Thinking").
+        set("model_reasoning_summary".into(), json!("auto"));
     }
     if spec.one_shot || spec.policy == PermissionPolicy::Lockdown {
         set("features.shell_tool".into(), json!(false));
@@ -704,6 +709,10 @@ impl Agent for CodexAdapter {
         self.link.next_event().await
     }
 
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        self.link.last_sign()
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -946,6 +955,8 @@ struct CodexProtocol {
     items: HashMap<String, Value>,
     completed_items: HashSet<String>,
     streamed_reasoning: HashSet<String>,
+    /// The summary part that streamed last: each is a heading of its own.
+    reasoning_part: Option<(String, u64)>,
     completed_turns: HashSet<String>,
 }
 
@@ -1107,10 +1118,11 @@ impl CodexProtocol {
                 },
             ),
             "mcpServer/elicitation/request" => match mcp_tool(params) {
-                // Lockdown never runs a command outside the sandbox (D31),
+                // Lockdown never runs a command outside the sandbox or with
+                // other hosts (D31),
                 // even if the gateway listed the tool: declined, no card.
                 Some((tool, _))
-                    if self.policy == PermissionPolicy::Lockdown && is_run_outside(&tool) =>
+                    if self.policy == PermissionPolicy::Lockdown && widens_sandbox(&tool) =>
                 {
                     if let Some(call) = &call {
                         self.denied
@@ -1162,6 +1174,7 @@ impl CodexProtocol {
                     .is_none_or(|(active, _)| active != id)
             {
                 turn.context_compaction = Some((id.into(), None));
+                out.events.push(AgentEvent::Compacting { running: true });
             }
         }
         if TOOL_ITEMS.contains(&kind) {
@@ -1402,6 +1415,11 @@ impl CodexProtocol {
 }
 
 impl Protocol for CodexProtocol {
+    fn is_sign(&self, frame: &Value) -> bool {
+        frame["method"].is_string()
+            && !(frame["method"] == "error" && frame["params"]["willRetry"] == true)
+    }
+
     fn on_frame(&mut self, frame: Value, out: &mut Out) {
         let method = frame["method"].as_str().map(String::from);
         let params = &frame["params"];
@@ -1505,9 +1523,14 @@ impl CodexProtocol {
                     self.streamed_reasoning.insert(id.clone());
                 }
                 if let Some(delta) = params["delta"].as_str() {
+                    let part = item_id
+                        .clone()
+                        .map(|id| (id, params["summaryIndex"].as_u64().unwrap_or_default()));
+                    let next = self.reasoning_part.is_some() && self.reasoning_part != part;
+                    self.reasoning_part = part;
                     out.events.push(AgentEvent::ThinkingDelta {
                         item: item_id,
-                        text: delta.to_owned(),
+                        text: format!("{}{delta}", if next { "\n" } else { "" }),
                     });
                 }
             }
@@ -1571,9 +1594,13 @@ impl CodexProtocol {
                     .extend(rate_limits(params).map(AgentEvent::RateLimit));
             }
             "error" => {
-                if params["willRetry"] != true
-                    && let Some(turn) = &mut self.turn
-                {
+                if params["willRetry"] == true {
+                    if self.turn.is_some() {
+                        out.events.push(AgentEvent::Retrying {
+                            cause: retry_cause(&params["error"]),
+                        });
+                    }
+                } else if let Some(turn) = &mut self.turn {
                     match usage_limit(&params["error"]) {
                         Some(resets_at) => turn.usage_limit = Some(resets_at),
                         None => turn.failure = Some(failure_kind(&params["error"])),
@@ -1629,10 +1656,13 @@ fn tool_view(item: &Value) -> (String, Value) {
 }
 
 /// Whether `tool` (as `mcp__<server>__<tool>`) is the gateway's
-/// `run_outside_sandbox`.
-fn is_run_outside(tool: &str) -> bool {
-    use crate::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
-    tool.strip_prefix(&format!("mcp__{GATEWAY_SERVER}__")) == Some(RUN_OUTSIDE_TOOL)
+/// `run_outside_sandbox` or `run_with_hosts`.
+fn widens_sandbox(tool: &str) -> bool {
+    use crate::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL};
+    matches!(
+        tool.strip_prefix(&format!("mcp__{GATEWAY_SERVER}__")),
+        Some(RUN_OUTSIDE_TOOL | RUN_WITH_HOSTS_TOOL)
+    )
 }
 
 /// An MCP tool approval (`mcp_tool_call` elicitation). Other elicitations
@@ -1701,6 +1731,28 @@ fn usage_limit(error: &Value) -> Option<Option<u64>> {
             .as_u64()
             .or_else(|| info["usageLimitExceeded"]["resetsAt"].as_u64())
     })
+}
+
+/// A lost connection names no HTTP status.
+fn retry_cause(error: &Value) -> RetryCause {
+    let info = &error["codexErrorInfo"];
+    let lost = [
+        "httpConnectionFailed",
+        "responseStreamConnectionFailed",
+        "responseStreamDisconnected",
+    ]
+    .iter()
+    .any(|kind| {
+        info == *kind
+            || info
+                .get(kind)
+                .is_some_and(|i| i["httpStatusCode"].is_null())
+    });
+    if lost {
+        RetryCause::Network
+    } else {
+        RetryCause::Provider
+    }
 }
 
 fn failure_kind(error: &Value) -> FailureKind {
@@ -1784,5 +1836,15 @@ mod tests {
             "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 5 },
         });
         assert!(limits(model).is_empty());
+    }
+
+    #[test]
+    fn only_news_of_the_work_is_a_sign_of_life() {
+        let is_sign = |frame: Value| CodexProtocol::default().is_sign(&frame);
+        assert!(!is_sign(json!({ "id": 3, "result": {} })));
+        let error = |retry: bool| json!({ "method": "error", "params": { "willRetry": retry } });
+        assert!(!is_sign(error(true)));
+        assert!(is_sign(error(false)));
+        assert!(is_sign(json!({ "method": "item/started", "params": {} })));
     }
 }

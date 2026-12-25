@@ -46,11 +46,13 @@ pub mod permissions;
 pub mod projects;
 pub mod proposals;
 pub mod remote;
+mod repo_servers;
 pub mod settings;
 pub mod streaming;
 mod subscription;
 pub mod transcript;
 pub mod turn_activity;
+mod turn_facts;
 pub mod turn_flow;
 pub mod usage;
 mod window;
@@ -79,14 +81,15 @@ pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
 };
 pub use chats::{
-    ChatAgent, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree, ChatsListener,
-    ChatsPatch, MirrorsListener, MirrorsPatch,
+    ChatAgent, ChatDraft, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree,
+    ChatsListener, ChatsPatch, DraftPlace, MirrorsListener, MirrorsPatch,
 };
+pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
 pub use error::CoreError;
 pub use folders::{FolderEntry, FolderListing};
 pub use links::ProjectLink;
-pub use logins::{CliRow, LoginRow, LoginStage, SignInCli, SignInState};
+pub use logins::{Checked, CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
     McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
@@ -123,8 +126,10 @@ pub use transcript::{
     TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
-    ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
+    ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, StuckKind, TurnActivity,
+    TurnPhase, TurnStuck,
 };
+pub use turn_facts::{CheckResult, FileChange};
 pub use turn_flow::{
     HandoverChoice, QueuedMessage, ReturnedMessage, StopActions, TurnAction, UsageLimitOptions,
 };

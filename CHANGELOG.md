@@ -11,14 +11,39 @@ Notable changes per release. The format follows
 
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
+  It stays connected in the background, so a chat that needs you can say so.
+  Settings switches that off.
+- Connect a hosted MCP server from one card in the chat, or with Add Server in
+  Settings: sign in in the browser, see its tools, and the agent carries on. A
+  key is asked for only if the server has no browser sign-in, and a sign-in
+  that ended shows a card with Sign In Again.
+- A chat in a project with an `.mcp.json` offers once to look at the servers it
+  lists. Nothing from that file is added or started without your approval.
+- Mac: a finished turn ends with a short summary: what was done, the changed
+  files, the tests that ran and what is still open.
 - **Agents read any public web page:** Aitvaras opens it for them, without a
   card in Auto. Pages on your own device or network stay closed.
+- **Commands can reach other hosts:** an agent can ask to run one command with
+  the hosts it needs, such as a download. In Auto the reviewer lets ordinary
+  downloads through without a card. Sending your data, paste services and
+  running a download come to you. The host is open for that one command only,
+  unless you choose "Always allow this host".
 - **Web access** in Settings, Chats turns web search and page reading off.
-- MCP servers: Aitvaras can sign in to a hosted server in the browser and keep
-  the sign-in in the device's secret store. The button for it follows.
+- The activity panel shows what the agent is thinking about, and its last steps
+  with their results when it says nothing.
+- Mac: a chat shows when its agent doesn't get on: no sign of life for two
+  minutes, no network, or a provider that doesn't answer. **Stop and continue**
+  restarts a silent agent where it was.
+- Mac: every chat keeps its own unsent message with its files, and so does a new
+  chat in each project, also when the app closes or updates. A pencil in the
+  sidebar marks chats with a draft. Drafts stay on the Mac.
 
 ### Changed
 
+- Mac: chats are easier to read. One panel at the end of the chat shows what
+  the agent does, and commands and in-between messages are in its details.
+- Mac: what needs you, configuration proposals included, is right below that
+  panel, with "1 of 3" when several wait.
 - **Auto asks less:** Claude Code's web searches and visits to ordinary web
   pages run without a card or a review. An address that looks like it carries
   a secret or a lot of data, or that isn't a public website, still goes to the
@@ -37,6 +62,8 @@ Notable changes per release. The format follows
   streams and after scrolling, and copies as it reads.
 - Mac: the compact activity card fills the chat's width and says "Waiting for
   you" only when the agent needs you.
+- A configuration proposal you accepted or declined goes away and stays gone.
+- The agent's closing sentence shows once and in full.
 - Web searches and other tool calls show in plain words instead of JSON.
 
 ### Security

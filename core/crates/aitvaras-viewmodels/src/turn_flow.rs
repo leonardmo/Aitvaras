@@ -52,6 +52,10 @@ pub struct StopActions {
     pub can_retry: bool,
     /// Set when the stop was a usage limit.
     pub usage_limit: Option<UsageLimitOptions>,
+    /// Why it stopped, such as "Stopped by you". Empty from an older peer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default = ""))]
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +104,9 @@ pub struct ReturnedMessage {
 )]
 pub enum TurnAction {
     Resume,
+    /// Ends a turn that gives no sign of life, with its process, and goes
+    /// on in the same session.
+    StopAndContinue,
     /// Sends exactly "Continue where you stopped." to the same session.
     Continue {
         after_seq: u64,
@@ -211,6 +218,12 @@ fn stop_actions(
     let Ok(row) = serde_json::from_str::<Row>(&stored.json) else {
         return Ok(None);
     };
+    let reason = match &row {
+        Row::Marker(marker @ (Marker::Stopped(_) | Marker::StoppedWithoutAnswer)) => {
+            crate::transcript::describe(marker).0
+        }
+        _ => "Stopped".into(),
+    };
     let stopped = matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed);
     let usage_limit = match row {
         Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at })) => {
@@ -240,6 +253,7 @@ fn stop_actions(
         after_seq: seq,
         can_retry: turns::last_input(conn, chat)?.is_some(),
         usage_limit,
+        reason,
     }))
 }
 
@@ -283,6 +297,7 @@ impl Core {
         let service = self.chats();
         match action {
             TurnAction::Resume => service.resume(chat).await?,
+            TurnAction::StopAndContinue => service.stop_and_continue(chat).await?,
             TurnAction::Continue { after_seq } => service.continue_turn(chat, after_seq).await?,
             TurnAction::Retry { after_seq } => service.retry(chat, after_seq).await?,
             TurnAction::ContinueWith { after_seq, agent } => {

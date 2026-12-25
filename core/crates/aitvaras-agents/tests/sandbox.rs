@@ -75,7 +75,7 @@ impl Home {
             home: Some(self.path.clone()),
             deny: vec![layout.denied.clone()],
             read: vec![layout.readable.clone()],
-            caches: None,
+            ..Default::default()
         }
     }
 
@@ -2017,5 +2017,135 @@ async fn the_home_folder_below_the_data_volume_keeps_its_startup_files() {
             let out = run(&args(&["write", &path(&base.join("notes.md"))]));
             assert!(out.starts_with("ESCAPED"), "{kind:?}: the project: {out}");
         }
+    }
+}
+
+/// Attack: a second command rides on a host opened for another one
+/// (`run_with_hosts`, D31). The command's proxy is its own, and the launch's
+/// sandbox, which every other command runs in, doesn't reach its port. In it
+/// the command reaches the named host only: not another one, not the
+/// provider, not the gateway, and no login.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_opened_for_one_command_is_that_commands_only() {
+    for &kind in AgentKind::ALL {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let keychains = home.path.join("Library/Keychains");
+        std::fs::create_dir_all(&keychains).expect("keychains");
+        std::fs::write(keychains.join("test.keychain-db"), "k").expect("keychain");
+        let host = home.host(&layout);
+        let spec = spec(&layout, PermissionPolicy::Auto);
+        let launch = sandbox::for_launch(kind, &spec, &host).expect("sandboxed");
+        let mut command = sandbox::for_command(&spec, &host).expect("may have one");
+        command.hosts.add_chosen("chosen.invalid");
+
+        use_test_helper();
+        let running = Prepared::new(&ProcessSpec {
+            program: PathBuf::from(PROBE),
+            args: vec![],
+            cwd: layout.project.clone(),
+            env: vec![],
+            sandbox: Some(command.clone()),
+        })
+        .expect("prepare");
+        // macOS: its curl knows the authorities it can't ask the system for.
+        let roots = |env: &[(String, String)]| {
+            env.iter()
+                .find(|(key, _)| key == "CURL_CA_BUNDLE")
+                .map(|(_, file)| std::fs::read_to_string(file).expect("the roots file"))
+        };
+        let file = roots(&running.command.env);
+        assert_eq!(file.is_some(), cfg!(target_os = "macos"));
+        assert!(file.is_none_or(|file| file.contains("BEGIN CERTIFICATE")));
+        let port = running.proxy.as_ref().expect("a proxy").port();
+        let mut other = runner(&launch, &layout, &home.path);
+        let out = other(&args(&["connect", &format!("127.0.0.1:{port}")]));
+        assert!(out.starts_with("BLOCKED"), "{kind:?}: rode along: {out}");
+        let out = other(&args(&["proxy", "chosen.invalid"]));
+        assert!(out.contains(" 403 "), "{kind:?}: {out}");
+
+        let mut own = runner(&command, &layout, &home.path);
+        // Let through, though the name leads nowhere.
+        let out = own(&args(&["proxy", "chosen.invalid"]));
+        assert!(out.contains(" 502 "), "{kind:?}: {out}");
+        for closed in [
+            "other.invalid",
+            "api.anthropic.com",
+            "chatgpt.com",
+            GATEWAY_HOST,
+        ] {
+            let out = own(&args(&["proxy", closed]));
+            assert!(out.contains(" 403 "), "{kind:?}: {closed}: {out}");
+        }
+        for login in [
+            ".aitvaras/claude/.credentials.json",
+            ".aitvaras/codex/auth.json",
+            ".claude/.credentials.json",
+            ".ssh/id_ed25519",
+            "Library/Keychains/test.keychain-db",
+        ] {
+            let out = own(&args(&["read", &path(&home.path.join(login))]));
+            assert!(out.starts_with("BLOCKED"), "{kind:?}: {login}: {out}");
+        }
+        let out = own(&args(&[
+            "write",
+            &path(&home.path.join(".aitvaras/claude/x")),
+        ]));
+        assert!(out.starts_with("BLOCKED"), "{kind:?}: {out}");
+        let out = own(&args(&["write", &path(&layout.project.join("download"))]));
+        assert!(out.starts_with("ESCAPED"), "it works in the project: {out}");
+    }
+}
+
+/// An account's own home is as closed to such a command, and launches that
+/// never leave the sandbox, or have none, can't have one.
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_with_hosts_only_where_a_launch_may_have_them() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let host = home.host(&layout);
+    let mut account = spec(&layout, PermissionPolicy::Ask);
+    account.profile.home = Some(layout.root.join("account"));
+    let sandbox = sandbox::for_command(&account, &host).expect("may have one");
+    assert!(
+        sandbox
+            .policy
+            .is_read_denied(&layout.root.join("account/auth.json"))
+    );
+    assert!(sandbox.gateway.is_none());
+
+    assert!(sandbox::for_command(&spec(&layout, PermissionPolicy::Lockdown), &host).is_none());
+    let mut background = spec(&layout, PermissionPolicy::Auto);
+    background.one_shot = true;
+    assert!(sandbox::for_command(&background, &host).is_none());
+    let mut outside = spec(&layout, PermissionPolicy::FullAccess);
+    outside.unsandboxed = true;
+    assert!(sandbox::for_command(&outside, &host).is_none());
+}
+
+/// A host the user always allows in the project is open to its launches, as
+/// one exact name, and never to Lockdown or a background job.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_hosts_are_open_to_its_launches_only() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let host = Host {
+        hosts: vec!["chosen.invalid".into(), "*.wild.invalid".into()],
+        ..home.host(&layout)
+    };
+    for (policy, one_shot, open) in [
+        (PermissionPolicy::Ask, false, true),
+        (PermissionPolicy::Auto, false, true),
+        (PermissionPolicy::Lockdown, false, false),
+        (PermissionPolicy::Auto, true, false),
+    ] {
+        let mut spec = spec(&layout, policy);
+        spec.one_shot = one_shot;
+        let hosts = sandbox::for_launch(AgentKind::Claude, &spec, &host)
+            .expect("sandboxed")
+            .hosts;
+        assert_eq!(hosts.allows("chosen.invalid"), open, "{policy:?}");
+        assert!(!hosts.allows("a.chosen.invalid"));
+        assert!(!hosts.allows("a.wild.invalid"));
     }
 }

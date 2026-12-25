@@ -11,6 +11,17 @@ struct TurnPanel: View {
     let model: TurnPanelModel
 
     var body: some View {
+        if model.activity.phase.isActive {
+            running
+        } else {
+            VStack(spacing: 0) {
+                TurnSummary(model: model)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var running: some View {
         GeometryReader { room in
             let open = model.isOpen
             let radius = open ? Tokens.Radius.lg : TurnPanelModel.pillHeight / 2
@@ -89,10 +100,26 @@ struct WorkingPill: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        press
+            .overlay(alignment: .trailing) {
+                StopAndContinue(model: model)
+                    .padding(.trailing, Self.trailing + (model.activity.panel ? Self.expand + Tokens.Space.sm : 0))
+            }
+            .background { wash.opacity(Tokens.Color.workingWash(scheme)) }
+    }
+
+    private static let trailing: CGFloat = 14
+    /// The expand icon's room.
+    private static let expand: CGFloat = 14
+
+    @ViewBuilder private var press: some View {
         if model.activity.panel {
             PressButton(action: model.toggle) { face }
                 .help("Show the activity")
                 .accessibilityHint("Shows the activity")
+        } else if model.hasDetails {
+            PressButton(action: model.toggleDetails) { face }
+                .accessibilityHint(model.detailsOpen ? "Hides the details" : "Shows the details")
         } else {
             face.accessibilityElement(children: .combine)
         }
@@ -100,20 +127,36 @@ struct WorkingPill: View {
 
     private var face: some View {
         HStack(spacing: Tokens.Space.sm) {
-            StateDot(state: dot)
-            Text(model.title)
-                .fontWeight(Tokens.FontWeight.semibold)
-                .lineLimit(1)
-                .fixedSize()
-                .frame(minWidth: 62, alignment: .leading)
+            StateDot(state: model.dot)
+            Ticking(model: model) { date in
+                Text(model.title(at: date))
+                    .fontWeight(Tokens.FontWeight.semibold)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minWidth: 62, alignment: .leading)
+            }
             // Takes what is left, so the time and the button stay at the
             // trailing edge whatever the sentence says.
-            Text(doing ?? "")
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
             Ticking(model: model) { date in
-                if let elapsed = model.elapsed(at: date) {
+                let call = model.runningCall(at: date)
+                HStack(spacing: Tokens.Space.sm) {
+                    Text(verbatim: call.map { RequestContent.visible($0.title) } ?? doing ?? "")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let call {
+                        Text(call.time)
+                            .monospacedDigit()
+                            .foregroundStyle(Tokens.Color.Text.secondary)
+                            .fixedSize()
+                            .accessibilityLabel("running for \(call.time)")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            StopAndContinue(model: model).hidden()
+            Ticking(model: model) { date in
+                if model.stuck == nil, let elapsed = model.elapsed(at: date) {
                     Text(elapsed)
                         .monospacedDigit()
                         .foregroundStyle(Tokens.Color.Text.secondary)
@@ -132,34 +175,46 @@ struct WorkingPill: View {
         }
         .font(.system(size: Tokens.Text.footnote))
         .padding(.leading, Tokens.Space.md)
-        .padding(.trailing, 14)
+        .padding(.trailing, Self.trailing)
         .frame(height: TurnPanelModel.pillHeight)
-        .background { wash.opacity(Tokens.Color.workingWash(scheme)) }
         // A sentence that is cut off reads in full here.
         .help(doing ?? "")
     }
 
     private var doing: String? {
         // The title says it all.
-        model.activity.phase == .waiting ? nil : model.narration
-    }
-
-    private var dot: DotState {
-        switch model.activity.phase {
-        case .working: .running
-        case .waiting: .needsYou
-        case .finished: .finished
-        case .stopped: .stopped
-        case .failed: .failed
-        }
+        model.activity.phase == .waiting || model.stuck != nil ? nil : model.narration
     }
 
     @ViewBuilder private var wash: some View {
         switch model.activity.phase {
+        case .working where model.stuck != nil: StuckWash()
         case .working: FlowingGradient(moves: Motion.allowsMovement && !offscreen)
         case .waiting: LinearGradient(gradient: Tokens.Gradient.needsYou, startPoint: .leading, endPoint: .trailing)
-        case .finished: LinearGradient(gradient: Tokens.Gradient.finished, startPoint: .leading, endPoint: .trailing)
-        case .stopped, .failed: Tokens.Color.Fill.secondary
+        // Over: the summary shows instead.
+        case .finished, .stopped, .failed: Tokens.Color.Fill.secondary
+        }
+    }
+}
+
+/// Nothing moves while nothing comes.
+private struct StuckWash: View {
+    var body: some View {
+        LinearGradient(gradient: Tokens.Gradient.stuck, startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// The one thing to do about a silent agent. Nothing stops it by itself.
+private struct StopAndContinue: View {
+    let model: TurnPanelModel
+
+    var body: some View {
+        if model.offersStop, let action = model.stopAndContinue {
+            Button("Stop and continue") { model.stopping.run(action) }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+                .fixedSize()
+                .disabled(model.stopping.busy)
+                .help("Ends this turn and lets the agent go on where it was")
         }
     }
 }
@@ -183,8 +238,8 @@ private struct Ticking<Content: View>: View {
 private struct PanelBody: View {
     let model: TurnPanelModel
     let width: CGFloat
+    @Environment(\.colorScheme) private var scheme
     private var activity: TurnActivity { model.activity }
-    private var finished: Bool { activity.phase == .finished }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -193,7 +248,7 @@ private struct PanelBody: View {
                 progress
                     .padding(.horizontal, Tokens.Space.md)
                     .frame(height: TurnPanelModel.progressHeight, alignment: .top)
-                StepList(steps: activity.steps)
+                StepList(steps: activity.steps, moves: model.stuck == nil)
                     .padding(.horizontal, Tokens.Space.md)
                     .frame(height: model.stepsHeight, alignment: .top)
             }
@@ -209,14 +264,15 @@ private struct PanelBody: View {
         }
         .background {
             ZStack {
+                if model.stuck != nil {
+                    StuckWash().opacity(Tokens.Color.workingWash(scheme) * 0.55)
+                }
                 LinearGradient(
                     stops: [
                         .init(color: Tokens.Color.Surface.gloss, location: 0),
                         .init(color: Tokens.Color.Surface.gloss.opacity(0), location: 0.55),
                     ], startPoint: .top, endPoint: .bottom)
-                Tokens.Color.State.finishedTint.opacity(finished ? 1 : 0)
             }
-            .animation(Moves.Finish.panelTintOpacity.animation, value: finished)
         }
         .overlay(alignment: .topLeading) {
             if let landing = model.landing {
@@ -244,6 +300,16 @@ private struct PanelBody: View {
     }
 
     private var head: some View {
+        toggle.overlay(alignment: .trailing) {
+            StopAndContinue(model: model)
+                .padding(.trailing, Tokens.Space.md + Self.collapse + Tokens.Space.sm)
+        }
+    }
+
+    /// The collapse icon's room.
+    private static let collapse: CGFloat = 22
+
+    private var toggle: some View {
         PressButton(action: model.toggle) {
             HStack(spacing: Tokens.Space.sm) {
                 Image(systemName: "waveform.path.ecg")
@@ -251,14 +317,18 @@ private struct PanelBody: View {
                     .foregroundStyle(.white)
                     .frame(width: 20, height: 20)
                     .background {
-                        ZStack {
-                            diagonal(Tokens.Gradient.dusk)
-                            diagonal(Tokens.Gradient.finished).opacity(finished ? 1 : 0)
-                        }
+                        LinearGradient(
+                            gradient: model.stuck == nil ? Tokens.Gradient.dusk : Tokens.Gradient.stuck,
+                            startPoint: .topLeading, endPoint: .bottomTrailing)
                         .clipShape(.rect(cornerRadius: Tokens.Radius.sm * 0.75, style: .continuous))
                     }
                     .accessibilityHidden(true)
-                Text(model.title).fontWeight(Tokens.FontWeight.semibold)
+                Ticking(model: model) { date in
+                    Text(model.title(at: date))
+                        .fontWeight(Tokens.FontWeight.semibold)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 0)
                 Ticking(model: model) { date in
                     Text(model.meta(at: date))
@@ -266,10 +336,11 @@ private struct PanelBody: View {
                         .monospacedDigit()
                         .foregroundStyle(Tokens.Color.Text.secondary)
                 }
+                StopAndContinue(model: model).hidden()
                 Image(systemName: "arrow.down.right.and.arrow.up.left")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Tokens.Color.Text.secondary)
-                    .frame(width: 22, height: 22)
+                    .frame(width: Self.collapse, height: Self.collapse)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, Tokens.Space.md)
@@ -280,20 +351,11 @@ private struct PanelBody: View {
         .accessibilityHint("Shows less")
     }
 
-    private func diagonal(_ gradient: Gradient) -> LinearGradient {
-        LinearGradient(gradient: gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
     private var progress: some View {
         let share = Double(model.doneSteps) / Double(max(1, activity.steps.count))
         return ZStack {
             Capsule().fill(Tokens.Color.Fill.secondary)
-            ZStack {
-                LinearGradient(gradient: Tokens.Gradient.dusk, startPoint: .leading, endPoint: .trailing)
-                LinearGradient(gradient: Tokens.Gradient.finished, startPoint: .leading, endPoint: .trailing)
-                    .opacity(finished ? 1 : 0)
-                    .animation(Moves.Finish.progressDoneOpacity.animation, value: finished)
-            }
+            LinearGradient(gradient: Tokens.Gradient.dusk, startPoint: .leading, endPoint: .trailing)
             .clipShape(.capsule)
             .scaleEffect(x: share, anchor: .leading)
             .animation(Moves.StepAdvance.progressFillScaleX.animation, value: share)
@@ -324,10 +386,7 @@ private struct PanelBody: View {
             .animation(Moves.NarrationLine.narrationOldOpacity.animation, value: model.narration)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: 36, alignment: .top)
-            Button("History") { model.showsHistory.toggle() }
-                .buttonStyle(.aitvaras(model.showsHistory ? .secondary : .plain, size: .sm))
-                .accessibilityAddTraits(model.showsHistory ? .isSelected : [])
-                .padding(.top, -Tokens.Space.xs)
+            DetailsButton(model: model).padding(.top, -Tokens.Space.xs)
         }
     }
 }
@@ -341,7 +400,7 @@ private struct Shifted: ViewModifier {
     }
 }
 
-private struct HoverFill: ViewModifier {
+struct HoverFill: ViewModifier {
     @State private var hovered = false
 
     func body(content: Content) -> some View {
@@ -355,6 +414,7 @@ private struct HoverFill: ViewModifier {
 
 private struct StepList: View {
     let steps: [ActivityStep]
+    let moves: Bool
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -414,7 +474,7 @@ private struct StepList: View {
             Circle()
                 .fill(LinearGradient(gradient: Tokens.Gradient.finished, startPoint: .topLeading, endPoint: .bottomTrailing))
                 .overlay { CheckGlyph().stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)) }
-        case .active: RunningDot()
+        case .active: if moves { RunningDot() } else { StateDot(state: .stuck) }
         case .pending: Circle().strokeBorder(Tokens.Color.Text.secondary, lineWidth: 1.5)
         }
     }
@@ -517,22 +577,14 @@ private struct Stage: View {
 
     var body: some View {
         ZStack {
-            if model.showsHistory {
-                History(entries: model.activity.entries)
-                    .transition(.opacity.animation(Moves.HistoryToggle.stageIncomingOpacity.animation))
-            } else if !model.activity.phase.isActive {
-                Summary(model: model)
-                    .transition(.opacity.animation(Moves.Finish.stageSummaryOpacity.animation))
-            } else {
-                Idle(model: model)
-                    .opacity(model.live == nil ? 1 : 0)
-                    .animation(
-                        model.live == nil
-                            ? Moves.LiveToToolbar.stageIdleOpacity.animation : Moves.LiveOpen.stageIdleOpacity.animation,
-                        value: model.live == nil)
-                if let live = model.live {
-                    LiveView(live: live).id(live.id)
-                }
+            Idle(model: model)
+                .opacity(model.live == nil ? 1 : 0)
+                .animation(
+                    model.live == nil
+                        ? Moves.LiveToToolbar.stageIdleOpacity.animation : Moves.LiveOpen.stageIdleOpacity.animation,
+                    value: model.live == nil)
+            if let live = model.live {
+                LiveView(model: model, live: live).id(live.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -548,11 +600,14 @@ private struct Idle: View {
 
     var body: some View {
         let waits = model.activity.phase == .waiting
+        let stuck = model.stuck != nil
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             HStack(spacing: Tokens.Space.sm) {
-                StateDot(state: waits ? .needsYou : .running)
-                Text(waits ? "Waiting for you" : "Thinking").fontWeight(Tokens.FontWeight.semibold)
-                if !waits {
+                StateDot(state: model.dot)
+                // The head has the reason.
+                Text(waits ? "Waiting for you" : stuck ? "Not responding" : "Thinking")
+                    .fontWeight(Tokens.FontWeight.semibold)
+                if !waits, !stuck {
                     Ticking(model: model) { date in
                         Text(TurnPanelModel.minutes(date.timeIntervalSince(model.idleSince)))
                             .monospacedDigit()
@@ -566,6 +621,14 @@ private struct Idle: View {
                     .lineLimit(5)
                     .truncationMode(.head)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            } else if !model.recentCalls.isEmpty {
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    ForEach(model.recentCalls, id: \.seq) { RecentCall(call: $0) }
+                }
+            } else if let next = model.activity.steps.first(where: { $0.state != .done }) {
+                Text("Next: \(next.text)")
+                    .lineLimit(2)
+                    .foregroundStyle(Tokens.Color.Text.secondary)
             }
             Spacer(minLength: 0)
         }
@@ -576,6 +639,8 @@ private struct Idle: View {
             Group {
                 if waits {
                     LinearGradient(gradient: Tokens.Gradient.needsYou, startPoint: .leading, endPoint: .trailing)
+                } else if stuck {
+                    StuckWash()
                 } else {
                     FlowingGradient(moves: Motion.allowsMovement && !offscreen)
                 }
@@ -585,31 +650,31 @@ private struct Idle: View {
     }
 }
 
-private struct Summary: View {
-    let model: TurnPanelModel
+/// "Searched the web: tomatoes   8 results"
+private struct RecentCall: View {
+    let call: ActivityEntry
 
     var body: some View {
-        let activity = model.activity
-        Grid(alignment: .leading, horizontalSpacing: Tokens.Space.lg, verticalSpacing: Tokens.Space.xs) {
-            if let time = model.elapsed(at: model.clock()) { row("Time", time) }
-            row("Tool calls", "\(activity.calls)")
-            if activity.files > 0 { row("Files changed", "\(activity.files)") }
+        HStack(spacing: Tokens.Space.s) {
+            Image(systemName: call.symbol)
+                .foregroundStyle(Tokens.Color.Text.secondary)
+                .frame(width: Tokens.Icon.frameSm)
+                .accessibilityHidden(true)
+            Text(verbatim: RequestContent.visible(call.title))
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            Spacer(minLength: Tokens.Space.sm)
+            Text(verbatim: RequestContent.visible(call.outcome ?? ""))
+                .truncationMode(.tail)
+                .foregroundStyle(call.state?.isBad == true ? Tokens.Color.State.failed : Tokens.Color.Text.secondary)
         }
-        .font(.system(size: Tokens.Text.footnote))
-        .padding(.horizontal, Tokens.Space.md)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(Tokens.Color.Fill.secondary)
-    }
-
-    private func row(_ key: String, _ value: String) -> some View {
-        GridRow {
-            Text(key).foregroundStyle(Tokens.Color.Text.secondary)
-            Text(value).monospacedDigit()
-        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
     }
 }
 
 private struct LiveView: View {
+    let model: TurnPanelModel
     let live: TurnPanelModel.Live
     @State private var shown = false
     @Environment(\.drawnOffscreen) private var offscreen
@@ -665,7 +730,11 @@ private struct LiveView: View {
                 Text(title).fontWeight(Tokens.FontWeight.semibold).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: Tokens.Space.sm)
                 switch state {
-                case .running: Text("running").opacity(0.7)
+                case .running:
+                    Ticking(model: model) { date in
+                        let time = live.calls.first.flatMap { model.runningTime(of: $0, at: date) }
+                        Text(time.map { "running for \($0)" } ?? "running").monospacedDigit().opacity(0.7)
+                    }
                 case .waitingForApproval: Text("waiting for you").opacity(0.7)
                 case .failed: Text("failed").foregroundStyle(dark ? Tokens.Palette.Red.light : Tokens.Color.Accent.destructive)
                 case .denied: Text("denied").opacity(0.7)
@@ -729,84 +798,9 @@ private struct LandingView: View {
     }
 }
 
-private struct History: View {
-    let entries: [ActivityEntry]
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Tokens.Space.s) {
-                ForEach(entries, id: \.seq, content: row)
-            }
-            .padding(.vertical, Tokens.Space.xs)
-        }
-        .defaultScrollAnchor(.bottom)
-        .accessibilityLabel("History")
-    }
-
-    private func row(_ entry: ActivityEntry) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sm) {
-            Text(entry.at.map { TurnPanelModel.minutes(Double($0)) } ?? "")
-                .monospacedDigit()
-                .foregroundStyle(Tokens.Color.Text.secondary)
-                .frame(width: 34, alignment: .leading)
-            if entry.kind == .narration {
-                Circle()
-                    .fill(LinearGradient(gradient: Tokens.Gradient.dusk, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 6, height: 6)
-                    .frame(width: 16)
-                Text(entry.text).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Image(systemName: entry.symbol)
-                    .font(.system(size: 8))
-                    .frame(width: 16, height: 16)
-                    .background(Tokens.Color.Fill.pressed, in: .circle)
-                VStack(alignment: .leading, spacing: 2) {
-                    if !entry.files.isEmpty {
-                        FileTargets(name: entry.plainName, files: entry.files)
-                    } else {
-                        Text(verbatim: RequestContent.visible("\(entry.plainName) \(entry.text)"))
-                            .lineLimit(3)
-                            .foregroundStyle(Tokens.Color.Text.secondary)
-                    }
-                    if entry.state == .failed {
-                        Text("Failed").foregroundStyle(Tokens.Color.Accent.destructive)
-                        if !entry.detail.isEmpty {
-                            Text(verbatim: RequestContent.visible(entry.detail))
-                                .foregroundStyle(Tokens.Color.Text.secondary)
-                        }
-                    } else if entry.state == .denied {
-                        Text("Denied").foregroundStyle(Tokens.Color.Text.secondary)
-                    }
-                }
-                .font(.system(size: Tokens.Text.caption, design: .monospaced))
-                .textSelection(.enabled)
-            }
-        }
-        .font(.system(size: Tokens.Text.footnote))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A Read or Edit call's files: each opens in Quick Look on click, or on
-/// Space once focused (chat.md, "File previews").
-struct FileTargets: View {
-    let name: String
-    /// The entry's files as the core lists them: a name may hold ", ".
-    let files: [String]
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
-            Text(verbatim: name).foregroundStyle(Tokens.Color.Text.secondary)
-            ForEach(Array(files.enumerated()), id: \.offset) { _, path in
-                FileTarget(path: path)
-            }
-        }
-        .lineLimit(1)
-    }
-}
-
-private struct FileTarget: View {
+/// A file of the turn: opens in Quick Look on click, or on Space once
+/// focused (chat.md, "File previews").
+struct FileTarget: View {
     let path: String
     @FocusState private var focused: Bool
 

@@ -346,7 +346,8 @@ pub fn set_model(
     Ok(())
 }
 
-/// New chats can offer their first meaningful user message to the label tool.
+/// The chat has no name yet: its turns offer the label tool until one of
+/// them, the user or [`name_pending`] names it.
 pub fn request_initial_title(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
     ctx.conn().execute(
         "UPDATE chats SET title_pending = 1 WHERE id = ?1",
@@ -355,8 +356,8 @@ pub fn request_initial_title(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), S
     Ok(())
 }
 
-/// Authorizes one successful model title, scoped to this input. The first
-/// offer is spent even if the agent never calls the tool.
+/// Authorizes one successful model title, scoped to this input. The chat
+/// stays unnamed until the agent uses it.
 pub fn offer_title(
     ctx: &mut WriteCtx<'_>,
     id: ChatId,
@@ -366,7 +367,7 @@ pub fn offer_title(
     title_rev: i64,
 ) -> Result<bool, StoreError> {
     let count = ctx.conn().execute(
-        "UPDATE chats SET title_input = ?2, title_pending = 0,
+        "UPDATE chats SET title_input = ?2,
             title = CASE WHEN title_pending AND title IN ('New chat', 'Attachment')
                 THEN ?3 ELSE title END
          WHERE id = ?1 AND arriving IS NULL AND NOT archived
@@ -394,6 +395,8 @@ pub fn revoke_title(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError
     Ok(())
 }
 
+/// The agent's name for the chat. In a chat without a name yet, a glyph the
+/// user picked stays; after `/rename` the user asked for both.
 pub fn set_model_title(
     ctx: &mut WriteCtx<'_>,
     id: ChatId,
@@ -402,10 +405,33 @@ pub fn set_model_title(
     glyph: &str,
 ) -> Result<bool, StoreError> {
     let count = ctx.conn().execute(
-        "UPDATE chats SET title = ?3, glyph = ?4, title_input = NULL, rev = rev + 1
+        "UPDATE chats SET title = ?3, title_input = NULL, title_pending = 0, rev = rev + 1,
+            glyph = CASE WHEN title_pending AND glyph != 'chat' THEN glyph ELSE ?4 END
          WHERE id = ?1 AND title_input = ?2 AND arriving IS NULL
            AND NOT archived AND status IN ('running', 'needs_you')",
         params![id.as_bytes().as_slice(), input, title, glyph],
+    )?;
+    if count > 0 {
+        ctx.changed(Change::Chats);
+    }
+    Ok(count > 0)
+}
+
+/// Names a chat whose agent didn't. Does nothing once anyone else has: the
+/// user, or the agent in a later turn. An open offer means the agent is
+/// answering a `/rename` right now, which then names it.
+pub fn name_pending(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    title: &str,
+    glyph: &str,
+) -> Result<bool, StoreError> {
+    let count = ctx.conn().execute(
+        "UPDATE chats SET title = ?2, title_input = NULL, title_pending = 0, rev = rev + 1,
+            glyph = CASE WHEN glyph = 'chat' THEN ?3 ELSE glyph END
+         WHERE id = ?1 AND title_pending AND title_input IS NULL
+           AND arriving IS NULL AND NOT archived AND status != 'moving'",
+        params![id.as_bytes().as_slice(), title, glyph],
     )?;
     if count > 0 {
         ctx.changed(Change::Chats);
@@ -426,7 +452,7 @@ pub fn rename(ctx: &mut WriteCtx<'_>, id: ChatId, title: &str) -> Result<(), Sto
     Ok(())
 }
 
-/// The user's glyph for the chat; the titler doesn't change it after.
+/// The user's glyph for the chat; no agent changes it after.
 pub fn set_glyph(ctx: &mut WriteCtx<'_>, id: ChatId, glyph: &str) -> Result<(), StoreError> {
     let count = ctx.conn().execute(
         "UPDATE chats SET glyph = ?2, rev = rev + 1
@@ -740,6 +766,16 @@ pub fn set_session(ctx: &mut WriteCtx<'_>, id: ChatId, session: &str) -> Result<
     ctx.conn().execute(
         "UPDATE chats SET session = ?2 WHERE id = ?1",
         params![id.as_bytes().as_slice(), session],
+    )?;
+    Ok(())
+}
+
+/// Forgets the CLI's session, so the next message starts a new one.
+pub fn forget_session(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    require(ctx, id)?;
+    ctx.conn().execute(
+        "UPDATE chats SET session = NULL WHERE id = ?1",
+        [id.as_bytes().as_slice()],
     )?;
     Ok(())
 }

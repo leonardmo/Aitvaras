@@ -220,9 +220,23 @@ The one entry for everything the user wants done.
   and **Chats** (finished, failed, stopped).
 - A notification opens the chat. It never carries an Approve button: the user
   answers on the card, where everything the approval covers is visible.
+- When Android started the app by itself (a restart of the phone), a chat that
+  still waits for the user says so again.
 - It goes away once the chat no longer waits or the device was answered, and
   none comes for the chat that is open on the screen.
-- They arrive while Android keeps the app running. Staying connected in the
-  background is not decided yet.
+- **Stay connected in the background** (This phone, Notifications; on by
+  default) keeps the app running once a device is paired, also after a
+  restart of the phone or an update of the app. Android shows a silent
+  notification for it, "Staying connected", in a channel of its own
+  (**Connection**). Switched off, notifications stop soon after the user
+  leaves the app.
+- Off the screen for 10 seconds, or with the screen dark, the phone rests
+  (D9): only changes of a chat's state reach it. The open screens keep what
+  they show and catch up when the app is back. It looks for its devices
+  after a change of network and about every 15 minutes.
+- Android lets the network through to a sleeping phone for a service like
+  this one, but some makers' phones stop such apps all the same. **Battery
+  saving**, a row below the setting, offers Android's own question for that
+  (**Allow**) and goes away once it's allowed. It never comes by itself.
 - On the lock screen a notification hides its text unless Android shows
   sensitive content.

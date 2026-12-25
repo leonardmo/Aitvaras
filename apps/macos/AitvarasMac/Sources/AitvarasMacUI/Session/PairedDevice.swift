@@ -209,6 +209,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func checkSignIns() async throws {
+        switch self {
+        case .mac(let c): c.retrySignInCheck()
+        case .device(let r): try await r.retrySignInCheck()
+        }
+    }
+
     func cancelLogin(_ login: String) async throws {
         switch self {
         case .mac(let c): try await c.cancelLogin(login: login)
@@ -281,6 +288,13 @@ enum ChatTarget: @unchecked Sendable {
             path = try await r.openAttachment(chatId: chat, seq: seq, attachmentId: id)
         }
         return URL(filePath: path)
+    }
+
+    func allowProposalAgain(id: String, revision: UInt32) async throws {
+        switch self {
+        case .mac(let core): try await core.allowProposalAgain(id: id, revision: revision)
+        case .device(let core): try await core.allowProposalAgain(id: id, revision: revision)
+        }
     }
 
     func cancelMessage(chat: String, message: String) async throws {

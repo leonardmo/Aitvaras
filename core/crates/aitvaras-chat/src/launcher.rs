@@ -14,6 +14,8 @@ use aitvaras_model::{Mode, ProjectId};
 use aitvaras_store::Store;
 use aitvaras_store::memory::{self, Access};
 use aitvaras_tools::LaunchConnection;
+use aitvaras_tools::network::Commands;
+use aitvaras_tools::outside::passed_env;
 use async_trait::async_trait;
 
 use crate::bridge::{Backend, agent_title};
@@ -113,13 +115,14 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         })
     }
 
-    /// How to start the Auto reviewer (D33) for a chat whose agent is
-    /// `kind`: a one-shot run of the same agent, account and model, so a
-    /// review goes only where the chat already goes. Each call of the
+    /// How to start the Auto reviewer (D33) for a chat on `backend` that
+    /// runs `model` (empty: the CLI's default): a one-shot run of the same
+    /// agent, account and model, so a review goes only where the chat
+    /// already goes. Each call of the
     /// returned launch is a fresh run, not yet started
     /// ([`aitvaras_review::agent::Launch`]). `None` where this launcher has
     /// no reviewer: Auto falls back to D30's rules there.
-    fn reviewer(&self, _backend: &Backend) -> Option<aitvaras_review::agent::Launch> {
+    fn reviewer(&self, _backend: &Backend, _model: &str) -> Option<aitvaras_review::agent::Launch> {
         None
     }
 
@@ -344,9 +347,10 @@ impl Launcher for CliLauncher {
             .await
     }
 
-    fn reviewer(&self, backend: &Backend) -> Option<aitvaras_review::agent::Launch> {
+    fn reviewer(&self, backend: &Backend, model: &str) -> Option<aitvaras_review::agent::Launch> {
         let kind = backend.kind;
-        let launcher = Arc::new(self.for_account(kind, backend.account()).ok()?);
+        let launcher = self.for_account(kind, backend.account()).ok()?;
+        let launcher = Arc::new(launcher.on_model(model));
         Some(Box::new(move || {
             let launcher = Arc::clone(&launcher);
             Box::pin(async move {
@@ -359,6 +363,15 @@ impl Launcher for CliLauncher {
 }
 
 impl CliLauncher {
+    /// This launcher with a chat's model, checked as for the chat's own
+    /// launch.
+    fn on_model(mut self, model: &str) -> Self {
+        if aitvaras_agents::models::safe_value(model) {
+            self.model = Some(model.to_owned());
+        }
+        self
+    }
+
     /// This launcher for one account: its own CLI home, made if missing.
     fn for_account(&self, kind: AgentKind, account: Option<&str>) -> Result<Self, LaunchError> {
         let mut launcher = self.clone();
@@ -590,6 +603,26 @@ impl CliLauncher {
         })
     }
 
+    /// How this launch's `run_with_hosts` runs its commands (D31), without
+    /// any API key of the user's environment (D13).
+    fn commands(
+        &self,
+        spec: &LaunchSpec,
+        host: &Host,
+        program: &Path,
+        shell: &[(String, String)],
+    ) -> Option<Commands> {
+        let sandbox = sandbox::for_command(spec, host)?;
+        let mut env = passed_env(self.parent_env.iter().cloned());
+        env.retain(|(key, _)| key != "PATH");
+        env.push((
+            "PATH".to_owned(),
+            first_in_path(shell, &self.child_path(program)),
+        ));
+        add_unset(&mut env, shell);
+        Some(Commands { sandbox, env })
+    }
+
     async fn start(
         &self,
         kind: AgentKind,
@@ -623,8 +656,16 @@ impl CliLauncher {
         let host = Host {
             read,
             caches,
+            hosts: chat.map(|chat| chat.hosts.clone()).unwrap_or_default(),
             ..self.host()
         };
+        // Outside the sandbox both CLIs read the shell files themselves.
+        let shell = match sandbox::for_launch(kind, &spec, &host) {
+            Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
+            None => Vec::new(),
+        };
+        let commands = self.commands(&spec, &host, &program, &shell);
+        let opens_hosts = commands.is_some();
         let (connection, missing_tools) = match (&self.gateway, chat) {
             (Some(gateway), Some(chat)) => {
                 let reachable = match sandbox::for_launch(kind, &spec, &host) {
@@ -634,7 +675,7 @@ impl CliLauncher {
                         }),
                     None => Ok(()),
                 };
-                match reachable.and_then(|()| gateway.open(&spec, kind, chat)) {
+                match reachable.and_then(|()| gateway.open(&spec, kind, chat, commands)) {
                     Ok((entry, connection)) => {
                         spec.gateway = Some(entry);
                         spec.allow_chat_title = chat.title_input.is_some();
@@ -651,15 +692,30 @@ impl CliLauncher {
                 None => SETUP_WITHOUT_TOOLS,
             };
             add_setup(&mut spec, setup);
+            if connection.is_some() && opens_hosts {
+                let pages = spec.web && spec.gateway_decides();
+                for text in [&mut spec.instructions, &mut spec.first_turn_context]
+                    .into_iter()
+                    .flatten()
+                {
+                    text.push_str(HOSTS);
+                    if !spec.web {
+                        text.push_str(HOSTS_WITHOUT_WEB);
+                    } else if pages {
+                        text.push_str(HOSTS_NOT_PAGES);
+                    }
+                    if !host.hosts.is_empty() {
+                        text.push_str(&format!(
+                            " The user also opened these for every command in this project: {}.",
+                            host.hosts.join(", ")
+                        ));
+                    }
+                }
+            }
             if kind == AgentKind::Claude && spec.web && spec.gateway_decides() {
                 spec.instructions.get_or_insert_default().push_str(PAGES);
             }
         }
-        // Outside the sandbox both CLIs read the shell files themselves.
-        let shell = match sandbox::for_launch(kind, &spec, &host) {
-            Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
-            None => Vec::new(),
-        };
         let agent = self.spawn(
             kind,
             program,
@@ -683,6 +739,14 @@ impl CliLauncher {
         })
     }
 }
+
+/// Follows [`HOSTS`] where the page tool is there (D36).
+const HOSTS_NOT_PAGES: &str = " To read a web page, use the server's aitvaras_open_page, never \
+this tool.";
+
+/// Follows [`HOSTS`] with web access off (D36).
+const HOSTS_WITHOUT_WEB: &str = " The user turned web access off: use it only for what their \
+work needs, never to search the web or read a page.";
 
 /// Adds what the user's shell files set, except what the launch sets.
 fn add_unset(env: &mut Vec<(String, String)>, shell: &[(String, String)]) {
@@ -729,9 +793,15 @@ start a meaningful piece of work, not for every tool call. A reply that needs no
 Each entry is exactly one sentence, at most 20 words, in this shape: \
 <what you are doing now, starting with a present participle and naming the \
 concrete file, command, test or page>, <then why, or what you just found>. \
-Example: \"Running the sync test 20 times to check the fix holds on slow runners.\" \
-When you are done, start your reply with one last entry, in a paragraph of its own, \
-starting with \"Finished:\" that says what changed.
+Example: \"Running the sync test 20 times to check the fix holds on slow runners.\"
+
+When a task takes several steps and you have a tool for a plan or a to-do list, keep one: \
+short steps, updated as each one starts and ends. A task of one or two actions needs none.
+
+When you are done, start your reply with one last entry, in a paragraph of its own, that \
+starts with \"Finished:\". In at most three short sentences it says what you did, what came \
+of it, and what is still open or needs the user. The app adds the changed files, the tests \
+and the time, so don't list them there, and don't repeat the paragraph in the answer after it.
 
 Entries are plain text only: no Markdown, no emoji, no lists, no filler such as \"Let me\" or \
 \"I'll now\". Use the user's language. Keep names exact. Narration is a progress \
@@ -769,6 +839,13 @@ files for it.";
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
 page; curl and other commands reach only a few hosts.";
+
+/// Which hosts commands reach, and how to reach another (D31), for both
+/// CLIs: a refused `curl` alone says only "403".
+pub const HOSTS: &str = "\n\n\
+Your shell commands reach only GitHub and the package registries. If a command needs another \
+host (a download, an API), call the aitvaras MCP server's tool run_with_hosts with the command \
+and its hosts instead of running it yourself.";
 
 /// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
 /// keep the instructions it started with, the other one of the two among
@@ -882,6 +959,66 @@ mod tests {
         assert_eq!(launcher.review_spec().unwrap().cwd, spec.cwd);
         std::fs::write(spec.cwd.join("left-behind"), "").unwrap();
         assert!(launcher.review_spec().is_err());
+    }
+
+    /// The reviewer and the naming run use the chat's model (D33), never one
+    /// the CLI could read as an option.
+    #[test]
+    fn a_review_runs_on_the_chats_model() {
+        let launcher = CliLauncher::from_environment();
+        let spec = |model: &str| launcher.clone().on_model(model).review_spec().unwrap();
+        let own = spec("the-chats-model");
+        assert_eq!(own.model.as_deref(), Some("the-chats-model"));
+        let args = claude::arguments(&own, &SessionStart::New);
+        assert!(args.windows(2).any(|w| w == ["--model", "the-chats-model"]));
+        for model in ["", "--dangerously-skip-permissions", "a b"] {
+            assert_eq!(spec(model).model, None, "{model:?}");
+        }
+    }
+
+    /// The same from the reviewer's launch to the CLI's own arguments, for
+    /// the first account and a further one.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_reviewers_cli_gets_the_chats_model() {
+        use aitvaras_review::Model;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, home] = ["bin", "home"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let claude = bin.join("claude");
+        std::fs::write(
+            &claude,
+            "#!/bin/sh\necho \"$@\" > \"$CLAUDE_CONFIG_DIR/got\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.clone());
+        launcher.parent_env = vec![
+            ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+        ];
+        for (backend, cli_home) in [
+            ("claude", home.join(launch::CLAUDE_HOME)),
+            (
+                "claude@a1",
+                launch::account_home(&home, AgentKind::Claude, "a1").unwrap(),
+            ),
+        ] {
+            let backend = Backend::parse(backend).unwrap();
+            let run = launcher.reviewer(&backend, "the-chats-model").unwrap();
+            // The script ends without a word, so there is no answer.
+            let asked = aitvaras_review::agent::OneShot::new(run);
+            assert!(asked.ask("Say yes.".to_owned()).await.is_err());
+            let got = std::fs::read_to_string(cli_home.join("got")).unwrap();
+            assert!(got.contains("--model the-chats-model"), "{got}");
+        }
     }
 
     #[test]
@@ -1053,6 +1190,7 @@ mod tests {
             project: ProjectId::GENERAL,
             state: state.1,
             title_input: None,
+            hosts: vec!["files.example.org".into()],
             reviewer: None,
             model: String::new(),
             effort: String::new(),
@@ -1102,6 +1240,9 @@ mod tests {
             assert!(failed.await.is_err());
             let args = std::fs::read_to_string(&got).unwrap();
             assert!(!args.contains("aitvaras_open_page"), "{args}");
+            // And commands with hosts are for the user's work only.
+            let work_only = args.contains(HOSTS_WITHOUT_WEB.trim());
+            assert_eq!(work_only, note == Some(SETUP), "{args}");
             // The scripts start no session, so the start fails.
             let start = launcher.start(kind, &project, start, LaunchMode::default(), chat);
             assert!(start.await.is_err());
@@ -1114,9 +1255,50 @@ mod tests {
                     "{helper}: {args}"
                 );
             }
+            // How to reach another host, only with the tool for it.
+            let hosts = args.contains(HOSTS.trim());
+            assert_eq!(hosts, note == Some(SETUP), "{args}");
+            assert!(!args.contains(HOSTS_WITHOUT_WEB.trim()), "{args}");
+            let not_pages = args.contains(HOSTS_NOT_PAGES.trim());
+            assert_eq!(not_pages, note == Some(SETUP), "{args}");
+            // The project's own hosts are open and named.
+            let open = args.contains("every command in this project: files.example.org.");
+            assert_eq!(open, note == Some(SETUP), "{args}");
             let pages = args.contains(PAGES.trim());
             assert_eq!(pages, kind == claude && note == Some(SETUP), "{args}");
         }
+    }
+
+    /// Attack: a command with an open host looks for the user's API keys
+    /// (D13). It gets the short environment, and the project's hosts.
+    #[test]
+    fn a_command_with_hosts_gets_no_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.parent_env = [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/home/user"),
+            ("OPENAI_API_KEY", "value"),
+            ("ANTHROPIC_API_KEY", "value"),
+            ("ANTHROPIC_AUTH_TOKEN", "value"),
+            ("GH_TOKEN", "value"),
+            ("DATABASE_URL", "value"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .to_vec();
+        let spec = LaunchSpec::new(dir.path(), Profile::default_home("default"));
+        let host = Host {
+            hosts: vec!["files.example.org".into()],
+            ..launcher.host()
+        };
+        let shell = [("JAVA_HOME".to_owned(), "/my/java".to_owned())];
+        let commands = launcher
+            .commands(&spec, &host, Path::new("/usr/bin/claude"), &shell)
+            .expect("a chat's launch has them");
+        let mut names: Vec<&str> = commands.env.iter().map(|(key, _)| key.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["HOME", "JAVA_HOME", "PATH"]);
+        assert!(commands.sandbox.hosts.allows("files.example.org"));
     }
 
     /// A sandboxed chat's CLI gets the user's shell's `PATH` first and its
@@ -1310,6 +1492,7 @@ mod mode_tests {
             project,
             state: state.1,
             title_input: None,
+            hosts: Vec::new(),
             reviewer: None,
             model: String::new(),
             effort: String::new(),
@@ -1396,6 +1579,7 @@ mod mode_tests {
             })
             .1,
             title_input: None,
+            hosts: Vec::new(),
             reviewer: None,
             model: model.into(),
             effort: effort.into(),
@@ -1470,6 +1654,7 @@ mod mode_tests {
             project: ProjectId::GENERAL,
             state: state.1,
             title_input: None,
+            hosts: Vec::new(),
             reviewer: None,
             model: String::new(),
             effort: String::new(),

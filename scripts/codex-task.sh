@@ -56,7 +56,9 @@ effort_default="${AITVARAS_CODEX_EFFORT:-high}"
 # and what this script runs on the host.
 guarded_paths=(.git .githooks .github .claude .agents scripts/check-privacy.sh
     scripts/check-commits.sh scripts/install-hooks.sh scripts/codex-task.sh
-    scripts/codex-limits.py scripts/codex-swift.sh)
+    scripts/codex-limits.py scripts/codex-swift.sh
+    scripts/ci-changes.sh scripts/test-ci-changes.sh
+    scripts/check-both-apps.py scripts/test-both-apps.py)
 
 die() { echo "codex-task: $*" >&2; exit 1; }
 

@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: bindings-android test-android app-android sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -218,8 +218,8 @@ app-android: bindings-android ## Debug build of the Android app
 # design/node_modules is missing.
 DESIGN_DEPS := cd design && { [ -d node_modules ] || npm ci --silent --no-audit --no-fund; }
 
-design: ## Design system: generated code up to date, contrast, motion, glyphs, no new hard-coded values, tests
-	$(DESIGN_DEPS) && node scripts/build.mjs --check && node --test test/*.test.mjs && node scripts/hardcoded.mjs
+design: ## Design system: generated code up to date, contrast, motion, glyphs, no new hard-coded values, no core state only one app shows, tests
+	$(DESIGN_DEPS) && node scripts/build.mjs --check && node --test test/*.test.mjs && node scripts/hardcoded.mjs && node scripts/core-state.mjs
 	@# SF Symbols exist only on Apple platforms; CI on Linux skips this one.
 	@if [ "$$(uname)" = Darwin ]; then cd design && swift scripts/check-glyphs.swift glyphs.json; fi
 
@@ -228,6 +228,11 @@ tokens: ## Regenerate design/generated from design/tokens
 
 catalog: ## Serve the design catalog with save-back at http://127.0.0.1:4600/catalog/
 	$(DESIGN_DEPS) && node scripts/catalog-server.mjs
+
+samples: bindings ## Draw the same sample states with both apps, to see them side by side (then: make catalog, /catalog/side-by-side.html)
+	rm -rf design/.samples
+	cd $(MAC_DIR)/AitvarasMac && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/mac" swift test --filter SharedSamplesTests
+	cd apps/android && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/android" ./gradlew -q :app:testDebugUnitTest --tests '*SharedSamplesTest' --rerun
 
 check: privacy rules core bindings-check design test ## Everything except the app builds (before every commit)
 
