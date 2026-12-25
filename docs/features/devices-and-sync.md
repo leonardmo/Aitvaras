@@ -137,7 +137,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   and no public exposure (D9).
 - **Listening.** Phones only connect outward. The server listens, and a Mac
   listens only while other devices need to reach it: while the user's
-  devices are known to include no server, while its pairing window is open,
+  devices are known to include no server, while a device with a screen may
+  use it (D35; the server passes on only what syncs, so running a chat there
+  takes a direct connection), while its pairing window is open,
   while it waits for the user's OK itself, and while a device that paired
   there hasn't heard yet that it is in (it may be away when the user
   answers on another device). For a device turned down, it stops listening

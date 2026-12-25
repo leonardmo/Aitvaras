@@ -1,6 +1,6 @@
 //! When a Mac listens (D9), over the real mesh: only while it shows a
-//! pairing link, while a device that paired there waits, and as long as
-//! the user has no server.
+//! pairing link, while a device that paired there waits, as long as the
+//! user has no server, and while a device with a screen may use it (D35).
 #![allow(clippy::unwrap_used)]
 
 mod approving;
@@ -154,6 +154,134 @@ async fn macs_reach_each_other_until_there_is_a_server() {
     eventually("the first stops", || first.addrs(&first).is_empty()).await;
     assert!(!second.addrs(&second).is_empty(), "it knows no server");
     for mac in [&first, &second, &third] {
+        mac.core.shutdown().await;
+    }
+}
+
+/// Two of the user's devices that both know a server, so neither listens.
+/// The server is never online: what they exchange, they do directly.
+async fn two_with_a_server() -> (Mac, Mac, String) {
+    let used = mac("Used").await;
+    let user = mac("User").await;
+    let offer = used.core.open_pairing().await.unwrap();
+    user.core.pair(&offer.link).await.unwrap();
+    joined(&used.core).await;
+    joined(&user.core).await;
+    eventually("the address", || !user.addrs(&used).is_empty()).await;
+    let server = "5e".repeat(32);
+    for mac in [&used, &user] {
+        let server = server.clone();
+        mac.core
+            .store()
+            .write(move |ctx| ctx.accept_device(&server, Some(DeviceRole::Server), "Server", false))
+            .await
+            .unwrap();
+        eventually("no listener", || mac.addrs(mac).is_empty()).await;
+    }
+    (used, user, server)
+}
+
+/// Whether a connection to `mac` gets any answer from a key it never saw.
+/// A listener ends the handshake; one that doesn't listen is offline.
+async fn answers(mac: &Mac) -> bool {
+    use aitvaras_mesh::{DeviceIdentity, MeshError, QuicConfig, QuicMesh, TrustStore};
+    let stranger = DeviceIdentity::generate().unwrap();
+    let anywhere = QuicConfig::outgoing_only(([0u16; 8], 0).into());
+    let (stranger, _requests) = QuicMesh::start(stranger, TrustStore::new(), anywhere)
+        .await
+        .unwrap();
+    let port = mac.core.network().await.unwrap().unwrap().port;
+    let mut link = stranger.open_pairing(vec![([127, 0, 0, 1], port).into()]);
+    link.listener = aitvaras_mesh::DeviceId::from_hex(&mac.id).unwrap();
+    let error = stranger.pair(&link).await.unwrap_err();
+    !matches!(error, MeshError::Offline(_))
+}
+
+/// "May use this device" needs a connection of its own, also with a server
+/// that syncs both (D35).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mac_that_a_device_may_use_listens_beside_a_server() {
+    let (used, user, _) = two_with_a_server().await;
+    assert!(!answers(&used).await);
+    let has_garden = |mac: &Mac| {
+        let projects = mac.core.store().read(aitvaras_store::ops::list_projects);
+        projects.unwrap().iter().any(|p| p.name == "Garden")
+    };
+    // Its connection from the pairing is gone, and it gets no new one.
+    let user = user.restart().await;
+    used.core.create_project("Garden").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!has_garden(&user));
+
+    used.core
+        .set_device_access(&user.id, true, None)
+        .await
+        .unwrap();
+    eventually("it listens", || !used.addrs(&used).is_empty()).await;
+    assert!(answers(&used).await);
+    // Only that one can have connected: it doesn't listen itself.
+    eventually("the other one connects", || has_garden(&user)).await;
+    assert!(user.addrs(&user).is_empty(), "nobody may use that one");
+
+    // After a restart too.
+    let used = used.restart().await;
+    eventually("it listens again", || !used.addrs(&used).is_empty()).await;
+    assert!(answers(&used).await);
+
+    // The yes is taken back: nobody needs to reach it.
+    used.core
+        .set_device_access(&user.id, false, None)
+        .await
+        .unwrap();
+    eventually("it stops", || used.addrs(&used).is_empty()).await;
+    assert!(!answers(&used).await);
+    for mac in [&used, &user] {
+        mac.core.shutdown().await;
+    }
+}
+
+/// Attacks: what else could make a Mac beside a server listen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_yes_for_a_paired_screen_makes_a_mac_listen() {
+    use aitvaras_model::settings::id;
+    let (used, user, server) = two_with_a_server().await;
+    let allow = async |device: &str, by: Option<&str>| {
+        let by = by.map(|id| aitvaras_mesh::DeviceId::from_hex(id).unwrap());
+        used.core.set_device_access(device, true, by.as_ref()).await
+    };
+    // The server can't say it, for itself or for another one.
+    assert!(allow(&user.id, Some(&server)).await.is_err());
+    assert!(allow(&server, Some(&server)).await.is_err());
+    // A device that isn't paired can't be allowed.
+    assert!(allow(&"ab".repeat(32), None).await.is_err());
+    // A server that may use it listens itself.
+    allow(&server, None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(used.addrs(&used).is_empty());
+    assert!(!answers(&used).await);
+
+    // "Reachable on" still says where: an address it doesn't have opens no
+    // other.
+    allow(&user.id, None).await.unwrap();
+    eventually("it listens", || !used.addrs(&used).is_empty()).await;
+    let gone = Some("[\"192.0.2.1\"]");
+    used.core
+        .set_setting(id::NETWORK_ADDRESSES, None, gone, None)
+        .await
+        .unwrap();
+    eventually("no address left", || used.addrs(&used).is_empty()).await;
+    assert!(!answers(&used).await);
+    used.core
+        .set_setting(id::NETWORK_ADDRESSES, None, None, None)
+        .await
+        .unwrap();
+    eventually("all of them again", || !used.addrs(&used).is_empty()).await;
+
+    // A removed device leaves nothing open, though it was allowed.
+    used.core.unpair(&user.id).await.unwrap();
+    eventually("it stops", || used.addrs(&used).is_empty()).await;
+    assert!(!answers(&used).await);
+    for mac in [&used, &user] {
         mac.core.shutdown().await;
     }
 }

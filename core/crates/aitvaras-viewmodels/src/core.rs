@@ -1196,19 +1196,28 @@ impl Core {
     /// A Mac listens only while other devices need to reach it (D9): while
     /// it shows a pairing link, while it waits for the user's OK itself,
     /// while a device that paired here hasn't heard yet whether it is in,
-    /// and as long as none of the user's devices is a server.
+    /// as long as none of the user's devices is a server, and while one
+    /// with a screen may use it (D35): that takes a connection of its own,
+    /// the server passes only synced data on.
     async fn listen_if_needed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
         if mesh.joiner.role == DeviceRole::Server || !mesh.network.listens_on_demand() {
             return Ok(());
         }
         let me = mesh.network.local_id().to_hex();
-        let (no_server, to_tell) = self.store.read(move |conn| {
+        let (no_server, used, to_tell) = self.store.read(move |conn| {
             let group = accepted::group(conn)?;
             let mut others = group.iter().filter(|d| d.mesh_id != me).peekable();
             // One that didn't say yet what it is may be a server.
             let no_server =
                 others.peek().is_some() && others.all(|d| d.role == Some(DeviceRole::Screen));
+            // A server that may use it listens itself, so this device
+            // connects to it. One that didn't say yet may be a server.
+            let mut used = false;
+            for device in group.iter().filter(|d| d.mesh_id != me) {
+                used |= device.role == Some(DeviceRole::Screen)
+                    && aitvaras_store::access::may_use(conn, &device.mesh_id)?;
+            }
             // One that was removed hears nothing from here any more.
             let mut to_tell = false;
             for device in accepted::to_tell(conn)? {
@@ -1217,10 +1226,10 @@ impl Core {
             // While it waits itself: the device it paired with may have
             // dialed in and has no address to dial again.
             let waits = accepted::joining(conn)?.is_some();
-            Ok((no_server, to_tell || waits))
+            Ok((no_server, used, to_tell || waits))
         })?;
         let shows_link = mesh.network.pairing_window().borrow().is_some();
-        let needed = no_server || shows_link || to_tell;
+        let needed = no_server || used || shows_link || to_tell;
         mesh.network
             .set_listening(needed)
             .map_err(|e| CoreError::Invalid {
