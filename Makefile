@@ -232,7 +232,7 @@ catalog: ## Serve the design catalog with save-back at http://127.0.0.1:4600/cat
 samples: bindings ## Draw the same sample states with both apps, to see them side by side (then: make catalog, /catalog/side-by-side.html)
 	rm -rf design/.samples
 	cd $(MAC_DIR)/AitvarasMac && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/mac" swift test --filter SharedSamplesTests
-	cd apps/android && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/android" ./gradlew -q :app:testDebugUnitTest --tests '*SharedSamplesTest'
+	cd apps/android && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/android" ./gradlew -q :app:testDebugUnitTest --tests '*SharedSamplesTest' --rerun
 
 check: privacy rules core bindings-check design test ## Everything except the app builds (before every commit)
 

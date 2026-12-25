@@ -26,6 +26,9 @@ final class SharedSamplesTests: XCTestCase {
                     sample.view.padding(AitvarasTokens.Space.lg).background(AitvarasTokens.Color.Surface.content),
                     width: sample.width, dark: dark)
                 XCTAssertGreaterThan(image.pixelsHigh, 100, name)
+                // The corner is the background.
+                let brightness = try XCTUnwrap(image.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB)).brightnessComponent
+                XCTAssertTrue(dark ? brightness < 0.2 : brightness > 0.9, "\(name), dark: \(dark), has a background of \(brightness)")
                 guard let output else { continue }
                 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                 let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
@@ -55,8 +58,8 @@ final class SharedSamplesTests: XCTestCase {
             AnyView(
                 SidebarContent(
                     model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
-                    projectMenu: { _, _ in EmptyView() }, collapsed: ["recipes", "travel"])
-                    .frame(width: AitvarasTokens.Layout.sidebarWidth, height: 540)
+                    projectMenu: { _, _ in EmptyView() }, collapsed: [])
+                    .frame(width: AitvarasTokens.Layout.sidebarWidth, height: 640)
                     .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }),
             AitvarasTokens.Layout.sidebarWidth + 2 * AitvarasTokens.Space.lg)
         all["composer-row"] = (AnyView(ComposerSection().row), 700)

@@ -14,7 +14,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -103,7 +105,8 @@ import uniffi.aitvaras_viewmodels.UsageWindow
 /**
  * The states of design/samples.json, which every app draws, so they can be
  * looked at side by side (`make samples`). The contents are those of the Mac's
- * gallery (GallerySample). Nothing is compared here: that is for the eye.
+ * gallery (GallerySample), whose chat list also has a selected chat and a
+ * draft. Nothing is compared here: that is for the eye.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -130,10 +133,15 @@ class SharedSamplesTest {
             }
         }
         for (name in samples.keys) for (dark in listOf(false, true)) {
-            shown = name to dark
+            // Applied before the clock moves on; else a still sample is drawn as the one before.
+            compose.runOnUiThread { shown = name to dark }
+            compose.waitForIdle()
             compose.mainClock.advanceTimeBy(1_000)
             val image = compose.onNodeWithTag("sample").captureToImage().asAndroidBitmap()
             assertTrue("$name is empty", image.height > 100)
+            // The corner is the background: a picture of the frame before shows here.
+            val brightness = Color(image.getPixel(4, 4)).luminance()
+            assertTrue("$name, dark: $dark, has a background of $brightness", if (dark) brightness < 0.1f else brightness > 0.8f)
             output?.resolve("$name-${if (dark) "dark" else "light"}.png")?.outputStream()?.use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
