@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use aitvaras_agents::launch::{self, Gateway, LaunchSpec, LaunchToken, Profile};
 use aitvaras_agents::sandbox::{self, Host, SandboxSpec};
-use aitvaras_agents::{AgentKind, PermissionPolicy, Prepared, ProcessSpec, user_shell};
+use aitvaras_agents::{
+    AgentKind, LaunchModel, PermissionPolicy, Prepared, ProcessSpec, user_shell,
+};
 use aitvaras_sandbox::escape::{Layout, check};
 use aitvaras_sandbox::proxy::GATEWAY_HOST;
 use aitvaras_sandbox::spawn;
@@ -163,6 +165,7 @@ async fn run_at(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String])
         ],
         sandbox: Some(sandbox.clone()),
         pi: None,
+        model: None,
     })
     .expect("prepare");
     let mut child = spawn::spawn(&prepared.command).expect("spawn");
@@ -851,6 +854,7 @@ async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
         ],
         sandbox: Some(sandbox),
         pi: None,
+        model: None,
     })
     .expect("prepare");
     let env = &prepared.command.env;
@@ -1082,6 +1086,7 @@ async fn claude_codes_commands_get_the_launchs_path() {
         ],
         sandbox: Some(sandbox),
         pi: None,
+        model: None,
     })
     .expect("prepare");
     let files: Vec<&String> = prepared
@@ -1131,6 +1136,7 @@ async fn codexs_patch_command_is_the_launchs_own() {
         ],
         sandbox: Some(sandbox.clone()),
         pi: None,
+        model: None,
     })
     .expect("prepare");
     let (_, search) = prepared
@@ -1184,6 +1190,7 @@ async fn full_access_in_a_users_chat_runs_unwrapped_but_disclaimed() {
         env: vec![],
         sandbox: None,
         pi: None,
+        model: None,
     })
     .expect("prepare");
     assert_eq!(prepared.command.program, PathBuf::from(PROBE), "no wrapper");
@@ -1308,6 +1315,7 @@ async fn live_installs_work_with_the_projects_own_caches() {
             ],
             sandbox: Some(sandbox.clone()),
             pi: None,
+            model: None,
         })
         .expect("prepare");
         let mut child = spawn::spawn(&prepared.command).expect("spawn");
@@ -1912,6 +1920,7 @@ async fn a_chat_that_ends_leaves_the_other_ones_protection() {
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             sandbox: Some(sandbox),
             pi: None,
+            model: None,
         })
         .expect("prepare")
     };
@@ -1977,6 +1986,7 @@ async fn a_mount_below_a_denied_folder_is_closed_too() {
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             sandbox: Some(sandbox.clone()),
             pi: None,
+            model: None,
         })
         .expect("prepare");
         let setup = format!(
@@ -2119,6 +2129,7 @@ async fn a_host_opened_for_one_command_is_that_commands_only() {
             env: vec![],
             sandbox: Some(command.clone()),
             pi: None,
+            model: None,
         })
         .expect("prepare");
         // macOS: its curl knows the authorities it can't ask the system for.
@@ -2222,4 +2233,69 @@ async fn a_projects_hosts_are_open_to_its_launches_only() {
         assert!(!hosts.allows("a.chosen.invalid"));
         assert!(!hosts.allows("a.wild.invalid"));
     }
+}
+
+/// Says where it was asked, in place of a launch's model.
+#[derive(Debug)]
+struct Model;
+
+impl aitvaras_sandbox::proxy::Answers for Model {
+    fn answer(
+        &self,
+        mut stream: tokio::net::TcpStream,
+        start: Vec<u8>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            use tokio::io::AsyncWriteExt;
+            let _ = stream.write_all(&start).await;
+        })
+    }
+}
+
+async fn ask(port: u16, request: &str) -> String {
+    use tokio::io::AsyncWriteExt;
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("the launch's port");
+    stream.write_all(request.as_bytes()).await.expect("send");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.expect("answer");
+    answer
+}
+
+/// A launch's model answers on the port of its proxy, in the sandbox and
+/// outside it. Attack: the model server itself, which has every model, from
+/// inside the sandbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_reaches_its_model_only_at_its_own_address() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a model server");
+    let server = server.local_addr().expect("addr").to_string();
+    let spec = spec(&layout, PermissionPolicy::FullAccess);
+    let sandbox = for_launch(AgentKind::Pi, &spec, &home.host(&layout)).expect("sandboxed");
+    use_test_helper();
+    let mut process = ProcessSpec {
+        program: PathBuf::from(PROBE),
+        args: args(&["connect", &server]),
+        cwd: layout.project.clone(),
+        env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        sandbox: Some(sandbox),
+        pi: None,
+        model: Some(LaunchModel(std::sync::Arc::new(Model))),
+    };
+    let request = "GET /v1/models HTTP/1.1\r\n\r\n";
+    let prepared = Prepared::new(&process).expect("prepare");
+    let mut child = spawn::spawn(&prepared.command).expect("spawn");
+    let mut out = String::new();
+    let mut stdout = child.stdout.take().expect("stdout");
+    stdout.read_to_string(&mut out).await.expect("read");
+    assert!(out.starts_with("BLOCKED"), "{out}");
+    let port = prepared.proxy.as_ref().expect("a proxy").port();
+    assert_eq!(ask(port, request).await, request);
+    // Another proxy's, such as `run_with_hosts` has, answers for no model.
+    process.model = None;
+    let without = Prepared::new(&process).expect("prepare");
+    let port = without.proxy.as_ref().expect("a proxy").port();
+    assert!(ask(port, request).await.starts_with("HTTP/1.1 403"));
 }

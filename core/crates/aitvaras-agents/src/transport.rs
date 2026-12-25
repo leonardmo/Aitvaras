@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aitvaras_sandbox::placeholder::Placeholders;
-use aitvaras_sandbox::proxy::Proxy;
+use aitvaras_sandbox::proxy::{Answers, HostList, Proxy};
 use aitvaras_sandbox::spawn::{self, Child, ChildOutput, ChildStdin};
 use aitvaras_sandbox::{Network, SandboxError};
 use async_trait::async_trait;
@@ -82,7 +82,22 @@ pub struct ProcessSpec {
     pub sandbox: Option<SandboxSpec>,
     /// What a Pi launch gets as its own folder ([`crate::pi`]).
     pub pi: Option<crate::pi::Folder>,
+    /// Answers for the launch's model on the port of its proxy.
+    pub model: Option<LaunchModel>,
 }
+
+/// What answers for one launch's model. Its address and token end with the
+/// process.
+#[derive(Clone, Debug)]
+pub struct LaunchModel(pub Arc<dyn Answers>);
+
+impl PartialEq for LaunchModel {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LaunchModel {}
 
 /// The file Claude Code loads before each command it runs.
 const COMMAND_ENV_FILE: &str = "CLAUDE_ENV_FILE";
@@ -137,6 +152,7 @@ impl Prepared {
         let mut proxy = None;
         let mut temp = None;
         let mut placeholders = None;
+        let model = spec.model.as_ref().map(|model| model.0.clone());
         let gate = match &spec.pi {
             Some(_) => Some(temp_folder("aitvaras-gate-")?),
             None => None,
@@ -183,8 +199,9 @@ impl Prepared {
             }
             policy.network = Network::Off;
             if !sandbox.hosts.is_empty() || sandbox.gateway.is_some() || spec.pi.is_some() {
-                let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())
-                    .map_err(SandboxError::Proxy)?;
+                let started =
+                    Proxy::with_model(sandbox.hosts.clone(), sandbox.gateway.clone(), model)
+                        .map_err(SandboxError::Proxy)?;
                 policy.network = Network::Proxy {
                     port: started.port(),
                 };
@@ -236,7 +253,13 @@ impl Prepared {
             env.push((PROXY_ENV.to_owned(), String::new()));
             set_temp(&mut env, &temp_dir);
             let gate = gate.path().canonicalize().map_err(TransportError::Spawn)?;
-            pi.write(&temp_dir, &gate, None, None, &mut args, &mut env)
+            // Only its model answers on this port; no variable names it.
+            if model.is_some() {
+                let started = Proxy::with_model(HostList::default(), None, model);
+                proxy = Some(started.map_err(SandboxError::Proxy)?);
+            }
+            let port = proxy.as_ref().map(Proxy::port);
+            pi.write(&temp_dir, &gate, port, None, &mut args, &mut env)
                 .map_err(TransportError::Spawn)?;
             temp = Some(dir);
         }
@@ -475,6 +498,10 @@ impl Transport for ProcessTransport {
             }
         }
         self.stdin.lock().await.take();
+        // Nothing of the launch goes on, also not what outlived the agent.
+        if let Some(proxy) = &self.proxy {
+            proxy.stop();
+        }
     }
 
     async fn exit_code(&self) -> Option<i32> {

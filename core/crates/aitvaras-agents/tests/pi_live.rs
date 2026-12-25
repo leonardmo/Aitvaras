@@ -103,6 +103,7 @@ impl World {
             env: launch::child_env(AgentKind::Pi, &self.env, &spec),
             sandbox: sandbox::for_launch(AgentKind::Pi, &spec, &host),
             pi: pi::Folder::new(&spec),
+            model: None,
         };
         let prepared = Prepared::new(&process).unwrap();
         tamper(&prepared);

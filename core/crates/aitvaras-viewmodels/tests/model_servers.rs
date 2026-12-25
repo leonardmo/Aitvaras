@@ -144,6 +144,14 @@ async fn a_plain_server_is_cloud_until_the_user_says_it_is_theirs() {
     let shown = rows[0].confirmable.clone().unwrap();
     assert!(!rows[0].models[0].local);
     let id = &rows[0].id;
+    // What the row showed counts, not what the list says by now.
+    let another = shown.replacen("other", "ollama", 1);
+    assert_ne!(another, shown);
+    let refused = h.core.confirm_model_server(id, &another).await;
+    assert!(
+        matches!(refused, Err(CoreError::Invalid { .. })),
+        "{refused:?}"
+    );
     h.core.confirm_model_server(id, &shown).await.unwrap();
     let rows = screen.until(trusted(ModelServerTrust::Confirmed)).await;
     assert!(rows[0].models[0].local && rows[0].confirmable.is_none());

@@ -345,6 +345,7 @@ impl Tool for RunWithHosts {
             env: self.commands.env.clone(),
             sandbox: Some(sandbox),
             pi: None,
+            model: None,
         })
         .map_err(|e| ToolError::Failed(format!("couldn't start the command: {e}")))?;
         let mut ended = outside::execute(&prepared.command, self.request.timeout).await?;
