@@ -148,6 +148,8 @@ class ScreensTest {
     fun aDeviceThatSyncsThroughAServerIsNotCalledUnreachableForSure() {
         val mac = DeviceRow("1", "Mac", true, DeviceLink.OFFLINE, null, false, "Server", null)
         assertTrue(mac.outOfReach!!.startsWith("It's off or asleep, or this phone can't reach it."))
+        // The row doesn't say whether it's a Mac or a phone, so the advice does.
+        assertTrue(mac.outOfReach!!.contains("For a Mac that's awake"))
         assertEquals("nothing syncs: it is offline", null, mac.copy(syncsThrough = null).outOfReach)
     }
 
