@@ -150,6 +150,7 @@ private fun UserBubble(seq: ULong, item: TranscriptItem.User, actions: RowAction
                     Text(item.text, color = if (item.accepted) T.Color.Text.primary() else T.Color.Text.secondary(), style = chatText())
                 }
             }
+            if (item.intoTurn) Text("Delivered", color = T.Color.Text.tertiary(), style = TypeRole.Caption.style())
         }
     }
 }

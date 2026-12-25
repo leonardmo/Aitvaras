@@ -6,7 +6,9 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TranscriptPatch
 
@@ -57,7 +59,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     /** A message is on its way; the field keeps its text until it arrived. */
     val sending get() = id in session.sending
 
-    fun send() {
+    fun send(timing: SendTiming = SendTiming.INTO_TURN) {
         val core = device?.core ?: return
         val text = draft.trim()
         val files = attachments.ready.map { it.id }
@@ -65,7 +67,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         session.sending[id] = Unit
         session.act {
             try {
-                if (files.isEmpty()) core.sendMessage(id, text) else core.sendMessageWith(id, text, files)
+                core.sendMessageWith(id, text, files, timing)
                 attachments.sent(files.toSet())
                 // What was typed meanwhile stays.
                 if (draft.trim() == text) draft = ""
@@ -75,6 +77,9 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
             }
         }
     }
+
+    /** Null without a running turn: Send starts one. */
+    val turnSend get() = transcript.live?.takeIf { it.state == ChatState.RUNNING || it.state == ChatState.NEEDS_YOU }?.let { TurnSend(it.takesMessages) }
 
     val summary: ChatSummary? get() = if (device != null) device.chat(id) else session.copy(id)?.chat
 
