@@ -172,6 +172,7 @@ and compares it with the pictures in
 | `make e2e-mac-server` | the Mac app's session paired with a real `aitvarasd` (skipped in `make test-mac` without `AITVARASD_BIN`) | ✅ (pair by link, device page, project sync, server folder picker and default folder, reconnect, unpair) |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
 | `make live-gateway` | real Claude Code and Codex chats use Aitvaras's tools through the MCP gateway (cheapest models; `AGENT=codex`, `RUNS=5`). `PART=setup` asks them to connect a service and checks that they propose it in Aitvaras instead of naming their own CLI's setup; read the answers it keeps. `PART=web` checks that they read a public page with `aitvaras_open_page`, and can't with web access off. `PART=hosts` checks that they download from a host the sandbox keeps closed with `run_with_hosts`, without a card. Run it after a CLI update and before a release: how an agent names and finds tools changes with its versions | ✅ (by hand until the weekly run has its runner) |
+| `AITVARAS_PI_BINARY=<path> cargo test -p aitvaras-agents --test pi_live -- --ignored` (in `core/`) | attacks on the real Pi in the real sandbox, with a scripted model: no login and no local model needed. Run it before every new Pi version | ✅ (by hand; needs the Pi release Aitvaras is built for) |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 
 Install `cargo-nextest` and `cargo-deny` locally (`cargo install cargo-nextest

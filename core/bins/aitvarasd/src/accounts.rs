@@ -201,6 +201,7 @@ pub(crate) async fn serve<R, W>(
         let cli = match agent {
             ChatAgent::ClaudeCode => SignInCli::ClaudeCode,
             ChatAgent::Codex => SignInCli::Codex,
+            ChatAgent::Pi => return Err("Pi has no accounts.".to_owned()),
         };
         core.start_login(cli, Some(account))
             .await

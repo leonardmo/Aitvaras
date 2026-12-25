@@ -102,6 +102,7 @@ async fn open(
     let model = match kind {
         AgentKind::Claude => CLAUDE_MODEL,
         AgentKind::Codex => CODEX_MODEL,
+        AgentKind::Pi => unreachable!("no live test runs on Pi"),
     };
     // None listed (the CLI is signed out): the launch then says so.
     let listed = !core.refresh_agent_models(agent).await.unwrap().is_empty();

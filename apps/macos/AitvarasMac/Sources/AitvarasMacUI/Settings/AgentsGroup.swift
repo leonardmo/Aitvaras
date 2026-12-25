@@ -21,17 +21,19 @@ struct AgentsGroup: View {
         Group {
             SettingsGroup(title: "Agents") {
                 ForEach(accounts, id: \.id) { account in
-                    row(account.title, hint(account), account.agent.signIn, account.id, account.state, account.problem) {
-                        Menu {
-                            Button("Rename…") { renaming = account }
-                            Button("Remove…", role: .destructive) { removing = account }
-                        } label: {
-                            Image(systemName: "ellipsis")
+                    if let cli = account.agent.signIn {
+                        row(account.title, hint(account), cli, account.id, account.state, account.problem) {
+                            Menu {
+                                Button("Rename…") { renaming = account }
+                                Button("Remove…", role: .destructive) { removing = account }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .accessibilityLabel("Options for \(account.title)")
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .accessibilityLabel("Options for \(account.title)")
                     }
                 }
                 SettingsRow(

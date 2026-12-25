@@ -149,6 +149,9 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     // a hook only once the user has trusted that version of its command,
     // but that doesn't cover what is in the script it names.
     (".codex/hooks", Missing::Folder),
+    // Pi's project settings, extensions, MCP servers and system prompt.
+    // Aitvaras's launches ignore them, the user's own Pi doesn't.
+    (".pi", Missing::Folder),
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
 ];
@@ -401,6 +404,8 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("plugins", Missing::Folder),
             (".tmp", Missing::Folder),
         ],
+        // Only sessions: its own folder is each launch's ([`crate::pi`]).
+        AgentKind::Pi => &[],
     }
 }
 
@@ -442,6 +447,7 @@ fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
             ("shell_snapshots", Missing::Folder),
             ("tmp", Missing::Folder),
         ],
+        AgentKind::Pi => &[],
     }
 }
 
@@ -478,6 +484,8 @@ pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
             "api.openai.com",
             "*.openai.com",
         ],
+        // The model is at the launch's own address (`launch::ModelAccess`).
+        AgentKind::Pi => &[],
     }
 }
 
@@ -828,6 +836,7 @@ fn own_caches(kind: AgentKind, home: Option<&Path>) -> Vec<PathBuf> {
     let mut own = vec![caches.join(match kind {
         AgentKind::Claude => "claude-cli-nodejs",
         AgentKind::Codex => "codex",
+        AgentKind::Pi => return Vec::new(),
     })];
     // Claude Code keeps its login in the macOS keychain and saves a
     // refreshed token there (D13). Items stay protected by their own
@@ -854,6 +863,8 @@ fn default_home(kind: AgentKind, home: &Path) -> PathBuf {
         // included (`launch::CLAUDE_HOME`).
         AgentKind::Claude => crate::launch::claude_home(home),
         AgentKind::Codex => crate::launch::codex_home(home),
+        // Every chat's sessions; a launch has one chat's as its profile's.
+        AgentKind::Pi => home.join(crate::launch::PI_HOME),
     }
 }
 
@@ -864,7 +875,8 @@ fn default_home(kind: AgentKind, home: &Path) -> PathBuf {
 /// MCP server, a hook, a skill) would run in the user's own sessions,
 /// unsandboxed. The same for the user's own Codex folder
 /// (`launch::CODEX_HOME_DIR`, D13): its login, sessions and command rules.
-const USER_CLI: &[&str] = &[".claude", ".claude.json", ".codex"];
+/// And for the user's own Pi.
+const USER_CLI: &[&str] = &[".claude", ".claude.json", ".codex", ".pi"];
 
 /// Refuses a CLI the launch couldn't run: one installed in a folder no
 /// agent may read, such as Claude Code's old installer's `~/.claude/local`.

@@ -49,6 +49,12 @@ impl Sink {
         (self.respond)(frame)
     }
 
+    /// A frame the CLI sends by itself, later.
+    pub fn push(&self, frame: Value) {
+        lock(&self.queue).push_back(frame);
+        self.notify.notify_waiters();
+    }
+
     pub fn sent(&self) -> Vec<Value> {
         lock(&self.sent).clone()
     }

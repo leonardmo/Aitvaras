@@ -37,8 +37,8 @@
         "$value": "{palette.neutral.50}"
       },
       "terminal": {
-        "$value": "{palette.neutral.900}",
-        "$description": "Inline terminal stays dark in both appearances."
+        "$value": "{palette.neutral.700}",
+        "$description": "Terminals stay dark in both appearances: a soft dark gray beside a white page, nearly black in dark mode."
       },
       "selection": {
         "$value": "rgba(59, 127, 224, 0.12)",
@@ -73,7 +73,15 @@
         "$value": "{palette.dusk.deep}"
       },
       "terminal": {
-        "$value": "#E6E6E9"
+        "$value": "{palette.neutral.terminal}"
+      },
+      "terminalCommand": {
+        "$value": "{palette.neutral.terminal}",
+        "$description": "The command itself in a terminal; its output is text.terminal."
+      },
+      "terminalFailed": {
+        "$value": "#FF8A8D",
+        "$description": "Failed, inside a terminal."
       },
       "onNeedsYou": {
         "$value": "{palette.neutral.ink}"

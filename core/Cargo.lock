@@ -218,6 +218,7 @@ version = "0.1.0"
 dependencies = [
  "aitvaras-agents",
  "aitvaras-model",
+ "aitvaras-sandbox",
  "aitvaras-sync",
  "async-trait",
  "base64 0.23.1",

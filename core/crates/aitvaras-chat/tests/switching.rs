@@ -21,6 +21,7 @@ use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
 const CODEX: AgentKind = AgentKind::Codex;
+const PI: AgentKind = AgentKind::Pi;
 
 fn model(id: &str) -> ModelInfo {
     ModelInfo {
@@ -40,8 +41,9 @@ async fn with_models() -> (Setup, Arc<FakeLauncher>) {
     *fake.models.lock().unwrap() = vec![model("m-1")];
     *fake.version.lock().unwrap() = Some("1.0.0".into());
     let s = setup(fake.clone()).await;
-    s.service.refresh_models(CLAUDE, false).await.unwrap();
-    s.service.refresh_models(CODEX, false).await.unwrap();
+    for kind in [CLAUDE, CODEX, PI] {
+        s.service.refresh_models(kind, false).await.unwrap();
+    }
     (s, fake)
 }
 
@@ -69,9 +71,18 @@ async fn chat_with_history(
     fake: &FakeLauncher,
     first: &str,
 ) -> (ChatId, Arc<FakeAgent>) {
+    chat_on(s, fake, CLAUDE, first).await
+}
+
+async fn chat_on(
+    s: &Setup,
+    fake: &FakeLauncher,
+    kind: AgentKind,
+    first: &str,
+) -> (ChatId, Arc<FakeAgent>) {
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, CLAUDE, first)
+        .start_chat(ProjectId::GENERAL, kind, first)
         .await
         .unwrap();
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
@@ -308,7 +319,11 @@ async fn a_catch_up_the_provider_never_acknowledged_goes_again() {
 
 /// A chat whose history is far over a 2,000-token window's budget.
 async fn long_chat(s: &Setup, fake: &FakeLauncher) -> ChatId {
-    let (chat, claude) = chat_with_history(s, fake, "The task: a long garden plan.").await;
+    long_chat_on(s, fake, CLAUDE).await
+}
+
+async fn long_chat_on(s: &Setup, fake: &FakeLauncher, kind: AgentKind) -> ChatId {
+    let (chat, claude) = chat_on(s, fake, kind, "The task: a long garden plan.").await;
     for i in 0..6 {
         s.service
             .send(chat, &format!("question {i}: {}", "x".repeat(1_500)))
@@ -324,7 +339,12 @@ async fn long_chat(s: &Setup, fake: &FakeLauncher) -> ChatId {
         idle(s, chat, ChatStatus::Idle).await;
     }
     s.store
-        .write(|ctx| backends::save_window(ctx, "codex", "m-1", 2_000))
+        .write(|ctx| {
+            for agent in ["claude", "codex", "pi"] {
+                backends::save_window(ctx, agent, "m-1", 2_000)?;
+            }
+            Ok(())
+        })
         .await
         .unwrap();
     chat
@@ -433,6 +453,33 @@ async fn full_access_isnt_chosen_while_the_card_is_open() {
         ((record.mode, record.mode_next) == (Mode::FullAccess, None)).then_some(())
     })
     .await;
+}
+
+/// The same between Pi and another agent, although Pi's Full access stays
+/// in the sandbox: a message sent in Ask never runs without questions, nor
+/// outside the sandbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_never_reaches_a_message_held_between_pi_and_another_agent() {
+    for (from, to) in [(PI, CLAUDE), (PI, CODEX), (CLAUDE, PI)] {
+        let (s, fake) = with_models().await;
+        let chat = long_chat_on(&s, &fake, from).await;
+        s.service.set_mode(chat, Mode::Ask).await.unwrap();
+        s.service.set_agent(chat, to, "m-1", "").await.unwrap();
+        s.service.send(chat, "go on").await.unwrap();
+        assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou, "{from:?}");
+
+        let refused = s.service.set_mode(chat, Mode::FullAccess).await;
+        assert!(
+            matches!(&refused, Err(ChatError::Invalid(reason)) if reason.contains("Answer the card")),
+            "{from:?} to {to:?}: {refused:?}"
+        );
+        let card = HandoverAnswer::Send(Choice::Shorten);
+        s.service.answer_handover(chat, card).await.unwrap();
+        let next = next_agent(&s, &fake, 2).await;
+        assert_eq!(wait_sent(&next, 1).await, ["go on"]);
+        let mode = *fake.modes.lock().unwrap().last().unwrap();
+        assert!(mode.sandboxed() && mode.mode == Mode::Ask, "{mode:?}");
+    }
 }
 
 /// While the old agent writes the summary a turn runs, but the held message

@@ -128,6 +128,41 @@ pub const CODEX_HOME_DIR: &str = ".aitvaras/codex";
 /// reads another account's.
 pub const ACCOUNTS_DIR: &str = ".aitvaras/accounts";
 
+/// Where Pi's sessions are, below the home folder: a folder per chat, and
+/// in it one for sessions inside the sandbox and one for those outside
+/// ([`pi_sessions`]). A launch gets one of them as its profile's home and
+/// can't read the others.
+pub const PI_HOME: &str = ".aitvaras/pi";
+
+/// The folder for the Pi sessions of `chat` (a plain name) that run inside
+/// or outside the sandbox, made if missing, only for this user. Sessions a
+/// sandboxed command could have written are never opened outside.
+pub fn pi_sessions(home: &Path, chat: &str, sandboxed: bool) -> std::io::Result<PathBuf> {
+    if !plain_chat(chat) {
+        return Err(std::io::Error::other("the chat's name isn't plain"));
+    }
+    let place = if sandboxed { "sandbox" } else { "outside" };
+    let dir = home.join(PI_HOME).join(chat).join(place);
+    ensure_account_home(&dir)?;
+    Ok(dir)
+}
+
+/// Removes every Pi session of `chat`, which is gone. Links in there are
+/// removed, not followed.
+pub fn forget_pi_sessions(home: &Path, chat: &str) -> std::io::Result<()> {
+    if !plain_chat(chat) {
+        return Err(std::io::Error::other("the chat's name isn't plain"));
+    }
+    match std::fs::remove_dir_all(home.join(PI_HOME).join(chat)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn plain_chat(chat: &str) -> bool {
+    !chat.is_empty() && chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 /// The CLI home of the account `own` (letters and digits) of `kind`.
 /// `None` for a name that isn't plain.
 pub fn account_home(home: &Path, kind: AgentKind, own: &str) -> Option<PathBuf> {
@@ -139,6 +174,7 @@ pub fn account_home(home: &Path, kind: AgentKind, own: &str) -> Option<PathBuf> 
     let kind = match kind {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
+        AgentKind::Pi => "pi",
     };
     plain.then(|| home.join(ACCOUNTS_DIR).join(format!("{kind}-{own}")))
 }
@@ -567,6 +603,25 @@ pub enum McpOrigin {
     Cli,
 }
 
+/// How a harness without a provider of its own reaches the model of its
+/// launch: an OpenAI-compatible address on this device
+/// (`docs/features/local-models.md`, "Model access").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelAccess {
+    /// The address, such as `http://127.0.0.1:<port>/v1`, for a launch
+    /// without the sandbox. `None`: `/v1` on the port of the launch's own
+    /// proxy, the only one the sandbox lets it reach.
+    pub base_url: Option<String>,
+    /// Its own token, never the gateway's.
+    pub token: LaunchToken,
+    pub model: String,
+    /// The context the model can use, in tokens.
+    pub context_tokens: u64,
+    pub images: bool,
+    /// Whether the model can call tools.
+    pub tools: bool,
+}
+
 /// Everything that is fixed for the lifetime of one CLI process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
@@ -592,6 +647,8 @@ pub struct LaunchSpec {
     pub unsandboxed: bool,
     /// The user's "Web access" setting: off, the CLI's own web tools are too.
     pub web: bool,
+    /// The model of a launch on Pi, which doesn't start without one.
+    pub model_access: Option<ModelAccess>,
 }
 
 impl LaunchSpec {
@@ -610,6 +667,7 @@ impl LaunchSpec {
             extra_dirs: Vec::new(),
             unsandboxed: false,
             web: true,
+            model_access: None,
         }
     }
 
@@ -664,16 +722,19 @@ pub fn child_env(
         .collect();
     if let Some(home) = &profile.home {
         let key = match kind {
-            AgentKind::Claude => "CLAUDE_CONFIG_DIR",
-            AgentKind::Codex => "CODEX_HOME",
+            AgentKind::Claude => Some("CLAUDE_CONFIG_DIR"),
+            AgentKind::Codex => Some("CODEX_HOME"),
+            // Named on its command line ([`crate::pi::arguments`]).
+            AgentKind::Pi => None,
         };
-        env.push((key.to_owned(), home.to_string_lossy().into_owned()));
+        env.extend(key.map(|key| (key.to_owned(), home.to_string_lossy().into_owned())));
     } else {
         // Never the user's own `~/.claude` or `~/.codex` ([`CLAUDE_HOME`],
         // [`CODEX_HOME_DIR`]).
         match kind {
             AgentKind::Claude => env.extend(claude_config_env(parent)),
             AgentKind::Codex => env.extend(codex_home_env(parent)),
+            AgentKind::Pi => {}
         }
     }
     if kind == AgentKind::Claude {
@@ -696,7 +757,12 @@ pub fn child_env(
         env.push((key.clone(), value.clone()));
     }
     // Last, so no profile variable can replace it.
-    env.retain(|(key, _)| key != TOKEN_ENV && key != PROXY_ENV);
+    let own = [TOKEN_ENV, PROXY_ENV, crate::pi::MODEL_TOKEN_ENV];
+    env.retain(|(key, _)| !own.contains(&key.as_str()));
+    if let Some(access) = spec.model_access.as_ref().filter(|_| kind == AgentKind::Pi) {
+        let token = access.token.expose().to_owned();
+        env.push((crate::pi::MODEL_TOKEN_ENV.to_owned(), token));
+    }
     if let Some(gateway) = &spec.gateway {
         env.push((TOKEN_ENV.to_owned(), gateway.token.expose().to_owned()));
         env.push((PROXY_ENV.to_owned(), String::new()));
@@ -717,6 +783,9 @@ pub fn locate(
     let name = match kind {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
+        // Aitvaras's own copy, which the launcher names. Never one the user
+        // installed: the gate is tested with one version.
+        AgentKind::Pi => return None,
     };
     let mut dirs: Vec<PathBuf> = path_var
         .unwrap_or_default()

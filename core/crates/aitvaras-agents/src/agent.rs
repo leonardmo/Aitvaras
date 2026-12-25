@@ -26,7 +26,7 @@ macro_rules! agent_kinds {
     };
 }
 
-agent_kinds!(Claude, Codex);
+agent_kinds!(Claude, Codex, Pi);
 
 /// How a session begins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +37,8 @@ pub enum SessionStart {
         session: String,
     },
     /// A new native session branched from an existing one. `at` is the native
-    /// message (Claude) or turn (Codex) to branch after; `None` copies all.
+    /// message (Claude), turn (Codex) or count of user messages (Pi) to
+    /// branch after; `None` copies all.
     Fork {
         session: String,
         at: Option<String>,
