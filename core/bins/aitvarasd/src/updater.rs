@@ -141,7 +141,7 @@ impl Updater {
         self.installs_itself() && !self.running.contains('+') && bundled_with(&self.exe).is_none()
     }
 
-    async fn run_update(&self, restart: Restart) -> Result<String, UpdateError> {
+    async fn run_update(&self, restart: Restart) -> Result<ToolOutput, UpdateError> {
         let Ok(mut installed) = self.busy.try_lock() else {
             return Err(UpdateError::Io("an update is already running".into()));
         };
@@ -164,12 +164,10 @@ impl Updater {
         *installed = Some(release.version.clone());
         tracing::info!(version = %release.version, "update installed; restarting");
         let _ = self.restart.try_send(restart);
-        let version = release.version;
-        Ok(match without_pi {
-            None => format!("Updated aitvarasd to {version}"),
-            Some(why) => {
-                format!("Updated aitvarasd to {version}, but without Pi for local models: {why}")
-            }
+        Ok(ToolOutput {
+            summary: format!("Updated aitvarasd to {}", release.version),
+            // The activity log keeps this, not the summary.
+            detail: without_pi.map(|why| format!("Pi for local models couldn't be added: {why}")),
         })
     }
 }
@@ -219,10 +217,7 @@ impl Tool for UpdateTool {
             _ => Restart::Now,
         };
         match self.updater.run_update(restart).await {
-            Ok(summary) => Ok(ToolOutput {
-                summary,
-                detail: None,
-            }),
+            Ok(done) => Ok(done),
             Err(e) => {
                 tracing::warn!(error = %e, "update failed");
                 Err(ToolError::Failed(e.to_string()))

@@ -20,16 +20,16 @@
 //!    refuses the whole archive; other entries are never written.
 //! 5. Both new binaries must run and report the signed version.
 //!
-//! Only then Pi's folder is put in place under its version, which the
-//! running server doesn't look at, and each binary is swapped with one
-//! `rename`, the helper first (it reads
-//! the policies the server sends, and new fields have defaults); if the
+//! Only then the old binaries are copied to `.previous`, Pi's folder is put
+//! in place under its version, which the running server doesn't look at, and
+//! each binary is swapped with one `rename`, the helper first (it reads the
+//! policies the server sends, and new fields have defaults); if the
 //! server's swap fails, the old helper is put back. Leftover temporary
 //! files, and the Pi of another version, are removed on the next start.
 //!
 //! An archive without Pi, or with one that can't be put in place or doesn't
-//! start here, still updates: Pi only runs local models, and an update may fix something
-//! that can't wait. [`install_pi`] adds a Pi that is missing.
+//! start here, still updates: Pi only runs local models, and an update may
+//! fix something that can't wait. So Pi is the last step that needs room. [`install_pi`] adds a Pi that is missing.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -579,6 +579,12 @@ pub fn install_archive(
         extract_entry(archive, ARCHIVE_HELPER, &staged_helper)?;
         check_new_binary(&staged, "version", version)?;
         check_new_binary(&staged_helper, "--version", version)?;
+        let had_helper = helper.is_file();
+        if had_helper {
+            keep_previous(&helper)?;
+        }
+        keep_previous(exe)?;
+        // Pi is the last that needs room: from here on files are only renamed.
         let pi = extract_pi(archive, exe).and_then(|pi| pi.map_or(Ok(()), StagedPi::put_in_place));
         let without_pi = match pi {
             // No room, say. The archive itself is as it should be.
@@ -591,12 +597,7 @@ pub fn install_archive(
                 None
             }
         };
-        let had_helper = helper.is_file();
-        if had_helper {
-            swap(&staged_helper, &helper)?;
-        } else {
-            fs::rename(&staged_helper, &helper)?;
-        }
+        swap(&staged_helper, &helper)?;
         if let Err(error) = swap(&staged, exe) {
             let previous = sibling(&helper, PREVIOUS_SUFFIX);
             let _ = if had_helper {
@@ -707,12 +708,16 @@ fn check_new_binary(path: &Path, arg: &str, version: &str) -> Result<(), UpdateE
     Ok(())
 }
 
-/// Keeps the old binary as `.previous` and moves the new one into place
-/// with a single rename.
-fn swap(staged: &Path, exe: &Path) -> Result<(), UpdateError> {
-    let previous = sibling(exe, PREVIOUS_SUFFIX);
+/// Copies a program to `.previous`, where a swap that fails gets it back.
+fn keep_previous(program: &Path) -> Result<(), UpdateError> {
+    let previous = sibling(program, PREVIOUS_SUFFIX);
     let _ = fs::remove_file(&previous);
-    fs::copy(exe, &previous)?;
+    fs::copy(program, &previous)?;
+    Ok(())
+}
+
+/// Renames the staged program over the installed one.
+fn swap(staged: &Path, exe: &Path) -> Result<(), UpdateError> {
     fs::rename(staged, exe)?;
     if let Some(dir) = exe.parent()
         && let Ok(dir) = File::open(dir)

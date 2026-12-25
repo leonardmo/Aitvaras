@@ -823,6 +823,7 @@ async fn a_missing_pi_is_added_only_where_updates_install_on_their_own() {
 /// No room for Pi, or something in its way: the server still updates.
 #[tokio::test]
 async fn an_update_goes_on_when_pi_cant_be_put_in() {
+    use aitvaras_viewmodels::{AgentSource, Core, CoreConfig};
     let dir = tempfile::tempdir().expect("dir");
     let exe = installed(dir.path(), RUNNING);
     std::fs::write(dir.path().join("lib"), "in the way").expect("write");
@@ -835,13 +836,21 @@ async fn an_update_goes_on_when_pi_cant_be_put_in() {
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
     assert_eq!(leftovers(dir.path()), Vec::<String>::new());
 
-    // The answer to the user's Update says so, too.
+    // The user finds it in the activity log.
     std::fs::write(&exe, fake_binary(RUNNING)).expect("write");
     let key = TestKey::generate();
     let feed = FeedServer::start();
     let mut entries = binaries();
     entries.extend(pi_entries("9.0.0"));
     feed.publish(&key, NEWER, archive(entries));
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.agents = AgentSource::Disabled;
+    let core = Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+        .await
+        .expect("core");
+    let setting = aitvaras_model::settings::id::UPDATES_AUTOMATIC;
+    let done = core.set_setting(setting, None, Some("true"), None).await;
+    done.expect("set");
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
     let updater = Updater::new(
         InstallKind::Archive,
@@ -850,7 +859,11 @@ async fn an_update_goes_on_when_pi_cant_be_put_in() {
         exe,
         tx,
     );
-    let done = UpdateTool::new(updater).run(serde_json::json!({})).await;
-    let summary = done.expect("it updates").summary;
-    assert!(summary.contains("without Pi"), "{summary}");
+    let updated = core.update_on_its_own(UpdateTool::new(updater)).await;
+    assert!(updated.expect("it updates"));
+    core.shutdown().await;
+    let db = rusqlite::Connection::open(dir.path().join("core.sqlite")).expect("db");
+    let query = "SELECT detail FROM activity WHERE tool = 'device.update'";
+    let detail: String = db.query_row(query, [], |row| row.get(0)).expect("logged");
+    assert!(detail.contains("Pi for local models"), "{detail}");
 }
