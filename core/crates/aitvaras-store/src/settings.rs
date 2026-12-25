@@ -244,7 +244,7 @@ impl WriteCtx<'_> {
             let mode = Mode::parse(value).ok_or_else(|| {
                 StoreError::Invalid(format!("{value:?} isn't a value for {setting:?}"))
             })?;
-            return chats::remember_mode(self, project, mode);
+            return chats::remember_mode(self, project, "", mode);
         }
         if ![id::CHATS_AGENT, id::CHATS_MODEL, id::CHATS_EFFORT].contains(&def.id) {
             return Err(StoreError::Invalid(format!(
@@ -311,12 +311,29 @@ pub fn new_chat_defaults(
             .to_owned())
     };
     let [agent, model, effort, mode] = CHOICES;
+    let agent = pick(agent.0, agent.1)?;
     Ok(NewChatDefaults {
-        agent: pick(agent.0, agent.1)?,
         model: pick(model.0, model.1)?,
         effort: pick(effort.0, effort.1)?,
-        mode: Mode::parse(&pick(mode.0, mode.1)?).unwrap_or(Mode::Auto),
+        mode: if chats::is_pi(&agent) {
+            chats::start_mode(conn, project, &agent)?
+        } else {
+            Mode::parse(&pick(mode.0, mode.1)?).unwrap_or(Mode::Auto)
+        },
+        agent,
     })
+}
+
+/// The mode the project fixes for its chats, if it does.
+pub(crate) fn fixed_mode(
+    conn: &Connection,
+    project: ProjectId,
+) -> Result<Option<Mode>, StoreError> {
+    if get_project(conn, project)?.is_none() {
+        return Ok(None);
+    }
+    let own = own_value(conn, id::PROJECT_MODE, Some(project))?;
+    Ok(own.as_ref().and_then(Value::as_str).and_then(Mode::parse))
 }
 
 /// The last accepted choice in this project, if any.

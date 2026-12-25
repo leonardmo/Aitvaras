@@ -52,7 +52,9 @@ extension AppSession {
             if let added = accounts(on: place)?.first(where: { !before.contains($0.id) }),
                 added.state != .unknown || added.problem != nil
             {
-                if added.state == .signedOut { signIn(agent.signIn, account: added.id, on: place) }
+                if added.state == .signedOut, let cli = agent.signIn {
+                    signIn(cli, account: added.id, on: place)
+                }
                 break
             }
             try? await Task.sleep(for: .milliseconds(100))
@@ -110,6 +112,7 @@ extension ChatAgent {
         switch self {
         case .claudeCode: "claude"
         case .codex: "codex"
+        case .pi: "pi"
         }
     }
 
@@ -118,13 +121,16 @@ extension ChatAgent {
         switch self {
         case .claudeCode: URL(string: "https://code.claude.com/docs/en/setup")!
         case .codex: URL(string: "https://developers.openai.com/codex/cli")!
+        case .pi: URL(string: "https://github.com/earendil-works/pi")!
         }
     }
 
-    var signIn: SignInCli {
+    /// None for Pi: it has no accounts.
+    var signIn: SignInCli? {
         switch self {
         case .claudeCode: .claudeCode
         case .codex: .codex
+        case .pi: nil
         }
     }
 }

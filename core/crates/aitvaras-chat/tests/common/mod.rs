@@ -12,6 +12,7 @@ use std::time::Duration;
 use aitvaras_agents::claude::ClaudeAdapter;
 use aitvaras_agents::codex::CodexAdapter;
 use aitvaras_agents::launch::{LaunchSpec, Profile};
+use aitvaras_agents::pi::PiAdapter;
 use aitvaras_agents::transcript::Row;
 use aitvaras_agents::{Agent, AgentKind, InputId, PermissionPolicy, SessionStart};
 use aitvaras_chat::{ChatService, LaunchError, Launcher};
@@ -247,6 +248,13 @@ fn codex_spec(policy: PermissionPolicy) -> LaunchSpec {
     spec
 }
 
+fn pi_spec(policy: PermissionPolicy) -> LaunchSpec {
+    let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+    spec.policy = policy;
+    spec.model_access = Some(aitvaras_testkit::record::pi_access(None));
+    spec
+}
+
 /// Plays one recorded session. A restart continues the same recording,
 /// like the recorder's own restart step.
 #[derive(Debug)]
@@ -261,6 +269,7 @@ impl ReplayLauncher {
         let dir = match kind {
             AgentKind::Claude => "claude",
             AgentKind::Codex => "codex",
+            AgentKind::Pi => "pi",
         };
         Self::with_fixture(kind, name, &Fixture::named(dir, name))
     }
@@ -301,6 +310,7 @@ impl Launcher for ReplayLauncher {
                     .with_policy(self.policy),
             ),
             AgentKind::Codex => Arc::new(CodexAdapter::new(transport, codex_spec(self.policy))),
+            AgentKind::Pi => Arc::new(PiAdapter::new(transport, pi_spec(self.policy))),
         };
         agent
             .start(start)
@@ -385,6 +395,8 @@ pub struct FakeLauncher {
     pub kinds: Mutex<Vec<AgentKind>>,
     /// Launching these agents fails as if their CLI weren't installed.
     pub missing: Mutex<Vec<AgentKind>>,
+    /// No launch can go on with an earlier session.
+    pub no_resume: std::sync::atomic::AtomicBool,
     /// Agents launched from now on never acknowledge a message.
     pub no_ack: std::sync::atomic::AtomicBool,
 }
@@ -468,6 +480,17 @@ impl Launcher for FakeLauncher {
         Ok(agent)
     }
 
+    async fn can_resume(
+        &self,
+        _kind: AgentKind,
+        _cwd: &Path,
+        _mode: aitvaras_chat::LaunchMode,
+        _chat: ChatId,
+        _session: &str,
+    ) -> bool {
+        !self.no_resume.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     async fn cli_version(&self, _kind: AgentKind) -> Option<String> {
         self.version.lock().unwrap().clone()
     }
@@ -486,9 +509,13 @@ impl Launcher for FakeLauncher {
 
     fn reviewer(
         &self,
-        _backend: &aitvaras_chat::Backend,
+        backend: &aitvaras_chat::Backend,
         model: &str,
     ) -> Option<aitvaras_review::agent::Launch> {
+        // As the real launcher: local models have none.
+        if backend.kind == AgentKind::Pi {
+            return None;
+        }
         self.review_models.lock().unwrap().push(model.to_owned());
         let says = self.review.lock().unwrap().clone();
         if says == Says::NoReviewer {

@@ -217,7 +217,7 @@ impl Tool for AccountsTool {
         let summary = match change {
             Change::Add { agent, name } => {
                 let kind = agent.kind();
-                if !self.logins.installed(login_cli(agent)) {
+                if !login_cli(agent).is_some_and(|cli| self.logins.installed(cli)) {
                     return Err(ToolError::Failed(format!(
                         "{} isn't installed on this device.",
                         agent_title(kind)
@@ -277,17 +277,21 @@ impl Tool for AccountsTool {
     }
 }
 
-pub(crate) fn login_cli(agent: ChatAgent) -> LoginCli {
+/// `None` for Pi, which has no login.
+pub(crate) fn login_cli(agent: ChatAgent) -> Option<LoginCli> {
     match agent {
-        ChatAgent::ClaudeCode => LoginCli::ClaudeCode,
-        ChatAgent::Codex => LoginCli::Codex,
+        ChatAgent::ClaudeCode => Some(LoginCli::ClaudeCode),
+        ChatAgent::Codex => Some(LoginCli::Codex),
+        ChatAgent::Pi => None,
     }
 }
 
-pub(crate) fn sign_in_cli(backend: &Backend) -> SignInCli {
+/// `None` for Pi, which has no login.
+pub(crate) fn sign_in_cli(backend: &Backend) -> Option<SignInCli> {
     match ChatAgent::of(backend.kind) {
-        ChatAgent::ClaudeCode => SignInCli::ClaudeCode,
-        ChatAgent::Codex => SignInCli::Codex,
+        ChatAgent::ClaudeCode => Some(SignInCli::ClaudeCode),
+        ChatAgent::Codex => Some(SignInCli::Codex),
+        ChatAgent::Pi => None,
     }
 }
 
@@ -299,5 +303,7 @@ pub(crate) fn for_sign_in(
 ) -> Result<Option<Account>, StoreError> {
     Ok(accounts::get(conn, id)?
         .filter(|account| !account.removed)
-        .filter(|account| Backend::parse(&account.id).is_some_and(|b| sign_in_cli(&b) == cli)))
+        .filter(|account| {
+            Backend::parse(&account.id).is_some_and(|b| sign_in_cli(&b) == Some(cli))
+        }))
 }

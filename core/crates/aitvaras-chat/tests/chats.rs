@@ -639,6 +639,7 @@ async fn approval_allowed(kind: AgentKind) {
 async fn ask_mode_approvals_go_through_the_policy() {
     approval_allowed(CLAUDE).await;
     approval_allowed(CODEX).await;
+    approval_allowed(AgentKind::Pi).await;
 }
 
 async fn approval_denied(kind: AgentKind) {
@@ -658,7 +659,12 @@ async fn approval_denied(kind: AgentKind) {
     s.engine
         .deny(
             card.id,
-            Some("Not now, the user wants to review first.".into()),
+            // Pi's own words come back in its recording.
+            Some(if kind == AgentKind::Pi {
+                "Not now.".into()
+            } else {
+                "Not now, the user wants to review first.".into()
+            }),
         )
         .await
         .unwrap();
@@ -673,6 +679,7 @@ async fn approval_denied(kind: AgentKind) {
 async fn ask_mode_denials_reach_the_agent_and_the_turn_goes_on() {
     approval_denied(CLAUDE).await;
     approval_denied(CODEX).await;
+    approval_denied(AgentKind::Pi).await;
 }
 
 /// The open request of a kind, from the stored transcript.
@@ -1448,6 +1455,7 @@ async fn successful_native_edits_are_logged_once_per_turn() {
             let input = match kind {
                 CLAUDE => json!({ "file_path": path }),
                 CODEX => json!({ "changes": [{ "path": path }] }),
+                AgentKind::Pi => json!({ "path": path }),
             };
             agent.emit(AgentEvent::ToolStarted {
                 call: call.clone(),
@@ -1724,6 +1732,7 @@ async fn a_new_mode_applies_at_the_next_turn() {
         LaunchMode {
             mode: Mode::Auto,
             user_started: true,
+            leaves_sandbox: false,
             web: true,
         },
         "a project without a choice starts in Auto"
@@ -1745,6 +1754,7 @@ async fn a_new_mode_applies_at_the_next_turn() {
         LaunchMode {
             mode: Mode::FullAccess,
             user_started: true,
+            leaves_sandbox: true,
             web: true,
         }
     );

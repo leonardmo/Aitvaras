@@ -13457,6 +13457,10 @@ public enum ChatAgent: Equatable, Hashable {
     
     case claudeCode
     case codex
+    /**
+     * Local models. No app offers it yet (#511).
+     */
+    case pi
 
 
 
@@ -13482,6 +13486,8 @@ public struct FfiConverterTypeChatAgent: FfiConverterRustBuffer {
         
         case 2: return .codex
         
+        case 3: return .pi
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -13496,6 +13502,10 @@ public struct FfiConverterTypeChatAgent: FfiConverterRustBuffer {
         
         case .codex:
             writeInt(&buf, Int32(2))
+        
+        
+        case .pi:
+            writeInt(&buf, Int32(3))
         
         }
     }

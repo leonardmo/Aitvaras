@@ -4,14 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use aitvaras_agents::ModelInfo;
-use aitvaras_agents::launch::{self, LaunchSpec, Profile};
+use aitvaras_agents::launch::{self, LaunchSpec, ModelAccess, Profile};
 use aitvaras_agents::sandbox::{self, Host};
 use aitvaras_agents::{
     Agent, AgentKind, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart, Transport,
-    claude, codex, user_shell,
+    claude, codex, pi, user_shell,
 };
-use aitvaras_model::{Mode, ProjectId};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::Store;
+use aitvaras_store::chats::ChatRecord;
 use aitvaras_store::memory::{self, Access};
 use aitvaras_tools::LaunchConnection;
 use aitvaras_tools::network::Commands;
@@ -36,6 +37,9 @@ pub enum LaunchError {
 pub struct LaunchMode {
     pub mode: Mode,
     pub user_started: bool,
+    /// Its Full access leaves the sandbox
+    /// ([`aitvaras_store::chats::ChatRecord::sandboxed`]).
+    pub leaves_sandbox: bool,
     /// The user's "Web access" setting.
     pub web: bool,
 }
@@ -51,9 +55,19 @@ impl LaunchMode {
     }
 
     /// Whether the agent runs inside Aitvaras's sandbox: always, except
-    /// Full access in a chat the user started.
+    /// where Full access leaves it, in a chat the user started.
     pub fn sandboxed(self) -> bool {
-        !(self.mode == Mode::FullAccess && self.user_started)
+        !(self.mode == Mode::FullAccess && self.user_started && self.leaves_sandbox)
+    }
+
+    /// How a chat's next launch runs.
+    pub fn of(record: &ChatRecord, web: bool) -> Self {
+        LaunchMode {
+            mode: record.mode,
+            user_started: record.user_started,
+            leaves_sandbox: !record.sandboxed(),
+            web,
+        }
     }
 }
 
@@ -62,6 +76,7 @@ impl Default for LaunchMode {
         LaunchMode {
             mode: Mode::Auto,
             user_started: true,
+            leaves_sandbox: false,
             web: true,
         }
     }
@@ -115,6 +130,19 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// Whether a launch in `mode` can go on with the chat's `session`. Where
+    /// it can't, the chat starts a new one with a catch-up.
+    async fn can_resume(
+        &self,
+        _kind: AgentKind,
+        _cwd: &Path,
+        _mode: LaunchMode,
+        _chat: ChatId,
+        _session: &str,
+    ) -> bool {
+        true
+    }
+
     /// How to start the Auto reviewer (D33) for a chat on `backend` that
     /// runs `model` (empty: the CLI's default): a one-shot run of the same
     /// agent, account and model, so a review goes only where the chat
@@ -142,6 +170,21 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
     }
 }
 
+/// Where chats on Pi get their model.
+#[async_trait]
+pub trait LocalModels: Send + Sync + std::fmt::Debug {
+    /// How one launch reaches `model`, with a token of its own. The error
+    /// says why it can't, in words for the chat.
+    async fn access(&self, model: &str) -> Result<ModelAccess, String>;
+}
+
+/// Pi on this device.
+#[derive(Clone, Debug)]
+struct Pi {
+    program: PathBuf,
+    models: Arc<dyn LocalModels>,
+}
+
 /// The installed CLIs, with their default home (one account per agent for
 /// now), in the chat's mode and inside Aitvaras's sandbox (D31). The child
 /// gets only the environment it needs (`launch::child_env`, D13).
@@ -166,6 +209,8 @@ pub struct CliLauncher {
     memory: Option<Store>,
     /// The reviewer's working folder, made when the first review starts.
     review_dir: Arc<OnceLock<tempfile::TempDir>>,
+    /// Without it no chat starts on Pi.
+    pi: Option<Pi>,
 }
 
 /// Folders added to the child's `PATH`: apps started from the Dock get a
@@ -189,7 +234,47 @@ impl CliLauncher {
             gateway: None,
             memory: None,
             review_dir: Arc::new(OnceLock::new()),
+            pi: None,
         }
+    }
+
+    /// Runs chats on Pi with the program at this path, never one from the
+    /// user's `PATH`: the gate is built for the version Aitvaras ships.
+    pub fn with_pi(mut self, program: PathBuf, models: Arc<dyn LocalModels>) -> Self {
+        self.pi = Some(Pi { program, models });
+        self
+    }
+
+    fn program(&self, kind: AgentKind) -> Result<PathBuf, LaunchError> {
+        match kind {
+            AgentKind::Pi => self
+                .pi
+                .as_ref()
+                .map(|pi| pi.program.clone())
+                .filter(|program| is_executable(program)),
+            AgentKind::Claude | AgentKind::Codex => {
+                launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
+            }
+        }
+        .ok_or(LaunchError::NotInstalled(kind))
+    }
+
+    /// The folder with the sessions of a chat on Pi, as its launch's
+    /// profile.
+    fn pi_profile(&self, chat: ChatId, mode: LaunchMode) -> Result<Profile, LaunchError> {
+        let failed = |error: std::io::Error| {
+            LaunchError::Failed(format!("can't create the chat's session folder: {error}"))
+        };
+        let home = self
+            .home
+            .as_deref()
+            .ok_or_else(|| failed(std::io::Error::other("there is no home folder")))?;
+        let sessions =
+            launch::pi_sessions(home, &chat.to_string(), mode.sandboxed()).map_err(failed)?;
+        Ok(Profile {
+            home: Some(sessions),
+            ..Profile::default_home("default")
+        })
     }
 
     /// Keeps the accounts' CLI homes below `root` instead of the user's
@@ -289,7 +374,7 @@ impl CliLauncher {
 #[async_trait]
 impl Launcher for CliLauncher {
     async fn cli_version(&self, kind: AgentKind) -> Option<String> {
-        let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)?;
+        let program = self.program(kind).ok()?;
         let spec = LaunchSpec::new(self.home.clone().unwrap_or_default(), self.profile.clone());
         let mut env = launch::child_env(kind, &self.parent_env, &spec);
         env.retain(|(key, _)| key != "PATH");
@@ -347,8 +432,33 @@ impl Launcher for CliLauncher {
             .await
     }
 
+    async fn can_resume(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        mode: LaunchMode,
+        chat: ChatId,
+        session: &str,
+    ) -> bool {
+        if kind != AgentKind::Pi {
+            return true;
+        }
+        let Ok(Some(sessions)) = self.pi_profile(chat, mode).map(|profile| profile.home) else {
+            return false;
+        };
+        let (cwd, session) = (cwd.to_owned(), session.to_owned());
+        tokio::task::spawn_blocking(move || pi::usable_session(&sessions, &cwd, &session).is_some())
+            .await
+            .unwrap_or(false)
+    }
+
     fn reviewer(&self, backend: &Backend, model: &str) -> Option<aitvaras_review::agent::Launch> {
         let kind = backend.kind;
+        // No reviewer for local models: too many of its answers were wrong
+        // (docs/research/2026-12-23-local-models.md).
+        if kind == AgentKind::Pi {
+            return None;
+        }
         let launcher = self.for_account(kind, backend.account()).ok()?;
         let launcher = Arc::new(launcher.on_model(model));
         Some(Box::new(move || {
@@ -502,8 +612,7 @@ impl CliLauncher {
 
     /// One review run, not yet started.
     fn review_agent(&self, kind: AgentKind) -> Result<Arc<dyn Agent>, LaunchError> {
-        let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
-            .ok_or(LaunchError::NotInstalled(kind))?;
+        let program = self.program(kind)?;
         self.ensure_home(kind, &SessionStart::New)?;
         let spec = self.review_spec()?;
         let host = self.host();
@@ -549,6 +658,8 @@ impl CliLauncher {
                     })?;
                 }
             }
+            // Its sessions' folder is the chat's ([`CliLauncher::pi_profile`]).
+            AgentKind::Pi => {}
         }
         Ok(())
     }
@@ -570,6 +681,7 @@ impl CliLauncher {
         let args = match kind {
             AgentKind::Claude => claude::arguments(spec, start),
             AgentKind::Codex => codex::arguments(spec),
+            AgentKind::Pi => pi::arguments(spec, start).map_err(LaunchError::Failed)?,
         };
         let mut env = launch::child_env(kind, &self.parent_env, spec);
         let path = first_in_path(shell, &self.child_path(&program));
@@ -588,6 +700,9 @@ impl CliLauncher {
             cwd: spec.cwd.clone(),
             env,
             sandbox,
+            pi: (kind == AgentKind::Pi)
+                .then(|| pi::Folder::new(spec))
+                .flatten(),
         })
         .map_err(|error| LaunchError::Failed(error.to_string()))?;
         let transport: Arc<dyn Transport> = Arc::new(transport);
@@ -600,6 +715,7 @@ impl CliLauncher {
                     .with_mcp_reach(spec.mcp_reach()),
             ),
             AgentKind::Codex => Arc::new(codex::CodexAdapter::new(transport, spec.clone())),
+            AgentKind::Pi => Arc::new(pi::PiAdapter::new(transport, spec.clone())),
         })
     }
 
@@ -631,11 +747,16 @@ impl CliLauncher {
         mode: LaunchMode,
         chat: Option<&ChatLaunch>,
     ) -> Result<Launched, LaunchError> {
-        let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
-            .ok_or(LaunchError::NotInstalled(kind))?;
+        let program = self.program(kind)?;
         self.ensure_home(kind, &start)?;
         let resumed_codex = kind == AgentKind::Codex && !matches!(&start, SessionStart::New);
         let mut spec = self.spec(cwd, mode, chat, resumed_codex).await;
+        if let (AgentKind::Pi, Some(pi)) = (kind, &self.pi) {
+            let chat = chat.ok_or_else(|| LaunchError::Failed("Pi only runs chats".into()))?;
+            spec.profile = self.pi_profile(chat.chat, mode)?;
+            let model = spec.model.as_deref().unwrap_or_default();
+            spec.model_access = Some(pi.models.access(model).await.map_err(LaunchError::Failed)?);
+        }
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
         let read = match (&self.attachments, chat) {
@@ -659,8 +780,11 @@ impl CliLauncher {
             hosts: chat.map(|chat| chat.hosts.clone()).unwrap_or_default(),
             ..self.host()
         };
-        // Outside the sandbox both CLIs read the shell files themselves.
-        let shell = match sandbox::for_launch(kind, &spec, &host) {
+        // Outside the sandbox Claude Code and Codex read the shell files
+        // themselves. Pi doesn't, so they are read inside one for it.
+        let mut read_in = spec.clone();
+        read_in.unsandboxed &= kind != AgentKind::Pi;
+        let shell = match sandbox::for_launch(kind, &read_in, &host) {
             Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
             None => Vec::new(),
         };
@@ -712,7 +836,7 @@ impl CliLauncher {
                     }
                 }
             }
-            if kind == AgentKind::Claude && spec.web && spec.gateway_decides() {
+            if kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
                 spec.instructions.get_or_insert_default().push_str(PAGES);
             }
         }
@@ -835,7 +959,8 @@ files for it.";
 
 /// Claude Code loads the gateway's tools only when it looks for them, and
 /// without its own page tool (D36) it tries `curl` first. It hears this at
-/// every launch, so it holds while web access is on. Codex has its provider's.
+/// every launch, so it holds while web access is on. Pi has no page tool
+/// either. Codex has its provider's.
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
 page; curl and other commands reach only a few hosts.";
@@ -880,7 +1005,8 @@ fn project_note(instructions: &str) -> Option<String> {
 async fn known_memories(store: Store, project: ProjectId) -> Option<String> {
     let access = Access {
         project,
-        // Both CLIs' models run in the cloud.
+        // Claude's and Codex's models run in the cloud, and Pi's may be on
+        // a server the user hasn't confirmed as theirs.
         local: false,
     };
     let read = move || store.read(|conn| memory::always_known(conn, access));
@@ -1046,6 +1172,7 @@ mod tests {
             gateway: None,
             memory: None,
             review_dir: Default::default(),
+            pi: None,
         };
         let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));
         assert_eq!(
@@ -1095,6 +1222,7 @@ mod tests {
             let mode = LaunchMode {
                 mode: Mode::Auto,
                 user_started: true,
+                leaves_sandbox: true,
                 web: true,
             };
             let chat = launcher.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
@@ -1338,6 +1466,7 @@ mod tests {
             let mode = LaunchMode {
                 mode,
                 user_started: true,
+                leaves_sandbox: true,
                 web: true,
             };
             // The script ends without a word, so the start fails.
@@ -1420,11 +1549,13 @@ mod mode_tests {
         let user = |mode| LaunchMode {
             mode,
             user_started: true,
+            leaves_sandbox: true,
             web: true,
         };
         let other = |mode| LaunchMode {
             mode,
             user_started: false,
+            leaves_sandbox: true,
             web: true,
         };
         assert!(!user(Mode::FullAccess).sandboxed());
@@ -1610,6 +1741,144 @@ mod mode_tests {
             .spec(cwd, LaunchMode::default(), Some(&chat("", "")), false)
             .await;
         assert_eq!(spec.model, None, "empty: the CLI's own default");
+    }
+
+    /// Where the tests' local models are.
+    #[derive(Debug)]
+    struct Models;
+
+    #[async_trait]
+    impl LocalModels for Models {
+        async fn access(&self, model: &str) -> Result<ModelAccess, String> {
+            if model != "small:1b" {
+                return Err(format!("There is no model {model:?}."));
+            }
+            Ok(ModelAccess {
+                base_url: Some("http://127.0.0.1:9/v1".into()),
+                token: aitvaras_agents::launch::LaunchToken::new("token"),
+                model: model.to_owned(),
+                context_tokens: 32_768,
+                images: false,
+                tools: true,
+            })
+        }
+    }
+
+    fn pi_chat(model: &str) -> ChatLaunch {
+        ChatLaunch {
+            instructions: String::new(),
+            account: None,
+            chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
+            project: aitvaras_model::ProjectId(uuid::Uuid::from_u128(2)),
+            state: tokio::sync::watch::channel(aitvaras_tools::CallState {
+                mode: Mode::Auto,
+                turn: None,
+            })
+            .1,
+            title_input: None,
+            hosts: Vec::new(),
+            reviewer: None,
+            model: model.into(),
+            effort: String::new(),
+            edit_hook: None,
+        }
+    }
+
+    /// Chats on Pi: only with the program Aitvaras was given, never one
+    /// from the `PATH`; no reviewer; a session folder per chat and per side
+    /// of the sandbox; and a launch that says why there is no model.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn pi_starts_only_from_its_own_program_with_the_chats_sessions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [path, own, home, project] = ["path", "own", "home", "project"].map(|name| {
+            let folder = root.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        });
+        for (folder, name) in [(&path, "from-path"), (&own, "own")] {
+            let pi = folder.join("pi");
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}/{name}'\n",
+                project.display()
+            );
+            std::fs::write(&pi, script).unwrap();
+            std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.clone());
+        launcher.parent_env = vec![
+            ("PATH".into(), format!("{}:/usr/bin:/bin", path.display())),
+            ("HOME".into(), home.display().to_string()),
+        ];
+        let start = |launcher: CliLauncher, mode: LaunchMode, model: &'static str| {
+            let project = project.clone();
+            async move {
+                let chat = pi_chat(model);
+                let started = launcher
+                    .launch_chat(AgentKind::Pi, &project, SessionStart::New, mode, &chat)
+                    .await;
+                started.expect_err("the script never answers")
+            }
+        };
+        let mode = LaunchMode::default();
+        let none = start(launcher.clone(), mode, "small:1b").await;
+        assert!(matches!(none, LaunchError::NotInstalled(AgentKind::Pi)));
+
+        let launcher = launcher.with_pi(own.join("pi"), Arc::new(Models));
+        let backend = Backend::parse("pi").unwrap();
+        assert!(launcher.reviewer(&backend, "small:1b").is_none());
+        let error = start(launcher.clone(), mode, "gone:1b").await.to_string();
+        assert!(error.contains("There is no model \"gone:1b\"."), "{error}");
+        assert!(!project.join("own").exists());
+
+        let sessions = home
+            .join(launch::PI_HOME)
+            .join(pi_chat("").chat.to_string());
+        let outside = LaunchMode {
+            mode: Mode::FullAccess,
+            user_started: true,
+            leaves_sandbox: true,
+            web: true,
+        };
+        let inside = LaunchMode {
+            leaves_sandbox: false,
+            ..outside
+        };
+        for (mode, place) in [(mode, "sandbox"), (inside, "sandbox"), (outside, "outside")] {
+            start(launcher.clone(), mode, "small:1b").await;
+            let args = std::fs::read_to_string(project.join("own")).unwrap();
+            let args: Vec<&str> = args.lines().collect();
+            let named = args.iter().position(|arg| *arg == "--session-dir").unwrap();
+            assert_eq!(Path::new(args[named + 1]), sessions.join(place));
+            for flag in [
+                "--no-extensions",
+                "--no-approve",
+                "--no-skills",
+                "--offline",
+            ] {
+                assert!(args.contains(&flag), "{flag}");
+            }
+            std::fs::remove_file(project.join("own")).unwrap();
+        }
+        assert!(!project.join("from-path").exists());
+
+        // A session written inside isn't there outside.
+        let chat = pi_chat("").chat;
+        let header = serde_json::json!({
+            "type": "session", "id": "0199-ab", "cwd": project.to_str(),
+        });
+        let file = "sandbox/2026_0199-ab.jsonl";
+        std::fs::write(sessions.join(file), header.to_string()).unwrap();
+        for (mode, usable) in [(inside, true), (outside, false)] {
+            let found = launcher.can_resume(AgentKind::Pi, &project, mode, chat, "0199-ab");
+            assert_eq!(found.await, usable);
+        }
+        let elsewhere = launcher.can_resume(AgentKind::Pi, &root, inside, chat, "0199-ab");
+        assert!(!elsewhere.await, "another folder");
     }
 
     /// A resumed Codex thread hears which note counts now: it may have

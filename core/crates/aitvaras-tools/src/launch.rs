@@ -71,6 +71,8 @@ pub struct LaunchContext {
     pub(crate) title_input: Option<String>,
     /// The Auto reviewer for the launch's calls; `None` without one.
     pub(crate) reviewer: Option<CallReviewer>,
+    /// Changes through the user's servers ask in Auto too, or need a grant.
+    pub(crate) server_changes_ask: bool,
 }
 
 impl LaunchContext {
@@ -98,6 +100,7 @@ impl LaunchContext {
             commands: None,
             title_input: None,
             reviewer: None,
+            server_changes_ask: false,
         }
     }
 
@@ -115,6 +118,14 @@ impl LaunchContext {
     /// The Auto reviewer for the launch's calls (D33).
     pub fn with_reviewer(mut self, reviewer: Option<CallReviewer>) -> Self {
         self.reviewer = reviewer;
+        self
+    }
+
+    /// For an agent that never has a reviewer (local-models.md, "Ask and
+    /// Auto"): what the user's servers change is a card in Auto as in Ask,
+    /// unless a grant covers the tool.
+    pub fn with_server_changes_asking(mut self, asks: bool) -> Self {
+        self.server_changes_ask = asks;
         self
     }
 

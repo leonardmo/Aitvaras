@@ -84,6 +84,15 @@ pub fn pick(
         "UPDATE chats SET agent = ?2 WHERE id = ?1",
         params![chat.as_bytes().as_slice(), agent],
     )?;
+    // A Full access that waits for the turn's end was chosen for the agent
+    // before.
+    if chats::is_pi(agent) != chats::is_pi(&record.agent) {
+        chats::drop_waiting_full_access(ctx, chat)?;
+    }
+    // A running turn keeps its mode until it ends; the switch does it then.
+    if !record.status.is_active() {
+        chats::end_other_full_access(ctx, chat, agent)?;
+    }
     chats::set_model(ctx, chat, model, effort, true)
 }
 
@@ -138,6 +147,7 @@ pub fn apply(
          catch_up_from = CASE WHEN ?3 IS NULL THEN NULL ELSE ?4 END WHERE id = ?1",
         params![key, session, catch_up, seen as i64],
     )?;
+    chats::end_other_full_access(ctx, chat, &record.agent)?;
     ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(chat));
     Ok(Some(Applied {

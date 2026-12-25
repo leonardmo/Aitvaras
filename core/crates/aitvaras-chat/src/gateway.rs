@@ -98,7 +98,8 @@ impl ChatGateway {
         )
         .with_commands(commands)
         .with_title_input(launch.title_input.clone())
-        .with_reviewer(launch.reviewer.clone());
+        .with_reviewer(launch.reviewer.clone())
+        .with_server_changes_asking(kind == AgentKind::Pi);
         let connection = self
             .gateway
             .open_launch(&self.dir, context)

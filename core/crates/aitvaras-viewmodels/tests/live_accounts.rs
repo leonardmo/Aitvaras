@@ -148,6 +148,7 @@ impl Live {
         let (kind, name, wanted) = match agent {
             ChatAgent::ClaudeCode => (AgentKind::Claude, "claude", CLAUDE_MODEL),
             ChatAgent::Codex => (AgentKind::Codex, "codex", CODEX_MODEL),
+            ChatAgent::Pi => unreachable!("Pi has no accounts"),
         };
         let root = root();
         let dir = tempfile::tempdir().unwrap();
@@ -214,6 +215,7 @@ impl Live {
         let cli = match self.agent {
             ChatAgent::ClaudeCode => SignInCli::ClaudeCode,
             ChatAgent::Codex => SignInCli::Codex,
+            ChatAgent::Pi => unreachable!("Pi has no accounts"),
         };
         let login = self
             .core
@@ -260,6 +262,7 @@ impl Live {
         let wanted = match self.agent {
             ChatAgent::ClaudeCode => CLAUDE_MODEL,
             ChatAgent::Codex => CODEX_MODEL,
+            ChatAgent::Pi => unreachable!("Pi has no accounts"),
         };
         self.model = models
             .iter()
@@ -428,6 +431,7 @@ async fn two_accounts(agent: ChatAgent) {
     let cli = match agent {
         ChatAgent::ClaudeCode => LoginCli::ClaudeCode,
         ChatAgent::Codex => LoginCli::Codex,
+        ChatAgent::Pi => unreachable!("Pi has no accounts"),
     };
     let runner = InstalledLogins::with_env(std::env::vars().collect(), Some(live.root.clone()));
     assert_eq!(
