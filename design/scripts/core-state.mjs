@@ -39,7 +39,7 @@ export const apps = {
 };
 
 const code = (text) => text
-  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[\s({,;])\/\*[\s\S]*?\*\//g, '$1') // not the `/*` of "image/*"
   .replace(/(^|\s)\/\/.*$/gm, '$1')
   .replace(/^import .*$/gm, '');
 
@@ -73,6 +73,16 @@ export function core(records, functions = '') {
   return { fields, types, sources };
 }
 
+// A name on its own: no member, argument label or call.
+const bare = (name) => new RegExp(`(?<![.\\w])${name}\\b(?!\\s*[:=(])`);
+
+// The text from `start`, just after a `{`, to its `}`.
+function block(text, start) {
+  let end = start;
+  for (let depth = 1; depth > 0 && end < text.length; end++) depth += { '{': 1, '}': -1 }[text[end]] ?? 0;
+  return text.slice(start, end);
+}
+
 // The fields an app reads, as "Record.field": `may` holds all it could read,
 // `sure` those that can't be another record's field of the same name. A field
 // is missing in an app only when it isn't in `may`, and shown by another only
@@ -94,14 +104,14 @@ export function reads(files, { fields, types, sources: fromCore }) {
     // What a name in this file can be: only types written next to it count,
     // so a name that is also bound without one can be anything.
     const declared = new Map();
-    for (const [, name, type] of text.matchAll(/\b(\w+): *\[?(?:\w+<)?(\w+)/g)) declared.set(name, (declared.get(name) ?? new Set()).add(type));
+    for (const [, name, type] of text.matchAll(/\b(\w+): *(?:(?:inout|any|some|@\w+) +)*\[?(?:\w+<)?(?:\w+\.)*(\w+)/g)) declared.set(name, (declared.get(name) ?? new Set()).add(type));
     const untyped = new Set(['it', 'this', 'self', '$0']);
     for (const m of text.matchAll(/\b(?:val|var|let|for)\s+\(?(\w+)(?:,\s*(\w+))?\)?\s*(?:=|in\b|by\b|[,{)\n])|\{\s*(?:\[[^\]]*\]\s*)?\(?(\w+)(?:,\s*(\w+))?\)?\s*(?:->|in\b)/g)) {
       for (const name of m.slice(1)) if (name) untyped.add(name);
     }
-    for (const { index, 1: name } of text.matchAll(/(?<=[\w$)\]}\\][?!]*)(?:\.|::)(\w+)\b(?!\s*\()/g)) {
+    for (const { index, 1: name } of text.matchAll(/(?<=[\w$)\]}\\][?!]*(?:\s*\n\s*[?!]*)?)(?:\.|::)(\w+)\b(?!\s*\()/g)) {
       // The `card` of `card.reason`; what `row.card.reason` reads from is open.
-      const receiver = text.slice(Math.max(0, index - 60), index).match(/(?<![.\w$])([\w$]+)[?!]*$/)?.[1];
+      const receiver = text.slice(Math.max(0, index - 60), index).match(/(?<![.\w$])([\w$]+)[?!]*(?:\s*\n\s*[?!]*)?$/)?.[1];
       const owners = named.get(name) ?? [];
       const known = receiver && !untyped.has(receiver) && declared.get(receiver);
       const possible = owners.filter(({ type }) => (known ? known.has(type) : holds.get(type)));
@@ -110,10 +120,16 @@ export function reads(files, { fields, types, sources: fromCore }) {
         if (possible.length === 1) sure.add(`${type}.${name}`);
       }
     }
+    // In `with(turn) { … }` and the like the fields have no receiver either,
+    // and whose they are is open.
+    for (const { index, 0: opening } of text.matchAll(/\bwith\s*\([^)]*\)\s*\{|\.(?:run|apply)\s*\{/g)) {
+      const inside = block(text, index + opening.length);
+      for (const f of fields) if (holds.get(f.type) && bare(f.name).test(inside)) may.add(`${f.type}.${f.name}`);
+    }
     // Inside an extension a record's fields have no receiver.
     for (const m of text.matchAll(/\bextension (\w+)\b|\b(?:fun|val) (\w+)\??\.\w/g)) {
       for (const f of fields) {
-        if (f.type === (m[1] ?? m[2]) && new RegExp(`(?<![.\\w])${f.name}\\b(?!\\s*[:=(])`).test(text)) {
+        if (f.type === (m[1] ?? m[2]) && bare(f.name).test(text)) {
           may.add(`${f.type}.${f.name}`);
           sure.add(`${f.type}.${f.name}`);
         }
@@ -130,14 +146,21 @@ export function gaps(read) {
 }
 
 // Compares the gaps with the baseline. An entry is "Record.field", or the
-// record alone while the app reads nothing of it.
+// record alone while the app reads nothing of it. An entry is settled when the
+// app surely reads the field or no other app does any more; a guess leaves it.
 export function compare(found, read, fields, baseline) {
   const problems = [];
   const settled = [];
   for (const [app, missing] of Object.entries(found)) {
     const entries = baseline[app] ?? {};
-    const whole = (type) => fields.every((f) => f.type !== type || !read[app].may.has(`${type}.${f.name}`));
+    const whole = (type) => fields.every((f) => f.type !== type || !read[app].sure.has(`${type}.${f.name}`));
     const used = new Set();
+    const others = Object.keys(read).filter((id) => id !== app);
+    const open = (key) => fields.some((f) => {
+      const field = `${f.type}.${f.name}`;
+      if (key === f.type ? !whole(key) : key !== field) return false;
+      return !read[app].sure.has(field) && others.some((id) => read[id].may.has(field));
+    });
     for (const gap of missing) {
       const type = gap.split('.')[0];
       const key = gap in entries ? gap : type in entries && whole(type) ? type : null;
@@ -145,7 +168,7 @@ export function compare(found, read, fields, baseline) {
       else problems.push(`${apps[app].name} never reads ${gap}, which another app shows. Show it there too, or add "${gap}" under "${app}" in ${paths.baseline} with its issue ("#123") or the reason it doesn't apply.`);
     }
     for (const [key, why] of Object.entries(entries)) {
-      if (!used.has(key)) {
+      if (!used.has(key) && !open(key)) {
         settled.push([app, key]);
         problems.push(`${paths.baseline}: "${key}" is no longer a gap of ${apps[app].name}. Remove it: node scripts/core-state.mjs --update (in design/).`);
       } else if (typeof why !== 'string' || !(/#\d+/.test(why) || why.trim().split(/\s+/).length >= 4)) {

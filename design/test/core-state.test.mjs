@@ -70,6 +70,19 @@ test("another type's field of the same name is no read", () => {
   assert.deepEqual(readBy('fun Row(box: Box, turn: Turn) { Text(box.stuck); Text(turn.calls) }'), ['Turn.calls']);
 });
 
+test('ways of writing a read that hide the type or the receiver', () => {
+  assert.deepEqual(readBy('fun A(live: Live) = live.turn\n    ?.stuck'), ['Live.turn', 'Turn.stuck']);
+  assert.deepEqual(readBy('func a(turn: inout Turn, stop: any Core.Stop) { show(turn.stuck, stop.reason) }'), ['Stop.reason', 'Turn.stuck']);
+  assert.deepEqual(readBy('fun A(turn: Turn) = with(turn) { if (stuck) 1 else 2 }'), ['Turn.stuck']);
+  assert.deepEqual(readBy('fun A(turn: Turn) = with(turn) { { 1 } }\\nfun B() = stuck'), []);
+  assert.deepEqual(readBy('fun A(live: Live) = live.turn.run { if (stuck) 1 else 2 }'), ['Live.turn', 'Turn.stuck']);
+  assert.deepEqual(readBy('val any = "*/*"\nfun A(turn: Turn) = turn.stuck\n/* the end */'), ['Turn.stuck']);
+  // The name has a type once, and is something else further down.
+  assert.ok(readBy('fun A(stop: Worker) = 1\nfun B(live: Live) = live.stop?.let { stop -> stop.reason }').includes('Stop.reason'));
+  // The next line's enum case is no read.
+  assert.deepEqual(readBy('let turn: Turn\nshow(turn,\n  .stuck)'), []);
+});
+
 test('inside an extension the fields need no receiver', () => {
   assert.deepEqual(readBy('fun Turn.words() = if (stuck) "Stuck" else ""'), ['Turn.stuck']);
   assert.deepEqual(readBy('extension Turn { var words: String { stuck ? "Stuck" : "" } }'), ['Turn.stuck']);
@@ -125,6 +138,20 @@ test('an entry goes away with its gap', () => {
   assert.match(problems[1], /unknown app "web"/);
   assert.match(problems[0], /"Turn\.stuck" is no longer a gap of Android.*--update/);
   assert.deepEqual(settled, [['android', 'Turn.stuck']]);
+});
+
+test('an entry stays while a read is only a guess', () => {
+  const guess = 'fun Card(worker: Worker, stop: Stop) { list.map { it.reason } }';
+  const shows = 'fun Row(stop: Stop) { Text(stop.reason) }';
+  const settles = (mac, android, key = 'Stop.reason') => check({ android: { [key]: '#534' } }, { mac: reads([mac], state), android: reads([android], state) }).settled.length;
+  assert.equal(settles(shows, ''), 0);
+  assert.equal(settles(shows, guess), 0);
+  assert.equal(settles(shows, guess, 'Stop'), 0);
+  assert.equal(settles(guess, ''), 0);
+  assert.equal(settles(shows, shows), 1);
+  assert.equal(settles(shows, shows, 'Stop'), 1);
+  assert.equal(settles('', ''), 1);
+  assert.equal(settles(shows, '', 'Stop.gone'), 1);
 });
 
 test('the script fails on a new gap, and when it finds nothing to compare', () => {
