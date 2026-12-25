@@ -168,6 +168,7 @@ issues from that app that are still wanted.
   | State | Look |
   |---|---|
   | running | dot with the flowing running gradient |
+  | not responding | orange dot with three dots in it, nothing moves |
   | needs you | amber dot, and the row's background in amber |
   | finished, unseen | green dot |
   | failed | red dot with an exclamation mark |
@@ -177,7 +178,9 @@ issues from that app that are still wanted.
   Titles look the same in every state
   ([shell-and-sidebar.md](../../design/components/shell-and-sidebar.md)).
 
-  A collapsed project shows its most urgent hidden state. The Chat tab gets a
+  A collapsed project shows its chats' most urgent state as one circle at its
+  icon: needs you, failed, not responding, running, finished but not seen. The
+  core decides the order (Android follows with #555). The Chat tab gets a
   badge when any chat needs the user.
 - **Archive** moves a chat into a collapsed "Archived (n)" row at the end of
   its project. Archive is available between turns, and the open chat stays

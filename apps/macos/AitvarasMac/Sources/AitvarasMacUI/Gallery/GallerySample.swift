@@ -24,6 +24,9 @@ enum GallerySample {
                     chat("c9", "Migrate build script", "terminal", .stopped),
                 ]),
                 project("recipes", "Recipes app", "food", [chat("c10", "Import recipes", "food", .needsYou)]),
+                project("photos", "Photo album", "photo", [
+                    chat("c11", "Sort by place", "photo", .running), chat("c12", "Find doubles", "search", .running),
+                ]),
                 project("travel", "Travel 2027", "trip", []),
             ],
             selection: .chat("c1"), waiting: 1,
