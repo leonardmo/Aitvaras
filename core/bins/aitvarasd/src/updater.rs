@@ -160,11 +160,17 @@ impl Updater {
             )));
         }
         let client = update::http_client(&self.feed)?;
-        update::install(&client, &self.feed, &release, &self.exe).await?;
+        let without_pi = update::install(&client, &self.feed, &release, &self.exe).await?;
         *installed = Some(release.version.clone());
         tracing::info!(version = %release.version, "update installed; restarting");
         let _ = self.restart.try_send(restart);
-        Ok(release.version)
+        let version = release.version;
+        Ok(match without_pi {
+            None => format!("Updated aitvarasd to {version}"),
+            Some(why) => {
+                format!("Updated aitvarasd to {version}, but without Pi for local models: {why}")
+            }
+        })
     }
 }
 
@@ -213,8 +219,8 @@ impl Tool for UpdateTool {
             _ => Restart::Now,
         };
         match self.updater.run_update(restart).await {
-            Ok(version) => Ok(ToolOutput {
-                summary: format!("Updated aitvarasd to {version}"),
+            Ok(summary) => Ok(ToolOutput {
+                summary,
                 detail: None,
             }),
             Err(e) => {

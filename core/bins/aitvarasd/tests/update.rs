@@ -531,12 +531,15 @@ async fn the_background_check_does_what_the_user_set() {
         .await
         .expect("core");
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-    let updater = Updater::new(
+    // A release from before Pi, whose own files the feed doesn't have: adding
+    // Pi fails, and the update must still go on.
+    let updater = Updater::of_version(
         InstallKind::Archive,
         Some(key.public()),
         feed.feed(),
         exe.clone(),
         tx,
+        OLDER,
     );
     let look = async || {
         let tool = UpdateTool::new(updater.clone());
@@ -563,6 +566,10 @@ async fn the_background_check_does_what_the_user_set() {
     assert_eq!(rx.try_recv().ok(), Some(Restart::WhenIdle));
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
     core.shutdown().await;
+    let db = rusqlite::Connection::open(dir.path().join("core.sqlite")).expect("db");
+    let count = "SELECT count(*) FROM activity WHERE tool = 'device.update'";
+    let logged: i64 = db.query_row(count, [], |row| row.get(0)).expect("count");
+    assert_eq!(logged, 2, "Pi's failure and the update");
 }
 
 /// Files of a stand-in Pi, below its folder in the archive.
@@ -814,8 +821,8 @@ async fn a_missing_pi_is_added_only_where_updates_install_on_their_own() {
 }
 
 /// No room for Pi, or something in its way: the server still updates.
-#[test]
-fn an_update_goes_on_when_pi_cant_be_put_in() {
+#[tokio::test]
+async fn an_update_goes_on_when_pi_cant_be_put_in() {
     let dir = tempfile::tempdir().expect("dir");
     let exe = installed(dir.path(), RUNNING);
     std::fs::write(dir.path().join("lib"), "in the way").expect("write");
@@ -823,7 +830,27 @@ fn an_update_goes_on_when_pi_cant_be_put_in() {
     let mut entries = binaries();
     entries.extend(pi_entries("9.0.0"));
     std::fs::write(&path, archive(entries)).expect("write");
-    update::install_archive(&path, NEWER, &exe).expect("it updates");
+    let without_pi = update::install_archive(&path, NEWER, &exe).expect("it updates");
+    assert!(without_pi.is_some(), "it says that Pi is missing");
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
     assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+
+    // The answer to the user's Update says so, too.
+    std::fs::write(&exe, fake_binary(RUNNING)).expect("write");
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    let mut entries = binaries();
+    entries.extend(pi_entries("9.0.0"));
+    feed.publish(&key, NEWER, archive(entries));
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let updater = Updater::new(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe,
+        tx,
+    );
+    let done = UpdateTool::new(updater).run(serde_json::json!({})).await;
+    let summary = done.expect("it updates").summary;
+    assert!(summary.contains("without Pi"), "{summary}");
 }

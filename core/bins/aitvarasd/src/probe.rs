@@ -87,8 +87,8 @@ fn is_executable(path: &Path) -> bool {
 pub fn pi() -> Result<String, String> {
     use aitvaras_agents::{pi_release, probe::version};
     let program = pi_release::bundled().ok_or(
-        "missing in this install. Run the release's install.sh again, or let the server look \
-         for updates",
+        "missing in this install. Run the release's install.sh again, or switch on \"Update on \
+         its own\" for this server",
     )?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

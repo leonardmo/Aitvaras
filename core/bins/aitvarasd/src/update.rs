@@ -332,7 +332,7 @@ pub async fn install(
     feed: &Feed,
     release: &Release,
     exe: &Path,
-) -> Result<(), UpdateError> {
+) -> Result<Option<String>, UpdateError> {
     let download = sibling(exe, DOWNLOAD_SUFFIX);
     let result = async {
         let url = feed.url(&format!(
@@ -564,7 +564,13 @@ pub fn helper_path(exe: &Path) -> PathBuf {
 }
 
 /// Installs from an archive whose checksum was already verified.
-pub fn install_archive(archive: &Path, version: &str, exe: &Path) -> Result<(), UpdateError> {
+///
+/// Returns why Pi was left out, if it couldn't be put in place.
+pub fn install_archive(
+    archive: &Path,
+    version: &str,
+    exe: &Path,
+) -> Result<Option<String>, UpdateError> {
     let helper = helper_path(exe);
     let staged = sibling(exe, NEW_SUFFIX);
     let staged_helper = sibling(&helper, NEW_SUFFIX);
@@ -574,11 +580,17 @@ pub fn install_archive(archive: &Path, version: &str, exe: &Path) -> Result<(), 
         check_new_binary(&staged, "version", version)?;
         check_new_binary(&staged_helper, "--version", version)?;
         let pi = extract_pi(archive, exe).and_then(|pi| pi.map_or(Ok(()), StagedPi::put_in_place));
-        match pi {
+        let without_pi = match pi {
             // No room, say. The archive itself is as it should be.
-            Err(UpdateError::Io(e)) => tracing::warn!(error = %e, "updating without Pi"),
-            other => other?,
-        }
+            Err(UpdateError::Io(e)) => {
+                tracing::warn!(error = %e, "updating without Pi");
+                Some(e)
+            }
+            other => {
+                other?;
+                None
+            }
+        };
         let had_helper = helper.is_file();
         if had_helper {
             swap(&staged_helper, &helper)?;
@@ -594,7 +606,7 @@ pub fn install_archive(archive: &Path, version: &str, exe: &Path) -> Result<(), 
             };
             return Err(error);
         }
-        Ok(())
+        Ok(without_pi)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&staged);
