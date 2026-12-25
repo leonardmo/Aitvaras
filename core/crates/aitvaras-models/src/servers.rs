@@ -36,6 +36,16 @@ pub struct Listed {
 }
 
 impl Listed {
+    /// What the user would confirm: this kind of server, here. `None` where
+    /// their word makes no difference.
+    pub fn confirmable(&self) -> Option<String> {
+        let state = self.state.as_ref()?;
+        let kind = state.found.as_ref().ok()?.kind;
+        self.trust()?
+            .confirmable(kind)
+            .then(|| confirmation(state.place.as_ref()?, kind))?
+    }
+
     /// `None` while it doesn't answer.
     pub fn trust(&self) -> Option<Trust> {
         let state = self.state.as_ref()?;
@@ -164,8 +174,9 @@ impl ModelServers {
 
     /// Takes the user's word that this server is their own machine and
     /// passes nothing on. It is for what the server is and where it is now,
-    /// so it has to be running.
-    pub async fn confirm(&self, id: Uuid) -> Result<(), Refused> {
+    /// so it has to be running, and still be what they were shown
+    /// ([`Listed::confirmable`]).
+    pub async fn confirm(&self, id: Uuid, shown: &str) -> Result<(), Refused> {
         let server = self
             .stored()
             .await?
@@ -177,15 +188,10 @@ impl ModelServers {
             return Err(Refused::Public);
         }
         let kind = probe::probe(&server.address, &reached).await?.kind;
-        let shown = self
-            .states
-            .borrow()
-            .get(&id)
-            .and_then(|state| state.found.as_ref().ok().map(|found| found.kind));
-        if shown != Some(kind) {
+        let word = confirmation(&reached.place, kind).ok_or(Refused::Unknown)?;
+        if word != shown {
             return Err(Refused::Changed);
         }
-        let word = confirmation(&reached.place, kind).ok_or(Refused::Unknown)?;
         self.store
             .write(move |ctx| model_servers::set_confirmed(ctx, id, Some(&word)))
             .await?;

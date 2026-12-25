@@ -763,7 +763,7 @@ fn a_model_server_as_json() {
         problem: None,
         kind: Some(ModelServerKind::Ollama),
         trust: Some(ModelServerTrust::ThisDevice),
-        can_confirm: false,
+        confirmable: None,
         models: vec![ServerModel {
             id: "x:4b".into(),
             context_tokens: Some(32_768),

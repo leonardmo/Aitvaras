@@ -10,7 +10,7 @@ expression: row
   "problem": null,
   "kind": "ollama",
   "trust": "thisDevice",
-  "canConfirm": false,
+  "confirmable": null,
   "models": [
     {
       "id": "x:4b",

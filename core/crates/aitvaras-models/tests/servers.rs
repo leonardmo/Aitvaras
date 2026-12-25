@@ -92,6 +92,14 @@ impl Device {
             .id
     }
 
+    /// Confirms it as the list shows it now.
+    async fn confirm(&self, id: Uuid) -> Result<(), Refused> {
+        let shown = self.servers.list().await.unwrap();
+        let shown = shown.into_iter().find(|listed| listed.server.id == id);
+        let shown = shown.and_then(|listed| listed.confirmable());
+        self.servers.confirm(id, &shown.unwrap_or_default()).await
+    }
+
     async fn only(&self) -> Listed {
         self.servers.refresh(true).await.unwrap();
         let mut all = self.servers.list().await.unwrap();
@@ -280,7 +288,7 @@ async fn an_lm_studio_counts_as_cloud_until_the_user_confirms_it() {
     assert_eq!(local(&listed), [("maker/x".to_owned(), false)]);
     assert!(listed.trust().unwrap().confirmable(ServerKind::LmStudio));
 
-    device.servers.confirm(id).await.unwrap();
+    device.confirm(id).await.unwrap();
     assert_eq!(local(&device.only().await), [("maker/x".to_owned(), true)]);
     device
         .store
@@ -330,7 +338,14 @@ async fn a_plain_or_contradictory_server_on_loopback_counts_as_cloud() {
     studio(&server);
     server.ollama(&json!([ollama_model("x:4b", 262_144)]), &json!([]));
     let listed = device.only().await;
-    assert_eq!(kind(&listed), ServerKind::Several);
+    assert_eq!(
+        kind(&listed),
+        ServerKind::Several {
+            ollama: true,
+            llama_cpp: false,
+            lm_studio: true
+        }
+    );
     assert_eq!(local(&listed), [("ignored".to_owned(), false)]);
 }
 
@@ -346,7 +361,7 @@ async fn a_server_in_the_network_counts_as_local_only_where_it_was_confirmed() {
     // An Ollama elsewhere isn't believed by itself.
     assert!(!is_local().await);
     assert_eq!(device.only().await.trust(), Some(Trust::Unconfirmed));
-    device.servers.confirm(id).await.unwrap();
+    device.confirm(id).await.unwrap();
     assert!(is_local().await);
 
     // Attack: another machine at the same address in another network.
@@ -356,7 +371,7 @@ async fn a_server_in_the_network_counts_as_local_only_where_it_was_confirmed() {
     // A network that can't be told from others can't be confirmed either.
     *home.card.lock().unwrap() = None;
     assert!(!is_local().await);
-    let refused = device.servers.confirm(id).await;
+    let refused = device.confirm(id).await;
     assert!(matches!(refused, Err(Refused::Unknown)), "{refused:?}");
     // Back home it holds again, also with a new address from the router.
     *home.card.lock().unwrap() = Some("card a".into());
@@ -374,21 +389,18 @@ async fn a_public_address_is_never_local() {
     let device = Device::new(home.clone());
     let id = device.add("Box", &home.name("http")).await;
     device.only().await;
-    device.servers.confirm(id).await.unwrap();
+    device.confirm(id).await.unwrap();
     *home.ip.lock().unwrap() = "93.184.215.14".parse().unwrap();
     let before = server.asked().len();
     let listed = device.only().await;
     assert_eq!(problem(&listed), "A server on the internet needs https://.");
     assert_eq!(server.asked().len(), before, "nothing was sent there");
-    assert!(device.servers.confirm(id).await.is_err());
+    assert!(device.confirm(id).await.is_err());
 
     let far = home.name("https");
     let other = Device::new(home);
     let id = other.add("Far", &far).await;
-    assert!(matches!(
-        other.servers.confirm(id).await,
-        Err(Refused::Public)
-    ));
+    assert!(matches!(other.confirm(id).await, Err(Refused::Public)));
     let listed = other.only().await;
     assert_eq!(listed.state.unwrap().place, Some(Place::Public));
 }
@@ -510,7 +522,7 @@ async fn a_removed_model_leaves_the_list_and_so_does_a_removed_server() {
     assert!(device.servers.list().await.unwrap().is_empty());
     assert!(device.servers.watch().borrow().is_empty());
     assert!(matches!(
-        device.servers.confirm(id).await,
+        device.confirm(id).await,
         Err(Refused::Store(StoreError::NotFound(_)))
     ));
 }
@@ -546,7 +558,7 @@ async fn the_users_word_is_for_the_kind_of_server_they_saw() {
     let device = Device::new(home.clone());
     let id = device.add("Box", &home.name("http")).await;
     device.only().await;
-    device.servers.confirm(id).await.unwrap();
+    device.confirm(id).await.unwrap();
     let as_ollama = [("mine:latest".to_owned(), false), ("x:4b".to_owned(), true)];
     assert_eq!(local(&device.only().await), as_ollama);
 
@@ -567,7 +579,9 @@ async fn the_users_word_is_for_the_kind_of_server_they_saw() {
         elsewhere["capabilities"] = json!([can]);
         server.answer_json("/api/tags", &json!({"models": [elsewhere]}));
         assert_eq!(local(&device.only().await)[0], cloud[0]);
-        device.servers.confirm(id).await.unwrap();
+        if can == "completion" {
+            device.confirm(id).await.unwrap();
+        }
         assert_eq!(local(&device.only().await), as_ollama, "{can}");
     }
     // Then like none of them: that isn't what was confirmed.
@@ -576,7 +590,8 @@ async fn the_users_word_is_for_the_kind_of_server_they_saw() {
     assert_eq!(local(&device.only().await), cloud);
 }
 
-/// Attack: the server changes between what the user saw and their tap.
+/// Attack: the server, or the network, changes between what the user saw
+/// and their tap, whether the list was read again meanwhile or not.
 #[tokio::test]
 async fn only_a_server_as_it_was_shown_is_confirmed() {
     let server = FakeModelServer::start().await;
@@ -587,17 +602,73 @@ async fn only_a_server_as_it_was_shown_is_confirmed() {
     let home = Home::new(&server);
     let device = Device::new(home.clone());
     let id = device.add("Box", &home.name("http")).await;
-    let refused = device.servers.confirm(id).await;
-    assert!(
-        matches!(refused, Err(Refused::Changed)),
-        "never shown: {refused:?}"
-    );
+    let refused = async |shown: &str| {
+        let refused = device.servers.confirm(id, shown).await;
+        assert!(matches!(refused, Err(Refused::Changed)), "{refused:?}");
+    };
+    refused("").await;
+    let shown = device.only().await.confirmable().unwrap();
+
+    *home.card.lock().unwrap() = Some("card b".into());
+    refused(&shown).await;
     device.only().await;
+    refused(&shown).await;
+    *home.card.lock().unwrap() = Some("card a".into());
+
     server.answer("/api/tags", 500, "");
-    let refused = device.servers.confirm(id).await;
-    assert!(matches!(refused, Err(Refused::Changed)), "{refused:?}");
+    refused(&shown).await;
     let cloud = [("mine:latest".to_owned(), false)];
     assert_eq!(local(&device.only().await), cloud);
+    refused(&shown).await;
+}
+
+/// Attack: a server that answers like three kinds, then stops being the one
+/// that says which models run elsewhere.
+#[tokio::test]
+async fn a_server_of_several_kinds_is_confirmed_as_just_those() {
+    let server = FakeModelServer::start().await;
+    let mut elsewhere = ollama_model("mine", 262_144);
+    elsewhere["remote_host"] = json!("https://ollama.com:443");
+    server.ollama(&json!([elsewhere]), &json!([]));
+    studio(&server);
+    server.answer_json("/props", &json!({"build_info": "b1"}));
+    server.answer_json(
+        "/v1/models",
+        &json!({"data": [{"id": "mine", "owned_by": "llamacpp"}]}),
+    );
+    let device = Device::here();
+    let id = device.add("", &server.address()).await;
+    device.only().await;
+    device.confirm(id).await.unwrap();
+    let listed = device.only().await;
+    assert_eq!(listed.trust(), Some(Trust::Confirmed));
+    assert_eq!(local(&listed), [("mine".to_owned(), false)]);
+    server.answer("/api/tags", 500, "");
+    assert_eq!(local(&device.only().await), [("mine".to_owned(), false)]);
+}
+
+/// Attack: lists as long as an answer may be, which are compared.
+#[tokio::test]
+async fn long_lists_dont_hold_the_core_up() {
+    let server = FakeModelServer::start().await;
+    let name = |i: usize| format!("m{i}");
+    let tags: Vec<_> = (0..60_000)
+        .map(|i| json!({"name": name(i), "remote_host": "x"}))
+        .collect();
+    let running: Vec<_> = (0..60_000)
+        .map(|i| json!({"name": name(i + 60_000)}))
+        .collect();
+    server.ollama(&json!(tags), &json!(running));
+    studio(&server);
+    let plain: Vec<_> = (60_000..120_000).map(name).collect();
+    server.plain(&plain.iter().map(String::as_str).collect::<Vec<_>>());
+    let device = Device::here();
+    device.add("", &server.address()).await;
+    let started = std::time::Instant::now();
+    let listed = device.only().await;
+    // Compared one by one, it takes minutes.
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(models(&listed).len(), 500);
 }
 
 /// `ollama_reports_…` again, in a process that is told

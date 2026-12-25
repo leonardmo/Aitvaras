@@ -4,6 +4,7 @@
 //! program may have taken its port since. If it answers like two of them,
 //! only its plain list counts, and what either says runs elsewhere.
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use aitvaras_model::model_server::ServerAddress;
@@ -31,8 +32,12 @@ pub enum ServerKind {
     LmStudio,
     /// Anything else with an OpenAI-compatible model list.
     Other,
-    /// It answers like more than one of the known kinds.
-    Several,
+    /// It answers like more than one of the known kinds: these.
+    Several {
+        ollama: bool,
+        llama_cpp: bool,
+        lm_studio: bool,
+    },
 }
 
 impl ServerKind {
@@ -43,13 +48,26 @@ impl ServerKind {
     }
 
     /// Its name in the store, which never changes.
-    pub(crate) fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> String {
         match self {
-            ServerKind::Ollama => "ollama",
-            ServerKind::LlamaCpp => "llama.cpp",
-            ServerKind::LmStudio => "lm studio",
-            ServerKind::Other => "other",
-            ServerKind::Several => "several",
+            ServerKind::Ollama => "ollama".into(),
+            ServerKind::LlamaCpp => "llama.cpp".into(),
+            ServerKind::LmStudio => "lm studio".into(),
+            ServerKind::Other => "other".into(),
+            ServerKind::Several {
+                ollama,
+                llama_cpp,
+                lm_studio,
+            } => [
+                (ollama, ServerKind::Ollama),
+                (llama_cpp, ServerKind::LlamaCpp),
+                (lm_studio, ServerKind::LmStudio),
+            ]
+            .into_iter()
+            .filter(|(is, _)| *is)
+            .map(|(_, kind)| kind.key())
+            .collect::<Vec<_>>()
+            .join("+"),
         }
     }
 }
@@ -182,7 +200,11 @@ pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, 
             kind: if known.is_empty() {
                 ServerKind::Other
             } else {
-                ServerKind::Several
+                ServerKind::Several {
+                    ollama: known.iter().any(|is| is.kind == ServerKind::Ollama),
+                    llama_cpp: known.iter().any(|is| is.kind == ServerKind::LlamaCpp),
+                    lm_studio: known.iter().any(|is| is.kind == ServerKind::LmStudio),
+                }
             },
             models: list.data.into_iter().map(model).collect(),
         })),
@@ -193,7 +215,7 @@ pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, 
 
 /// Leaves out what can't be a model, and repeats.
 fn tidy(mut found: Found) -> Found {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     found.models.retain(|model| {
         let id = &model.id;
         // A name reaches a harness as a value and a screen as text.
@@ -267,7 +289,7 @@ impl OllamaModel {
 }
 
 /// Its chat models, and the names of all its models that run elsewhere.
-async fn ollama(ask: &Asker<'_>) -> Option<(Found, Vec<String>)> {
+async fn ollama(ask: &Asker<'_>) -> Option<(Found, HashSet<String>)> {
     let (version, tags, running) = tokio::join!(
         ask.get::<OllamaVersion>("/api/version"),
         ask.get::<OllamaTags>("/api/tags"),
@@ -275,7 +297,12 @@ async fn ollama(ask: &Asker<'_>) -> Option<(Found, Vec<String>)> {
     );
     version.ok()?;
     let tags = tags.ok()?;
-    let running = running.ok().map(|running| running.models);
+    let running: Option<HashMap<String, Option<u64>>> = running.ok().map(|running| {
+        let models = running.models.into_iter();
+        models
+            .map(|model| (model.name, model.context_length))
+            .collect()
+    });
     let elsewhere = tags.models.iter().filter(|model| model.runs_elsewhere());
     let elsewhere = elsewhere.map(|model| model.name.clone()).collect();
     let models = tags.models.into_iter().filter_map(|model| {
@@ -287,11 +314,9 @@ async fn ollama(ask: &Asker<'_>) -> Option<(Found, Vec<String>)> {
         if can("completion") == Some(false) {
             return None;
         }
-        let process = running
-            .as_ref()
-            .map(|all| all.iter().find(|process| process.name == model.name));
+        let process = running.as_ref().map(|all| all.get(&model.name));
         Some(Model {
-            context_tokens: process.flatten().and_then(|process| process.context_length),
+            context_tokens: process.flatten().copied().flatten(),
             max_context_tokens: model.details.context_length,
             images: can("vision"),
             tools: can("tools"),

@@ -345,9 +345,9 @@ Built in the core (#508); the apps show them with #511.
   then the model shows as "known once it runs", never with its maximum.
 - **Requests go to the exact address that was checked,** without a proxy or a
   redirect, so a name can't lead elsewhere in between.
-- **The user's word is for the server they saw:** its kind and its network. If
-  another kind of server answers there later, it counts as cloud until the user
-  confirms that one.
+- **The user's word is for the server they saw:** its kind and its network,
+  as the list showed them when they confirmed. If another kind of server
+  answers there later, it counts as cloud until the user confirms that one.
 - **"Another network" is told by the hardware there.** The user's word for a
   server is stored with the network it was given in: on a Mac the router's
   network card, on Linux the server's own card (the router's for a server

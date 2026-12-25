@@ -2169,20 +2169,24 @@ impl Core {
     }
 
     /// The user says that this server is their own machine and passes
-    /// nothing on, or takes that back. The app calls this for the user's
-    /// tap only. It counts where the server is now, so it has to be running.
-    pub async fn confirm_model_server(
-        &self,
-        server: &str,
-        own_machine: bool,
-    ) -> Result<(), CoreError> {
+    /// nothing on. The app calls this for the user's tap only, with the
+    /// row's `confirmable`: if the server is another one by now, or in
+    /// another network, it is refused.
+    pub async fn confirm_model_server(&self, server: &str, shown: &str) -> Result<(), CoreError> {
         let (server, name) = self.model_server(server).await?;
-        self.change_model_servers(if own_machine {
-            crate::model_servers::Change::Confirm { server, name }
-        } else {
-            crate::model_servers::Change::TakeBack { server, name }
+        self.change_model_servers(crate::model_servers::Change::Confirm {
+            server,
+            name,
+            shown: shown.to_owned(),
         })
         .await
+    }
+
+    /// Takes the user's word for a server back.
+    pub async fn unconfirm_model_server(&self, server: &str) -> Result<(), CoreError> {
+        let (server, name) = self.model_server(server).await?;
+        self.change_model_servers(crate::model_servers::Change::TakeBack { server, name })
+            .await
     }
 
     async fn model_server(&self, server: &str) -> Result<(uuid::Uuid, String), CoreError> {

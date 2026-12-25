@@ -73,7 +73,7 @@ async fn a_server_is_added_shown_and_removed() {
     );
     assert_eq!(row.kind, Some(ModelServerKind::Ollama));
     assert_eq!(row.trust, Some(ModelServerTrust::ThisDevice));
-    assert!(!row.can_confirm && !row.checking && row.problem.is_none());
+    assert!(row.confirmable.is_none() && !row.checking && row.problem.is_none());
     assert_eq!((row.models[0].local, row.models[1].local), (true, false));
     assert_eq!(row.models[0].context_tokens, Some(32_768));
     assert_eq!(row.models[0].coding, ModelFit::Yes);
@@ -141,19 +141,19 @@ async fn a_plain_server_is_cloud_until_the_user_says_it_is_theirs() {
         }
     };
     let rows = screen.until(trusted(ModelServerTrust::Unconfirmed)).await;
-    assert!(rows[0].can_confirm);
+    let shown = rows[0].confirmable.clone().unwrap();
     assert!(!rows[0].models[0].local);
     let id = &rows[0].id;
-    h.core.confirm_model_server(id, true).await.unwrap();
+    h.core.confirm_model_server(id, &shown).await.unwrap();
     let rows = screen.until(trusted(ModelServerTrust::Confirmed)).await;
-    assert!(rows[0].models[0].local && !rows[0].can_confirm);
-    h.core.confirm_model_server(id, false).await.unwrap();
+    assert!(rows[0].models[0].local && rows[0].confirmable.is_none());
+    h.core.unconfirm_model_server(id).await.unwrap();
     let rows = screen.until(trusted(ModelServerTrust::Unconfirmed)).await;
     assert!(!rows[0].models[0].local);
 
     // It can be confirmed only where it is, so it has to answer.
     drop(server);
-    let refused = h.core.confirm_model_server(id, true).await;
+    let refused = h.core.confirm_model_server(id, &shown).await;
     assert!(
         matches!(refused, Err(CoreError::Invalid { .. })),
         "{refused:?}"

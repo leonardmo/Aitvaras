@@ -1089,15 +1089,22 @@ impl AitvarasCore {
     }
 
     /// The user says that this server is their own machine and passes
-    /// nothing on, so its models count as local, or takes that back. Only
-    /// for the user's own tap.
+    /// nothing on, so its models count as local. Only for the user's own
+    /// tap, with the row's `confirmable` as it was shown.
     pub async fn confirm_model_server(
         &self,
         server_id: String,
-        own_machine: bool,
+        shown: String,
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.confirm_model_server(&server_id, own_machine).await })
+        self.run(async move { core.confirm_model_server(&server_id, &shown).await })
+            .await
+    }
+
+    /// Takes the user's word for a server back.
+    pub async fn unconfirm_model_server(&self, server_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.unconfirm_model_server(&server_id).await })
             .await
     }
 

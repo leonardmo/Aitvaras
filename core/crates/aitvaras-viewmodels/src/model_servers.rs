@@ -98,8 +98,9 @@ pub struct ModelServerRow {
     pub kind: Option<ModelServerKind>,
     /// `None` while it doesn't answer.
     pub trust: Option<ModelServerTrust>,
-    /// The user can say that it is their own machine.
-    pub can_confirm: bool,
+    /// Set where the user can say that it is their own machine: what goes
+    /// back with that, so that it holds only for what this row shows.
+    pub confirmable: Option<String>,
     pub models: Vec<ServerModel>,
 }
 
@@ -115,7 +116,7 @@ impl From<ServerKind> for ModelServerKind {
             ServerKind::Ollama => ModelServerKind::Ollama,
             ServerKind::LlamaCpp => ModelServerKind::LlamaCpp,
             ServerKind::LmStudio => ModelServerKind::LmStudio,
-            ServerKind::Other | ServerKind::Several => ModelServerKind::Other,
+            ServerKind::Other | ServerKind::Several { .. } => ModelServerKind::Other,
         }
     }
 }
@@ -144,6 +145,7 @@ pub(crate) fn row(listed: Listed) -> ModelServerRow {
     let found = listed.state.as_ref().map(|state| &state.found);
     let answered = found.and_then(|found| found.as_ref().ok());
     ModelServerRow {
+        confirmable: listed.confirmable(),
         id: listed.server.id.to_string(),
         checking: found.is_none(),
         problem: found.and_then(|found| found.as_ref().err().cloned()),
@@ -159,9 +161,6 @@ pub(crate) fn row(listed: Listed) -> ModelServerRow {
             (Trust::Elsewhere, _) => ModelServerTrust::ConfirmedElsewhere,
             (Trust::Public, _) => ModelServerTrust::Public,
         }),
-        can_confirm: trust
-            .zip(answered)
-            .is_some_and(|(trust, found)| trust.confirmable(found.kind)),
         models: answered
             .map(|found| {
                 let kind = found.kind;
@@ -190,6 +189,8 @@ pub(crate) enum Change {
     Confirm {
         server: Uuid,
         name: String,
+        /// [`ModelServerRow::confirmable`].
+        shown: String,
     },
     TakeBack {
         server: Uuid,
@@ -222,7 +223,8 @@ impl ModelServersTool {
                         "do": {"enum": ["add", "remove", "confirm", "takeBack"]},
                         "name": {"type": "string"},
                         "address": {"type": "string"},
-                        "server": {"type": "string"}
+                        "server": {"type": "string"},
+                        "shown": {"type": "string"}
                     },
                     "required": ["do"]
                 }),
@@ -282,9 +284,13 @@ impl Tool for ModelServersTool {
                     .map_err(failed)?;
                 format!("Removed the model server {name}")
             }
-            Change::Confirm { server, name } => {
+            Change::Confirm {
+                server,
+                name,
+                shown,
+            } => {
                 self.servers
-                    .confirm(server)
+                    .confirm(server, &shown)
                     .await
                     .map_err(|error| match error {
                         Refused::Store(error) => failed(error),
