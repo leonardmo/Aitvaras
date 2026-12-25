@@ -44,7 +44,7 @@ scope:
   projects and MCP servers
   ([features/settings-and-proposals.md](features/settings-and-proposals.md)).
 - **Auto reviewer:** Auto asks only about dangerous actions. One reviewer for
-  every agent, a sandbox with a smaller scope, and gateway tools for git that
+  Claude Code and Codex, a sandbox with a smaller scope, and gateway tools for git that
   needs credentials (#253). The spike (#251) comes first.
 - **Safe daily use:** a database backup before the Mac app migrates, and
   one-button updates on the Mac (#148).
@@ -58,11 +58,13 @@ Order decided as it starts:
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
   delegation cards, the waiting count, share sheet and overlay
   entry ([features/dispatcher.md](features/dispatcher.md)).
-- **Local models:** model router, built-in agent, MLX on the Mac; the
-  `inference` capability.
+- **Local models** ([features/local-models.md](features/local-models.md)): the
+  user's own model servers, Pi for coding chats, web search, the local-only
+  switch, then llama.cpp and a recommended model installed with one click. Later the
+  `inference` capability, the built-in agent and harnesses the user adds.
 - **Local-only projects** ([features/projects.md](features/projects.md), "Linked
   projects"; linking itself came right after 0.1.0, #225).
-- **Copilot and opencode.**
+- **Copilot.**
 - **Accounts:** Apple Calendar/Reminders/Mail, Microsoft 365, Google
   Workspace, CalDAV, mail triage.
 - **Mac app:** overlay, the rest of notifications, voice conversation and

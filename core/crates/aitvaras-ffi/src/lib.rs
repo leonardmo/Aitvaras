@@ -196,6 +196,8 @@ impl AitvarasCore {
         options: CoreOptions,
         notifications: Arc<dyn NotificationSink>,
     ) -> Result<Arc<Self>, OpenError> {
+        // First: every app comes through here, and none has Rust's `main`.
+        aitvaras_sandbox::spawn::ignore_broken_pipes();
         let database = AppDatabase::prepare(std::path::Path::new(&options.db_path))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
