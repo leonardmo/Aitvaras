@@ -97,7 +97,7 @@ fn pi_that_waits(turn: Vec<Value>) -> Arc<Sink> {
 fn adapter(sink: &Arc<Sink>, policy: PermissionPolicy) -> PiAdapter {
     let mut spec = LaunchSpec::new(CWD, Profile::default_home("default"));
     spec.policy = policy;
-    spec.model_access = Some(pi_access(None));
+    spec.model_access = Some(pi_access());
     PiAdapter::new(sink.clone(), spec)
 }
 

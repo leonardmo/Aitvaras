@@ -26,7 +26,7 @@ pub fn codex_spec(policy: PermissionPolicy) -> LaunchSpec {
 pub fn pi_spec(policy: PermissionPolicy) -> LaunchSpec {
     let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
     spec.policy = policy;
-    spec.model_access = Some(pi_access(None));
+    spec.model_access = Some(pi_access());
     spec
 }
 

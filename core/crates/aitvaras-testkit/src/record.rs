@@ -32,9 +32,8 @@ pub const CODEX_MODEL: &str = "gpt-6-luna";
 pub const PI_BINARY: &str = "AITVARAS_PI_BINARY";
 
 /// Pi's model in recordings, which answers by [`scenario::pi_script`].
-pub fn pi_access(base_url: Option<String>) -> ModelAccess {
+pub fn pi_access() -> ModelAccess {
     ModelAccess {
-        base_url,
         token: LaunchToken::new("model-token"),
         model: "scripted:1b".into(),
         context_tokens: 32_768,
@@ -269,10 +268,10 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
     spec.model = Some(match scenario.agent {
         AgentKind::Claude => CLAUDE_MODEL.into(),
         AgentKind::Codex => CODEX_MODEL.into(),
-        AgentKind::Pi => pi_access(None).model,
+        AgentKind::Pi => pi_access().model,
     });
     if scenario.agent == AgentKind::Pi {
-        spec.model_access = Some(pi_access(None));
+        spec.model_access = Some(pi_access());
     }
     // Pi's model while it runs, and what it still has to say.
     let model: Arc<tokio::sync::Mutex<Option<ScriptedModel>>> = Arc::default();
