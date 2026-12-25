@@ -550,7 +550,8 @@
         "from": 0,
         "to": 1,
         "duration": "fast",
-        "easing": "out"
+        "easing": "out",
+        "delay": "80ms"
       }
     ]
   },
@@ -585,7 +586,8 @@
         "from": 0,
         "to": 1,
         "duration": "fast",
-        "easing": "out"
+        "easing": "out",
+        "delay": "80ms"
       }
     ]
   },
