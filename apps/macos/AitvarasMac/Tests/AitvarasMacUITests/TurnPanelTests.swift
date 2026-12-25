@@ -121,6 +121,31 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertEqual(open(.succeeded).idleSince, time)
     }
 
+    /// A call that waited for approval landed already, but it is not over.
+    func testAwayWhileAnApprovedCallRunsStartsThinkingAnew() {
+        let memory = PanelMemory()
+        func turn(_ state: ToolRowState) -> TurnActivity { working([call(1, .succeeded), call(2, state)]) }
+        let model = TurnPanelModel(
+            turn(.waitingForApproval), memory: memory, clock: { self.time }, automatic: false)
+        model.update(turn(.running))
+        time.addTimeInterval(180)
+        let back = TurnPanelModel(turn(.succeeded), memory: memory, clock: { self.time }, automatic: false)
+        XCTAssertEqual(back.idleSince, time)
+    }
+
+    func testAChatOpenedAgainKeepsItsPanelClosed() throws {
+        let memory = PanelMemory()
+        func open() throws -> TurnPanelModel {
+            let controller = TranscriptListController(request: { _ in }, motion: .instant, panels: memory)
+            controller.apply([reset(work(1...4, below: 4))])
+            return try XCTUnwrap(controller.panels[1])
+        }
+        let first = try open()
+        XCTAssertTrue(first.isOpen)
+        first.toggle()
+        XCTAssertFalse(try open().isOpen)
+    }
+
     /// Too short for a live view, but thinking starts after it all the same.
     func testThinkingStartsAfterAQuickCall() {
         let model = model(working([]))

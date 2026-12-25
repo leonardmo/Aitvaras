@@ -46,7 +46,7 @@ import uniffi.aitvaras_viewmodels.WindowRequest
 class FollowTest {
     @get:Rule val compose = createComposeRule()
 
-    private object None : RowActions {
+    internal object None : RowActions {
         override val panels = PanelMemory()
         override fun approve(card: String, forProject: Boolean) {}
         override fun deny(card: String) {}

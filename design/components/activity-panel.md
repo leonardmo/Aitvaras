@@ -215,8 +215,8 @@ are simply there. An action or bubble that is new while the chat is on screen
 animates in, once.
 
 While a turn runs, its chat remembers whether the panel is open or the pill,
-also when the user looks at other chats in between. The next turn starts open
-again.
+also when the user looks at other chats in between. The next turn starts as
+every turn does: open on the Mac, as the pill on the phone (`android.md`).
 
 ## Between actions: thinking
 

@@ -66,7 +66,12 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
         remember()
     }
 
-    private fun remember() = memory.idle(activity, idleSince.takeIf { live == null && waiting.isEmpty() })
+    private fun remember() {
+        // A call that waited for approval has landed and still runs.
+        val busy = live != null || waiting.isNotEmpty() ||
+            activity.entries.any { it.state == ToolRowState.RUNNING || it.state == ToolRowState.WAITING_FOR_APPROVAL }
+        memory.idle(activity, idleSince.takeIf { !busy })
+    }
 
     fun update(next: TurnActivity) {
         activity = next

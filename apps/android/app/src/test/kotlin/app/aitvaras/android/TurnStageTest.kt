@@ -127,6 +127,16 @@ class TurnStageTest {
         assertEquals(180_000L, TurnStage(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.SUCCEEDED)), memory) { time }.idleSince)
     }
 
+    /** A call that waited for approval landed already, but it is not over. */
+    @Test
+    fun awayWhileAnApprovedCallRunsStartsThinkingAnew() {
+        val memory = PanelMemory()
+        val stage = TurnStage(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.WAITING_FOR_APPROVAL)), memory) { time }
+        stage.update(turn(call(1, ToolRowState.SUCCEEDED), call(2)))
+        time = 180_000
+        assertEquals(180_000L, TurnStage(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.SUCCEEDED)), memory) { time }.idleSince)
+    }
+
     /** Too short for a live view, but thinking starts after it all the same. */
     @Test
     fun thinkingStartsAfterAQuickCall() {

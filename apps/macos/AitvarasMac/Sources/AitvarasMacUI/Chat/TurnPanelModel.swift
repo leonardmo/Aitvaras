@@ -99,7 +99,9 @@ final class TurnPanelModel {
 
     private func remember() {
         // A turn too small for a panel was never closed by the user.
+        // A call that waited for approval has landed and still runs.
         let idle = live == nil && waiting.isEmpty
+            && !activity.entries.contains { $0.state == .running || $0.state == .waitingForApproval }
         memory.keep(
             .init(isOpen: isOpen || !activity.panel, idleSince: idle ? idleSince : nil, calls: activity.calls),
             of: activity)
