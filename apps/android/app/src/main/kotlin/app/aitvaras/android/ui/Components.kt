@@ -122,7 +122,7 @@ fun ActiveCount(running: Int, waiting: Int) {
     if (running + waiting == 0) return
     val words = listOfNotNull("$waiting waiting".takeIf { waiting > 0 }, "$running running".takeIf { running > 0 }).joinToString(", ")
     val ground = if (waiting > 0) Modifier.background(T.Gradient.needsYou().diagonal(), CircleShape) else Modifier.background(T.Color.Fill.secondary(), CircleShape)
-    Box(ground.defaultMinSize(20.dp, 20.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+    Box(ground.defaultMinSize(T.Icon.frameMd, T.Icon.frameMd).padding(horizontal = T.Space.s), contentAlignment = Alignment.Center) {
         Text(
             "${running + waiting}", Modifier.clearAndSetSemantics { contentDescription = words },
             color = if (waiting > 0) T.Palette.Neutral.ink else T.Color.Text.secondary(), style = TypeRole.Caption.style(T.FontWeight.semibold),
@@ -150,7 +150,7 @@ enum class DotState(val label: String?) {
 /** An open proposal needs the user as much as a card does, and outlives the turn. A running turn that doesn't get on says so. */
 val ChatSummary.dot: DotState
     get() = if (proposalWaits) DotState.NeedsYou else when (state) {
-        ChatState.RUNNING -> if (stuck == null) DotState.Running else DotState.Stuck
+        ChatState.RUNNING -> if (this.stuck == null) DotState.Running else DotState.Stuck
         ChatState.NEEDS_YOU -> DotState.NeedsYou
         ChatState.FINISHED -> DotState.Finished
         ChatState.FAILED -> DotState.Failed
