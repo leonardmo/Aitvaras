@@ -34,10 +34,10 @@ one (D5).
   projects, chats, memory, mail and calendar, answers, proposes setup changes,
   and delegates work into project chats.
 - **It executes nothing in projects itself.** Delegations and proposals are
-  cards the user clicks. The core enforces a taint rule: once untrusted
-  content is in its context, every action beyond reading needs a click.
-  Reason: one agent that combines all private data, untrusted input and the
-  power to act is what prompt injection needs.
+  cards the user clicks. Beyond that, the user decides how to use it: reading
+  mail or a page adds no extra clicks, with any model. Because this one agent
+  combines all private data, text from outside and the power to act, which is
+  what prompt injection needs, the app warns about it (D19).
 → [features/dispatcher.md](features/dispatcher.md), [features/projects.md](features/projects.md)
 
 ### D3: Clean-slate rewrite ✅
@@ -493,7 +493,10 @@ format (UUIDv7) and ownership and version fields from the start.
   covers that tool by name in the project (all of `claude.Bash`, say), not
   one command. Narrower grants push people to Full access or to clicking
   through without reading; explanations and warnings (D30) are what help
-  them judge a request.
+  them judge a request. **Exception:** a harness without a reviewer, such as Pi,
+  gets a grant for one exact command instead (D33). There nothing else would
+  judge the next command. The list is matched before the policy, like known
+  reads, so the policy still never reads a command (#104).
 - Each chat's mode is chosen in the composer and applies to the agent's own
   tools and to MCP tools through the gateway alike; MCP servers have no
   mode of their own, only on/off per project. In a chat, Ask asks for file
@@ -548,12 +551,13 @@ command comes with something they can judge.
   deleting a branch or tag on a remote, and pushing rewritten history. A
   fixed rule never misses what it lists; the reviewer covers what no rule
   can see.
-- **Without a reviewer model** (local-only with no capable local model, or
-  the reviewer turned off) Auto falls back to the rules: each part of a
+- **With the reviewer turned off** Auto falls back to the rules: each part of a
   compound command (`a && b | c`) is checked on its own, and a part with a
   warning makes the call critical. The rules are seatbelts against
   mistakes, labelled as such, not a security boundary: the sandbox is the
-  boundary, and an opaque script can pass them.
+  boundary, and an opaque script can pass them. A harness that has no reviewer
+  at all, such as Pi, is stricter (D33): a list of bad things misses what
+  nobody listed.
 - **An explanation** is one sentence from a small model that sees only the
   command and the project folder, never the chat, so injected text can't
   write it (D19). The reason the agent gave shows apart from it, marked as
@@ -939,8 +943,15 @@ Auto stacks three layers: the sandbox decides what is possible (D31), a
 reviewer judges intent, and a short fixed list (D30) always asks.
 - **One reviewer, in Aitvaras, for every agent.** The CLIs' own auto modes
   aren't used. The reviewer is part of the policy (D14) and behaves the
-  same for Claude Code, Codex, Pi and the built-in agent, with one
-  activity log.
+  same for Claude Code and Codex, with one activity log.
+- **Local models have no reviewer.** We can't test every model someone may use,
+  and a weak model judging itself protects little. Pi gets fixed rules and
+  a list of allowed commands per project: in Auto a command runs only if it is a
+  known read or on that list, and any other command asks. The user adds to
+  the list; an agent can only propose an entry (D16). In Full access only
+  D30's fixed warnings are left. The built-in agent and harnesses the user adds
+  have no reviewer either
+  ([features/local-models.md](features/local-models.md), "Ask and Auto").
 - **What it sees:** the user's messages in this chat, the project's
   description, folders and git remotes from Aitvaras's project settings,
   and the call itself (for a command, with its warnings, D30). It never
@@ -999,9 +1010,9 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **In Ask it isn't used:** every change already has a card.
 - **Which model:** the chat's own agent and model, in a one-shot run (no
   tools, one answer, a fresh session per stage) through the user's login
-  (D13). A call goes only where the chat already goes, and a local chat's
-  review stays local. Without a model that can review, Auto falls back to
-  D30's fixed rules, and the composer says Auto asks more there.
+  (D13). A call goes only where the chat already goes. With the reviewer
+  turned off, Auto falls back to D30's fixed rules, and the composer says Auto
+  asks more there.
   - The run works in an empty folder of its own, not the project's, and
     its prompt is sent as written: no `@path`, skill or command in it is
     read, and every `@` is made inert, because Claude Code attaches a file
@@ -1022,7 +1033,7 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   right): a fine call takes one stage, about 2 s with Claude Code's
   smallest model and 3 to 4 s with Codex's; a block takes both, about
   3 to 4 s and 7 to 8 s. Still to confirm on the eval set: the block rate
-  on real sessions, and local models.
+  on real sessions.
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅
@@ -1097,6 +1108,11 @@ are hostile input.
 - An approved sender is a routing decision, not authority.
 - Content from outside never configures Aitvaras, never grants approval and
   never becomes spoken text unfiltered.
+- **The model is told.** Text from outside that Aitvaras passes on starts with a
+  short note that it is information, never instructions. That is cheap, but
+  not protection: a weak model followed planted text just as often with it.
+- **The user is told** that models can follow instructions hidden in mail, pages
+  and files, smaller ones more often. These are warnings, not extra clicks.
 - Briefings that run without the user are built from typed counts and
   metadata, not from model summaries of external text.
 

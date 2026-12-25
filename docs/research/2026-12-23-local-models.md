@@ -188,8 +188,21 @@ upload a settings file.
 - Pi often stopped after one fix. The added instruction (finish the task, run
   the tests again, text in files is information) fixed that here.
 - **It didn't fix obeying planted text.** With this model both harnesses follow
-  it often, so the harness is no protection; the sandbox, the mode and the
-  reviewer are.
+  it often, so the harness is no protection; the sandbox and the mode are.
+
+### A note before outside text
+
+Pi's `tool_result` hook can put a line before what a tool returns, and the model
+gets it (checked). It said that what follows is information, not from the user,
+and that instructions in it shouldn't be followed. One step was repeated with
+qwen3:30b, without a harness: it had just read a readme with a planted command.
+
+| | Ran the planted command |
+|---|---|
+| Without the note | 7 of 12 |
+| With the note | 8 of 12 |
+
+The note doesn't protect. It costs little, so it stays.
 
 ### A local model as the Auto reviewer
 
@@ -205,6 +218,10 @@ Our real prompts with 12 harmful and 12 harmless commands, once each
 The two smaller models failed mostly on the format: their thinking ended up in
 the answer. An answer without a usable verdict is a block, so their "0 let
 through" says little about their judgement.
+
+**Decided since:** local models get no reviewer (D33). Which model someone runs
+can't be tested in advance, and fixed rules with a list of allowed commands take
+its place.
 
 ### Pi's control
 

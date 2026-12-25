@@ -87,7 +87,8 @@ Every agent process starts through one place (`ProcessSpec` in
   files (`sandbox::git_protected`) in each writable project folder, a
   symlinked one at its target. Subfolders aren't searched: their
   repositories and CLI folders are ordinary work. In Auto the
-  reviewer (D33) watches writes there.
+  reviewer (D33) watches writes there; with Pi, which has none, a command that
+  isn't a known read or on the project's list asks.
 - **Package caches** (D31): cargo, npm, pnpm, Yarn, pip, uv, Go, Bundler,
   Gradle and Homebrew keep theirs in `<state>/caches/<project>`, set through
   their variables (`sandbox::CACHE_ENV`), and reach their registries

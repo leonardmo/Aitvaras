@@ -273,7 +273,8 @@ issues from that app that are still wanted.
 - **New chats** start with the agent, model, effort and mode last chosen in
   that project on this device, unless the project page fixes them. A project
   without a choice uses the defaults in Settings → Chats; the mode there is
-  Auto until it's changed.
+  Auto until it's changed. On Pi it is Ask
+  ([local-models.md](local-models.md), "Ask and Auto").
 - **The mode is saved per chat:** Ask / Auto / Full access (D14), the same
   modes as everywhere in the app; Plan is a separate toggle (#133). The mode
   covers the agent's own tools and MCP tools alike. Ask and Auto switch from
@@ -541,7 +542,9 @@ while it runs.
   For an agent's tool, Always allow covers that tool by name in the project
   (all of `claude.Bash`, say), not one command: CLIs don't describe their
   tools, and narrower grants push people to full access or to clicking
-  through without reading. Plain-language explanations and warnings on
+  through without reading. On Pi, which has no reviewer, it covers the one
+  command shown ([local-models.md](local-models.md), "Ask and Auto").
+  Plain-language explanations and warnings on
   commands are what help people judge a request (D30, #126).
 - **Command warnings** (D30) come from fixed rules in the core
   (`aitvaras-commands`) that parse the command as a shell would, so
@@ -555,7 +558,8 @@ while it runs.
     machine itself don't count as sending data out. A script's contents, or
     a command a program only builds while running, can't be seen.
   - They only inform. In Auto they go to the reviewer (D33); alone they ask
-    only for D30's fixed list, or when there is no reviewer model. The
+    only for D30's fixed list, or when the reviewer is turned off. On Pi a
+    command with a warning can only be allowed once. The
     one-sentence explanation isn't built yet (#126).
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They

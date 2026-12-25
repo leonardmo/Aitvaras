@@ -21,7 +21,7 @@ One level below the decisions: how each feature behaves. Issues link here.
 
 | Doc | Covers |
 |---|---|
-| [features/dispatcher.md](features/dispatcher.md) | the Aitvaras chat: cross-project reading, delegation, proposals, taint rule |
+| [features/dispatcher.md](features/dispatcher.md) | the Aitvaras chat: cross-project reading, delegation, proposals, warnings |
 | [features/chat.md](features/chat.md) | transcript, sidebar, composer, cards, queue, stop/continue, compaction, find, git and forge, looping chats |
 | [features/agents.md](features/agents.md) | agent list, capability tables, profiles, background jobs, model router, MCP gateway |
 | [features/local-models.md](features/local-models.md) | local models: harnesses, model access, engines, web search |

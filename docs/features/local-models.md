@@ -1,6 +1,6 @@
 # Local models
 
-Decisions: D4, D7, D12, D14, D15, D17, D19, D31, D32, D33, D36. Of this,
+Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
 only page reading is built. The comparison of harnesses, the measurements and
 the attacks tried are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
@@ -28,7 +28,7 @@ Aitvaras's own agent interface sets the features, not a harness's protocol.
 | Ask before every call | yes (ask rules) | yes (`untrusted`) | not by itself; our gate in Pi asks, reads and MCP included | adapter, plus a test that tries every tool |
 | The model learns why a call was denied | yes | yes | yes, in our words | |
 | Ask / Auto / Full access | core | core | core | |
-| Auto reviewer (D33) | chat's own model | chat's own model | needs a plain model call | core |
+| Auto reviewer (D33) | chat's own model | chat's own model | none: fixed rules and a list of allowed commands | core |
 | Command warnings and known reads (D30) | core | core | core; the gate gets the full command | |
 | Sandbox (D31) | yes | yes | runs in a simple one on the Mac; our real profile and Linux not tried | adapter |
 | Plan mode | native | generic | generic | core (#133) |
@@ -96,11 +96,58 @@ facts more often. The app offers them for work that fits and doesn't hide it.
   Aitvaras chat isn't available in local-only mode until then, unless Pi's tool
   lockdown, which looks possible, proves itself first (#510).
 
+### Ask and Auto
+
+Local models have no reviewer (D33): we can't test every model, and a weak one
+judging itself protects little. Fixed rules and a list the user fills take its
+place. This goes by the harness: Pi, and later the built-in agent and
+harnesses the user adds. Claude Code and Codex stay as they are.
+
+**Proposal** for the details:
+
+| | Ask | Auto |
+|---|---|---|
+| Reads, and commands that only read (D30's parser) | run | run |
+| Edits in the project | ask | run |
+| Commands on the project's list | run | run |
+| Any other command | asks | asks |
+| Web searches and ordinary pages | ask | run |
+| An address that looks like it carries data (`address.rs`) | asks | asks |
+| Saving memories (D20, can be undone) | asks | runs |
+| Other changes, MCP tools included | ask, or a grant for that tool | the same |
+
+- **Ask is the default for new chats on Pi,** whatever the default for other
+  agents is. A mode the project fixes still counts, and so does the last one
+  chosen in a chat on Pi, but not one chosen with another agent.
+- **Auto asks more here** than with a reviewer, and the mode menu says so. D30's
+  fallback would let every command without a warning run. A list of bad things
+  misses what nobody listed.
+
+**The list of allowed commands**
+- The card offers "Always allow `npm test`" in place of "Always allow in this
+  project", with the command exactly as it is stored. Settings → Permissions
+  shows and removes entries. Like other grants it belongs to the project.
+- **An entry is one exact command:** the same program and arguments in the same
+  order, run in the chat's folder. `npm test -- --watch` is another command, and
+  `cd other && npm test` asks.
+- **Each part of a compound command** (`&&`, `||`, `;`, `|`, a new line) must be
+  a known read or on the list by itself. The card offers no entry for the whole.
+- **Never matched:** substitutions, variables, globs, assignments in front
+  (`PATH=. npm test`), here-documents, functions, redirects to a file, a program
+  named by path, and anything the parser can't read.
+- **A command with a D30 warning** can only be allowed once. If an entry gets a
+  warning later through a new rule, it asks again.
+- **Only the user adds an entry,** by the card or in Settings. An agent can
+  propose one (D16); a page, file or chat can't.
+- **What the list isn't:** `npm test` runs project files, and the agent can
+  change those. So a listed command can still run anything that is possible
+  inside the sandbox. The sandbox is the boundary; Settings and the card say so.
+
 ### Full access
 
 - **With Pi it stops the questions and keeps the sandbox.** A weaker model makes
-  more mistakes, and the sandbox is what limits them. The reviewer still warns
-  (D33).
+  more mistakes, and the sandbox is what limits them. Only the fixed warnings
+  (D30) are left, on the command's row and in the activity log.
 - **This goes by the harness,** not by whether the model counts as local. A
   server the user hasn't confirmed counts as cloud, and Pi still keeps the
   sandbox.
@@ -108,10 +155,31 @@ facts more often. The app offers them for work that fits and doesn't hide it.
   outside the sandbox (D31), proposals, and the few other hard rules.
 - **Leaving the sandbox is a separate choice** in the same menu, with a warning
   that says what the agent can then reach. Only the user can make it, in a chat
-  they started, and the chat header says so. **Proposal:** it is offered only
+  they started, and the chat header says so. It is offered only
   together with Full access and ends with it. When a chat in Full access changes
   between Pi and another agent, it goes back to its previous mode, so that
   nobody leaves the sandbox by picking a model.
+
+### Warnings
+
+The app tells the user what can go wrong, without extra clicks while working.
+**Proposal** for where:
+
+- **Once, when a local model is first used:** models can follow instructions
+  hidden in web pages, mails and files, and smaller ones do it more often.
+- **A short permanent line** at Auto and at Full access in the mode menu of a
+  chat on Pi.
+- **A confirmation** when choosing Full access, and a stronger one for leaving
+  the sandbox.
+
+The texts don't say that only local models have this problem, and don't call Ask
+safe: a card helps only if it is read.
+
+**The model gets a note too** (D19). Page reading and memories already start
+with one. The same goes before search results, mail and MCP results in the
+gateway, for every agent, and before file contents and command output through
+Pi's `tool_result` hook. It is cheap, but it doesn't count as protection: in our
+check a weak model followed planted text as often with it as without.
 
 ### How Pi is held to the policy
 
@@ -172,7 +240,7 @@ run commands as well. So Aitvaras decides what each launch loads:
     turn could write;
   - before Pi opens one, Aitvaras checks that it names the chat's folder.
     If not, the chat starts a new session with the catch-up;
-  - the reviewer and the transcript use Aitvaras's own record, never this file.
+  - the transcript is Aitvaras's own record, never this file.
 - **Offline:** Pi starts with `--offline`, never updates itself, and sharing and
   bug reports aren't used.
 
@@ -204,10 +272,10 @@ run commands as well. So Aitvaras decides what each launch loads:
   pins version and hash, and opens a PR. The PR
   runs the gate, loading and offline tests against the new version. A
   security fix in Pi gets an Aitvaras patch release.
-- **Pi's releases have no build attestation** (checked for the Mac archive of
-  1.11.0), so the hash only says that the file is the one we tested, not that it
-  was built from the public source. #512 settles whether we take that file or
-  build Pi from the tagged source ourselves.
+- **We ship Pi's official release file, pinned by its hash.** Its releases have
+  no build attestation (checked for the Mac archive of 1.11.0), so the hash only
+  says that the file is the one we tested, not that it was built from the public
+  source.
 - **Never straight from Pi's site:** a new version could load something new or
   skip the gate for some call.
 - **An engine** isn't bundled. One click downloads the
@@ -245,21 +313,7 @@ run commands as well. So Aitvaras decides what each launch loads:
   A public address is always cloud, whatever it calls itself.
 - **The context size is read, never assumed.** A model with less than 32k
   usable tokens isn't offered for coding chats.
-- **One queue per model.** The reviewer goes first, because a chat waits for it
-  and a late verdict means a card, or in Full access no warning. Then the user's
-  chats, then background jobs.
-- **The Auto reviewer** (D33) asks the same local model, without a harness.
-  - It never sees the agent's text or tool results, so what a page or file says
-    doesn't reach it directly. It does see the command, which an agent that
-    follows planted text may have written.
-  - The adapter separates the model's thinking from its answer. Most failures of
-    the smaller models in our check came from mixing the two.
-  - **Proposal:** a local model reviews only if it passes our reviewer check.
-    With a weaker one, every call the reviewer would judge is a card in Auto,
-    and the composer says so. This is stricter than D33's fallback to the fixed
-    rules. In Full access there are then only the fixed rules' warnings.
-    Otherwise a weak model blocks nearly everything, and each block costs a
-    minute.
+- **One queue per model.** The user's chats go first, then background jobs.
 
 ### Engines
 
@@ -294,11 +348,11 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **Local-only mode leaves both on:** it is about models and agents, not about
   the internet. The switch says so, and that a search sends its words to the
   search service. Web access has its own off switch.
-- **Reading the web adds no questions** in project chats. The Aitvaras chat
-  keeps its own rule (D2). No extra cards or limits follow after a chat has read
+- **Reading the web adds no questions,** also not in the Aitvaras chat (D2). No
+  extra cards or limits follow after a chat has read
   a page or a file. What a command may then do is decided as always: by the
-  sandbox, the mode and the reviewer. Weaker models do follow planted
-  instructions at times (research note), and these three are what holds then.
+  sandbox, the mode and the rules above. Weaker models do follow planted
+  instructions at times (research note), and these are what holds then.
 - **Sensitive memories and the web:** a local chat with web access starts
   without sensitive memories, because it could put one into a search or an
   address.
@@ -315,12 +369,12 @@ run commands as well. So Aitvaras decides what each launch loads:
 
 A chat that has received a sensitive memory may repeat it in any message, title
 or summary. Sensitive memories never reach a cloud model (D20), so neither does
-such a chat. It is **restricted**, with or without web access. **Proposal:** so
-is a chat on a local model that saves a sensitive memory or flags one, because
-the user's own words about it are in the chat.
+such a chat. It is **restricted**, with or without web access. So is a chat on a
+local model that saves a sensitive memory or flags one, because the user's own
+words about it are in the chat.
 
 **The rule:** no text of a restricted chat reaches a model that counts as cloud,
-whichever way it would get there. **Proposal** for how:
+whichever way it would get there:
 
 - **Its own model:** a cloud model can't be picked there. The app offers a new
   chat without a handover. This is checked at every send too, for a switch that
@@ -329,7 +383,7 @@ whichever way it would get there. **Proposal** for how:
   Aitvaras chat: lists, search, reading, messages from it and briefs. The agent
   sees only that there is a hidden chat. Local agents see the same in lists,
   until they read the chat, so that a title alone doesn't restrict theirs.
-- **Jobs about it** (title, summary, reviewer, memory) use a local model.
+- **Jobs about it** (title, summary, memory) use a local model.
 - **It passes on.** A chat that gets text of a restricted one is restricted too:
   Continue Here, a fork, a Move, reading it, a message or a brief from it. If
   that chat has web access and no yes yet, the user is asked the same question
