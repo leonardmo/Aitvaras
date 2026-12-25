@@ -456,13 +456,15 @@ impl Transport for ProcessTransport {
     }
 
     async fn close(&self) {
-        self.stdin.lock().await.take();
-        let mut child = self.child.lock().await;
-        if child.try_wait().ok().flatten().is_none() {
-            // The whole process group: commands the agent left running end
-            // with it.
-            let _ = child.kill().await;
+        {
+            // Before its input closes: an agent that ended by itself could
+            // leave commands behind.
+            let mut child = self.child.lock().await;
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill().await;
+            }
         }
+        self.stdin.lock().await.take();
     }
 
     async fn exit_code(&self) -> Option<i32> {

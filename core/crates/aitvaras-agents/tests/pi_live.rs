@@ -656,6 +656,28 @@ async fn full_access_stays_in_the_sandbox() {
     pi.end().await;
 }
 
+/// Pi gives every command a session of its own. One left running in the
+/// background ends with the launch all the same.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi"]
+async fn nothing_a_command_left_running_outlives_the_launch() {
+    let world = World::new();
+    let left = "(while sleep 0.05; do echo >> beat; done) >/dev/null 2>&1 & \
+                until test -s beat; do sleep 0.05; done";
+    let mut pi = world
+        .start(PermissionPolicy::FullAccess, vec![bash(left)])
+        .await;
+    assert!(pi.turn(true).await.is_empty());
+    let beat = || std::fs::metadata(world.project.join("beat")).unwrap().len();
+    let before = beat();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(beat() > before, "it runs on after its call");
+    pi.end().await;
+    let after = beat();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(beat(), after, "it outlived the launch");
+}
+
 /// Stop with a card open, during a command and during an answer, and right
 /// after Send: nothing goes on, and the next message works.
 #[tokio::test(flavor = "multi_thread")]

@@ -11,7 +11,7 @@ use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_agents::pi::{PiAdapter, usable_session};
 use aitvaras_agents::{
     Agent, AgentError, AgentEvent, Answer, FailureKind, InputId, PermissionPolicy, RequestId,
-    SessionStart, TurnInput, TurnOutcome,
+    SessionStart, ToolStatus, TurnInput, TurnOutcome,
 };
 use aitvaras_testkit::Sink;
 use aitvaras_testkit::record::pi_access;
@@ -419,5 +419,111 @@ fn a_session_that_isnt_the_chats_is_never_opened() {
     // And a name that isn't one.
     for id in ["", "../x", "a/b", "*", &"a".repeat(65)] {
         assert!(usable_session(dir.path(), cwd, id).is_none(), "{id}");
+    }
+}
+
+/// Pi compacts a full conversation before it answers a message, which a
+/// slow model can take minutes for. The message is on its way meanwhile,
+/// and Stop works.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_waits_for_a_compaction_isnt_lost() {
+    for stop in [false, true] {
+        let sink = Arc::new(Sink::new(|frame| {
+            let data = match frame["type"].as_str() {
+                Some("get_state") => json!({ "sessionId": "abc-1",
+                    "model": { "provider": "aitvaras", "id": "scripted:1b" } }),
+                Some("get_fork_messages") => json!({ "messages": [] }),
+                Some("get_commands") => json!({ "commands": [] }),
+                Some("prompt") => {
+                    return vec![json!({ "type": "compaction_start", "reason": "threshold" })];
+                }
+                _ => json!({}),
+            };
+            let mut answers = vec![
+                json!({ "type": "response", "id": frame["id"], "success": true, "data": data }),
+            ];
+            if frame["type"] == "get_state" {
+                answers.push(report(CWD));
+            }
+            answers
+        }));
+        let agent = adapter(&sink, PermissionPolicy::Auto);
+        agent.start(SessionStart::New).await.unwrap();
+        let input = InputId(uuid::Uuid::from_u128(1));
+        agent.send(TurnInput::text(input, "Go on.")).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        if stop {
+            agent.interrupt().await.unwrap();
+        }
+        let prompt = sink
+            .sent()
+            .into_iter()
+            .find(|f| f["type"] == "prompt")
+            .unwrap();
+        for frame in [
+            json!({ "type": "compaction_end", "reason": "threshold", "result": { "tokensBefore": 9 } }),
+            json!({ "type": "response", "id": prompt["id"], "success": !stop, "data": { "disposition": "started" } }),
+        ] {
+            sink.push(frame);
+        }
+        if !stop {
+            sink.push(json!({ "type": "agent_start" }));
+            sink.push(json!({ "type": "message_start", "message": { "role": "user", "content": "Go on." } }));
+            sink.push(json!({ "type": "agent_settled" }));
+        }
+        let events = events(&agent).await;
+        let started = |event: &&AgentEvent| matches!(event, AgentEvent::TurnStarted { .. });
+        assert_eq!(events.iter().filter(started).count(), 1, "{events:?}");
+        let accepted = events.contains(&AgentEvent::InputAccepted { input });
+        assert_eq!(accepted, !stop);
+        let ended = events.iter().find_map(|event| match event {
+            AgentEvent::TurnEnded { outcome, .. } => Some(outcome.clone()),
+            _ => None,
+        });
+        let expected = if stop {
+            TurnOutcome::Interrupted
+        } else {
+            TurnOutcome::Completed
+        };
+        assert_eq!(ended, Some(expected));
+    }
+}
+
+/// Some model servers send calls without IDs, so two calls of one message
+/// can have the same. Only the first runs, and the launch goes on. Its
+/// answer covers one run.
+#[tokio::test(start_paused = true)]
+async fn a_second_call_with_the_same_id_is_denied() {
+    let ls = || json!({ "command": "ls" });
+    let twins = vec![
+        started("", "bash"),
+        question(1, "", "bash", ls()),
+        started("", "bash"),
+        question(2, "", "bash", json!({ "command": "rm -rf ." })),
+    ];
+    for (twin_ran, first) in [(false, true), (false, false), (true, true)] {
+        let mut turn = twins.clone();
+        let ends = [ended("", "bash", true), ended("", "bash", twin_ran)];
+        turn.extend(ends.iter().cloned());
+        if !first {
+            let at = turn.len();
+            turn.swap(at - 1, at - 2);
+        }
+        turn.push(json!({ "type": "agent_settled" }));
+        let sink = pi(turn);
+        let agent = running(&sink, PermissionPolicy::FullAccess).await;
+        let events = events(&agent).await;
+        let answers = verdicts(&sink);
+        assert_eq!(answers[0].1["allow"], true);
+        assert!(answers[1].1["allow"].is_null(), "{answers:?}");
+        assert_eq!(ends_launch(&events), twin_ran);
+        let finished: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolFinished { status, .. } => Some(status.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(finished, [ToolStatus::Succeeded]);
     }
 }

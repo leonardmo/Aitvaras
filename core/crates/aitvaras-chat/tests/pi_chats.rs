@@ -292,3 +292,44 @@ async fn a_session_that_cant_be_opened_is_replaced_with_a_catch_up() {
     };
     assert_eq!(fake.starts.lock().unwrap()[2], resumed);
 }
+
+/// Full access stays in the sandbox on Pi, but a choice into or out of it
+/// during a turn still waits for the turn's end: the running turn keeps
+/// its mode, and the chat never shows one it isn't in.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_changes_at_the_end_of_a_turn() {
+    let (s, fake, chat) = start(PI, Some(Mode::Ask)).await;
+    let mut pi = fake.latest();
+    for (text, now, next) in [
+        ("two", Mode::Ask, Mode::FullAccess),
+        ("three", Mode::FullAccess, Mode::Ask),
+    ] {
+        s.service.set_mode(chat, next).await.unwrap();
+        let record = s.chat(chat);
+        assert_eq!((record.mode, record.mode_next), (now, Some(next)));
+        pi.end_turn();
+        s.wait_until("the choice to apply", |s| {
+            let record = s.chat(chat);
+            ((record.mode, record.mode_next) == (next, None)).then_some(())
+        })
+        .await;
+        s.service.send(chat, text).await.unwrap();
+        pi = has(&fake, text).await;
+    }
+    // Also with another agent picked for the next message.
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    let record = s.chat(chat);
+    let modes = (record.mode, record.mode_next);
+    assert_eq!(modes, (Mode::Ask, Some(Mode::FullAccess)));
+}
+
+/// What Pi kept of a chat goes with the chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_chats_sessions_go_with_it() {
+    let (s, fake, chat) = start(PI, None).await;
+    end(&s, chat, &fake.latest(), "one").await;
+    assert!(fake.forgotten.lock().unwrap().is_empty());
+    s.service.delete(chat).await.unwrap();
+    assert_eq!(*fake.forgotten.lock().unwrap(), [chat]);
+}

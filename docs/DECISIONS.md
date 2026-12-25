@@ -713,7 +713,11 @@ command comes with something they can judge.
   link. A CLI's cache folder that is reached through a link isn't writable.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
-  background ends too, inside the sandbox or outside it.
+  background ends too, inside the sandbox or outside it. A command can
+  leave that group (Pi gives each one its own). Those end too: in the
+  sandbox on Linux through its PID namespace, on macOS when Aitvaras ends
+  the launch. Known gaps: on macOS after a crash of the agent, and on Linux
+  outside the sandbox.
 - **Network goes through a proxy.** Each launch gets its own `CONNECT`
   proxy on loopback, and the sandbox reaches nothing else (no DNS, no UDP,
   no other port). It tunnels to the provider's hosts plus the preset's;

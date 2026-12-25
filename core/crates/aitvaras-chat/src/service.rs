@@ -1874,10 +1874,10 @@ impl ChatService {
 
     /// The user chose a mode for the chat (Ask / Auto / Full access). It
     /// applies from the next turn; a running turn keeps its mode. New chats
-    /// in the project start in it. Into or out of Full access moves the
-    /// sandbox: while a turn runs the choice waits for its end
-    /// (`apply_next_mode`); in an idle chat, leaving ends the agent outside
-    /// the sandbox at once.
+    /// in the project start in it. While a turn runs, a choice into or out
+    /// of Full access waits for its end (`apply_next_mode`), whether or not
+    /// the agent leaves the sandbox in it; in an idle chat, leaving ends an
+    /// agent outside the sandbox at once.
     pub async fn set_mode(&self, chat: ChatId, mode: Mode) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
@@ -1889,11 +1889,12 @@ impl ChatService {
             return Err(ChatError::Moving);
         }
         let sandboxed_then = record.sandboxed_in(mode);
+        let full = (record.mode == Mode::FullAccess, mode == Mode::FullAccess);
         // A message held by the handover card was sent in the old mode and
         // runs in it: not at the card, not while its summary is written
         // and not after that failed does Full access start. Nothing is
         // stored, so no composer promises it.
-        if record.sandboxed() && !sandboxed_then && self.held_for_handover(&record).await? {
+        if full == (false, true) && self.held_for_handover(&record).await? {
             return Err(ChatError::Invalid(
                 "Answer the card first. Full access can start once the waiting message has been sent."
                     .into(),
@@ -1902,11 +1903,10 @@ impl ChatService {
         // At its handover card the chat waits with no turn running: leaving
         // Full access applies at once there, as in an idle chat.
         let turn_runs = record.status.is_active() && !self.waits_at_card(&session, &record).await;
-        if turn_runs && record.sandboxed() != sandboxed_then {
-            // Into or out of Full access moves the sandbox, which the
-            // running turn can't: the choice is kept and applies when the
-            // turn has ended (`apply_next_mode`), whatever the app does
-            // meanwhile.
+        if turn_runs && (full.0 != full.1 || record.sandboxed() != sandboxed_then) {
+            // The running turn keeps its mode and can't move the sandbox:
+            // the choice is kept and applies when the turn has ended
+            // (`apply_next_mode`), whatever the app does meanwhile.
             self.store
                 .write(move |ctx| chats::set_mode_next(ctx, chat, Some(mode)))
                 .await?;
@@ -2137,6 +2137,7 @@ impl ChatService {
             self.release_moved_worktree(chat).await;
             let attachments = self.attachments().clone();
             let _ = blocking(move || attachments.remove_chat(chat)).await;
+            self.launcher.forget_chat(chat).await;
         }
         Ok(committed)
     }
@@ -2182,6 +2183,7 @@ impl ChatService {
         // removed at the next start (`recover`).
         let attachments = self.attachments().clone();
         let _ = tokio::task::spawn_blocking(move || attachments.remove_chat(chat)).await;
+        self.launcher.forget_chat(chat).await;
         self.discard_attachments(drafted).await;
         Ok(())
     }

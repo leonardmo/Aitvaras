@@ -143,6 +143,10 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         true
     }
 
+    /// The chat is gone from this device, and so is what the launcher kept
+    /// for it: Pi's sessions.
+    async fn forget_chat(&self, _chat: ChatId) {}
+
     /// How to start the Auto reviewer (D33) for a chat on `backend` that
     /// runs `model` (empty: the CLI's default): a one-shot run of the same
     /// agent, account and model, so a review goes only where the chat
@@ -173,9 +177,11 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
 /// Where chats on Pi get their model.
 #[async_trait]
 pub trait LocalModels: Send + Sync + std::fmt::Debug {
-    /// How one launch reaches `model`, with a token of its own. The error
-    /// says why it can't, in words for the chat.
-    async fn access(&self, model: &str) -> Result<ModelAccess, String>;
+    /// How one launch reaches `model`, with a token of its own. One that
+    /// isn't `sandboxed` has no proxy, so it needs a
+    /// [`ModelAccess::base_url`]. The error says why it can't, in words for
+    /// the chat.
+    async fn access(&self, model: &str, sandboxed: bool) -> Result<ModelAccess, String>;
 }
 
 /// Pi on this device.
@@ -373,6 +379,16 @@ impl CliLauncher {
 
 #[async_trait]
 impl Launcher for CliLauncher {
+    async fn forget_chat(&self, chat: ChatId) {
+        let Some(home) = self.home.clone() else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            launch::forget_pi_sessions(&home, &chat.to_string())
+        })
+        .await;
+    }
+
     async fn cli_version(&self, kind: AgentKind) -> Option<String> {
         let program = self.program(kind).ok()?;
         let spec = LaunchSpec::new(self.home.clone().unwrap_or_default(), self.profile.clone());
@@ -755,7 +771,12 @@ impl CliLauncher {
             let chat = chat.ok_or_else(|| LaunchError::Failed("Pi only runs chats".into()))?;
             spec.profile = self.pi_profile(chat.chat, mode)?;
             let model = spec.model.as_deref().unwrap_or_default();
-            spec.model_access = Some(pi.models.access(model).await.map_err(LaunchError::Failed)?);
+            spec.model_access = Some(
+                pi.models
+                    .access(model, mode.sandboxed())
+                    .await
+                    .map_err(LaunchError::Failed)?,
+            );
         }
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
@@ -1744,12 +1765,14 @@ mod mode_tests {
     }
 
     /// Where the tests' local models are.
+    #[cfg(target_os = "macos")]
     #[derive(Debug)]
     struct Models;
 
+    #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
-        async fn access(&self, model: &str) -> Result<ModelAccess, String> {
+        async fn access(&self, model: &str, _sandboxed: bool) -> Result<ModelAccess, String> {
             if model != "small:1b" {
                 return Err(format!("There is no model {model:?}."));
             }
@@ -1764,6 +1787,7 @@ mod mode_tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn pi_chat(model: &str) -> ChatLaunch {
         ChatLaunch {
             instructions: String::new(),
@@ -1877,8 +1901,14 @@ mod mode_tests {
             let found = launcher.can_resume(AgentKind::Pi, &project, mode, chat, "0199-ab");
             assert_eq!(found.await, usable);
         }
+        let other = home.join(launch::PI_HOME).join("another/sandbox");
+        std::fs::create_dir_all(&other).unwrap();
         let elsewhere = launcher.can_resume(AgentKind::Pi, &root, inside, chat, "0199-ab");
         assert!(!elsewhere.await, "another folder");
+
+        launcher.forget_chat(chat).await;
+        assert!(!sessions.exists());
+        assert!(other.exists(), "only its own");
     }
 
     /// A resumed Codex thread hears which note counts now: it may have

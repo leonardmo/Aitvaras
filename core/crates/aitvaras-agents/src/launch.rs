@@ -138,14 +138,29 @@ pub const PI_HOME: &str = ".aitvaras/pi";
 /// or outside the sandbox, made if missing, only for this user. Sessions a
 /// sandboxed command could have written are never opened outside.
 pub fn pi_sessions(home: &Path, chat: &str, sandboxed: bool) -> std::io::Result<PathBuf> {
-    let plain = !chat.is_empty() && chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    if !plain {
+    if !plain_chat(chat) {
         return Err(std::io::Error::other("the chat's name isn't plain"));
     }
     let place = if sandboxed { "sandbox" } else { "outside" };
     let dir = home.join(PI_HOME).join(chat).join(place);
     ensure_account_home(&dir)?;
     Ok(dir)
+}
+
+/// Removes every Pi session of `chat`, which is gone. Links in there are
+/// removed, not followed.
+pub fn forget_pi_sessions(home: &Path, chat: &str) -> std::io::Result<()> {
+    if !plain_chat(chat) {
+        return Err(std::io::Error::other("the chat's name isn't plain"));
+    }
+    match std::fs::remove_dir_all(home.join(PI_HOME).join(chat)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn plain_chat(chat: &str) -> bool {
+    !chat.is_empty() && chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// The CLI home of the account `own` (letters and digits) of `kind`.

@@ -718,6 +718,7 @@ impl Agent for PiAdapter {
                 added: added as u64,
                 taken: false,
                 stopped: false,
+                waits: false,
             });
             Some(p.begin())
         });
@@ -864,6 +865,7 @@ impl PiAdapter {
                         added: IMPLEMENT_PLAN.len() as u64,
                         taken: false,
                         stopped: false,
+                        waits: false,
                     });
                 });
                 self.link.emit([resolved]);
@@ -895,6 +897,9 @@ struct Pending {
     taken: bool,
     /// Stopped before Pi took it: what it starts is stopped again.
     stopped: bool,
+    /// Pi compacts the conversation before it takes the message. That can
+    /// take minutes, so its sender doesn't wait for Pi's answer any more.
+    waits: bool,
 }
 
 #[derive(Debug, Default)]
@@ -908,7 +913,9 @@ struct Turn {
     compaction: Option<String>,
 }
 
-/// One tool call Pi announced.
+/// One tool call Pi announced. A model server that sends no call IDs makes
+/// several calls of a message share one: the first the gate asks about can
+/// be allowed, once, and any other is denied.
 #[derive(Debug)]
 struct Call {
     tool: String,
@@ -917,6 +924,10 @@ struct Call {
     denied: Option<String>,
     /// What has been shown of its output.
     shown: String,
+    /// The announced calls with this ID that haven't ended.
+    open: u32,
+    /// Its end has been reported.
+    finished: bool,
 }
 
 #[derive(Debug)]
@@ -1099,7 +1110,13 @@ impl PiProtocol {
             .any(|open| open.as_deref() == Some(id));
         if !running || !announced || asked_already {
             // Not `decide`: this must not change an answer already given.
-            let frame = verdict(question, id, Some("The call isn't running any more."));
+            let twin = running && self.calls.get(id).is_some_and(|call| call.open > 1);
+            let reason = if twin {
+                "Another call of the same message has this call's ID. Make this call again, alone."
+            } else {
+                "The call isn't running any more."
+            };
+            let frame = verdict(question, id, Some(reason));
             out.frames.push(frame);
             return;
         }
@@ -1191,7 +1208,25 @@ impl PiProtocol {
         }
         // `handled`: Pi ran it as a command of its own, so the model didn't
         // get it.
-        let result = if succeeded && disposition != "handled" {
+        let refused = !succeeded || disposition == "handled";
+        if refused && let Some(at) = self.pending.iter().position(|p| p.prompt == id && p.waits) {
+            // Nobody waits for this answer: the turn itself says it.
+            let stopped = self.pending.remove(at).stopped;
+            let unused = self
+                .turn
+                .as_ref()
+                .is_some_and(|turn| turn.accepted.is_empty() && turn.compaction.is_none());
+            if unused && self.pending.is_empty() {
+                let outcome = if stopped {
+                    TurnOutcome::Interrupted
+                } else {
+                    TurnOutcome::Failed(failure_kind(&frame["error"]))
+                };
+                self.finish_turn(outcome, out);
+            }
+            return;
+        }
+        let result = if !refused {
             Ok(frame["data"].clone())
         } else {
             Err(frame["error"].clone())
@@ -1307,8 +1342,32 @@ impl PiProtocol {
         // Pi times what it runs. A call it rejected itself (an unknown
         // tool, broken input), one the gate blocked and one stopped before
         // it began have no time.
-        if (!failed || !frame["durationMs"].is_null()) && !self.passed(id, out) {
+        let ran = !failed || !frame["durationMs"].is_null();
+        if ran && !self.passed(id, out) {
             return;
+        }
+        let Some(call) = self.calls.get_mut(id) else {
+            return;
+        };
+        if ran && call.finished {
+            // One answer, two runs.
+            self.end_launch(out);
+            return;
+        }
+        call.open = call.open.saturating_sub(1);
+        let last = call.open == 0;
+        let reported = call.finished;
+        call.finished = reported || ran || last;
+        if reported || !call.finished {
+            // Another call with this ID, which didn't run.
+            if last {
+                self.calls.remove(id);
+            }
+            return;
+        }
+        let denied = call.denied.clone();
+        if last {
+            self.calls.remove(id);
         }
         // One that ended while its question was open.
         let open: Vec<String> = self
@@ -1323,13 +1382,10 @@ impl PiProtocol {
                 id: RequestId(question),
             });
         }
-        let Some(call) = self.calls.remove(id) else {
-            return;
-        };
         if let Some(turn) = &mut self.turn {
             turn.after_tool = true;
         }
-        let status = match call.denied {
+        let status = match denied {
             Some(reason) => ToolStatus::Denied { reason },
             None if failed => ToolStatus::Failed,
             None => ToolStatus::Succeeded,
@@ -1424,6 +1480,10 @@ impl PiProtocol {
                 else {
                     return;
                 };
+                if let Some(call) = self.calls.get_mut(id) {
+                    call.open += 1;
+                    return;
+                }
                 self.calls.insert(
                     id.to_owned(),
                     Call {
@@ -1431,6 +1491,8 @@ impl PiProtocol {
                         allowed: false,
                         denied: None,
                         shown: String::new(),
+                        open: 1,
+                        finished: false,
                     },
                 );
                 out.events.push(AgentEvent::ToolStarted {
@@ -1447,7 +1509,14 @@ impl PiProtocol {
                     _ => RetryCause::Provider,
                 },
             }),
-            "compaction_start" => out.events.push(AgentEvent::Compacting { running: true }),
+            "compaction_start" => {
+                for pending in self.pending.iter_mut().filter(|pending| !pending.taken) {
+                    pending.waits = true;
+                    out.responses
+                        .push((pending.prompt.clone(), Ok(Value::Null)));
+                }
+                out.events.push(AgentEvent::Compacting { running: true });
+            }
             "compaction_end" => out.events.push(match &frame["result"] {
                 Value::Object(result) => AgentEvent::Compacted {
                     trigger: if frame["reason"] == "manual" {
@@ -1531,5 +1600,137 @@ fn failure_kind(message: &Value) -> FailureKind {
         FailureKind::Offline
     } else {
         FailureKind::Provider
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::launch::{LaunchToken, Profile};
+
+    fn spec(sessions: &Path) -> LaunchSpec {
+        let mut spec = LaunchSpec::new(sessions, Profile::default_home("default"));
+        spec.profile.home = Some(sessions.to_path_buf());
+        spec.model_access = Some(ModelAccess {
+            base_url: None,
+            token: LaunchToken::new("token"),
+            model: "small:1b".into(),
+            context_tokens: 32_768,
+            images: false,
+            tools: true,
+        });
+        spec
+    }
+
+    /// What keeps Pi from loading anything else, in every kind of launch.
+    /// `pi_live.rs` shows on the real Pi that each of these is needed.
+    #[test]
+    fn every_launch_turns_off_what_pi_loads_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        for policy in [
+            PermissionPolicy::Ask,
+            PermissionPolicy::Auto,
+            PermissionPolicy::FullAccess,
+            PermissionPolicy::Plan,
+            PermissionPolicy::Lockdown,
+        ] {
+            for (one_shot, unsandboxed) in [(false, false), (true, false), (false, true)] {
+                let mut spec = spec(dir.path());
+                (spec.policy, spec.one_shot, spec.unsandboxed) = (policy, one_shot, unsandboxed);
+                let args = arguments(&spec, &SessionStart::New).unwrap();
+                for flag in [
+                    "--offline",
+                    "--no-approve",
+                    "--no-extensions",
+                    "--no-skills",
+                    "--no-prompt-templates",
+                    "--no-themes",
+                ] {
+                    assert!(args.iter().any(|arg| arg == flag), "{flag} {policy:?}");
+                }
+            }
+        }
+    }
+
+    /// Pi's folder and the gate: complete, read-only to the launch's own
+    /// commands, and no variable that makes its runtime load code.
+    #[test]
+    fn pis_folder_and_the_gate_are_read_only_and_its_variables_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [temp, gate] = ["temp", "gate"].map(|name| {
+            let folder = root.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        });
+        let mut policy = Policy::new();
+        policy.write_dirs.push(temp.clone());
+        let (mut args, mut env) = (Vec::new(), Vec::new());
+        for key in [
+            "PATH",
+            "PI_CODING_AGENT_DIR",
+            "BUN_OPTIONS",
+            "NODE_OPTIONS",
+            "JITI_X",
+        ] {
+            env.push((key.to_owned(), "x".to_owned()));
+        }
+        let folder = Folder::new(&spec(&root)).unwrap();
+        folder
+            .write(
+                &temp,
+                &gate,
+                Some(4000),
+                Some(&mut policy),
+                &mut args,
+                &mut env,
+            )
+            .unwrap();
+        let mut keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["NO_PROXY", "PATH", "no_proxy"]);
+
+        let pi = temp.join("pi");
+        let mut made: Vec<PathBuf> = std::fs::read_dir(&pi)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        made.push(gate.clone());
+        assert!(made.len() > 15, "{made:?}");
+        for path in made {
+            assert!(policy.protect.contains(&path), "{}", path.display());
+        }
+        assert!(!policy.protect.contains(&pi), "Pi makes its lock there");
+        assert_eq!(
+            std::fs::read_to_string(gate.join("aitvaras-gate.ts")).unwrap(),
+            GATE
+        );
+        let settings = std::fs::read_to_string(pi.join("settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        assert_eq!(settings["compaction"]["reserveTokens"], 8_192);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gone_chats_sessions_are_removed_and_links_arent_followed() {
+        use crate::launch::{PI_HOME, forget_pi_sessions, pi_sessions};
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("kept");
+        std::fs::create_dir(&kept).unwrap();
+        std::fs::write(kept.join("notes.txt"), "x").unwrap();
+        for (chat, sandboxed) in [("0199-a", true), ("0199-a", false), ("0199-b", true)] {
+            pi_sessions(dir.path(), chat, sandboxed).unwrap();
+        }
+        let gone = dir.path().join(PI_HOME).join("0199-a");
+        std::os::unix::fs::symlink(&kept, gone.join("sandbox/link")).unwrap();
+        forget_pi_sessions(dir.path(), "0199-a").unwrap();
+        forget_pi_sessions(dir.path(), "0199-a").unwrap();
+        assert!(!gone.exists());
+        assert!(kept.join("notes.txt").exists());
+        assert!(dir.path().join(PI_HOME).join("0199-b").exists());
+        for name in ["", "..", "../..", "a/b"] {
+            assert!(forget_pi_sessions(dir.path(), name).is_err(), "{name:?}");
+        }
     }
 }
