@@ -692,8 +692,8 @@ fn a_shell_is_where_the_check_says() {
         [[ ]] ! time coproc repeat foreach end nocorrect noglob - in echo nodir";
     words.extend(keywords.split_whitespace().map(str::to_owned));
     // These leave the shell as it is, or are followed (`cd`).
-    let known = "[ : echo false jobs kill printf pwd stat test times true type ulimit umask wait \
-        where whence which help cd pushd popd";
+    let known =
+        "[ : echo false kill printf pwd stat test true type where whence which cd pushd popd";
     for word in &builtins() {
         let place = Place::new(Path::new("/work/project"));
         assert!(
@@ -735,6 +735,16 @@ fn a_shell_is_where_the_check_says() {
             "W -c 'cd sub'",
             "W -- 'cd sub' DEBUG; ls",
             "W <<E; cd sub\nx\nE",
+            "W -x cd sub",
+            "W -x . ./go.sh",
+            "W -v CDPATH ..; cd work && cd ..",
+            "W '%d' 'CDPATH=7'; cd evil && cd ..",
+            "W 'CDPATH=7'; cd evil && cd ..",
+            "W 'CDPATH=7' -eq 7 ]; cd evil && cd ..",
+            "W -v 'functions[ls]' 'cd sub'; ls",
+            "cd sub; 'W' cd @; ls",
+            "cd sub; \\W cd @; ls",
+            "cd sub/deep; W @; cd @; cd +1 && cd ..; ls",
         ] {
             commands.push((false, form.replace('W', word)));
         }
@@ -807,6 +817,9 @@ fn a_shell_is_where_the_check_says() {
         fs::write(work.join("go.sh"), "cd sub\n").expect("a file");
         std::os::unix::fs::symlink("../home", work.join("link")).expect("a link");
         fs::create_dir(room.path().join("state")).expect("a folder");
+        for folder in ["sub/deep", "7/evil"] {
+            fs::create_dir_all(work.join(folder)).expect("a folder");
+        }
         let commands: Vec<_> = commands
             .iter()
             .filter(|command| certain(&room, command))

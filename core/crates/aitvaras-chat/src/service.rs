@@ -345,6 +345,8 @@ struct Shell {
     moved: Moved,
     /// Where each running call leaves it.
     calls: HashMap<String, Moved>,
+    /// Several calls ran at once, so where one started isn't known.
+    overlap: bool,
 }
 
 #[derive(Debug, Default)]
@@ -505,6 +507,7 @@ impl Session {
         let cwd = lock(&self.cwd).clone();
         let mut shell = lock(&self.shell);
         if let Some(moved) = moves_shell(self.kind, tool, input, cwd.as_deref(), shell.moved) {
+            shell.overlap |= !shell.calls.is_empty();
             shell.calls.insert(call.to_owned(), moved);
         }
     }
@@ -516,13 +519,20 @@ impl Session {
             let ran = *status == ToolStatus::Succeeded;
             shell.moved = Moved {
                 seen: moved.seen || (shell.moved.seen && !ran),
-                maybe: moved.maybe || (shell.moved.maybe && !ran),
+                maybe: moved.maybe || (shell.moved.maybe && (!ran || shell.overlap)),
             };
+            shell.overlap &= !shell.calls.is_empty();
         }
     }
 
     /// A turn starts: tool calls run, and count as this turn's.
     fn allow_tool_calls(&self, turn: &str) {
+        // Calls that never reported their end may have moved the shell.
+        let mut shell = lock(&self.shell);
+        let lost = shell.calls.drain().any(|(_, moved)| moved.maybe);
+        shell.moved.maybe |= lost;
+        shell.overlap = false;
+        drop(shell);
         if let Some(tools) = lock(&self.tools).as_ref() {
             tools
                 .state

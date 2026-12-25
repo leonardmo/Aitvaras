@@ -296,9 +296,11 @@ const SHELL_WORDS: &[&str] = &[
     "getln",
     "getopts",
     "hash",
+    "help",
     "history",
     "if",
     "integer",
+    "jobs",
     "let",
     "limit",
     "local",
@@ -328,9 +330,12 @@ const SHELL_WORDS: &[&str] = &[
     "suspend",
     "then",
     "time",
+    "times",
     "trap",
     "ttyctl",
     "typeset",
+    "ulimit",
+    "umask",
     "unalias",
     "unfunction",
     "unhash",
@@ -339,6 +344,7 @@ const SHELL_WORDS: &[&str] = &[
     "unsetopt",
     "until",
     "vared",
+    "wait",
     "while",
     "zcompile",
     "zformat",
@@ -370,12 +376,19 @@ pub(crate) fn certainly_in_project(command: &str, place: &Place) -> bool {
         return false;
     };
     let plain = commands.iter().all(|command| {
-        let name = command.words.iter().find(|word| word.text != "!");
-        name.is_some_and(|name| {
-            // Not `{cd,src}`, nor an assignment, which may set `CDPATH`.
-            let text = name.text.as_str();
-            name.is_fixed() && !text.contains('=') && !SHELL_WORDS.contains(&text)
-        })
+        command
+            .program()
+            .1
+            .split_first()
+            .is_some_and(|(name, args)| {
+                // Not `{cd,src}`, nor an assignment, which may set `CDPATH`.
+                let text = name.text.as_str();
+                name.is_fixed()
+                && !text.contains('=')
+                && !SHELL_WORDS.contains(&text)
+                // These set a variable in other forms (`printf -v CDPATH`).
+                && builtin(text, args).unwrap_or(true)
+            })
     });
     if !plain {
         return false;
@@ -400,10 +413,9 @@ pub(crate) fn certainly_in_project(command: &str, place: &Place) -> bool {
         };
         let piped = before == End::Pipe || command.end == End::Pipe;
         before = command.end;
-        let nots = command.words.iter().take_while(|word| word.text == "!");
-        let nots = nots.count();
+        let (nots, program) = command.program();
         let (mut to, mut stay) = (from.clone(), from.clone());
-        if let Some((name, args)) = command.words[nots..].split_first()
+        if let Some((name, args)) = program.split_first()
             && matches!(name.text.as_str(), "cd" | "pushd" | "popd")
         {
             // In a pipe or the background it may move only a copy.
@@ -411,7 +423,8 @@ pub(crate) fn certainly_in_project(command: &str, place: &Place) -> bool {
                 return false;
             }
             let target = match args {
-                [to] if name.text == "cd" && to.is_fixed() && !to.text.starts_with('-') => {
+                // Not `cd -`, nor zsh's `cd +1`, a folder it was in before.
+                [to] if name.text == "cd" && to.is_fixed() && !to.text.starts_with(['-', '+']) => {
                     Some(to.text.as_str())
                 }
                 _ => None,
@@ -451,6 +464,19 @@ fn enter(target: &str, from: &Option<PathBuf>) -> Option<PathBuf> {
     from.as_ref().map(|from| normal(&from.join(target)))
 }
 
+/// For the builtins that only read in some forms: whether this is one.
+fn builtin(name: &str, args: &[Word]) -> Option<bool> {
+    Some(match name {
+        "printf" => printf(args),
+        "test" => test(args),
+        "[" => args
+            .split_last()
+            .is_some_and(|(last, args)| last.is_fixed() && last.text == "]" && test(args)),
+        "stat" => args.iter().all(stat_allows),
+        _ => return None,
+    })
+}
+
 struct Reads<'a> {
     place: &'a Place,
     /// A `cd` came before: where git runs isn't known any more.
@@ -481,14 +507,7 @@ impl Reads<'_> {
         if !command.redirects.iter().all(redirect) {
             return false;
         }
-        let mut words = command.words.as_slice();
-        while let Some((first, rest)) = words.split_first()
-            && first.is_fixed()
-            && first.text == "!"
-        {
-            words = rest;
-        }
-        let Some((name, words)) = words.split_first() else {
+        let Some((name, words)) = command.program().1.split_first() else {
             return false;
         };
         if !name.is_fixed() {
@@ -516,12 +535,7 @@ impl Reads<'_> {
                 true
             }
             "grep" | "egrep" | "fgrep" => words.iter().all(grep_allows),
-            "printf" => printf(words),
-            "test" => test(words),
-            "[" => words
-                .split_last()
-                .is_some_and(|(last, words)| last.is_fixed() && last.text == "]" && test(words)),
-            "stat" => words.iter().all(stat_allows),
+            name if let Some(reads) = builtin(name, words) => reads,
             name if READERS.contains(&name) => true,
             _ if globbed => false,
             "find" => args.iter().all(|arg| {

@@ -631,6 +631,22 @@ fn where_the_shell_certainly_ends() {
         (false, "/usr/bin/cd .; trap -- 'cd src' DEBUG; ls", false),
         (false, "PWD=src; cd \"$PWD\"; ls", false),
         (false, "mapfile -C 'cd src' -c 1 < f", false),
+        // A quoted `!` is a program's name.
+        (false, "cd src; '!' cd /home/user/project; ls", false),
+        (false, r"cd src; \! cd /home/user/project; ls", false),
+        (true, "! cd /home/user/project", true),
+        // Builtins that set a variable or run a command in some forms.
+        (false, "printf -v CDPATH /other; cd src && cd ..", false),
+        (false, "printf '%d' 'CDPATH=7'; cd evil && cd ..", false),
+        (false, "printf -v 'functions[ls]' 'cd src'; ls", false),
+        (false, "test 'CDPATH=7' -eq 7; cd evil && cd ..", false),
+        (false, "stat -A CDPATH src; cd src && cd ..", false),
+        (false, "wait -p CDPATH; cd src && cd ..", false),
+        (false, "jobs -x cd src", false),
+        (false, "jobs -x . ./go.sh", false),
+        (false, "printf '%s\\n' done > log; test -f log && ls", true),
+        // zsh: a folder the shell was in before.
+        (true, "cd /home/user/project; cd +1 && cd ..; ls", false),
         // More that isn't a plain list.
         (false, "time { cd src && ls; }", false),
         (false, "time { . ./go.sh; }", false),

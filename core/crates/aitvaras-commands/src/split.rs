@@ -33,6 +33,12 @@ impl Word {
     pub(crate) fn is_fixed(&self) -> bool {
         !self.glob && !self.path
     }
+
+    /// The `!` that turns the result around. A quoted one is a program's
+    /// name: what follows are its arguments.
+    fn is_not(&self) -> bool {
+        self.text == "!" && !self.quoted
+    }
 }
 
 /// `2>/dev/null`: the operator without its descriptor, and where to.
@@ -40,6 +46,14 @@ impl Word {
 pub(crate) struct Redirect {
     pub(crate) operator: &'static str,
     pub(crate) to: Word,
+}
+
+impl Command {
+    /// How many `!` it starts with, and the program with its arguments.
+    pub(crate) fn program(&self) -> (usize, &[Word]) {
+        let nots = self.words.iter().take_while(|word| word.is_not()).count();
+        (nots, &self.words[nots..])
+    }
 }
 
 /// What follows a program.

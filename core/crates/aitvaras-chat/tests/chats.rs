@@ -2450,11 +2450,37 @@ async fn a_known_read_runs_without_a_card_in_ask() {
     assert!(!agent.answers().iter().any(|(id, _)| id == "change"));
 }
 
+/// Commands that run at the same time, and whether each worked.
+type Step<'a> = &'a [(&'a str, bool)];
+
 /// Git reads only in the project's own repository. After a command that may
 /// have left it, though it looks as if it came back, git asks; once the
 /// shell is certainly back, it doesn't.
 #[tokio::test(flavor = "multi_thread")]
 async fn git_asks_where_the_shell_may_be_elsewhere() {
+    let left = ("cd inner || cd ..", true);
+    let back = ("cd @", true);
+    let ls = ("ls", true);
+    let background = ("& cd @", true);
+    let table: [(&[Step], bool); 8] = [
+        (&[], true),
+        (&[&[ls]], true),
+        (&[&[left]], false),
+        (&[&[left], &[back]], true),
+        // Back only if it ran, in this shell.
+        (&[&[left], &[("cd @", false)], &[ls]], false),
+        (&[&[left], &[background]], false),
+        // `ls` started before the shell moved, but ends after.
+        (&[&[left, ls]], false),
+        (&[&[left, ls], &[back]], true),
+    ];
+    for (steps, reads) in table {
+        assert_eq!(git_reads_after(steps).await, reads, "{steps:?}");
+    }
+}
+
+/// Whether `git status` runs without a card after `steps`.
+async fn git_reads_after(steps: &[Step<'_>]) -> bool {
     use aitvaras_agents::{Answer, RequestId, RequestKind, ToolStatus};
     use serde_json::json;
 
@@ -2479,54 +2505,56 @@ async fn git_asks_where_the_shell_may_be_elsewhere() {
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
         .await;
     let agent = fake.latest();
-    let ran = |call: &str, command: &str, status: ToolStatus| {
-        agent.emit(AgentEvent::ToolStarted {
-            call: call.into(),
-            name: "Bash".into(),
-            input: json!({ "command": command }),
-        });
-        agent.emit(AgentEvent::ToolFinished {
-            call: call.into(),
-            status,
-            output: json!(""),
-        });
-    };
-    let git = |id: &str| {
-        agent.emit(AgentEvent::Request {
-            id: RequestId(id.into()),
-            call: None,
-            kind: RequestKind::Approval {
-                tool: "Bash".into(),
-                input: json!({ "command": "git status" }),
-            },
-        });
-    };
-    let allowed = |id: &str| {
-        agent
+    for (step, calls) in steps.iter().enumerate() {
+        for (at, (command, _)) in calls.iter().enumerate() {
+            let mut input = json!({ "command": command.replace('@', &root.to_string_lossy()) });
+            if let Some(command) = command.strip_prefix("& ") {
+                input = json!({
+                    "command": command.replace('@', &root.to_string_lossy()),
+                    "run_in_background": true,
+                });
+            }
+            agent.emit(AgentEvent::ToolStarted {
+                call: format!("{step}-{at}"),
+                name: "Bash".into(),
+                input,
+            });
+        }
+        for (at, (_, worked)) in calls.iter().enumerate() {
+            agent.emit(AgentEvent::ToolFinished {
+                call: format!("{step}-{at}"),
+                status: if *worked {
+                    ToolStatus::Succeeded
+                } else {
+                    ToolStatus::Failed
+                },
+                output: json!(""),
+            });
+        }
+    }
+    agent.emit(AgentEvent::Request {
+        id: RequestId("git".into()),
+        call: None,
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: json!({ "command": "git status" }),
+        },
+    });
+    s.wait_until("an answer or a card", |s| {
+        let allowed = agent
             .answers()
             .iter()
-            .any(|(answered, answer)| answered == id && matches!(answer, Answer::Allow { .. }))
-    };
-    let back = format!("cd {}", root.display());
-
-    git("at the start");
-    s.wait_until("the first read", |_| allowed("at the start").then_some(()))
-        .await;
-    ran("1", "cd inner || cd ..", ToolStatus::Succeeded);
-    ran("2", &back, ToolStatus::Succeeded);
-    git("back");
-    s.wait_until("the read after coming back", |_| {
-        allowed("back").then_some(())
+            .any(|(id, answer)| id == "git" && matches!(answer, Answer::Allow { .. }));
+        if allowed {
+            return Some(true);
+        }
+        s.store
+            .read(aitvaras_store::approvals::pending)
+            .unwrap()
+            .pop()
+            .map(|_| false)
     })
-    .await;
-    ran("3", "cd inner || cd ..", ToolStatus::Succeeded);
-    // Back only if it ran.
-    ran("4", &back, ToolStatus::Failed);
-    ran("5", "ls", ToolStatus::Succeeded);
-    git("elsewhere");
-    let card = s.pending_card().await;
-    assert!(card.summary.contains("git status"), "{}", card.summary);
-    assert!(!allowed("elsewhere"));
+    .await
 }
 
 #[tokio::test]
