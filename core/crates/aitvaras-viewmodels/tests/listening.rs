@@ -317,6 +317,17 @@ async fn only_the_yes_for_a_paired_screen_makes_a_mac_listen() {
     }
 }
 
+#[derive(Default)]
+struct Rows(Mutex<Vec<aitvaras_viewmodels::DeviceRow>>);
+
+impl aitvaras_viewmodels::DevicesListener for Rows {
+    fn on_patches(&self, patches: Vec<aitvaras_viewmodels::DevicesPatch>) {
+        for aitvaras_viewmodels::DevicesPatch::Reset { devices } in patches {
+            *self.0.lock().unwrap() = devices;
+        }
+    }
+}
+
 fn general() -> String {
     aitvaras_model::ProjectId::GENERAL.to_string()
 }
@@ -447,6 +458,16 @@ async fn a_phone_is_never_used() {
         let refused = matches!(result, Err(CoreError::NotAllowed { .. }));
         assert!(what == "access" || refused, "{what}: {result:?}");
     }
+    // It says so too, so the other apps show it as not allowed.
+    user.core.look_for_devices().await;
+    let seen = Arc::new(Rows::default());
+    let _rows = user.core.subscribe_devices(seen.clone());
+    eventually("it says that it can't be used", || {
+        let rows = seen.0.lock().unwrap();
+        rows.iter()
+            .any(|r| r.id == used.id && r.may_use == Some(false))
+    })
+    .await;
     // It takes no chat that nobody could use there.
     let chat = user
         .core
