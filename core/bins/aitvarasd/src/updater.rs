@@ -3,6 +3,7 @@
 //! a paired device approved its card (D14, D32).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aitvaras_agents::pi_release::{self, bundled_with};
@@ -39,6 +40,9 @@ pub struct Updater {
     /// on the same temporary files. Holds the version once installed: until
     /// the restart, a further approval installs nothing.
     busy: tokio::sync::Mutex<Option<String>>,
+    /// Pi couldn't be put in place here: not tried again before a restart,
+    /// so a full disk isn't filled with it every few hours.
+    gave_up_on_pi: AtomicBool,
     /// The tool sends here once the new binary is in place.
     restart: mpsc::Sender<Restart>,
 }
@@ -78,6 +82,7 @@ impl Updater {
             running: running.to_owned(),
             status: Mutex::new(status),
             busy: tokio::sync::Mutex::new(None),
+            gave_up_on_pi: AtomicBool::new(false),
             restart,
         })
     }
@@ -139,6 +144,11 @@ impl Updater {
     /// build between releases (0.2.0+7) has no release to take it from.
     pub fn lacks_pi(&self) -> bool {
         self.installs_itself() && !self.running.contains('+') && bundled_with(&self.exe).is_none()
+    }
+
+    /// Whether the background check should add the missing Pi now.
+    pub fn wants_pi(&self) -> bool {
+        self.lacks_pi() && !self.gave_up_on_pi.load(Ordering::Relaxed)
     }
 
     async fn run_update(&self, restart: Restart) -> Result<ToolOutput, UpdateError> {
@@ -273,7 +283,13 @@ impl Tool for AddPiTool {
                 detail: None,
             }),
             Ok(false) => Err(ToolError::Failed("Pi couldn't be added now".into())),
-            Err(e) => Err(ToolError::Failed(e.to_string())),
+            Err(e) => {
+                // A network that is down now may be back at the next check.
+                if !matches!(e, UpdateError::Download(_)) {
+                    self.updater.gave_up_on_pi.store(true, Ordering::Relaxed);
+                }
+                Err(ToolError::Failed(e.to_string()))
+            }
         }
     }
 }

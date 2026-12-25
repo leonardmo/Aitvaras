@@ -312,7 +312,8 @@ pub async fn look_for_update(updater: &Arc<Updater>, core: &Core, tool: Arc<Upda
     if !wishes.check {
         return;
     }
-    if wishes.automatic && updater.lacks_pi() {
+    // While a chat works, it waits for the next check.
+    if wishes.automatic && updater.wants_pi() && core.idle().unwrap_or(false) {
         match core
             .update_on_its_own(AddPiTool::new(updater.clone()))
             .await

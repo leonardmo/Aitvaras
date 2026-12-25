@@ -157,18 +157,19 @@ fn an_older_install_without_a_helper_gets_one() {
 
 #[test]
 fn if_the_binary_cant_be_swapped_the_old_helper_comes_back() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("dir");
     let exe = installed(dir.path(), RUNNING);
     let helper = dir.path().join("bin/aitvaras-sandbox");
     let before = std::fs::read(&helper).expect("read");
     let path = dir.path().join("a.tar.gz");
-    std::fs::write(&path, good_archive(NEWER)).expect("write");
-    // Keeping the old binary as `.previous` fails: it can't be read.
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-    let result = update::install_archive(&path, NEWER, &exe);
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    assert!(result.is_err());
+    // It answers the check and is gone when its turn to be swapped comes.
+    let gone = format!("#!/bin/sh\nrm -- \"$0\"\necho {NEWER}\n").into_bytes();
+    let entries = vec![
+        Entry::File(ARCHIVE_BINARY, gone),
+        Entry::File(ARCHIVE_HELPER, fake_helper(NEWER)),
+    ];
+    std::fs::write(&path, archive(entries)).expect("write");
+    update::install_archive(&path, NEWER, &exe).expect_err("nothing to swap in");
     assert_eq!(std::fs::read(&helper).expect("read"), before);
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
 }
@@ -817,7 +818,35 @@ async fn a_missing_pi_is_added_only_where_updates_install_on_their_own() {
         assert_eq!(bundled_with(&exe).is_some(), wanted, "{automatic} {keep}");
         assert_eq!(logged(), i64::from(wanted), "{automatic} {keep}");
     }
+
+    // Where Pi can't be put in place, it is tried once, not at every check.
+    std::fs::remove_dir_all(dir.path().join("lib")).expect("remove");
+    std::fs::write(dir.path().join("lib"), "in the way").expect("write");
+    for _ in 0..2 {
+        let tool = UpdateTool::new(updater.clone());
+        aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+        assert_eq!(logged(), 2);
+    }
     core.shutdown().await;
+}
+
+/// Pi is the last step that needs room: when the old binary can't be kept,
+/// no Pi was put in place that would fill the disk for the next try.
+#[test]
+fn pi_goes_in_after_the_old_binaries_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let path = dir.path().join("a.tar.gz");
+    let mut entries = binaries();
+    entries.extend(pi_entries("9.0.0"));
+    std::fs::write(&path, archive(entries)).expect("write");
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let result = update::install_archive(&path, NEWER, &exe);
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    result.expect_err("can't be read");
+    assert_eq!(library(dir.path()), Vec::<String>::new());
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
 }
 
 /// No room for Pi, or something in its way: the server still updates.
