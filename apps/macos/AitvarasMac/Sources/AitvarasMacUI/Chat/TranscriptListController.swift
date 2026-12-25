@@ -63,6 +63,8 @@ public final class TranscriptListController: NSObject {
     private var lastViewportSize: NSSize = .zero
     /// Heights at `measuredWidth`, by row `seq`.
     private var heights: [UInt64: CGFloat] = [:]
+    /// The line a resize keeps where it is.
+    private var reading: Reading?
     private var measuredWidth: CGFloat = 0
     /// How streaming text appears (chat.md, "Streaming answers").
     let motion: TranscriptMotion
@@ -678,18 +680,50 @@ public final class TranscriptListController: NSObject {
         let size = scrollView.contentView.bounds.size
         let widthChanged = size.width != lastViewportSize.width
         // Heights are still those of the old width here.
-        let anchor = state.isFollowing ? nil : captureAnchor()
+        let reading = state.isFollowing ? nil : captureReading()
         lastViewportSize = size
         adjust {
             if widthChanged, tableRowCount > 0 {
                 tableView.noteHeightOfRows(withIndexesChanged: IndexSet(0..<tableRowCount))
+                tableView.tile()
             }
             if state.isFollowing {
                 scrollToBottom()
-            } else if let anchor, let index = window.index(of: anchor.seq) {
-                setTop(tableView.rect(ofRow: index).minY + anchor.offset)
+            } else if let reading {
+                restore(reading)
             }
         }
+    }
+
+    /// The line at the viewport's top, and where a resize left the viewport
+    /// for it.
+    private struct Reading {
+        let seq: UInt64
+        let place: ReadingPlace
+        /// From the row's top to the viewport's.
+        var offset: CGFloat
+    }
+
+    private func captureReading() -> Reading? {
+        let top = scrollView.contentView.bounds.minY
+        // The same character through a whole drag: the line it is on starts
+        // elsewhere in each width, so a new one each time would wander off.
+        if let reading, let row = row(ofSeq: reading.seq),
+           abs(top - tableView.rect(ofRow: row).minY - reading.offset) < 0.5 {
+            return reading
+        }
+        let row = tableView.row(at: NSPoint(x: 0, y: top))
+        guard let seq = seq(ofRow: row) else { return nil }
+        let offset = top - tableView.rect(ofRow: row).minY
+        return Reading(seq: seq, place: layout(ofRow: row).place(at: offset, width: measuredWidth), offset: offset)
+    }
+
+    private func restore(_ kept: Reading) {
+        guard let row = row(ofSeq: kept.seq) else { return }
+        let start = tableView.rect(ofRow: row).minY
+        setTop(start + layout(ofRow: row).top(of: kept.place, width: width))
+        // Near the end it may not get there; the place is still that one.
+        reading = Reading(seq: kept.seq, place: kept.place, offset: scrollView.contentView.bounds.minY - start)
     }
 
     /// ⌘+ / ⌘− / ⌘0: every row in the window is measured again in the new
@@ -864,9 +898,15 @@ public final class TranscriptListController: NSObject {
         scrollView.reflectScrolledClipView(clip)
     }
 
+    /// Changes the rows in one step. A table animates new row heights unless
+    /// told otherwise, and rows it was still moving stayed where they were
+    /// when the next change came.
     private func adjust(_ body: () -> Void) {
         adjusting += 1
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
         body()
+        NSAnimationContext.endGrouping()
         adjusting -= 1
     }
 

@@ -187,20 +187,20 @@ const modeChip = (mode) => ({
   pending: `<span class="chip" title="Full access starts with the next turn">${icon('clock', { size: 13, cls: 'dim' })}Full access next turn${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`,
   full: `<span class="chip risk" title="Full access: runs anything without asking, outside the sandbox. Ends in 42 minutes.">${icon('shieldAlert', { size: 13 })}Full access <span class="num">42m</span>${icon('chevronsUpDown', { size: 12 })}</span>`,
 })[mode];
-const composer = ({ text = '', focused = false, running = false, narrow = false, mode = 'auto', device = 'This Mac', deviceIcon = 'laptop', how = false, worktree = null, local = false, five = 64, week = 13, placeholder = 'Message', strip = '', files = '', chips = true } = {}) => h`
+const composer = ({ text = '', focused = false, running = false, narrow = false, mode = 'auto', device = 'This Mac', deviceIcon = 'laptop', model = 'Opus', how = false, worktree = null, local = false, five = 64, week = 13, placeholder = 'Message', strip = '', files = '', chips = true } = {}) => h`
   <div class="composer glass ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px;margin:0"' : ''}>
     <div class="grip"></div>
     ${strip}${files}<div class="editor">${text || `<span class="placeholder">${placeholder}</span>`}</div>
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
-      ${chips ? h`${device ? `<span class="chip" title="Runs on ${device}">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
-      <span class="chip" title="${local ? 'Local, Qwen 3' : 'Claude, Opus, medium effort'}"><span class="agent-mark">${icon(local ? 'chip' : 'cloud', { stroke: 2.25 })}</span>${local ? 'Qwen 3' : 'Opus, Medium'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
+      ${chips ? h`${device ? `<span class="chip" title="Runs on ${device}">${icon(deviceIcon, { size: 13, cls: 'dim' })}<span class="t chip-name">${device}</span>${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
+      <span class="chip" title="${local ? 'Local, Qwen 3' : `Claude, ${model}, medium effort`}"><span class="agent-mark">${icon(local ? 'chip' : 'cloud', { stroke: 2.25 })}</span><span class="t chip-name">${local ? 'Qwen 3' : model}</span>${local ? '' : ' Medium'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
       ${modeChip(mode)}
       ${how ? `<span class="chip" title="Plan: the agent plans first and changes nothing">${icon('plan', { size: 13, cls: 'dim' })}Plan${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
       ${worktree !== null ? `<span class="chip toggle-chip ${worktree ? 'on' : ''}" title="Work in a worktree: another chat is running in this checkout">${icon('branch', { size: 13, cls: 'dim' })}Own worktree</span>` : ''}` : ''}
       <span class="grow"></span>
       ${contextPill(35)}${local ? '' : usage(five, week) + usageMini(five, week, 35)}
-      ${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 16 })}</button>` : ''}${!running || text || files ? `<button class="btn primary send" title="${running ? 'Queue' : 'Send'}" ${text || files ? '' : 'disabled'}>${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>` : ''}
+      ${running && !text && !files ? '<span class="send-room"></span>' : ''}${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 16 })}</button>` : ''}${!running || text || files ? `<button class="btn primary send" title="${running ? 'Queue' : 'Send'}" ${text || files ? '' : 'disabled'}>${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>` : ''}
     </div>
   </div>`;
 
@@ -241,14 +241,14 @@ section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide
   <div class="row" style="margin-bottom:10px"><span class="label">Backdrop</span><div class="presets" id="backdrops">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<button class="p ${state.backdrop === b ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></button>`)}</div></div>
   ${panes(() => appWindow(), { single: true })}`);
 
-section('transcript', 'Message and prose column', 'One centered column for prose, tables and code: 800 pt at 13 pt text, sized in em so it grows with ⌘+. The composer stays narrower (about 700 pt). Press ⌘+ / ⌘− / ⌘0 on this page to try the chat text size.', () => h`
+section('transcript', 'Message and prose column', 'One centered column for prose, tables and code: 800 pt at 13 pt text, sized in em so it grows with ⌘+. The composer is as wide. Press ⌘+ / ⌘− / ⌘0 on this page to try the chat text size.', () => h`
   <div class="row" style="margin-bottom:10px">
     <span class="label" id="col-now"></span>
     <span class="label" id="size-now"></span>
   </div>
   ${panes(() => h`<div class="content" style="height:620px;border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--color-line-separator)"><div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer({ text: 'Also check the other timing tests' })}</div></div>`, { single: true })}`);
 
-section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. The chips read device, model, mode; Plan joins as a fourth later. Full access gets the risk color and counts down its 60 minutes. When the row gets narrow the chips drop to icons. Send is the largest control; while a turn runs, Stop stands beside it and Send queues. Next to it: the 5-hour and weekly limits (green, then yellow from 50%, red from 85%) and how full the chat’s context is.', () => panes(() => h`
+section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. The chips read device, model, mode; Plan joins as a fourth later. Full access gets the risk color and counts down its 60 minutes. When the row gets narrow, long names are shortened, then usage folds, then the chips drop to icons. Send is the largest control; while a turn runs, Stop stands beside it and Send queues. Next to it: the 5-hour and weekly limits (green, then yellow from 50%, red from 85%) and how full the chat’s context is.', () => panes(() => h`
   <div class="stack">
     <div class="label">Agent marks: the glyph says where the agent runs (cloud, this device, your server), the name says who it is. Neutral by default; the user can pick a color or any icon, including an image of their own.</div>
     <div class="row" style="gap:8px">
@@ -261,9 +261,9 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
     </div>
     <div class="row"><button class="btn secondary sm" id="composer-grow">Expand</button><span class="label">Compact ↔ expanded: only the editor height moves (spring.smooth); the controls stay attached to the bottom.</span></div>
     <div class="transcript" id="composer-anim" style="flex:none;height:260px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early.</p></div></div>${composer({ text: 'Also check the other timing tests' })}</div>
-    <div class="label">Drag the corner of this one to resize it: the controls never shrink; when they no longer fit, usage folds into the mini capsule, then the chips lose their labels.</div>
+    <div class="label">Drag the corner of this one to resize it: long device and model names are shortened first; when the row still doesn’t fit, usage folds into the mini capsule, then the chips lose their labels.</div>
     <div class="resizable"><div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes.</p></div></div>${composer({ text: 'Resize me' })}</div></div>
-    ${[['Empty, Auto', {}], ['Typing, Ask, with the later Plan chip', { text: 'Summarize the open review comments', focused: true, mode: 'ask', how: true, five: 22, week: 58 }], ['A new chat in a git project where another chat runs: “Own worktree” is on', { text: 'Update the dependencies', worktree: true }], ['Full access, running', { running: true, mode: 'full', device: 'Home server', deviceIcon: 'server' }], ['Full access was picked during a turn: it starts with the next one', { running: true, mode: 'pending', text: 'And then run the tests' }], ['A local model (later): no limits, so only the context', { local: true }], ['Narrow', { narrow: true, text: 'Short window' }]].map(([l, o]) => h`<div class="label">${l}</div>
+    ${[['Empty, Auto', {}], ['Typing, Ask, with the later Plan chip', { text: 'Summarize the open review comments', focused: true, mode: 'ask', how: true, five: 22, week: 58 }], ['A new chat in a git project where another chat runs: “Own worktree” is on', { text: 'Update the dependencies', worktree: true }], ['Full access, running', { running: true, mode: 'full', device: 'Home server', deviceIcon: 'server' }], ['Full access was picked during a turn: it starts with the next one', { running: true, mode: 'pending', text: 'And then run the tests' }], ['A local model (later): no limits, so only the context', { local: true }], ['Long names are shortened before usage folds', { device: 'Living room media server', deviceIcon: 'server', model: 'Local coding model 70B instruct', text: 'Summarize the open review comments' }], ['Narrow', { narrow: true, text: 'Short window' }]].map(([l, o]) => h`<div class="label">${l}</div>
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
@@ -564,11 +564,30 @@ function fitComposer(c) {
   const row = c.querySelector('.controls-row');
   c.querySelectorAll('[style*="min-width"]').forEach((el) => { el.style.minWidth = ''; });
   c.classList.remove(...fitSteps);
+  // A name gives way down to `composer.nameMin`, a shorter one not at all.
+  const least = parseFloat(getComputedStyle(c).getPropertyValue('--composer-name-min'));
+  const named = [...c.querySelectorAll('.chip-name')].map((name) => name.parentElement);
+  for (const chip of named) {
+    chip.style.width = '';
+    chip.style.flex = 'none';
+    const cut = Math.max(0, chip.querySelector('.chip-name').scrollWidth - least);
+    chip.style.minWidth = `${chip.getBoundingClientRect().width - cut}px`;
+    chip.style.flex = '';
+  }
   for (const step of fitSteps) {
     if (row.scrollWidth <= row.clientWidth) break;
     c.classList.add(step);
+    if (step === 'compact-labels') for (const chip of named) chip.style.minWidth = '';
   }
   snapWidths(c);
+  // Whole pixels for what is left of the names, too.
+  const dpr = window.devicePixelRatio || 1;
+  for (const chip of named) {
+    const width = Math.floor(chip.getBoundingClientRect().width * dpr) / dpr;
+    chip.style.flex = 'none';
+    chip.style.minWidth = '';
+    chip.style.width = `${width}px`;
+  }
 }
 const composerObserver = new ResizeObserver((entries) => { for (const e of entries) fitComposer(e.target); scheduleCheck(); });
 function fitComposers(root) {
@@ -646,7 +665,7 @@ window.addEventListener('resize', scheduleCheck);
 // otherwise sit between pixels. Native layout rounds the same way.
 function snapWidths(root) {
   const dpr = window.devicePixelRatio || 1;
-  for (const el of root.querySelectorAll('.chip, .s-popup, .s-att, .s-tag, .usage .seg, .btn:not(.icon-only):not(.send), .context-pill')) {
+  for (const el of root.querySelectorAll('.chip:not(:has(> .chip-name)), .s-popup, .s-att, .s-tag, .usage .seg, .btn:not(.icon-only):not(.send), .context-pill')) {
     el.style.minWidth = '';
     const w = el.getBoundingClientRect().width;
     if (w) el.style.minWidth = `${Math.ceil(w * dpr) / dpr}px`;

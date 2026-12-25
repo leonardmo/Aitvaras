@@ -23,8 +23,9 @@ enum ComposerFold: CaseIterable {
     case compactChips
 }
 
-/// The composer's row: the chips, a gap, and the usage figures. Nothing in
-/// it shrinks; the first layout that fits is shown.
+/// The composer's row: the chips, a gap, and the usage figures. Long device
+/// and model names give way first, down to `composer.nameMin`; then the
+/// first layout that fits is shown.
 struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let chips: Chips
@@ -43,8 +44,11 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
                             .background(AitvarasTokens.Color.Fill.secondary, in: .capsule)
                     } else {
                         chips
+                            .environment(\.chipNamesShorten, true)
                     }
+                    // Only what the names don't need.
                     Spacer(minLength: 0)
+                        .layoutPriority(-1)
                     meters(fold)
                 }
             }
@@ -52,7 +56,27 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
     }
 }
 
+/// A name as wide as it is, or as there is room, but at least `least` wide
+/// if it's longer than that. That least is what it asks for, so
+/// `ViewThatFits` only gives up a layout when even that doesn't fit.
+struct ShortenedName: Layout {
+    var least = AitvarasTokens.Composer.nameMin
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let name = subviews.first else { return .zero }
+        let whole = name.sizeThatFits(.unspecified)
+        let shortest = min(whole.width, least)
+        return CGSize(width: min(whole.width, max(shortest, proposal.width ?? shortest)), height: whole.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 extension EnvironmentValues {
+    /// Names that may be long (`Chip.shortens`) give way to the row.
+    @Entry var chipNamesShorten = false
     /// Chips with a symbol show only that.
     @Entry var chipLabelsHidden = false
     /// Chips are icons in the composer's compact pill (L4).

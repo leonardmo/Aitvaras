@@ -78,6 +78,12 @@ struct ComposerSection: View {
                 row.frame(width: 300)
             }
         }
+        sample("Long names with room, and shortened before the usage folds") {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                longNames.frame(width: 780)
+                longNames.frame(width: 600)
+            }
+        }
         sample("Usage details: ahead of pace, and within it") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
                 UsageDetails(agent: "Claude", readings: Self.paced, now: Self.noon)
@@ -116,13 +122,19 @@ struct ComposerSection: View {
             .tokenShadow(AitvarasTokens.Shadow.popover)
     }
 
-    var row: some View {
+    var row: some View { row(device: "This Mac", model: "sonnet") }
+
+    private var longNames: some View {
+        row(device: "Living room media server", model: "Local coding model, long name")
+    }
+
+    private func row(device: String, model: String) -> some View {
         ComposerControls {
             Image(systemName: "paperclip")
                 .frame(width: AitvarasTokens.Control.heightSm, height: AitvarasTokens.Control.heightSm)
         } chips: {
-            Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
-            ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+            Chip(text: device, symbol: "laptopcomputer", opensMenu: true, shortens: true)
+            ModelChip(choice: ModelChoice(agent: .claudeCode, model: model, effort: "high"),
                       models: Self.models, agents: ChatAgent.all) { _ in }
             Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
         } meters: { fold in

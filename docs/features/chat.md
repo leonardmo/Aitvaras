@@ -124,6 +124,9 @@ issues from that app that are still wanted.
   pixel, and new content only raises a "Jump to latest (N new)" count. Only
   the user leaves or rejoins the bottom (trackpad, wheel, scroller,
   keyboard, or Jump to latest); a resize or an app-made scroll never does.
+  When the width changes (the window, the sidebar, a side panel) the text
+  wraps anew; the line at the top of the view then stays where it is, not
+  only its row, and the same line through a whole drag.
   Reaching the end by scrolling moves nothing either: the chat stops there
   without bouncing. Every step of the wheel moves the text by the same
   distance, and a trackpad by exactly what it reports. Rows load ahead of

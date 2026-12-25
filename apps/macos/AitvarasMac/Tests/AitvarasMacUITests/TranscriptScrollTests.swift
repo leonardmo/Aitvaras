@@ -259,6 +259,44 @@ final class TranscriptScrollTests: XCTestCase {
         XCTAssertFalse(h.controller.state.isFollowing)
     }
 
+    /// Deep in a long answer the row's top is far away and moves as the text
+    /// wraps anew: the line at the viewport's top is what stays, for a whole
+    /// drag and back.
+    func testWidthResizeKeepsTheLineBeingReadInALongAnswer() throws {
+        let h = TranscriptHarness(width: 900)
+        let sentence = "The merge waits for the event before it reads the log, so a slow runner has time. "
+        let text = (1...12).map { "Part \($0). " + String(repeating: sentence, count: 6) }.joined(separator: "\n\n")
+        let rows = messages(1...10) + [answer(11, text), answer(12)] + messages(13...30)
+        h.apply([.reset(rows: rows, total: 30, newer: 0, live: idle, streaming: nil)])
+        let row = h.table.rect(ofRow: 10)
+        h.userScroll(toTop: row.minY + row.height / 2)
+        let place = h.controller.layout(ofRow: 10).place(at: row.height / 2, width: h.viewport.width)
+        XCTAssertNotNil(place.character)
+        /// Where that line is drawn, from the row's top edge in the window.
+        func line() -> CGFloat {
+            h.table.rect(ofRow: 10).minY - h.viewport.minY
+                + h.controller.layout(ofRow: 10).top(of: place, width: h.viewport.width)
+        }
+        let start = line()
+        for width in Array(stride(from: 900.0, through: 340.0, by: -40.0)) + Array(stride(from: 340.0, through: 900.0, by: 40.0)) {
+            h.resize(width: width)
+            XCTAssertEqual(line(), start, accuracy: 1, "width \(width)")
+        }
+        XCTAssertEqual(h.viewport.minY, row.minY + row.height / 2, accuracy: 1, "back where it was")
+        XCTAssertFalse(h.controller.state.isFollowing)
+    }
+
+    /// The place in a row, taken apart and put together again, at every
+    /// height of every kind of part.
+    func testAPlaceInARowIsFoundAgainAtTheSameWidth() {
+        for row in [answer(1), tool(2, outputLines: 5), message(3, lines: 3)] {
+            let layout = TranscriptLayouts.layout(row.item, actions: TranscriptActions())
+            for y in stride(from: 0, to: layout.height(width: 700), by: 7) {
+                XCTAssertEqual(layout.top(of: layout.place(at: y, width: 700), width: 700), y, accuracy: 0.5)
+            }
+        }
+    }
+
     func testWidthResizeWhileFollowingKeepsTheBottom() {
         let h = TranscriptHarness()
         h.apply([.reset(rows: messages(1...120), total: 120, newer: 0, live: idle, streaming: nil)])

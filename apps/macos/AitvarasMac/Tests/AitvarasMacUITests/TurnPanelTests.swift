@@ -388,6 +388,31 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertEqual(h.table.rect(ofRow: 5).maxY, end, accuracy: 0.1, "it stays where it was")
     }
 
+    /// The row views are where the table has the rows as soon as the panel
+    /// moved on. The table animates new heights where there are layers, as in
+    /// the app's windows, and rows it was still moving stayed too low.
+    func testRowViewsFollowThePanelAtOnce() {
+        let h = TranscriptHarness(height: 900, motion: .animated)
+        h.controller.scrollView.wantsLayer = true
+        h.window.orderBack(nil)
+        defer { h.window.orderOut(nil) }
+        func check(_ when: String) {
+            h.table.enumerateAvailableRowViews { view, row in
+                let rect = h.table.rect(ofRow: row)
+                XCTAssertEqual(view.frame.minY, rect.minY, accuracy: 0.5, "row \(row) \(when)")
+                XCTAssertEqual(view.frame.height, rect.height, accuracy: 0.5, "row \(row) \(when)")
+            }
+        }
+        h.apply([reset(work(1...2, below: 2))])
+        for last in UInt64(3)...8 {
+            let rows = work(1...last, below: last)
+            h.apply([.append(rows: [rows[rows.count - 1]]), .update(rows: [rows[0]]), .counts(total: last, newer: 0)])
+            check("with \(last) rows")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            check("with \(last) rows, a moment later")
+        }
+    }
+
     func testTheAnswerFollowsTheSummary() {
         let h = TranscriptHarness(height: 900)
         h.apply([reset(work(1...6, below: 5, .finished), state: .finished)])

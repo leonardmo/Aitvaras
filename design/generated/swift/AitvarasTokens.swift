@@ -231,6 +231,8 @@ public enum AitvarasTokens {
         public static let editorMin: CGFloat = 38
         /// Send and Stop.
         public static let sendSize: CGFloat = 40
+        /// How far a long device or model name in the row is shortened before the usage folds.
+        public static let nameMin: CGFloat = 64
         /// The compact usage figure (mini capsule).
         public static let usageMiniWidth: CGFloat = 64
         /// Lower bound of the auto-grow limit (small windows).
@@ -285,12 +287,10 @@ public enum AitvarasTokens {
         public static let paragraphSpacing: Double = 0.8
         /// em above a heading
         public static let headingSpacing: Double = 1.2
-        /// Prose column width in em of the chat text (61.5 em = 800 pt at 13 pt).
+        /// Prose column and composer width in em of the chat text (61.5 em = 800 pt at 13 pt).
         public static let columnWidth: Double = 61.5
         /// Code relative to the chat text.
         public static let codeSize: Double = 0.92
-        /// Composer maximum width in em of the chat text (54 em = 702 pt at 13 pt); narrower than the column.
-        public static let composerWidth: Double = 54
     }
     public enum Duration {
         public static let fast: TimeInterval = 0.12
