@@ -271,8 +271,8 @@ fn sandbox_mode(policy: PermissionPolicy, sandboxed: bool) -> &'static str {
 }
 
 /// The text a plan turn starts with; the generic plan mode (D12).
-const PLAN_INSTRUCTION: &str = "Plan mode: don't change anything yet. Investigate as needed, then answer with a concise step-by-step plan for the task below.";
-const IMPLEMENT_PLAN: &str = "Implement the approved plan.";
+pub(crate) const PLAN_INSTRUCTION: &str = "Plan mode: don't change anything yet. Investigate as needed, then answer with a concise step-by-step plan for the task below.";
+pub(crate) const IMPLEMENT_PLAN: &str = "Implement the approved plan.";
 
 /// Codex behind a [`Transport`].
 #[derive(Debug)]
@@ -1657,7 +1657,7 @@ fn tool_view(item: &Value) -> (String, Value) {
 
 /// Whether `tool` (as `mcp__<server>__<tool>`) is the gateway's
 /// `run_outside_sandbox` or `run_with_hosts`.
-fn widens_sandbox(tool: &str) -> bool {
+pub(crate) fn widens_sandbox(tool: &str) -> bool {
     use crate::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL};
     matches!(
         tool.strip_prefix(&format!("mcp__{GATEWAY_SERVER}__")),

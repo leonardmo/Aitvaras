@@ -28,6 +28,10 @@ use crate::sandbox::SandboxSpec;
 /// The longest line accepted from or sent to a CLI.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
+/// How Pi's lines start that repeat every message of a run or a turn, with
+/// its pictures. The adapter reads none of them, so a long one is skipped.
+const REPEATS: &[&str] = &[r#"{"type":"agent_end""#, r#"{"type":"turn_end""#];
+
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
     #[error("could not start the CLI: {0}")]
@@ -76,6 +80,8 @@ pub struct ProcessSpec {
     /// Aitvaras's sandbox; `None` only for Full access in a chat the user
     /// started ([`crate::sandbox::for_launch`]).
     pub sandbox: Option<SandboxSpec>,
+    /// What a Pi launch gets as its own folder ([`crate::pi`]).
+    pub pi: Option<crate::pi::Folder>,
 }
 
 /// The file Claude Code loads before each command it runs.
@@ -112,9 +118,13 @@ pub struct Prepared {
     pub command: spawn::Command,
     pub proxy: Option<Proxy>,
     pub temp: Option<tempfile::TempDir>,
+    /// Pi's gate, in a folder nothing in the launch may write: in container
+    /// mode, where files can't be kept read-only one by one, that holds it.
+    pub gate: Option<tempfile::TempDir>,
     /// Linux: the placeholders of protected paths that don't exist yet,
     /// removed again when this is dropped ([`Placeholders`]).
     pub placeholders: Option<Placeholders>,
+    sandboxed: bool,
 }
 
 impl Prepared {
@@ -127,22 +137,20 @@ impl Prepared {
         let mut proxy = None;
         let mut temp = None;
         let mut placeholders = None;
+        let gate = match &spec.pi {
+            Some(_) => Some(temp_folder("aitvaras-gate-")?),
+            None => None,
+        };
         if let Some(sandbox) = &spec.sandbox {
             env.retain(|(key, _)| !SANDBOX_ENV.contains(&key.as_str()));
-            let dir = tempfile::Builder::new()
-                .prefix("aitvaras-agent-")
-                .tempdir()
-                .map_err(TransportError::Spawn)?;
+            let dir = temp_folder("aitvaras-agent-")?;
             let mut policy = sandbox.policy.clone();
             policy.write_dir(dir.path());
             // The launch's own temp folder for every way a program finds
             // one. Claude Code ignores `TMPDIR` and uses `/tmp` unless
             // `CLAUDE_CODE_TMPDIR` is set; `/tmp` is outside the sandbox.
             let temp_dir = dir.path().canonicalize().map_err(TransportError::Spawn)?;
-            env.push(("TMPDIR".to_owned(), format!("{}/", temp_dir.display())));
-            for key in ["TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] {
-                env.push((key.to_owned(), temp_dir.display().to_string()));
-            }
+            set_temp(&mut env, &temp_dir);
             env.retain(|(key, _)| !sandbox.env.iter().any(|(own, _)| own == key));
             env.extend(sandbox.env.iter().cloned());
             // Claude Code runs commands in a login shell when it has no
@@ -174,7 +182,7 @@ impl Prepared {
                 env.push((CURL_ROOTS.to_owned(), file.display().to_string()));
             }
             policy.network = Network::Off;
-            if !sandbox.hosts.is_empty() || sandbox.gateway.is_some() {
+            if !sandbox.hosts.is_empty() || sandbox.gateway.is_some() || spec.pi.is_some() {
                 let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())
                     .map_err(SandboxError::Proxy)?;
                 policy.network = Network::Proxy {
@@ -199,11 +207,37 @@ impl Prepared {
                 }
                 proxy = Some(started);
             }
+            if let (Some(pi), Some(gate)) = (&spec.pi, &gate) {
+                let gate = gate.path().canonicalize().map_err(TransportError::Spawn)?;
+                let port = proxy.as_ref().map(Proxy::port);
+                pi.write(
+                    &temp_dir,
+                    &gate,
+                    port,
+                    Some(&mut policy),
+                    &mut args,
+                    &mut env,
+                )
+                .map_err(TransportError::Spawn)?;
+            }
             if cfg!(target_os = "linux") {
                 placeholders =
                     Some(Placeholders::create(&mut policy).map_err(TransportError::Spawn)?);
             }
-            (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &spec.args)?;
+            (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &args)?;
+            temp = Some(dir);
+        } else if let (Some(pi), Some(gate)) = (&spec.pi, &gate) {
+            // A temp folder of its own outside the sandbox too: Pi keeps a
+            // compiled copy of the gate there, which a command could change
+            // for the next launch.
+            let dir = temp_folder("aitvaras-agent-")?;
+            let temp_dir = dir.path().canonicalize().map_err(TransportError::Spawn)?;
+            env.retain(|(key, _)| !SANDBOX_ENV.contains(&key.as_str()));
+            env.push((PROXY_ENV.to_owned(), String::new()));
+            set_temp(&mut env, &temp_dir);
+            let gate = gate.path().canonicalize().map_err(TransportError::Spawn)?;
+            pi.write(&temp_dir, &gate, None, None, &mut args, &mut env)
+                .map_err(TransportError::Spawn)?;
             temp = Some(dir);
         }
         Ok(Self {
@@ -215,8 +249,24 @@ impl Prepared {
             },
             proxy,
             temp,
+            gate,
             placeholders,
+            sandboxed: spec.sandbox.is_some(),
         })
+    }
+}
+
+fn temp_folder(prefix: &str) -> Result<tempfile::TempDir, TransportError> {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir()
+        .map_err(TransportError::Spawn)
+}
+
+fn set_temp(env: &mut Vec<(String, String)>, dir: &Path) {
+    env.push(("TMPDIR".to_owned(), format!("{}/", dir.display())));
+    for key in ["TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] {
+        env.push((key.to_owned(), dir.display().to_string()));
     }
 }
 
@@ -307,7 +357,9 @@ pub struct ProcessTransport {
     /// The sandbox's network, temp folder and placeholders; all end with
     /// the process (dropped after `child`, which kills it).
     proxy: Option<Proxy>,
+    sandboxed: bool,
     _temp: Option<tempfile::TempDir>,
+    _gate: Option<tempfile::TempDir>,
     _placeholders: Option<Placeholders>,
 }
 
@@ -316,7 +368,7 @@ const STDERR_TAIL_BYTES: usize = 8 * 1024;
 impl std::fmt::Debug for ProcessTransport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProcessTransport")
-            .field("sandboxed", &self._temp.is_some())
+            .field("sandboxed", &self.sandboxed)
             .finish_non_exhaustive()
     }
 }
@@ -325,12 +377,19 @@ impl ProcessTransport {
     /// Starts the process, inside its sandbox if the spec has one. Call
     /// inside a Tokio runtime.
     pub fn spawn(spec: &ProcessSpec) -> Result<Self, TransportError> {
+        Self::start(Prepared::new(spec)?)
+    }
+
+    /// [`Self::spawn`] in two steps, for tests that take the proxy's place.
+    pub fn start(prepared: Prepared) -> Result<Self, TransportError> {
         let Prepared {
             command,
             proxy,
             temp,
+            gate,
             placeholders,
-        } = Prepared::new(spec)?;
+            sandboxed,
+        } = prepared;
         let mut child = spawn::spawn(&command).map_err(TransportError::Spawn)?;
         let stdin = child.stdin.take();
         let stdout = child
@@ -360,7 +419,9 @@ impl ProcessTransport {
             child: Mutex::new(child),
             stderr_tail,
             proxy,
+            sandboxed,
             _temp: temp,
+            _gate: gate,
             _placeholders: placeholders,
         })
     }
@@ -391,21 +452,29 @@ impl Transport for ProcessTransport {
     }
 
     async fn recv_line(&self) -> Result<Option<String>, TransportError> {
-        let line = self.stdout.lock().await.next_line().await?;
-        match line {
-            Some(line) if line.len() > MAX_LINE_BYTES => Err(TransportError::LineTooLong),
-            other => Ok(other),
+        loop {
+            let line = self.stdout.lock().await.next_line().await?;
+            match line {
+                Some(line) if line.len() > MAX_LINE_BYTES => {
+                    if !REPEATS.iter().any(|start| line.starts_with(start)) {
+                        return Err(TransportError::LineTooLong);
+                    }
+                }
+                other => return Ok(other),
+            }
         }
     }
 
     async fn close(&self) {
-        self.stdin.lock().await.take();
-        let mut child = self.child.lock().await;
-        if child.try_wait().ok().flatten().is_none() {
-            // The whole process group: commands the agent left running end
-            // with it.
-            let _ = child.kill().await;
+        {
+            // Before its input closes: an agent that ended by itself could
+            // leave commands behind.
+            let mut child = self.child.lock().await;
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill().await;
+            }
         }
+        self.stdin.lock().await.take();
     }
 
     async fn exit_code(&self) -> Option<i32> {

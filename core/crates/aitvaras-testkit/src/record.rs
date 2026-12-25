@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use aitvaras_agents::claude::{self, ClaudeAdapter};
 use aitvaras_agents::codex::{self, CodexAdapter};
-use aitvaras_agents::launch::{self, LaunchSpec, Profile};
+use aitvaras_agents::launch::{self, LaunchSpec, LaunchToken, ModelAccess, Profile};
+use aitvaras_agents::pi::{self, PiAdapter};
 use aitvaras_agents::{
     Agent, AgentKind, ProcessTransport, SessionStart, Transport, TransportError,
 };
@@ -21,10 +22,26 @@ use serde_json::{Value, json};
 use crate::fixture::{Entry, Fixture};
 use crate::sanitize::Sanitizer;
 use crate::scenario::{self, Scenario};
+use crate::scripted_model::ScriptedModel;
 
 /// The cheapest models (live tests never use bigger ones).
 pub const CLAUDE_MODEL: &str = "haiku";
 pub const CODEX_MODEL: &str = "gpt-6-luna";
+
+/// Where a Pi for recordings and live tests is. Never the user's own.
+pub const PI_BINARY: &str = "AITVARAS_PI_BINARY";
+
+/// Pi's model in recordings, which answers by [`scenario::pi_script`].
+pub fn pi_access(base_url: Option<String>) -> ModelAccess {
+    ModelAccess {
+        base_url,
+        token: LaunchToken::new("model-token"),
+        model: "scripted:1b".into(),
+        context_tokens: 32_768,
+        images: false,
+        tools: true,
+    }
+}
 
 /// Logs every line in both directions.
 #[derive(Debug)]
@@ -144,6 +161,8 @@ pub fn check_profile(kind: AgentKind, home: &Path) -> Result<(), String> {
                 }
             }
         }
+        // Its folder is new for every launch, so nothing private is in it.
+        AgentKind::Pi => {}
         AgentKind::Codex => {
             for name in ["AGENTS.md", "AGENTS.override.md", "prompts"] {
                 if present(name) {
@@ -190,12 +209,20 @@ pub fn profile_home(kind: AgentKind) -> Option<PathBuf> {
     Some(root.join(match kind {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
+        AgentKind::Pi => "pi",
     }))
 }
 
 /// Run one scenario against the real CLI and return the sanitized fixture.
 pub async fn record(scenario: &Scenario) -> Result<Fixture, String> {
-    let home = profile_home(scenario.agent).ok_or("no HOME")?;
+    let home = match scenario.agent {
+        // Only sessions, new for every recording.
+        AgentKind::Pi => std::env::temp_dir().join(format!("aitvaras-rec-{}", std::process::id())),
+        kind => profile_home(kind).ok_or("no HOME")?,
+    };
+    if scenario.agent == AgentKind::Pi {
+        std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    }
     check_profile(scenario.agent, &home)?;
     let project = PathBuf::from(format!(
         "/tmp/aitvaras-rec-{}-{}",
@@ -211,7 +238,11 @@ pub async fn record(scenario: &Scenario) -> Result<Fixture, String> {
         }
         std::fs::write(&file, content).map_err(|e| e.to_string())?;
     }
+    let project = project.canonicalize().map_err(|e| e.to_string())?;
     let result = record_in(scenario, &home, &project).await;
+    if scenario.agent == AgentKind::Pi {
+        let _ = std::fs::remove_dir_all(&home);
+    }
     let _ = std::fs::remove_dir_all(&project);
     result
 }
@@ -226,19 +257,25 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
     };
     let path_var = std::env::var("PATH").ok();
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
-    let program = launch::locate(
-        scenario.agent,
-        path_var.as_deref(),
-        user_home.as_deref(),
-        &|p| p.is_file(),
-    )
+    let program = match scenario.agent {
+        AgentKind::Pi => std::env::var_os(PI_BINARY).map(PathBuf::from),
+        kind => launch::locate(kind, path_var.as_deref(), user_home.as_deref(), &|p| {
+            p.is_file()
+        }),
+    }
     .ok_or("the CLI is not installed")?;
     let mut spec = LaunchSpec::new(project, profile.clone());
     spec.policy = scenario.policy;
     spec.model = Some(match scenario.agent {
         AgentKind::Claude => CLAUDE_MODEL.into(),
         AgentKind::Codex => CODEX_MODEL.into(),
+        AgentKind::Pi => pi_access(None).model,
     });
+    if scenario.agent == AgentKind::Pi {
+        spec.model_access = Some(pi_access(None));
+    }
+    // Pi's model while it runs, and what it still has to say.
+    let model: Arc<tokio::sync::Mutex<Option<ScriptedModel>>> = Arc::default();
     if scenario.agent == AgentKind::Codex {
         spec.effort = Some("low".into());
     }
@@ -248,10 +285,12 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
         let (spec, program, env, log) =
             (spec.clone(), program.clone(), env.clone(), Arc::clone(&log));
         let kind = scenario.agent;
+        let model = Arc::clone(&model);
         Box::pin(async move {
             let args = match kind {
                 AgentKind::Claude => claude::arguments(&spec, &start),
                 AgentKind::Codex => codex::arguments(&spec),
+                AgentKind::Pi => pi::arguments(&spec, &start)?,
             };
             // Recorded inside Aitvaras's sandbox, as every real launch runs
             // (D31): this is the live check that the CLIs work in it.
@@ -267,8 +306,25 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
                 cwd: spec.cwd.clone(),
                 env,
                 sandbox: aitvaras_agents::sandbox::for_launch(kind, &spec, &host),
+                pi: (kind == AgentKind::Pi)
+                    .then(|| pi::Folder::new(&spec))
+                    .flatten(),
             };
-            let transport = Arc::new(ProcessTransport::spawn(&process).map_err(|e| e.to_string())?);
+            let transport = if kind == AgentKind::Pi {
+                let mut model = model.lock().await;
+                let script = match model.take() {
+                    Some(earlier) => earlier.rest(),
+                    None => scenario::pi_script(scenario.name),
+                };
+                let (transport, next) = ScriptedModel::start_pi(&process, script)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                *model = Some(next);
+                transport
+            } else {
+                ProcessTransport::spawn(&process).map_err(|e| e.to_string())?
+            };
+            let transport = Arc::new(transport);
             let recording = Arc::new(Recording::with_log(transport, log));
             let agent: Box<dyn Agent> = match kind {
                 AgentKind::Claude => Box::new(
@@ -277,6 +333,7 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
                         .with_mcp_reach(spec.mcp_reach()),
                 ),
                 AgentKind::Codex => Box::new(CodexAdapter::new(recording, spec)),
+                AgentKind::Pi => Box::new(PiAdapter::new(recording, spec)),
             };
             agent.start(start).await.map_err(|e| e.to_string())?;
             Ok(agent)
@@ -304,9 +361,12 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         .unwrap_or_default();
     let mut sanitizer = Sanitizer::new(&project.to_string_lossy(), &home_dir, &user, &host);
+    if let Some(program) = std::env::var_os(PI_BINARY) {
+        sanitizer = sanitizer.with_program(Path::new(&program));
+    }
     let entries = sanitizer.entries(&log);
     let meta = json!({
-        "cli": match scenario.agent { AgentKind::Claude => "claude", AgentKind::Codex => "codex" },
+        "cli": meta_name(scenario.agent),
         "version": sanitizer.text(&version),
         "model": spec.model,
         "scenario": scenario.name,
@@ -334,9 +394,11 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
     ))
 }
 
-fn meta_name(kind: AgentKind) -> &'static str {
+/// The agent's name in fixtures and their folder.
+pub fn meta_name(kind: AgentKind) -> &'static str {
     match kind {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
+        AgentKind::Pi => "pi",
     }
 }

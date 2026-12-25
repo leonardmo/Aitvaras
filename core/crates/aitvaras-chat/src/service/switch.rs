@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row};
-use aitvaras_agents::{AgentKind, AttachmentRef, TurnOutcome};
+use aitvaras_agents::{AgentKind, AttachmentRef, InputId, TurnOutcome};
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::{StoreError, backends, turns};
@@ -22,6 +22,7 @@ use super::{
 };
 use crate::bridge::{Backend, agent_title, backend_title};
 use crate::handover::{self, Choice, How, Missed, TRANSCRIPT_FILE};
+use crate::launcher::LaunchMode;
 
 /// The held message's card, as stored with it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +380,13 @@ impl ChatService {
         // switch pending (#441).
         let (session, sending) = self.card_lock(chat).await?;
         let turn_open = session.state.lock().await.edit_turn.is_some();
+        // Picking between Pi and another agent ends Full access
+        // (`backends::pick`): an idle agent outside the sandbox ends first.
+        let now = self.record(chat).await?;
+        if !now.sandboxed() && !now.status.is_active() {
+            let _launching = session.launching.lock().await;
+            self.detach(&session).await;
+        }
         let cancelled = self
             .store
             .write(move |ctx| {
@@ -661,6 +669,92 @@ impl ChatService {
             })
             .await?;
         Ok(Gate::Held(id))
+    }
+
+    /// Before the agent starts: where it can't go on with the chat's
+    /// session ([`crate::Launcher::can_resume`]), the chat starts a new one
+    /// and tells it the chat so far, without `current`, which comes next. A
+    /// handover over its budget is shortened without a question: the user
+    /// chose no other agent, so there is nothing to decide.
+    pub(super) async fn renew_session(
+        &self,
+        session: &Session,
+        record: &mut ChatRecord,
+        mode: LaunchMode,
+        current: InputId,
+    ) -> Result<(), ChatError> {
+        let Some(native) = record.session.clone() else {
+            return Ok(());
+        };
+        let chat = record.id;
+        let folder = self
+            .chat_folder(chat, record.project)
+            .await
+            .map_err(ChatError::GitState)?;
+        let folder = super::real_folder(&folder)
+            .await
+            .map_err(ChatError::Invalid)?;
+        let usable = self
+            .launcher
+            .can_resume(session.kind, &folder, mode, chat, &native);
+        if usable.await {
+            return Ok(());
+        }
+        let fresh = self.record(chat).await?;
+        let last = fresh.rows;
+        let mut all = self
+            .read(move |store| store.read(|conn| rows(conn, chat, 1, last)))
+            .await?;
+        if let Some(at) = all
+            .iter()
+            .rposition(|row| matches!(row, Row::User { input, .. } if *input == current))
+        {
+            all.truncate(at);
+        }
+        let missed = Missed::read(&all);
+        let (agent, model) = (record.running_agent().to_owned(), record.running_model().0);
+        let window = self
+            .read(move |store| store.read(|conn| backends::window(conn, &agent, &model)))
+            .await?;
+        let file =
+            crate::attachments::chat_dir(self.attachments().root(), chat).join(TRANSCRIPT_FILE);
+        let file_text = file.display().to_string();
+        let mut marker = None;
+        if !missed.is_empty() {
+            self.write_transcript(&fresh, &file).await?;
+            let header = handover::renewed_header(missed.messages(), &file_text);
+            let budget = handover::budget(window);
+            let full = handover::full(&header, &missed);
+            let (text, how) = if handover::tokens(&full) <= budget {
+                (full, How::Full)
+            } else {
+                let short =
+                    handover::shortened(&header, &missed, &missed.files, &file_text, budget);
+                (short, How::Shortened)
+            };
+            marker = Some((
+                handover::marker(missed.messages(), &how, &text, &file_text),
+                text,
+            ));
+        }
+        let text = marker.as_ref().map(|(_, text)| text.clone());
+        self.store
+            .write(move |ctx| {
+                chats::forget_session(ctx, chat)?;
+                if let Some(text) = &text {
+                    backends::set_catch_up(ctx, chat, text, 0)?;
+                }
+                Ok(())
+            })
+            .await?;
+        record.session = None;
+        if let Some((marker, _)) = marker {
+            // This turn's message is already in the chat.
+            let mut state = session.state.lock().await;
+            state.transcript.add_marker(marker);
+            let _ = self.flush(session, &mut state).await;
+        }
+        Ok(())
     }
 
     /// Writes the whole transcript into the chat's folder, where the new

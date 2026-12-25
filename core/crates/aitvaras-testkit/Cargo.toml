@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 aitvaras-agents.workspace = true
 aitvaras-model.workspace = true
+aitvaras-sandbox.workspace = true
 aitvaras-sync.workspace = true
 async-trait.workspace = true
 base64.workspace = true

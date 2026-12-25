@@ -14631,7 +14631,11 @@ public object FfiConverterTypeAttachmentKind: FfiConverterRustBuffer<AttachmentK
 enum class ChatAgent {
     
     CLAUDE_CODE,
-    CODEX;
+    CODEX,
+    /**
+     * Local models. No app offers it yet (#511).
+     */
+    PI;
 
     
 

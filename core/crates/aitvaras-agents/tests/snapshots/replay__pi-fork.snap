@@ -1,0 +1,213 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "scripted:1b"
+    },
+    {
+      "bytes": 206,
+      "event": "context_added"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "user-1",
+      "role": "user",
+      "text": "Remember apple."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "message-1",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "1",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "item": "user-2",
+      "role": "user",
+      "text": "Remember pear."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "message-2",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "2",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000002"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000006"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "scripted:1b"
+    },
+    {
+      "bytes": 206,
+      "event": "context_added"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000003"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000003",
+      "item": "user-2",
+      "role": "user",
+      "text": "Which words?"
+    },
+    {
+      "event": "text_delta",
+      "text": "apple"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "message-1",
+      "role": "assistant",
+      "text": "apple"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "2",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000003"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Remember apple."
+    },
+    {
+      "commentary": false,
+      "item": "message-1",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "row": "user",
+      "text": "Remember pear."
+    },
+    {
+      "commentary": false,
+      "item": "message-2",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000003",
+      "row": "user",
+      "text": "Which words?"
+    },
+    {
+      "commentary": false,
+      "item": "message-1",
+      "row": "assistant",
+      "text": "apple"
+    }
+  ]
+}

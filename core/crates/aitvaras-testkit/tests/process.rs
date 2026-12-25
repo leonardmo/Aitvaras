@@ -27,6 +27,7 @@ fn stub(extra: &[&str]) -> Arc<ProcessTransport> {
         cwd: std::env::temp_dir(),
         env: Vec::new(),
         sandbox: None,
+        pi: None,
     };
     Arc::new(ProcessTransport::spawn(&spec).expect("spawn the stub"))
 }
@@ -160,6 +161,7 @@ async fn missing_cli_fails_to_spawn() {
         cwd: std::env::temp_dir(),
         env: vec![],
         sandbox: None,
+        pi: None,
     };
     assert!(ProcessTransport::spawn(&spec).is_err());
 }

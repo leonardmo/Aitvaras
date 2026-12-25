@@ -122,7 +122,8 @@ Every agent process starts through one place (`ProcessSpec` in
   and the CLIs' own settings must already belong to root.
   `aitvarasd probe` runs a sandbox self-test.
 - **Every process group ends with the agent**, so commands it left running
-  don't outlive it.
+  don't outlive it, also ones that left the group (D31, "Processes end
+  together", with its gaps).
 - **One command outside:** the gateway tool `run_outside_sandbox` (D31)
   runs `/bin/sh -c <command>` in the project folder after the user
   approves it, with a short environment (path, home, locale), a timeout

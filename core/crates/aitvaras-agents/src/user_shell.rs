@@ -108,6 +108,7 @@ async fn run(env: &[(String, String)], sandbox: &SandboxSpec) -> Option<Vec<(Str
             .cloned()
             .collect(),
         sandbox: Some(sandbox),
+        pi: None,
     })
     .ok()?;
     let mut child = spawn::spawn(&prepared.command).ok()?;

@@ -166,6 +166,56 @@ impl<P> Drop for Link<P> {
     }
 }
 
+/// One line as JSON. A model can write half of a UTF-16 pair into a tool
+/// call, and a JavaScript CLI passes it on as an escape (`\ud800`) that
+/// isn't text in Rust. It becomes U+FFFD, so that the frame isn't lost: a
+/// lost question would leave the CLI waiting forever.
+pub(crate) fn parse_line(line: &str) -> Option<Value> {
+    serde_json::from_str(line)
+        .or_else(|error| {
+            if line.contains("\\u") {
+                serde_json::from_str(&without_lone_surrogates(line))
+            } else {
+                Err(error)
+            }
+        })
+        .ok()
+}
+
+fn without_lone_surrogates(line: &str) -> String {
+    // The code unit of a `\uXXXX` escape at the start of `text`.
+    let unit = |text: &str| {
+        let hex = text.strip_prefix("\\u")?.get(..4)?;
+        u16::from_str_radix(hex, 16).ok()
+    };
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let used = match unit(rest) {
+            Some(0xD800..=0xDBFF)
+                if unit(&rest[6..]).is_some_and(|low| (0xDC00..=0xDFFF).contains(&low)) =>
+            {
+                12
+            }
+            Some(0xD800..=0xDFFF) => {
+                out.push_str("\\ufffd");
+                rest = &rest[6..];
+                continue;
+            }
+            Some(_) => 6,
+            // Any other escape, `\\` above all: the character after it
+            // starts nothing.
+            None => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+        };
+        out.push_str(&rest[..used]);
+        rest = &rest[used..];
+    }
+    out.push_str(rest);
+    out
+}
+
 async fn read_loop<P: Protocol>(
     transport: Arc<dyn Transport>,
     state: Arc<Mutex<P>>,
@@ -182,7 +232,7 @@ async fn read_loop<P: Protocol>(
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+        let Some(frame) = parse_line(&line) else {
             garbage += 1;
             if garbage > MAX_GARBAGE_LINES {
                 break;

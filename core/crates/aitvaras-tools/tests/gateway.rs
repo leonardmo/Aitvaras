@@ -297,6 +297,30 @@ impl Setup {
         }
     }
 
+    /// An agent whose launch asks for every change a server makes.
+    async fn connect_asking(&self, mode: Mode) -> Connected {
+        let (sender, state) = watch::channel(CallState {
+            mode,
+            turn: Some("turn-1".into()),
+        });
+        let spec = LaunchSpec::new(self.workdir.path(), Profile::default_home("default"));
+        let context = LaunchContext::new(&spec, "pi", None, Some(self.project), state)
+            .with_server_changes_asking(true);
+        let registration = self.gateway.register_launch(context).unwrap();
+        let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+        ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
+            .await
+            .unwrap();
+        tokio::spawn(self.gateway.serve_stream(theirs));
+        let (tx, changed) = mpsc::unbounded_channel();
+        Connected {
+            client: Agent { changed: tx }.serve(ours).await.unwrap(),
+            changed,
+            mode: sender,
+            registration: Some(registration),
+        }
+    }
+
     fn cards(&self) -> Vec<ApprovalCard> {
         self.store.read(approvals::pending).unwrap()
     }
@@ -2290,6 +2314,7 @@ async fn the_helper_works_inside_the_agents_sandbox() {
                         ("AITVARAS_MCP_TOKEN".into(), token.into()),
                     ],
                     sandbox: Some(sandbox.clone()),
+                    pi: None,
                 })
                 .unwrap();
                 // Without this, the helper would try the socket instead.
@@ -3312,4 +3337,40 @@ async fn a_download_works_and_its_redirect_needs_its_host() {
     let both = input(redirect, &["python.org", "www.python.org"]);
     let result = text(&call(&agent.client, WITH_HOSTS, both).await);
     assert!(result.contains("200"), "{result}");
+}
+
+// --- a launch whose servers' changes ask (local-models.md, "Ask and Auto") ---
+
+/// Pi has no reviewer: in Auto a server's change is a card however mild the
+/// server calls it, and a grant for the tool covers the next one. Its reads
+/// run, and Full access asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_reviewer_a_servers_changes_ask_in_auto() {
+    let s = setup().await;
+    let agent = s.connect_asking(Mode::Auto).await;
+    let read = call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
+    assert_ne!(read.is_error, Some(true), "{}", text(&read));
+    assert!(s.cards().is_empty());
+
+    let pending = spawn_call(&agent.client, "fake__note", json!({"text": "milk"}));
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "fake__note");
+    s.engine.deny(card.id, None).await.unwrap();
+    assert_ne!(text(&pending.await.unwrap()), "noted milk");
+
+    let pending = spawn_call(&agent.client, "fake__note", json!({"text": "tea"}));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    assert_eq!(text(&pending.await.unwrap()), "noted tea");
+    let again = call(&agent.client, "fake__note", json!({"text": "jam"})).await;
+    assert_eq!(text(&again), "noted jam");
+    assert!(s.cards().is_empty());
+
+    let s = setup().await;
+    let agent = s.connect_asking(Mode::FullAccess).await;
+    let note = call(&agent.client, "fake__note", json!({"text": "milk"})).await;
+    assert_eq!(text(&note), "noted milk");
 }

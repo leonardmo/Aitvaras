@@ -1253,9 +1253,16 @@ async fn a_long_message_is_shortened_and_the_mirror_still_completes() {
     assert!(whole.json.len() > 240 * 1024);
 }
 
-/// Full access is chosen per device: a continuation starts in Auto.
+/// Full access is chosen per device: a continuation starts in Auto, on Pi
+/// in Ask, its default.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_continued_full_access_chat_starts_in_auto() {
+async fn a_continued_full_access_chat_starts_without_it() {
+    for (agent, mode) in [("claude", Mode::Auto), ("pi", Mode::Ask)] {
+        continued_full_access(agent, mode).await;
+    }
+}
+
+async fn continued_full_access(agent: &'static str, expected: Mode) {
     let (server, mac, _phone, net, project) = three().await;
     let chat = ChatId::new(mac.store().ids().as_ref());
     let p: ProjectId = project.parse().unwrap();
@@ -1266,7 +1273,7 @@ async fn a_continued_full_access_chat_starts_in_auto() {
                 &NewChat {
                     id: chat,
                     project: p,
-                    agent: "claude".into(),
+                    agent: agent.into(),
                     title: "Wide open".into(),
                     mode: Some(Mode::FullAccess),
                     user_started: true,
@@ -1302,7 +1309,7 @@ async fn a_continued_full_access_chat_starts_in_auto() {
         .read(|c| chats::get(c, new))
         .unwrap()
         .unwrap();
-    assert_eq!(record.mode, Mode::Auto);
+    assert_eq!(record.mode, expected);
 }
 
 /// A project deleted on another device takes the draft for a new chat in
