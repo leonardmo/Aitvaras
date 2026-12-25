@@ -237,7 +237,8 @@ struct ModelChip: View {
             text: gone ? "Pick an agent" : retired ? "\(choice.model) is retired" : choice.name(in: current, unnamed: unnamed),
             symbol: gone || retired ? "exclamationmark.triangle" : pending ? "clock" : choice.agent.symbol,
             tone: gone || retired ? .risk : .neutral, opensMenu: true,
-            detail: gone || retired || effort.isEmpty ? nil : effort.capitalized)
+            detail: gone || retired || effort.isEmpty ? nil : effort.capitalized,
+            shortens: !gone)
         ) { close in
             ModelColumns(
                 choice: choice, options: options, switching: switching,
@@ -258,7 +259,8 @@ struct ModelChip: View {
         let title = [account, choice.title(in: current, unnamed: unnamed)].compactMap { $0 }.joined(separator: ", ")
         if gone { return "This chat's account was removed. Pick another agent to go on." }
         if retired {
-            return reachable ? "Retired: pick another model" : "Retired: the next message uses the default"
+            return "\(choice.model) is retired: "
+                + (reachable ? "pick another model" : "the next message uses the default")
         }
         if pending { return "\(title), from the next message" }
         return title

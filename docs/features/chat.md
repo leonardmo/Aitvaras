@@ -124,6 +124,9 @@ issues from that app that are still wanted.
   pixel, and new content only raises a "Jump to latest (N new)" count. Only
   the user leaves or rejoins the bottom (trackpad, wheel, scroller,
   keyboard, or Jump to latest); a resize or an app-made scroll never does.
+  When the width changes (the window, the sidebar, a side panel) the text
+  wraps anew; the line at the top of the view then stays where it is, not
+  only its row, and the same line through a whole drag.
   Reaching the end by scrolling moves nothing either: the chat stops there
   without bouncing. Every step of the wheel moves the text by the same
   distance, and a trackpad by exactly what it reports. Rows load ahead of
@@ -337,8 +340,10 @@ issues from that app that are still wanted.
     the time so far.
   - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
-    writing options, no substitutions or redirects except to `/dev/null`,
-    git only in the project's own repository) is a read: it runs without a
+    writing options, `printf`, `test` and `[` only in forms that can't set or
+    evaluate a variable, no substitutions or redirects except to `/dev/null`,
+    git only in the project's own repository; text that bash and zsh could
+    split differently never counts) is a read: it runs without a
     card in every mode and isn't logged as an effect. A native edit whose
     files all lie in the chat's folder is an edit in the project. Claude Code's
     web search, and a visit to an ordinary public address

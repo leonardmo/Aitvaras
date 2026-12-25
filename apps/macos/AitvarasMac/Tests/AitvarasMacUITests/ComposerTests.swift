@@ -142,7 +142,96 @@ final class ComposerTests: XCTestCase {
 
     // MARK: Room
 
-    /// Nothing in the row shrinks; it folds instead.
+    /// Long names give way before the usage folds, no further than
+    /// `composer.nameMin`, and a drag one way passes each step once.
+    func testLongNamesAreShortenedBeforeTheUsageFolds() {
+        _ = NSApplication.shared
+        final class Seen { var fold: ComposerFold?; var name: CGFloat = 0; var row: CGFloat = 0 }
+        let seen = Seen()
+        func row(_ width: CGFloat) -> some View {
+            ComposerControls {
+                EmptyView()
+            } chips: {
+                Chip(text: "Studio computer upstairs with a long name", symbol: "server.rack", shortens: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { seen.name = $0 }
+                Chip(text: "Long coding model", symbol: "cloud", detail: "Medium", shortens: true)
+            } meters: { fold in
+                Color.clear
+                    .frame(width: fold == .full ? 160 : 64, height: 20)
+                    .onAppear { seen.fold = fold }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { seen.row = $0 }
+            .frame(width: width, height: 40)
+        }
+        let host = NSHostingView(rootView: row(700))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 40), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        func show(_ width: CGFloat) {
+            host.rootView = row(width)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        show(700)
+        let whole = seen.name
+        var folds: [ComposerFold] = []
+        var shortest = whole
+        for width in stride(from: CGFloat(700), through: 180, by: -8) {
+            show(width)
+            XCTAssertEqual(seen.row, width, accuracy: 0.5, "no wider than there is room")
+            if let fold = seen.fold, folds.last != fold { folds.append(fold) }
+            if seen.fold == .full { shortest = min(shortest, seen.name) }
+        }
+        XCTAssertEqual(folds, ComposerFold.allCases, "each step once")
+        XCTAssertLessThan(shortest, whole - 100, "the name was shortened while the usage was still whole")
+        XCTAssertGreaterThanOrEqual(shortest, AitvarasTokens.Composer.nameMin)
+        for width in stride(from: CGFloat(180), through: 700, by: 8) {
+            show(width)
+            if let fold = seen.fold, folds.last != fold { folds.append(fold) }
+        }
+        XCTAssertEqual(folds, [.full, .compactUsage, .compactChips, .compactUsage, .full])
+        XCTAssertEqual(seen.name, whole, accuracy: 0.5)
+    }
+
+    /// Two names that can give a different amount: what is missing is shared
+    /// so that the row is never wider than its room, and the usage stays at
+    /// its trailing edge.
+    func testTwoLongNamesNeverMakeTheRowTooWide() {
+        _ = NSApplication.shared
+        final class Seen { var row = CGRect.zero; var usage = CGRect.zero }
+        let seen = Seen()
+        func row(_ width: CGFloat) -> some View {
+            ComposerControls {
+                Color.clear.frame(width: 24, height: 20)
+            } chips: {
+                Chip(text: "Studio computer", symbol: "laptopcomputer", opensMenu: true, shortens: true)
+                Chip(text: "Long coding model", symbol: "cloud", opensMenu: true, detail: "High", shortens: true)
+                Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
+            } meters: { fold in
+                Color.clear.frame(width: fold == .full ? 164 : 64, height: 20)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.usage = $0 }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.row = $0 }
+            .frame(width: width, height: 40)
+        }
+        let host = NSHostingView(rootView: row(700))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 40), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        for width in stride(from: CGFloat(700), through: 420, by: -8) {
+            host.rootView = row(width)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            XCTAssertEqual(seen.row.width, width, accuracy: 0.5)
+            XCTAssertEqual(seen.usage.maxX, seen.row.maxX, accuracy: 0.5, "at \(width)")
+        }
+    }
+
+    /// Nothing else in the row shrinks; it folds instead.
     func testTheRowFoldsWhenItHasNoRoom() {
         _ = NSApplication.shared
         func fold(at width: CGFloat) -> ComposerFold? {

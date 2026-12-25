@@ -39,10 +39,15 @@ jobs:
       - name: Let the sandbox helpers use user namespaces
         working-directory: .
         run: scripts/ci-sandbox-profile.sh
+      # aitvaras-commands runs what counts as a read in the real shells.
+      - name: Install zsh
+        working-directory: .
+        run: sudo apt-get update -q && sudo apt-get install -yq zsh
       - name: Property tests with a large case budget
         id: core-properties
         env:
           PROPTEST_CASES: "20000"
+          AITVARAS_SHELL_CASES: "5000"
         run: cargo nextest run --workspace --locked --profile weekly -E 'not package(aitvaras-viewmodels)'
       # Window properties exercise SQLite, agent events and frame delivery in
       # every case. Filter tests without changing workspace feature resolution.

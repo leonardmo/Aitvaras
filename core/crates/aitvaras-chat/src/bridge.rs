@@ -396,25 +396,43 @@ pub(crate) fn judge(
     }
 }
 
-/// Whether the agent's shell is elsewhere than `folder` after this call;
-/// `None` if the call doesn't move it. Claude Code's Bash keeps its folder
-/// from call to call; Codex says where each command runs.
+/// Whether the agent's shell is in the project's folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Moved {
+    /// It went elsewhere, as far as the warnings can tell (D30).
+    pub(crate) seen: bool,
+    /// It isn't certainly there, so git's repository and relative paths
+    /// aren't known ([`judge`]). Kept apart from `seen`: a warning about
+    /// `../x` shouldn't go away because a command was hard to follow.
+    pub(crate) maybe: bool,
+}
+
+/// Where the agent's shell is after this call; `None` if the call doesn't
+/// move it. Claude Code's Bash keeps its folder from call to call; Codex says
+/// where each command runs.
 pub(crate) fn moves_shell(
     kind: AgentKind,
     tool: &str,
     input: &Value,
     folder: Option<&Path>,
-    moved: bool,
-) -> Option<bool> {
+    before: Moved,
+) -> Option<Moved> {
     if (kind, tool) != (AgentKind::Claude, "Bash") {
         return None;
     }
-    let place = Place {
-        moved,
-        ..Place::new(folder?)
-    };
+    let mut place = Place::new(folder?);
     let command = input["command"].as_str()?;
-    Some(!aitvaras_commands::ends_in_project(command, &place))
+    place.moved = before.seen;
+    let seen = !aitvaras_commands::ends_in_project(command, &place);
+    place.moved = before.maybe;
+    let maybe = !aitvaras_commands::certainly_in_project(command, &place)
+        // In the background, where it may go when its time is up, a `cd` back
+        // moves only a copy.
+        || (before.maybe
+            && ["run_in_background", "timeout"]
+                .iter()
+                .any(|key| input[key] != Value::Null));
+    Some(Moved { seen, maybe })
 }
 
 /// One line for the card and the activity entry: the command or path when

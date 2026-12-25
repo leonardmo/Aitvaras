@@ -23,8 +23,9 @@ enum ComposerFold: CaseIterable {
     case compactChips
 }
 
-/// The composer's row: the chips, a gap, and the usage figures. Nothing in
-/// it shrinks; the first layout that fits is shown.
+/// The composer's row: the chips, a gap, and the usage figures. Long device
+/// and model names give way first, down to `composer.nameMin`; then the
+/// first layout that fits is shown.
 struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let chips: Chips
@@ -33,7 +34,7 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(ComposerFold.allCases, id: \.self) { fold in
-                HStack(spacing: AitvarasTokens.Space.s) {
+                ComposerRow {
                     leading
                     if fold == .compactChips {
                         HStack(spacing: 0) { chips }
@@ -43,16 +44,69 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
                             .background(AitvarasTokens.Color.Fill.secondary, in: .capsule)
                     } else {
                         chips
+                            .environment(\.chipNamesShorten, true)
                     }
-                    Spacer(minLength: 0)
-                    meters(fold)
+                    HStack(spacing: AitvarasTokens.Space.s) { meters(fold) }
                 }
             }
         }
     }
 }
 
+/// The row's views from the leading edge, the last one at the trailing edge.
+/// What is missing is shared by the names in proportion to what each can
+/// give. (An `HStack` takes the same from each, and a name already at its
+/// least then makes the row too wide.)
+private struct ComposerRow: Layout {
+    private let spacing = AitvarasTokens.Space.s
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let least = subviews.map { $0.sizeThatFits(.unspecified) }
+        let width = least.map(\.width).reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1))
+        return CGSize(width: max(width, proposal.width ?? 0), height: least.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let least = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let give = zip(subviews, least).map { view, least in
+            max(0, view.sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width - least)
+        }
+        let room = max(0, bounds.width - least.reduce(0, +) - spacing * CGFloat(max(0, subviews.count - 1)))
+        let share = min(1, room / max(give.reduce(0, +), 1))
+        var x = bounds.minX
+        for (index, view) in subviews.enumerated() {
+            // Half points: whole pixels, and never more than there is.
+            let width = share == 1 ? least[index] + give[index] : least[index] + (give[index] * share * 2).rounded(.down) / 2
+            let isLast = index == subviews.count - 1
+            view.place(
+                at: CGPoint(x: isLast ? bounds.maxX - width : x, y: bounds.midY),
+                anchor: .leading, proposal: ProposedViewSize(width: width, height: nil))
+            x += width + spacing
+        }
+    }
+}
+
+/// A name as wide as it is, or as there is room, but at least `least` wide
+/// if it's longer than that. That least is what it asks for, so
+/// `ViewThatFits` only gives up a layout when even that doesn't fit.
+struct ShortenedName: Layout {
+    var least = AitvarasTokens.Composer.nameMin
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let name = subviews.first else { return .zero }
+        let whole = name.sizeThatFits(.unspecified)
+        let shortest = min(whole.width, least)
+        return CGSize(width: min(whole.width, max(shortest, proposal.width ?? shortest)), height: whole.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 extension EnvironmentValues {
+    /// Names that may be long (`Chip.shortens`) give way to the row.
+    @Entry var chipNamesShorten = false
     /// Chips with a symbol show only that.
     @Entry var chipLabelsHidden = false
     /// Chips are icons in the composer's compact pill (L4).
