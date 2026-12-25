@@ -601,6 +601,7 @@ async fn a_long_repetition_at_the_end_of_a_turn_ends_nothing() {
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             sandbox: None,
             pi: None,
+            model: None,
         })
         .unwrap();
         let line = transport.recv_line().await;

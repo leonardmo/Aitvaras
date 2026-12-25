@@ -6917,6 +6917,30 @@ fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeProjectStatus: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectStatus?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProjectStatus.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProjectStatus.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeReturnedMessage: FfiConverterRustBuffer {
     typealias SwiftType = ReturnedMessage?
 
@@ -7130,6 +7154,31 @@ fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeChatModel.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChatSignal: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatSignal]
+
+    public static func write(_ value: [ChatSignal], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatSignal.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatSignal] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatSignal]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatSignal.read(from: &buf))
         }
         return seq
     }
@@ -7356,6 +7405,18 @@ public func parseMarkdown(text: String) -> Markdown  {
     )
 })
 }
+/**
+ * What a folded project shows at its icon: the most urgent status of its
+ * chats, or nothing (shell-and-sidebar.md, "Sidebar, top to bottom").
+ */
+public func projectStatus(chats: [ChatSignal]) -> ProjectStatus?  {
+    return try!  FfiConverterOptionTypeProjectStatus.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_func_project_status(
+        FfiConverterSequenceTypeChatSignal.lower(chats),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -7376,6 +7437,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_func_parse_markdown() != 64040) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_func_project_status() != 49411) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_activityclearlistener_confirm() != 38570) {

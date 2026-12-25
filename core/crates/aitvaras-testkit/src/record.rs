@@ -306,6 +306,7 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
                 cwd: spec.cwd.clone(),
                 env,
                 sandbox: aitvaras_agents::sandbox::for_launch(kind, &spec, &host),
+                model: None,
                 pi: (kind == AgentKind::Pi)
                     .then(|| pi::Folder::new(&spec))
                     .flatten(),

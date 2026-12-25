@@ -608,9 +608,9 @@ pub enum McpOrigin {
 /// (`docs/features/local-models.md`, "Model access").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelAccess {
-    /// The address, such as `http://127.0.0.1:<port>/v1`, for a launch
-    /// without the sandbox. `None`: `/v1` on the port of the launch's own
-    /// proxy, the only one the sandbox lets it reach.
+    /// `None`: `/v1` on the port of the launch's own proxy, which has one
+    /// for its model also outside the sandbox. Another address only in
+    /// tests.
     pub base_url: Option<String>,
     /// Its own token, never the gateway's.
     pub token: LaunchToken,

@@ -79,6 +79,7 @@ impl Launcher for Live {
             env: launch::child_env(kind, &parent, &spec),
             sandbox: aitvaras_agents::sandbox::for_launch(kind, &spec, &host),
             pi: None,
+            model: None,
         })
         .map_err(|e| failed(e.to_string()))?;
         let transport = Arc::new(transport);

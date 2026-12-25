@@ -9,9 +9,7 @@ final class SidebarSearchTests: XCTestCase {
     /// when it matches, after the projects.
     func testHitsInChatsWithoutAProjectAreListed() {
         var model = GallerySample.sidebar
-        let recipes = model.projects[2].chats
-        model.projects.removeLast(2)
-        model.unfiledChats = recipes
+        model.unfiledChats = model.projects.remove(at: 2).chats
         let groups = model.matchGroups { ["c1", "c10"].contains($0.chat.id) }
         XCTAssertEqual(groups.map(\.title), ["Website", "Chats without a project"])
         XCTAssertEqual(groups.map { $0.chats.map(\.chat.id) }, [["c1"], ["c10"]])

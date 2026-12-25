@@ -442,7 +442,7 @@ async fn a_server_that_is_down_or_answers_garbage_has_no_models() {
     server.answer("/v1/models", 403, "");
     assert!(problem(&device.only().await).contains("refuses requests"));
 
-    drop(server);
+    server.stop().await;
     assert_eq!(
         problem(&device.only().await),
         "Nothing answers at this address."

@@ -2229,6 +2229,15 @@ pub fn parse_markdown(text: String) -> aitvaras_viewmodels::markdown::Markdown {
     aitvaras_viewmodels::markdown::Markdown::parse(&text)
 }
 
+/// What a folded project shows at its icon: the most urgent status of its
+/// chats, or nothing (shell-and-sidebar.md, "Sidebar, top to bottom").
+#[uniffi::export]
+pub fn project_status(
+    chats: Vec<aitvaras_viewmodels::ChatSignal>,
+) -> Option<aitvaras_viewmodels::ProjectStatus> {
+    aitvaras_viewmodels::project_status::project_status(&chats)
+}
+
 /// The streaming patches a transcript sends for a growing text (chat.md,
 /// "Streaming answers"), for the apps' tests and previews.
 #[derive(uniffi::Object, Debug, Default)]

@@ -7,8 +7,8 @@ use aitvaras_agents::ModelInfo;
 use aitvaras_agents::launch::{self, LaunchSpec, ModelAccess, Profile};
 use aitvaras_agents::sandbox::{self, Host};
 use aitvaras_agents::{
-    Agent, AgentKind, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart, Transport,
-    claude, codex, pi, user_shell,
+    Agent, AgentKind, LaunchModel, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart,
+    Transport, claude, codex, pi, user_shell,
 };
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::Store;
@@ -183,11 +183,10 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
 /// Where chats on Pi get their model.
 #[async_trait]
 pub trait LocalModels: Send + Sync + std::fmt::Debug {
-    /// How one launch reaches `model`, with a token of its own. One that
-    /// isn't `sandboxed` has no proxy, so it needs a
-    /// [`ModelAccess::base_url`]. The error says why it can't, in words for
-    /// the chat.
-    async fn access(&self, model: &str, sandboxed: bool) -> Result<ModelAccess, String>;
+    /// How one launch reaches `model`, with a token of its own, and what
+    /// answers for it on the launch's port. The error says why it can't, in
+    /// words for the chat.
+    async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String>;
 }
 
 /// Pi on this device.
@@ -653,7 +652,16 @@ impl CliLauncher {
         self.ensure_home(kind, &SessionStart::New)?;
         let spec = self.review_spec()?;
         let host = self.host();
-        self.spawn(kind, program, &spec, &SessionStart::New, &host, None, &[])
+        self.spawn(
+            kind,
+            program,
+            &spec,
+            &SessionStart::New,
+            &host,
+            None,
+            &[],
+            None,
+        )
     }
 
     /// Aitvaras's own folder for the CLI (`launch::CLAUDE_HOME`,
@@ -714,6 +722,7 @@ impl CliLauncher {
         host: &Host,
         hook: Option<Arc<dyn claude::EditHook>>,
         shell: &[(String, String)],
+        model: Option<LaunchModel>,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         let args = match kind {
             AgentKind::Claude => claude::arguments(spec, start),
@@ -737,6 +746,7 @@ impl CliLauncher {
             cwd: spec.cwd.clone(),
             env,
             sandbox,
+            model,
             pi: (kind == AgentKind::Pi)
                 .then(|| pi::Folder::new(spec))
                 .flatten(),
@@ -788,16 +798,14 @@ impl CliLauncher {
         self.ensure_home(kind, &start)?;
         let resumed_codex = kind == AgentKind::Codex && !matches!(&start, SessionStart::New);
         let mut spec = self.spec(cwd, mode, chat, resumed_codex).await;
+        let mut answers = None;
         if let (AgentKind::Pi, Some(pi)) = (kind, &self.pi) {
             let chat = chat.ok_or_else(|| LaunchError::Failed("Pi only runs chats".into()))?;
             spec.profile = self.pi_profile(chat.chat, mode)?;
             let model = spec.model.as_deref().unwrap_or_default();
-            spec.model_access = Some(
-                pi.models
-                    .access(model, mode.sandboxed())
-                    .await
-                    .map_err(LaunchError::Failed)?,
-            );
+            let (access, model) = pi.models.access(model).await.map_err(LaunchError::Failed)?;
+            spec.model_access = Some(access);
+            answers = Some(model);
         }
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
@@ -890,6 +898,7 @@ impl CliLauncher {
             &host,
             chat.and_then(|c| c.edit_hook.clone()),
             &shell,
+            answers,
         )?;
         if let Err(error) = agent.start(start).await {
             agent.shutdown().await;
@@ -1793,18 +1802,30 @@ mod mode_tests {
     #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
-        async fn access(&self, model: &str, _sandboxed: bool) -> Result<ModelAccess, String> {
+        async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
             if model != "small:1b" {
                 return Err(format!("There is no model {model:?}."));
             }
-            Ok(ModelAccess {
-                base_url: Some("http://127.0.0.1:9/v1".into()),
+            let access = ModelAccess {
+                base_url: None,
                 token: aitvaras_agents::launch::LaunchToken::new("token"),
                 model: model.to_owned(),
                 context_tokens: 32_768,
                 images: false,
                 tools: true,
-            })
+            };
+            Ok((access, LaunchModel(Arc::new(Self))))
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl aitvaras_sandbox::proxy::Answers for Models {
+        fn answer(
+            &self,
+            _: tokio::net::TcpStream,
+            _: Vec<u8>,
+        ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+            Box::pin(async {})
         }
     }
 

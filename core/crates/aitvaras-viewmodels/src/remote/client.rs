@@ -267,7 +267,7 @@ impl RemoteClient {
         let agents = report
             .tools
             .iter()
-            .filter(|tool| tool.found)
+            .filter(|tool| tool.found && super::models::is_agent(&tool.name))
             .take(16)
             .map(|tool| tool.name.chars().take(64).collect())
             .collect();
