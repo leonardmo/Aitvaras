@@ -615,6 +615,14 @@ impl ScreenHost {
                 core.set_chat_mode(&chat, mode).await?;
                 Reply::Done
             }
+            Action::SetFullAccess { chat, open } => {
+                core.set_full_access(&chat, open).await?;
+                Reply::Done
+            }
+            Action::EndFullAccess { chat } => {
+                core.end_full_access(&chat).await?;
+                Reply::Done
+            }
             Action::AddFullAccessHour { chat } => {
                 core.add_full_access_hour(&chat).await?;
                 Reply::Done

@@ -247,8 +247,13 @@ pub(crate) enum Judged {
     /// judge it: asks in Ask and Auto, and a project grant covers it, as
     /// before the reviewer existed.
     Asks,
+    /// Asks each time, and no grant covers it: a command on Pi that nobody
+    /// allowed, and every call of a turn that still runs outside the
+    /// sandbox after Full access ended (D14).
+    AsksOnce,
     /// Leaving the sandbox, D30's fixed list, and input that isn't
-    /// understood: always asks, and no grant covers it (D30).
+    /// understood: always asks, and no grant covers it (D30). Its open card
+    /// also stays when the user picks Full access.
     Critical,
 }
 
@@ -258,7 +263,7 @@ impl Judged {
         match self {
             Judged::Read => Risk::Read,
             Judged::InFolder | Judged::Web | Judged::Change => Risk::ReversibleWrite,
-            Judged::Asks | Judged::Critical => Risk::Confirmable,
+            Judged::Asks | Judged::AsksOnce | Judged::Critical => Risk::Confirmable,
         }
     }
 
@@ -269,6 +274,15 @@ impl Judged {
         match self {
             Judged::Change if !command || !warnings.is_empty() => Judged::Asks,
             other => other,
+        }
+    }
+
+    /// The same call of a turn that runs outside the sandbox without Full
+    /// access: what Ask and Auto let run counts on the sandbox.
+    pub(crate) fn outside_the_sandbox(self) -> Judged {
+        match self {
+            Judged::Critical => Judged::Critical,
+            _ => Judged::AsksOnce,
         }
     }
 }
@@ -311,12 +325,14 @@ pub(crate) fn judge(
         };
         return if read {
             Judged::Read
-        } else if fixed || kind == AgentKind::Pi {
+        } else if fixed {
+            Judged::Critical
+        } else if kind == AgentKind::Pi {
             // Pi has no reviewer, and D30's warnings miss what nobody
             // listed. "Always allow" for its shell would cover every
             // command, so each is allowed once (local-models.md, "Ask and
             // Auto").
-            Judged::Critical
+            Judged::AsksOnce
         } else {
             Judged::Change
         };
@@ -536,6 +552,8 @@ pub(crate) struct AgentApproval {
     warnings: Vec<CommandWarning>,
     /// A command too long to judge at all (D30), which always asks.
     too_long: bool,
+    /// It gets a card in Full access too.
+    asks_in_full_access: bool,
     gate: Arc<ApprovalGate>,
 }
 
@@ -557,6 +575,7 @@ impl AgentApproval {
             summary: summarize(tool, input),
             warnings,
             too_long: is_command(kind, tool) && is_too_long(&input["command"]),
+            asks_in_full_access: runs_outside(tool),
             gate,
         }
     }
@@ -569,11 +588,17 @@ impl AgentApproval {
     /// covers one outside it (grants are per definition hash, which has no
     /// risk). Other changes keep the tool's definition: they asked before
     /// the reviewer existed, and the grants given to them still cover them.
-    pub(crate) fn judged(mut self, judged: Judged) -> Self {
+    ///
+    /// In Full access (`full`) only leaving the sandbox asks. Judged in
+    /// another mode, a critical call keeps its card when the user picks Full
+    /// access: that isn't an answer to it.
+    pub(crate) fn judged(mut self, judged: Judged, full: bool) -> Self {
         let scope = match judged {
             Judged::Read => Some("reads only"),
             Judged::InFolder => Some("in the chat's folder"),
-            Judged::Web | Judged::Change | Judged::Asks | Judged::Critical => None,
+            Judged::Web | Judged::Change | Judged::Asks | Judged::AsksOnce | Judged::Critical => {
+                None
+            }
         };
         if let Some(scope) = scope {
             self.definition.description = format!("{} ({scope})", self.definition.description);
@@ -581,9 +606,10 @@ impl AgentApproval {
         self.definition.risk = judged.risk();
         // A critical call has a definition of its own that no grant covers:
         // a grant for the agent's shell must never let a force push run.
-        if judged == Judged::Critical {
+        if matches!(judged, Judged::Critical | Judged::AsksOnce) {
             self.definition.always_asks = true;
         }
+        self.asks_in_full_access |= judged == Judged::Critical && !full;
         self
     }
 }
@@ -622,6 +648,10 @@ impl Tool for AgentApproval {
 
     fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
         self.warnings.clone()
+    }
+
+    fn asks_in_full_access(&self) -> bool {
+        self.asks_in_full_access
     }
 
     fn unreviewed(&self) -> Option<String> {
@@ -930,16 +960,16 @@ mod tests {
         let pi = |tool: &str, input: Value| judge(AgentKind::Pi, tool, &input, folder, false);
         assert_eq!(pi("read", json!({"path": "/etc/hosts"})), Read);
         assert_eq!(pi("bash", json!({"command": "git status"})), Read);
-        for command in [
-            "npm test",
-            "touch a",
-            "git push --force",
-            "curl https://example.invalid",
-            "ls; rm a",
+        for (command, judged) in [
+            ("npm test", AsksOnce),
+            ("touch a", AsksOnce),
+            ("git push --force", Critical),
+            ("curl https://example.invalid", AsksOnce),
+            ("ls; rm a", AsksOnce),
         ] {
             assert_eq!(
                 pi("bash", json!({ "command": command })),
-                Critical,
+                judged,
                 "{command}"
             );
         }
@@ -1020,7 +1050,7 @@ mod tests {
                 RequestId("e".into()),
                 Arc::new(ApprovalGate::default()),
             )
-            .judged(judged)
+            .judged(judged, false)
         };
         let inside = make(Judged::InFolder);
         let outside = make(Judged::Change);
@@ -1132,6 +1162,7 @@ mod tests {
                 input: Value::Null,
                 project: Some(ProjectId::GENERAL),
                 provenance: Provenance::default(),
+                chat_mode: false,
                 mode: Mode::Ask,
             };
             async move {

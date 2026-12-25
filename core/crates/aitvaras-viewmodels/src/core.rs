@@ -1963,6 +1963,7 @@ impl Core {
                 ..Provenance::default()
             },
             // The executing peer picks the mode: a sign-in always asks.
+            chat_mode: false,
             mode: Mode::Ask,
         };
         let mut changes = store.subscribe();
@@ -2401,6 +2402,7 @@ impl Core {
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
+            chat_mode: false,
             mode: Mode::Auto,
         };
         match self.engine.invoke(id, call).await {
@@ -3026,6 +3028,7 @@ impl Core {
 
     /// The user chose `value` for a chat in the project (agent, model, effort
     /// or mode) that runs on another device; new chats here start with it.
+    /// An empty mode forgets a Full access remembered there.
     pub async fn remember_chat_choice(
         &self,
         project: &str,
@@ -3595,10 +3598,22 @@ impl Core {
         AttachmentView::new(staged, path)
     }
 
-    /// Sets the chat's mode. It applies from the next turn, and new chats
-    /// in the chat's project start in it.
+    /// Sets the chat's mode. It counts from the agent's next call, and new
+    /// chats in the chat's project start in it.
     pub async fn set_chat_mode(&self, chat: &str, mode: ChatMode) -> Result<(), CoreError> {
         Ok(self.chats.set_mode(chat_id(chat)?, mode.into()).await?)
+    }
+
+    /// Full access in the chat for the usual time, or (`open`) until the
+    /// user turns it off. Only for the user: no agent and no proposal gets
+    /// here (D14).
+    pub async fn set_full_access(&self, chat: &str, open: bool) -> Result<(), CoreError> {
+        Ok(self.chats.set_full_access(chat_id(chat)?, open).await?)
+    }
+
+    /// End Now: the chat goes back to the mode it had before Full access.
+    pub async fn end_full_access(&self, chat: &str) -> Result<(), CoreError> {
+        Ok(self.chats.end_full_access(chat_id(chat)?).await?)
     }
 
     /// Add an Hour: Full access in the chat lasts an hour longer.
@@ -4122,6 +4137,7 @@ fn demo_call(action: DemoAction, project: Option<ProjectId>, n: u64) -> ToolCall
             trigger: Trigger::User,
             ..Provenance::default()
         },
+        chat_mode: false,
         mode: Mode::Auto,
     }
 }
@@ -4728,6 +4744,21 @@ impl RemoteDevice {
         self.done(Action::SetChatMode {
             chat: chat.to_owned(),
             mode,
+        })
+        .await
+    }
+
+    pub async fn set_full_access(&self, chat: &str, open: bool) -> Result<(), CoreError> {
+        self.done(Action::SetFullAccess {
+            chat: chat.to_owned(),
+            open,
+        })
+        .await
+    }
+
+    pub async fn end_full_access(&self, chat: &str) -> Result<(), CoreError> {
+        self.done(Action::EndFullAccess {
+            chat: chat.to_owned(),
         })
         .await
     }

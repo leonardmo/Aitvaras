@@ -589,7 +589,7 @@ public final class AppSession {
 
     func startChat(
         from draft: Draft?, in project: String?, on place: Place, agent: ChatAgent, text: String, mode: ChatMode?,
-        worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?
+        openFullAccess: Bool = false, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         let from = selection
@@ -598,6 +598,10 @@ public final class AppSession {
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
                 model: model, effort: effort, account: account)
             draft?.sent(text, attachments: attachments)
+            // It started with the usual limit, which stays if this fails.
+            if openFullAccess {
+                do { try await target.setFullAccess(chat: id, open: true) } catch { lastError = Self.describe(error) }
+            }
             if selection == from {
                 if let draft { drafts.move(draft, to: .chat(id: id)) }
                 select(.chat(id, on: place))
@@ -624,6 +628,16 @@ public final class AppSession {
         case .mac: return projects.rows.first { $0.id == id }?.mode
         case .device(let deviceID): return device(deviceID)?.projects.rows.first { $0.id == id }?.mode
         }
+    }
+
+    /// How long Full access lasts with a limit, by the settings of `place`.
+    func fullAccessMinutes(in project: String?, on place: Place) -> Int {
+        let rows = switch place {
+        case .mac: projects.rows
+        case .device(let id): device(id)?.projects.rows ?? []
+        }
+        let row = rows.first { $0.id == (project ?? generalProjectId) }
+        return row?.fullAccessMinutes.map(Int.init) ?? 60
     }
 
     /// Asks the core to check this Mac's CLIs (it does at most every half
@@ -688,9 +702,21 @@ public final class AppSession {
         }
     }
 
-    func setMode(_ mode: ChatMode, for chat: OpenChat) async {
+    func setMode(_ choice: ModeChoice, for chat: OpenChat) async {
         do {
-            try await chat.target.setMode(chat: chat.id, mode: mode)
+            switch choice {
+            case .mode(let mode): try await chat.target.setMode(chat: chat.id, mode: mode)
+            case .fullAccess(let open): try await chat.target.setFullAccess(chat: chat.id, open: open)
+            }
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    /// Back to the mode the chat had before Full access.
+    func endFullAccess(for chat: OpenChat) async {
+        do {
+            try await chat.target.endFullAccess(chat: chat.id)
         } catch {
             lastError = Self.describe(error)
         }

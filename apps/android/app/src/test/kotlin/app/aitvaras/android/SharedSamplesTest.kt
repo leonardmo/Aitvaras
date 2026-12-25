@@ -302,7 +302,7 @@ class SharedSamplesTest {
         )))
         fun chat(id: Int, project: String, title: String, glyph: String, state: ChatState, days: Int = 0) = ChatSummary(
             "c$id", project, title, glyph, false, "Claude Code", ChatAgent.CLAUDE_CODE, null, state, false, (now - days * 86_400_000L - 60_000L * id).toULong(),
-            ChatMode.AUTO, true, null, emptyList(), null,
+            ChatMode.AUTO, true, null, null, emptyList(), null,
         )
         core.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(
             chat(1, "website", "Fix flaky sync test", "bug", ChatState.RUNNING), chat(2, "website", "Draft release notes", "document", ChatState.NEEDS_YOU),

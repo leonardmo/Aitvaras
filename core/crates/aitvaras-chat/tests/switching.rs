@@ -15,7 +15,7 @@ use aitvaras_chat::handover::Choice;
 use aitvaras_chat::{ChatError, HandoverAnswer, Sent};
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::backends;
-use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::chats::ChatStatus;
 use aitvaras_testkit::agent::turn_ended;
 use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
 
@@ -421,7 +421,7 @@ async fn full_access_isnt_chosen_while_the_card_is_open() {
     };
     assert!(reason.contains("Answer the card first"), "{reason}");
     let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (before, None));
+    assert_eq!(record.mode, before);
 
     // Ask or Auto moves no sandbox: it applies at once, card or not.
     let other = if before == Mode::Ask {
@@ -431,7 +431,7 @@ async fn full_access_isnt_chosen_while_the_card_is_open() {
     };
     s.service.set_mode(chat, other).await.unwrap();
     let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (other, None));
+    assert_eq!(record.mode, other);
 
     s.service
         .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
@@ -440,19 +440,12 @@ async fn full_access_isnt_chosen_while_the_card_is_open() {
     let codex = next_agent(&s, &fake, 2).await;
     assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
     let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (other, None));
+    assert_eq!(record.mode, other);
     assert!(record.sandboxed());
 
-    // During the turn the choice waits for its end, as in any chat.
+    // During the turn it counts at once, as in any chat.
     s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
-    assert_eq!(s.chat(chat).mode_next, Some(Mode::FullAccess));
-    codex.end_turn();
-    // Applied just after the chat is idle.
-    s.wait_until("Full access to apply", |s| {
-        let record = s.chat(chat);
-        ((record.mode, record.mode_next) == (Mode::FullAccess, None)).then_some(())
-    })
-    .await;
+    assert_eq!(s.chat(chat).mode, Mode::FullAccess);
 }
 
 /// The same between Pi and another agent, although Pi's Full access stays
@@ -504,7 +497,7 @@ async fn full_access_isnt_chosen_while_the_summary_is_written() {
     let refused = s.service.set_mode(chat, Mode::FullAccess).await;
     assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
     let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (before, None));
+    assert_eq!(record.mode, before);
 }
 
 /// The held message is deleted from the queue, its card stays open: Full
@@ -521,7 +514,6 @@ async fn full_access_is_free_again_once_a_card_without_its_message_is_answered()
 
     let refused = s.service.set_mode(chat, Mode::FullAccess).await;
     assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
-    assert_eq!(s.chat(chat).mode_next, None);
 
     s.service
         .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
@@ -531,7 +523,7 @@ async fn full_access_is_free_again_once_a_card_without_its_message_is_answered()
     assert!(s.queue(chat).is_empty());
     s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
     let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (Mode::FullAccess, None));
+    assert_eq!(record.mode, Mode::FullAccess);
 }
 
 /// A second message queued behind the card was sent in the old mode too:
@@ -556,12 +548,10 @@ async fn full_access_isnt_chosen_for_a_message_queued_behind_the_card() {
     assert_eq!(s.queue(chat).len(), 1, "\"second\" waits for the summary");
     let refused = s.service.set_mode(chat, Mode::FullAccess).await;
     assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
-    assert_eq!(s.chat(chat).mode_next, None);
     assert!(s.chat(chat).sandboxed());
 }
 
-/// Leaving Full access while the card is open waits like during a turn and
-/// applies before the held message runs: that one starts sandboxed.
+/// Leaving Full access while the card is open applies before the held message runs: that one starts sandboxed.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_full_access_while_the_card_is_open_applies_to_the_held_message() {
     let (s, fake) = with_models().await;
@@ -580,36 +570,8 @@ async fn leaving_full_access_while_the_card_is_open_applies_to_the_held_message(
     let codex = next_agent(&s, &fake, 2).await;
     assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
     let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (Mode::Ask, None));
+    assert_eq!(record.mode, Mode::Ask);
     assert!(record.sandboxed());
-}
-
-/// A Full access that waits never survives a restart, also in a chat the
-/// restart doesn't stop because its card is still open (#407): no composer
-/// promises it afterwards. A waiting Ask stays.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_restart_drops_a_waiting_full_access_with_the_card_open() {
-    // As a version before the refusal stored it; and a waiting Ask.
-    for (mode, waiting, after) in [
-        (Mode::Auto, Mode::FullAccess, None),
-        (Mode::FullAccess, Mode::Ask, Some(Mode::Ask)),
-    ] {
-        let (s, fake) = with_models().await;
-        let chat = long_chat(&s, &fake).await;
-        s.service.set_mode(chat, mode).await.unwrap();
-        s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
-        s.service.send(chat, "go on").await.unwrap();
-        s.store
-            .write(move |ctx| chats::set_mode_next(ctx, chat, Some(waiting)))
-            .await
-            .unwrap();
-        assert_eq!(s.chat(chat).mode_next, Some(waiting));
-
-        let s = s.restart(Arc::new(FakeLauncher::default())).await;
-        let record = s.chat(chat);
-        assert_eq!(record.status, ChatStatus::NeedsYou, "the card stays");
-        assert_eq!((record.mode, record.mode_next), (mode, after));
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -988,36 +950,7 @@ async fn leaving_full_access_at_the_card_ends_the_agent_outside_at_once() {
 
     assert!(outside.shut_down.load(Ordering::SeqCst), "it ended first");
     let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (Mode::Ask, None));
-    assert_eq!(record.status, ChatStatus::NeedsYou, "the card stays");
-    assert_eq!(s.queue(chat).len(), 1, "and its message");
-    assert_eq!(fake.launched(), 2, "nothing starts in its place");
-}
-
-/// #412: a change out of Full access that waits at the card (stored by a
-/// version before it applied at once) applies before a turn the old agent
-/// starts itself, and ends that process: the turn doesn't run outside.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_own_turn_at_the_card_doesnt_run_in_a_full_access_the_user_left() {
-    use aitvaras_agents::{TurnOrigin, WakeReason};
-    let (s, fake) = with_models().await;
-    let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
-    s.store
-        .write(move |ctx| chats::set_mode_next(ctx, chat, Some(Mode::Ask)))
-        .await
-        .unwrap();
-
-    outside.emit(AgentEvent::TurnStarted {
-        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
-    });
-    assert!(shut_down(&outside).await, "the agent outside ends");
-    // The mode is stored just after the process ended.
-    s.wait_until("the mode", |s| {
-        let record = s.chat(chat);
-        ((record.mode, record.mode_next) == (Mode::Ask, None)).then_some(())
-    })
-    .await;
-    let record = s.chat(chat);
+    assert_eq!(record.mode, Mode::Ask);
     assert_eq!(record.status, ChatStatus::NeedsYou, "the card stays");
     assert_eq!(s.queue(chat).len(), 1, "and its message");
     assert_eq!(fake.launched(), 2, "nothing starts in its place");
@@ -1047,9 +980,9 @@ async fn asks(s: &Setup, chat: ChatId, agent: &FakeAgent) -> String {
 /// Review of #412: a turn the old agent started itself at the card, inside
 /// its Full access time, is a running turn, also while it waits for the
 /// user. The sweep leaves it alone when the time runs out: its question
-/// can still be answered, and Full access ends when the turn does.
+/// can still be answered, and its agent goes when the turn does.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_own_turn_that_asks_at_the_card_keeps_full_access_until_it_ends() {
+async fn an_own_turn_that_asks_at_the_card_goes_on_when_full_access_ends() {
     use aitvaras_agents::{TurnOrigin, WakeReason};
     let (s, fake) = with_models().await;
     let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
@@ -1061,7 +994,7 @@ async fn an_own_turn_that_asks_at_the_card_keeps_full_access_until_it_ends() {
     s.clock.advance_ms(61 * 60_000);
     s.service.end_full_access_sweep().await;
     assert!(!shut_down_soon(&outside).await, "its turn goes on");
-    assert!(!s.chat(chat).sandboxed());
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (false, Some(true)));
     // A second own start inside that turn doesn't end it either.
     outside.emit(AgentEvent::TurnStarted {
         origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
@@ -1074,10 +1007,10 @@ async fn an_own_turn_that_asks_at_the_card_keeps_full_access_until_it_ends() {
 }
 
 /// Review of #412: leaving Full access while an own turn at the card asks
-/// the user waits for that turn, as during any turn: the agent stays, the
-/// choice is kept, and it applies when the turn has ended.
+/// the user spares that turn, as any turn: the agent stays until it has
+/// ended.
 #[tokio::test(flavor = "multi_thread")]
-async fn leaving_full_access_during_an_own_turn_at_the_card_waits_for_its_end() {
+async fn leaving_full_access_during_an_own_turn_at_the_card_spares_it() {
     use aitvaras_agents::{TurnOrigin, WakeReason};
     let (s, fake) = with_models().await;
     let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
@@ -1088,22 +1021,13 @@ async fn leaving_full_access_during_an_own_turn_at_the_card_waits_for_its_end() 
 
     s.service.set_mode(chat, Mode::Ask).await.unwrap();
     assert!(!shut_down_soon(&outside).await, "its turn goes on");
-    let record = s.chat(chat);
-    assert_eq!(
-        (record.mode, record.mode_next),
-        (Mode::FullAccess, Some(Mode::Ask))
-    );
+    assert_eq!(s.chat(chat).mode, Mode::Ask);
 
     s.service
         .answer_plan(chat, &request, true, None)
         .await
         .unwrap();
     outside.end_turn();
-    s.wait_until("Ask to apply", |s| {
-        let record = s.chat(chat);
-        ((record.mode, record.mode_next) == (Mode::Ask, None)).then_some(())
-    })
-    .await;
     assert!(shut_down(&outside).await, "the agent outside ends");
     assert!(s.chat(chat).sandboxed());
 }
@@ -1123,7 +1047,7 @@ async fn the_sweep_spares_a_turn_that_waits_for_the_user() {
     s.clock.advance_ms(61 * 60_000);
     s.service.end_full_access_sweep().await;
     assert!(!shut_down_soon(&outside).await, "no card: its turn goes on");
-    assert!(!s.chat(chat).sandboxed());
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (false, Some(true)));
 
     let (s, fake) = with_models().await;
     let (chat, outside) = card_with_an_agent_outside(&s, &fake).await;
@@ -1136,7 +1060,7 @@ async fn the_sweep_spares_a_turn_that_waits_for_the_user() {
     s.clock.advance_ms(61 * 60_000);
     s.service.end_full_access_sweep().await;
     assert!(!shut_down_soon(&outside).await, "the summary goes on");
-    assert!(!s.chat(chat).sandboxed());
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (false, Some(true)));
 }
 
 /// #412: Full access ran out while the card was open. The old agent's own

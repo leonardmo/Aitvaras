@@ -151,8 +151,11 @@ The one entry for everything the user wants done.
 - **The model or the mode opens one sheet** with everything the chat is set to:
   device, agent, model, effort and permissions, all at once. Nothing in it opens
   another list, except models and devices beyond the first three. In Full access
-  the mode icon is the risk chip with the minutes left, and the sheet says when
-  it ends and has **Add an Hour**.
+  the mode icon is the risk chip with the minutes left, or with ∞ without a
+  time limit. Tapping Full access in the sheet shows its two lengths under it,
+  "For an hour" and "Until I turn it off"; nothing changes before one is
+  tapped. While it is on, the sheet says when it ends and has **Add an Hour**
+  and **No Time Limit**, or "No time limit" and **End Now**.
 - Return makes a new line; Send is the button.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
   chip with its name, kind and size, pictures too. HEIC pictures become JPEG,

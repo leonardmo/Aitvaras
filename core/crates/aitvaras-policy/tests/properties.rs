@@ -120,6 +120,7 @@ async fn run(steps: Vec<(Risk, Mode, Answer, bool)>) -> Result<(), TestCaseError
             input: serde_json::json!({}),
             project: with_project.then_some(project),
             provenance: Provenance::default(),
+            chat_mode: false,
             mode,
         };
         let mut changes = store.subscribe();

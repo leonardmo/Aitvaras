@@ -346,13 +346,23 @@ final class SessionTests: XCTestCase {
                 && session.projectMode(in: nil, on: .mac) == .ask
         }
 
-        await session.setMode(.fullAccess, for: chat)
+        await session.setMode(.fullAccess(open: false), for: chat)
         try await until("Full access and its sandbox state") {
             session.summary(of: chat.id, on: .mac)?.sandboxed == false
                 && session.projectMode(in: nil, on: .mac) == .fullAccess
         }
 
-        await session.setMode(.auto, for: chat)
+        await session.setMode(.fullAccess(open: true), for: chat)
+        try await until("no time limit") {
+            let row = session.summary(of: chat.id, on: .mac)
+            return row?.fullAccessOpen == true && row?.fullAccessEndsMs == nil
+        }
+        await session.endFullAccess(for: chat)
+        try await until("the mode before") {
+            session.summary(of: chat.id, on: .mac)?.mode == .ask
+        }
+
+        await session.setMode(.mode(.auto), for: chat)
         try await until("Auto and its sandbox state") {
             session.summary(of: chat.id, on: .mac)?.sandboxed == true
                 && session.projectMode(in: nil, on: .mac) == .auto

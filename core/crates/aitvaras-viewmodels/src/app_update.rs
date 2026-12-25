@@ -99,6 +99,7 @@ pub(crate) async fn update_app(
                     trigger: Trigger::User,
                     ..Provenance::default()
                 },
+                chat_mode: false,
                 mode: Mode::Ask,
             },
             Some(Box::new(on_approval)),
@@ -165,6 +166,7 @@ pub(crate) fn standing_call(input: Value) -> ToolCall {
             trigger: Trigger::Schedule,
             ..Provenance::default()
         },
+        chat_mode: false,
         mode: Mode::Auto,
     }
 }

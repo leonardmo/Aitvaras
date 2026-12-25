@@ -276,6 +276,7 @@ impl PeerServer {
             },
             // The executing peer picks the mode, never the caller: an
             // update always asks (`confirmable` in Ask).
+            chat_mode: false,
             mode: Mode::Ask,
         };
         let mut changes = self.store.subscribe();

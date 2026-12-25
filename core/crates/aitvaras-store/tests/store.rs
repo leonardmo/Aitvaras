@@ -25,6 +25,7 @@ fn card(ids: &dyn IdSource, summary: &str) -> ApprovalCard {
         detail: "{}".into(),
         warnings: vec![CommandWarning::DeletesFiles],
         blocked: None,
+        once_only: false,
         provenance: Provenance::default(),
         created_ms: 1,
         state: CardState::Pending,

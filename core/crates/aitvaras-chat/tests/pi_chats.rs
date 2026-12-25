@@ -218,14 +218,20 @@ async fn full_access_keeps_the_sandbox_until_the_user_leaves_it() {
     assert!(fake.modes.lock().unwrap().last().unwrap().sandboxed());
 }
 
-/// A switch between Pi and another agent in Full access ends it: the agent
+/// A switch between Pi and another agent in Full access ends it, with or
+/// without a time limit: the agent
 /// outside stops and the next one starts in the sandbox and asks.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_switch_never_carries_full_access_over() {
-    for (from, to) in [(CLAUDE, PI), (PI, CLAUDE)] {
+    for (from, to, open) in [
+        (CLAUDE, PI, false),
+        (PI, CLAUDE, false),
+        (CLAUDE, PI, true),
+        (PI, CLAUDE, true),
+    ] {
         let (s, fake, chat) = start(from, Some(Mode::Ask)).await;
         end(&s, chat, &fake.latest(), "one").await;
-        s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+        s.service.set_full_access(chat, open).await.unwrap();
         if from == PI {
             s.service.set_leaves_sandbox(chat, true).await.unwrap();
         }
@@ -245,7 +251,7 @@ async fn a_switch_never_carries_full_access_over() {
         end(&s, chat, &next, "two").await;
 
         // And back in an idle chat.
-        s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+        s.service.set_full_access(chat, open).await.unwrap();
         s.service.set_agent(chat, from, "m-1", "").await.unwrap();
         assert_eq!(s.chat(chat).mode, Mode::Ask);
         s.service.send(chat, "back").await.unwrap();
@@ -293,35 +299,26 @@ async fn a_session_that_cant_be_opened_is_replaced_with_a_catch_up() {
     assert_eq!(fake.starts.lock().unwrap()[2], resumed);
 }
 
-/// Full access stays in the sandbox on Pi, but a choice into or out of it
-/// during a turn still waits for the turn's end: the running turn keeps
-/// its mode, and the chat never shows one it isn't in.
+/// Full access on Pi stays in the sandbox, so a choice into or out of it
+/// counts at once and never touches the process.
 #[tokio::test(flavor = "multi_thread")]
-async fn full_access_changes_at_the_end_of_a_turn() {
+async fn full_access_changes_during_a_turn_without_a_new_process() {
     let (s, fake, chat) = start(PI, Some(Mode::Ask)).await;
     let mut pi = fake.latest();
-    for (text, now, next) in [
-        ("two", Mode::Ask, Mode::FullAccess),
-        ("three", Mode::FullAccess, Mode::Ask),
-    ] {
+    for (text, next) in [("two", Mode::FullAccess), ("three", Mode::Ask)] {
         s.service.set_mode(chat, next).await.unwrap();
         let record = s.chat(chat);
-        assert_eq!((record.mode, record.mode_next), (now, Some(next)));
-        pi.end_turn();
-        s.wait_until("the choice to apply", |s| {
-            let record = s.chat(chat);
-            ((record.mode, record.mode_next) == (next, None)).then_some(())
-        })
-        .await;
+        assert_eq!(record.mode, next);
+        assert_eq!(s.service.sandbox(&record), (true, None));
+        end(&s, chat, &pi, "one").await;
+        assert!(!pi.shut_down.load(Ordering::SeqCst));
         s.service.send(chat, text).await.unwrap();
         pi = has(&fake, text).await;
     }
     // Also with another agent picked for the next message.
     s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
     s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
-    let record = s.chat(chat);
-    let modes = (record.mode, record.mode_next);
-    assert_eq!(modes, (Mode::Ask, Some(Mode::FullAccess)));
+    assert_eq!(s.chat(chat).mode, Mode::FullAccess);
 }
 
 /// What Pi kept of a chat goes with the chat.

@@ -1156,6 +1156,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
@@ -1251,6 +1253,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_model(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_full_access(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key(
     ): Int
@@ -1396,6 +1400,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_deny(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_id(
@@ -1439,6 +1445,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_mode(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_model(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_full_access(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder(
     ): Int
@@ -1607,6 +1615,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`input`: RustBufferMemoryEditInput.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_end_full_access(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
@@ -1702,6 +1712,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_device_access(`ptr`: Long,`device`: RustBuffer.ByValue,`allowed`: Byte,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_full_access(`ptr`: Long,`chatId`: RustBuffer.ByValue,`open`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_key(`ptr`: Long,`serverId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,
     ): Long
@@ -1885,6 +1897,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_deny(`ptr`: Long,`cardId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_id(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1928,6 +1942,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_mode(`ptr`: Long,`chatId`: RustBuffer.ByValue,`mode`: RustBufferChatMode.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_full_access(`ptr`: Long,`chatId`: RustBuffer.ByValue,`open`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_project_folder(`ptr`: Long,`projectId`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
     ): Long
@@ -2240,6 +2256,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() and 0xFFFF) != 41384) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() and 0xFFFF) != 54311) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() and 0xFFFF) != 39959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2309,7 +2328,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_refresh_agent_models() and 0xFFFF) != 61681) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() and 0xFFFF) != 38866) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() and 0xFFFF) != 5048) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_agent() and 0xFFFF) != 63054) {
@@ -2375,13 +2394,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_glyph() and 0xFFFF) != 29262) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() and 0xFFFF) != 51981) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() and 0xFFFF) != 65071) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_model() and 0xFFFF) != 36381) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_device_access() and 0xFFFF) != 16750) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_full_access() and 0xFFFF) != 5467) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key() and 0xFFFF) != 32159) {
@@ -2600,6 +2622,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_deny() and 0xFFFF) != 131) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() and 0xFFFF) != 26968) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() and 0xFFFF) != 26702) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2664,6 +2689,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_model() and 0xFFFF) != 44448) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_full_access() and 0xFFFF) != 50889) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder() and 0xFFFF) != 49248) {
@@ -3747,6 +3775,11 @@ public interface AitvarasCoreInterface {
      */
     suspend fun `editMemory`(`memoryId`: kotlin.String, `input`: MemoryEditInput)
     
+    /**
+     * End Now: the chat goes back to the mode it had before Full access.
+     */
+    suspend fun `endFullAccess`(`chatId`: kotlin.String)
+    
     suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
     /**
@@ -3851,6 +3884,7 @@ public interface AitvarasCoreInterface {
     /**
      * The user chose `value` for a chat in the project (agent, model, effort
      * or mode) that runs on another device; new chats here start with it.
+     * An empty mode forgets a Full access remembered there.
      */
     suspend fun `rememberChatChoice`(`projectId`: kotlin.String, `settingId`: kotlin.String, `value`: kotlin.String)
     
@@ -3930,8 +3964,8 @@ public interface AitvarasCoreInterface {
     suspend fun `setChatGlyph`(`chatId`: kotlin.String, `glyph`: kotlin.String)
     
     /**
-     * Sets the chat's mode (Ask, Auto, Full access); it applies from the
-     * next turn, and new chats in its project start in it.
+     * Sets the chat's mode (Ask, Auto, Full access); it counts from the
+     * agent's next call, and new chats in its project start in it.
      */
     suspend fun `setChatMode`(`chatId`: kotlin.String, `mode`: ChatMode)
     
@@ -3946,6 +3980,12 @@ public interface AitvarasCoreInterface {
      * check first.
      */
     suspend fun `setDeviceAccess`(`device`: kotlin.String, `allowed`: kotlin.Boolean)
+    
+    /**
+     * Full access in the chat for the usual time, or (`open`) until the
+     * user turns it off.
+     */
+    suspend fun `setFullAccess`(`chatId`: kotlin.String, `open`: kotlin.Boolean)
     
     suspend fun `setMcpServerKey`(`serverId`: kotlin.String, `key`: kotlin.String)
     
@@ -5388,6 +5428,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    /**
+     * End Now: the chat goes back to the mode it had before Full access.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `endFullAccess`(`chatId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_end_full_access(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>) {
@@ -5958,6 +6024,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     /**
      * The user chose `value` for a chat in the project (agent, model, effort
      * or mode) that runs on another device; new chats here start with it.
+     * An empty mode forgets a Full access remembered there.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -6489,8 +6556,8 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
-     * Sets the chat's mode (Ask, Auto, Full access); it applies from the
-     * next turn, and new chats in its project start in it.
+     * Sets the chat's mode (Ask, Auto, Full access); it counts from the
+     * agent's next call, and new chats in its project start in it.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -6559,6 +6626,34 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 
         FfiConverterString.lower(`device`),
         FfiConverterBoolean.lower(`allowed`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Full access in the chat for the usual time, or (`open`) until the
+     * user turns it off.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setFullAccess`(`chatId`: kotlin.String, `open`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_set_full_access(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+        FfiConverterBoolean.lower(`open`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -9817,6 +9912,11 @@ public interface RemoteCoreInterface {
     
     suspend fun `deny`(`cardId`: kotlin.String, `reason`: kotlin.String?)
     
+    /**
+     * End Now, on the device that runs the chat.
+     */
+    suspend fun `endFullAccess`(`chatId`: kotlin.String)
+    
     suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
     fun `id`(): kotlin.String
@@ -9886,6 +9986,11 @@ public interface RemoteCoreInterface {
      * Sets a chat's model and effort there, from its next turn.
      */
     suspend fun `setChatModel`(`chatId`: kotlin.String, `model`: kotlin.String, `effort`: kotlin.String)
+    
+    /**
+     * Full access there, for the usual time or until the user turns it off.
+     */
+    suspend fun `setFullAccess`(`chatId`: kotlin.String, `open`: kotlin.Boolean)
     
     /**
      * Sets the project's folder on that device.
@@ -10407,6 +10512,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 
         FfiConverterString.lower(`cardId`),
         FfiConverterOptionalString.lower(`reason`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * End Now, on the device that runs the chat.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `endFullAccess`(`chatId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -10952,6 +11083,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         FfiConverterString.lower(`chatId`),
         FfiConverterString.lower(`model`),
         FfiConverterString.lower(`effort`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Full access there, for the usual time or until the user turns it off.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setFullAccess`(`chatId`: kotlin.String, `open`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_set_full_access(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+        FfiConverterBoolean.lower(`open`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },

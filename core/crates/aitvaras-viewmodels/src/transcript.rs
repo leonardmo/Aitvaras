@@ -929,10 +929,9 @@ impl Context<'_> {
                                 },
                             ),
                             warnings: labels(warnings),
-                            // Not for a call the reviewer stopped (D33).
-                            can_allow_for_project: card.as_ref().is_some_and(|card| {
-                                card.project.is_some() && card.blocked.is_none()
-                            }),
+                            can_allow_for_project: card
+                                .as_ref()
+                                .is_some_and(crate::approvals::can_allow_for_project),
                             answered: *answered,
                             actionable: waiting
                                 && card.as_ref().is_some_and(|card| card.state.is_pending()),

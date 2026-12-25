@@ -3227,6 +3227,7 @@ async fn history_call(
     let call = ToolCall {
         tool: tool.definition().name.clone(),
         project: Some(project),
+        chat_mode: false,
         mode: Mode::Ask,
         input,
         provenance: Provenance {

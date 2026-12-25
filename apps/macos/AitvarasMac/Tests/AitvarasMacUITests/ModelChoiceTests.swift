@@ -33,6 +33,23 @@ final class ModelChoiceTests: XCTestCase {
     }
 
     /// DS8: the Mode chip's minutes, rounded up, never negative.
+    func testModeStateSaysHowFullAccessEnds() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let limited = ModeState(mode: .fullAccess, endsMs: 1_000_000 + 42 * 60_000)
+        XCTAssertEqual(limited.minutesLeft(at: now), 42)
+        XCTAssertNil(ModeState(mode: .fullAccess, open: true).minutesLeft(at: now))
+        XCTAssertNil(ModeState(mode: .ask, endsMs: 1_000_000).minutesLeft(at: now))
+        XCTAssertEqual(ModeState(mode: .auto, minutes: 60).length, "For an hour")
+        XCTAssertEqual(ModeState(mode: .auto, minutes: 15).length, "For 15 minutes")
+        XCTAssertEqual(ModeState(mode: .auto, minutes: 240).length, "For 4 hours")
+    }
+
+    func testModeStateSaysWhatTheRunningTurnDoes() {
+        XCTAssertNil(ModeState(mode: .fullAccess).turnNote)
+        XCTAssertTrue(ModeState(mode: .fullAccess, turnStays: true).turnNote!.contains("stays in the sandbox"))
+        XCTAssertTrue(ModeState(mode: .ask, turnStays: false).turnNote!.contains("asks about everything"))
+    }
+
     func testFullAccessMinutesLeft() {
         let now = Date(timeIntervalSince1970: 1_000)
         XCTAssertEqual(FullAccessClock(endsMs: 1_000_000 + 60 * 60_000).minutes(at: now), 60)

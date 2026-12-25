@@ -694,7 +694,7 @@ fn pi() -> Vec<Scenario> {
                 Step::AnswerAllUntilEnd(Reply::Deny("Not yet.")),
             ],
         ),
-        scenario("live-output", FullAccess, vec![send(1, "Tick."), ended]),
+        scenario("live-output", FullAccess, vec![send(1, "Tick."), allow]),
         scenario("lockdown", Lockdown, vec![send(1, "Run ls."), ended]),
         // A tool Pi doesn't have, broken input, and a call after them.
         scenario("bad-calls", Auto, vec![send(1, "Go wrong."), allow]),

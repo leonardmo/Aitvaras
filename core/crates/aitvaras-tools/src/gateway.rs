@@ -722,6 +722,7 @@ impl Inner {
                 device: None,
                 trigger: Trigger::Agent,
             },
+            chat_mode: true,
             mode: state.mode,
         };
         let id = InvocationId::new(self.store.ids().as_ref());
@@ -784,6 +785,7 @@ impl Inner {
                 device: None,
                 trigger: Trigger::Agent,
             },
+            chat_mode: true,
             mode: state.mode,
         };
         let screening = tool.screen(&call.input);

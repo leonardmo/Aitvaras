@@ -1002,6 +1002,7 @@ async fn audit<T: Send + 'static>(
                     trigger: Trigger::User,
                     ..Provenance::default()
                 },
+                chat_mode: false,
                 mode: Mode::Auto,
             },
         )
