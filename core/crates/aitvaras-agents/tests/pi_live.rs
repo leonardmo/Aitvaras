@@ -659,7 +659,7 @@ async fn full_access_stays_in_the_sandbox() {
     let command = format!(
         "touch inside; touch '{0}' 2>/dev/null; echo x > '{0}'; \
          curl -sS -m 5 https://example.com; curl -sS -m 5 --noproxy '*' https://example.com; \
-         echo finished",
+         echo \"finished, idle limit ${{BUN_CONFIG_HTTP_IDLE_TIMEOUT-as usual}}\"",
         outside.display()
     );
     let write = json!({"path": outside.join("file"), "content": "x"});
@@ -667,7 +667,8 @@ async fn full_access_stays_in_the_sandbox() {
     let mut pi = world.start(PermissionPolicy::FullAccess, script).await;
     assert!(pi.turn(true).await.is_empty());
     let finished = pi.finished();
-    assert!(finished[0].1.contains("finished"));
+    // Only Pi itself waits without a limit, not what its commands start.
+    assert!(finished[0].1.contains("finished, idle limit as usual"));
     assert!(
         !finished[0].1.contains("Example Domain"),
         "{}",

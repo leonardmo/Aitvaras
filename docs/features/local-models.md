@@ -245,7 +245,9 @@ run commands as well. So Aitvaras decides what each launch loads:
   card. The folder itself stays writable, because Pi creates a lock in it and
   doesn't answer without one.
 - **Variables** that make Pi or its runtime load code (`PI_`, `BUN_`, `NODE_`
-  and `JITI_`) never reach it, whoever set them.
+  and `JITI_`) never reach it, whoever set them. The launch itself sets one
+  `BUN_` variable, the runtime's limit for a silent model ("The launch's
+  address"), and takes it from every command with a fixed line in front of it.
 - The user's own Pi (`~/.pi`) is never read or changed. `HOME` stays the
   user's, because commands need it for git.
 - **The gate file** is in Aitvaras's own files, where no agent can write. Pi

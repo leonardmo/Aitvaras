@@ -357,6 +357,8 @@ impl Folder {
             // behind every other chat. The model's address has its own
             // limit. `RUNTIME_IDLE` is the other half.
             "httpIdleTimeoutMs": 0,
+            // The commands' own programs keep their limit.
+            "shellCommandPrefix": format!("unset {RUNTIME_IDLE}"),
             "compaction": {
                 "enabled": true,
                 "reserveTokens": quarter.min(16_384),
@@ -1730,6 +1732,10 @@ mod tests {
         let settings: Value = serde_json::from_str(&settings).unwrap();
         assert_eq!(settings["compaction"]["reserveTokens"], 8_192);
         assert_eq!(settings["httpIdleTimeoutMs"], 0, "it waits for its turn");
+        assert_eq!(
+            settings["shellCommandPrefix"],
+            "unset BUN_CONFIG_HTTP_IDLE_TIMEOUT"
+        );
     }
 
     #[cfg(unix)]
