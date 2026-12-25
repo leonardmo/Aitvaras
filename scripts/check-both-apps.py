@@ -15,7 +15,8 @@ says why, on a line of its own:
     Not on Android: #123 (or the reason)     also: Not on Mac
     Spec unchanged: <the reason>
 
-It sees which files change, not whether the change is the same in each app.
+It sees which files change, not whether the change is the same in each app,
+and no wording that is written outside the UI code (the Mac's Session/).
 Tests: scripts/test-both-apps.py.
 """
 import os
@@ -24,23 +25,24 @@ import subprocess
 import sys
 
 # One entry per app. A new platform is a new entry: its name in the lines
-# above, its UI code (without samples and code that draws nothing), and the
-# design files that are about this app alone.
+# above, its UI code (without samples, state and symbol files, which show
+# nothing until UI code uses them), and the design files about this app alone.
 APPS = {
     "Mac": {
         "ui": r"^apps/macos/AitvarasMac/Sources/AitvarasMacUI/(?!Gallery/|Session/)",
         "own": None,
     },
     "Android": {
-        "ui": r"^apps/android/app/src/main/(kotlin/.*/ui/|res/)",
+        "ui": r"^apps/android/app/src/main/(kotlin/.*/ui/|res/(?!drawable/sym_))",
         "own": r"^design/(components/android\.md|catalog/phone\.\w+)$",
     },
 }
 # What every app has to follow.
 SHARED = r"^design/(components/|catalog/(?!references/|LUCIDE-LICENSE))"
-# What counts as updating the spec. Tokens and motion reach the apps as
-# generated code, so they ask nothing of an app here.
-SPEC = r"^design/(components/|catalog/(?!references/|LUCIDE-LICENSE)|tokens/|motion/)"
+# What counts as updating the spec, besides an app's own files for that app.
+# Tokens and motion reach the apps as generated code, so they ask nothing of
+# an app here.
+SPEC = SHARED[:-1] + r"|tokens/|motion/)"
 
 
 def lines(body):
@@ -57,8 +59,8 @@ def says(body, label):
         if not match:
             continue
         reason = match[1].strip()
-        good = re.search(r"(#|/issues/)\d+", reason) or len(reason.split()) >= 2
-        found = found or (reason if good and not reason.startswith("<") else "")
+        good = re.search(r"(#|/issues/)\d+", reason) or len(reason.split()) >= 2 and not reason.startswith("<")
+        found = found or (reason if good else "")
     return found
 
 
@@ -69,7 +71,9 @@ def problems(files, body):
     changed = [name for name, app in APPS.items() if touches(app["ui"])]
     own = [name for name, app in APPS.items() if touches(app["own"])]
     alone = [app["own"] for app in APPS.values() if app["own"]]
-    shared = any(re.search(SHARED, file) and not any(re.search(p, file) for p in alone) for file in files)
+    common = [file for file in files if not any(re.search(p, file) for p in alone)]
+    shared = any(re.search(SHARED, file) for file in common)
+    specified = any(re.search(SPEC, file) for file in common)
     if not (changed or own or shared) or says(body, "No visible change"):
         return []
     found = []
@@ -79,7 +83,7 @@ def problems(files, body):
             continue
         if not says(body, f"Not on {name}"):
             found.append(f'This changes {source}, but not the {name} app. Change it too, or add a line "Not on {name}: #<issue>" (or the reason it doesn\'t apply).')
-    if changed and not touches(SPEC) and not says(body, "Spec unchanged"):
+    if any(not specified and name not in own for name in changed) and not says(body, "Spec unchanged"):
         found.append('This changes UI code, but no spec in design/. Update design/components/, or add a line "Spec unchanged: <reason>".')
     return found
 

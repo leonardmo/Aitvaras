@@ -3,6 +3,7 @@
 workflow before the check itself."""
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -39,7 +40,8 @@ expect([], [], about="no change")
 expect([], ["core/Cargo.toml", "docs/ROADMAP.md", "App/Main.swift"], about="nothing of the design")
 expect([NO_ANDROID, NO_SPEC], [MAC])
 expect([NO_MAC, NO_SPEC], [ANDROID])
-expect([NO_MAC, NO_SPEC], ["apps/android/app/src/main/res/drawable/sym_new.xml"])
+expect([NO_MAC, NO_SPEC], ["apps/android/app/src/main/res/values/strings.xml"])
+expect([], ["design/glyphs.json", "design/generated/swift/AitvarasGlyph.swift", "apps/android/app/src/main/res/drawable/sym_new.xml"], about="a new glyph")
 expect([NO_SPEC], [MAC, ANDROID])
 expect([], [MAC, ANDROID, SPEC])
 expect([NO_ANDROID], [MAC, SPEC])
@@ -49,6 +51,8 @@ expect([NO_ANDROID], [PHONE])
 expect([NO_ANDROID], ["design/catalog/phone.css"])
 expect([NO_MAC], [PHONE, ANDROID])
 expect([NO_MAC, NO_ANDROID], [PHONE, SPEC])
+expect([NO_SPEC], [MAC, ANDROID, PHONE], about="the phone's spec says nothing about the Mac")
+expect([], [MAC, ANDROID, PHONE, SPEC])
 expect([], ["design/tokens/size.tokens.json", "design/generated/swift/AitvarasTokens.swift"], about="tokens reach the apps by themselves")
 expect([NO_ANDROID], [MAC, "design/motion/choreography.json"])
 expect([], ["design/catalog/references/cards-light.png"])
@@ -65,6 +69,7 @@ expect([NO_SPEC], [MAC], "Not on Android: #534")
 expect([], [MAC], "Not on Android: #534\nSpec unchanged: the spec says it already")
 expect([], [MAC, SPEC], "- **Not on Android:** the phone has no window")
 expect([], [MAC, SPEC], "Not on Android: https://github.com/example/example/issues/12")
+expect([], [MAC, SPEC], "Not on Android: <https://github.com/example/example/issues/12>")
 expect([NO_MAC], [SPEC], "Not on Android: #534")
 expect([], [ANDROID, SPEC], "Not on Mac: #535")
 expect([NO_ANDROID], [MAC, SPEC], "Not on Mac: #535", "the line of the wrong app")
@@ -77,7 +82,9 @@ expect([NO_ANDROID, NO_SPEC], [MAC], "<!-- No visible change: a refactor", "a co
 expect([], [MAC], "<!-- hint -->\nNo visible change: a refactor\n<!-- hint -->", "between two hints")
 template = os.path.join(os.path.dirname(SCRIPT), "..", ".github", "PULL_REQUEST_TEMPLATE.md")
 with open(template, encoding="utf-8") as file:
-    expect([NO_ANDROID, NO_SPEC], [MAC], file.read(), "the untouched PR template")
+    text = file.read()
+    expect([NO_ANDROID, NO_SPEC], [MAC], text, "the untouched PR template")
+    expect([NO_ANDROID, NO_SPEC], [MAC], re.sub("<!--|-->", "", text), "its hints, uncommented but not filled in")
 
 # The script itself, in a throwaway repository.
 with tempfile.TemporaryDirectory() as root:
@@ -123,6 +130,11 @@ with tempfile.TemporaryDirectory() as root:
     run(1, "a view moved out of the app counts", NO_ANDROID)
     run(1, "the message names the short way out", "No visible change: <what it is>")
     run(0, "the line in the description settles it", PR_BODY="No visible change: moves a file")
+    git("switch", "-qc", "accent", "main~1")
+    write("apps/macos/AitvarasMac/Sources/AitvarasMacUI/Chat/Café.swift")
+    git("add", "-A")
+    git("commit", "-qm", "A file name with an accent")
+    run(1, "a name with an accent counts", NO_ANDROID, PR_HEAD="accent")
     run(1, "an unknown base fails", "can't be read", PR_BASE="nowhere")
 
 if failed:

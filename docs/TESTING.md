@@ -60,7 +60,8 @@ Jobs run in parallel and each is required:
    "Review grades").
    **Both apps or an issue** (its own workflow too) checks that a design
    change reaches every app and its spec, or that the description says why not
-   (AGENTS.md, "One design, every app").
+   (AGENTS.md, "One design, every app"). It is new, and required only once
+   the maintainer adds it to the branch rules (#465).
 2. **Core** (Linux, cached): `cargo fmt --check`, `clippy -D warnings`,
    `cargo nextest` (unit, property with bounded cases, snapshot, adapters,
    multi-peer), `cargo-deny` (licenses, advisories, duplicate versions).

@@ -10,10 +10,11 @@
 
 ## Design
 
-<!-- Only for changes to an app's UI, a component spec or the catalog (AGENTS.md, "One design, every app"); otherwise delete this section. When an app or the spec is left out, write the line that applies, outside this comment:
-Not on Android: #123 (or the reason; also: Not on Mac)
-Spec unchanged: the reason
-No visible change: what it is (covers both)
+<!-- Only for changes to an app's UI, a component spec or the catalog (AGENTS.md, "One design, every app"); otherwise delete this section. When an app or the spec is left out, write the line that applies, outside this comment ("No visible change" covers the others):
+Not on Android: <#issue or the reason>
+Not on Mac: <#issue or the reason>
+Spec unchanged: <the reason>
+No visible change: <what it is>
 -->
 
 ## Review
