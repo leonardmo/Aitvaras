@@ -17,14 +17,16 @@ aitvarasd pair
 
 `install.sh` puts the binary and the sandbox helper agents run in
 (`aitvaras-sandbox`) in `~/.local/lib/aitvarasd/bin/`, links the binary
-from `~/.local/bin/`, installs the user unit and starts it. To keep it
+from `~/.local/bin/`, puts Pi, which runs local models, in
+`~/.local/lib/aitvarasd/lib/aitvarasd/`, installs the user unit and starts it. To keep it
 running while you're logged out: `sudo loginctl enable-linger <user>`.
-`aitvarasd probe` checks the agent CLIs and that the sandbox works here.
+`aitvarasd probe` checks the agent CLIs, Pi and that the sandbox works here.
 
 Updates: the Devices page offers them. Updating is a `confirmable` call,
 so it waits for you to approve its card. The binary then downloads the
 release from GitHub, checks its Ed25519 signature and checksum, replaces
-itself and the sandbox helper (both must report the signed version) and
+itself and the sandbox helper (both must report the signed version),
+puts in the release's Pi and
 restarts through systemd (D32). A failed check installs nothing.
 
 ## Ubuntu: the sandbox's AppArmor profile

@@ -1,7 +1,8 @@
 # Local models
 
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
-page reading and the Pi adapter with its gate are built; no app offers Pi yet. The comparison of harnesses, the measurements and
+page reading, the Pi adapter with its gate and shipping Pi are built; no app
+offers Pi in a chat yet. The comparison of harnesses, the measurements and
 the attacks tried are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.
@@ -290,7 +291,28 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **Pi ships inside Aitvaras,** in the Mac app and the server's archive, with
   its license notices. It is about 46 MB to download and 107 MB unpacked on the
   Mac. Nobody installs or updates it separately.
-- **It updates with Aitvaras** (D32). A scheduled job sees a new Pi release,
+- **One file pins it:** `core/crates/aitvaras-agents/pi/release.json` holds the
+  version and each platform's file name and SHA-256. `scripts/pi-bundle.sh` downloads
+  Pi's release file in the build, checks the hash and unpacks it; anything else
+  in the file (another version, a link, a second folder) stops the build. The
+  whole release goes in unchanged, only the Mac copy is signed again.
+- **Where it is:** in the app `Contents/Resources/pi`; on the server
+  `lib/aitvarasd/pi-<version>` next to `bin`. The core looks only there, never in
+  the `PATH` or the home folder, so a Pi of the user's is never started.
+- **Signed** like every nested piece of the app: hardened runtime, no
+  entitlement. `scripts/mac-pi-check.sh` checks that and that it starts.
+- **Licenses:** `pi/NOTICES.txt` beside the pin has Pi's license and those of
+  everything compiled into it. `scripts/pi-notices.py` writes it again for a new
+  version; the build fails while it is for another one. It lies next to Pi,
+  and the Mac's Agents page shows it (Licenses…).
+- **A build without it** works, but local models can't run there: the build,
+  `aitvarasd probe` and the Agents page say so. `make pi` gets it. A Release
+  build of the app fails instead.
+- **It updates with Aitvaras** (D32). The server's updater puts the new Pi next
+  to the old one, which goes after the restart. A server that was updated by a
+  version from before Pi came along (0.2.0) gets it afterwards, from the signed
+  release of the version it runs. If Pi can't be put in, the server still updates.
+- **New versions of Pi:** a scheduled job sees a new Pi release,
   pins version and hash, and opens a PR. The PR
   runs the gate, loading and offline tests against the new version. A
   security fix in Pi gets an Aitvaras patch release.

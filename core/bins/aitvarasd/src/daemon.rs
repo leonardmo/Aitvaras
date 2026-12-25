@@ -312,6 +312,11 @@ pub async fn look_for_update(updater: &Updater, core: &Core, tool: Arc<UpdateToo
     if !wishes.check {
         return;
     }
+    match updater.complete().await {
+        Ok(true) => tracing::info!("added the Pi this version ships with"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "Pi is missing and couldn't be added"),
+    }
     let found = match updater.check().await {
         Ok(Some(release)) => release,
         Ok(None) => {

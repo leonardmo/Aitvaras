@@ -10,7 +10,8 @@ use std::sync::Arc;
 use aitvaras_model::Tool;
 use aitvarasd::install::InstallKind;
 use aitvarasd::update::{
-    self, ARCHIVE_BINARY, ARCHIVE_HELPER, UpdateError, UpdateKey, clean_leftovers, verify_offer,
+    self, ARCHIVE_BINARY, ARCHIVE_HELPER, MANIFEST_NAME, SIGNATURE_NAME, UpdateError, UpdateKey,
+    clean_leftovers, verify_offer,
 };
 use aitvarasd::updater::{Restart, UpdateTool, Updater};
 use common::*;
@@ -562,4 +563,199 @@ async fn the_background_check_does_what_the_user_set() {
     assert_eq!(rx.try_recv().ok(), Some(Restart::WhenIdle));
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
     core.shutdown().await;
+}
+
+/// Files of a stand-in Pi, below its folder in the archive.
+fn pi_entries(version: &str) -> Vec<Entry> {
+    let path = |file: &str| -> &'static str {
+        Box::leak(format!("lib/aitvarasd/pi-{version}/{file}").into_boxed_str())
+    };
+    vec![
+        Entry::File(path("pi"), b"#!/bin/sh\necho pi\n".to_vec()),
+        Entry::File(path("package.json"), b"{}".to_vec()),
+        Entry::File(path("theme/dark.json"), b"{}".to_vec()),
+    ]
+}
+
+fn binaries() -> Vec<Entry> {
+    vec![
+        Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+        Entry::File(ARCHIVE_HELPER, fake_helper(NEWER)),
+    ]
+}
+
+/// What is in the server's library folder.
+fn library(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("lib/aitvarasd"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The new version brings its own Pi in a folder of its own, so the old
+/// server keeps finding the old one until the restart, which cleans up.
+#[test]
+fn an_update_brings_its_pi_and_the_next_start_removes_the_old_one() {
+    use aitvaras_agents::pi_release::{bundled_with, folder_name, version};
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let own = dir
+        .path()
+        .join("lib/aitvarasd")
+        .join(folder_name(version()));
+    std::fs::create_dir_all(&own).expect("dir");
+    std::fs::write(own.join("pi"), "old").expect("write");
+    let path = dir.path().join("a.tar.gz");
+    let mut entries = binaries();
+    entries.extend(pi_entries("99.0.0"));
+    std::fs::write(&path, archive(entries)).expect("write");
+    update::install_archive(&path, NEWER, &exe).expect("install");
+    assert_eq!(
+        library(dir.path()),
+        [folder_name(version()), "pi-99.0.0".into()]
+    );
+    let new = dir.path().join("lib/aitvarasd/pi-99.0.0");
+    assert!(new.join("theme/dark.json").is_file());
+    let answer = std::process::Command::new(new.join("pi")).output();
+    assert_eq!(answer.expect("it runs").stdout, b"pi\n");
+
+    // This program's own version stays, also as a start after a crash.
+    std::fs::create_dir(dir.path().join("lib/aitvarasd/.pi.update-new")).expect("dir");
+    assert_eq!(clean_leftovers(&exe), 2);
+    assert_eq!(library(dir.path()), [folder_name(version())]);
+    assert_eq!(bundled_with(&exe), None, "this one can't be started");
+}
+
+#[test]
+fn a_pi_that_leads_elsewhere_installs_nothing() {
+    let raw = |path: &'static str| Entry::RawName(path, b"pwned".to_vec());
+    let cases: Vec<(&str, Vec<Entry>)> = vec![
+        ("up", vec![raw("lib/aitvarasd/pi-9.0.0/../../../escaped")]),
+        (
+            "in the middle",
+            vec![raw("lib/aitvarasd/pi-9.0.0/a/../../b")],
+        ),
+        ("version", vec![raw("lib/aitvarasd/pi-../escaped")]),
+        ("no version", vec![raw("lib/aitvarasd/pi-x/pi")]),
+        ("absolute", vec![raw("lib/aitvarasd/pi-9.0.0//tmp/escaped")]),
+        (
+            "link",
+            vec![Entry::Symlink("lib/aitvarasd/pi-9.0.0/pi", "/bin/sh")],
+        ),
+        (
+            "linked folder",
+            vec![
+                Entry::Symlink("lib/aitvarasd/pi-9.0.0/theme", "../../../bin"),
+                raw("lib/aitvarasd/pi-9.0.0/theme/aitvarasd"),
+            ],
+        ),
+        ("twice", {
+            let mut twice = pi_entries("9.0.0");
+            twice.extend(pi_entries("9.0.0"));
+            twice
+        }),
+        ("two", {
+            let mut two = pi_entries("9.0.0");
+            two.extend(pi_entries("9.0.1"));
+            two
+        }),
+        (
+            "no program",
+            vec![raw("lib/aitvarasd/pi-9.0.0/package.json")],
+        ),
+    ];
+    for (name, extra) in cases {
+        let dir = tempfile::tempdir().expect("dir");
+        let exe = installed(dir.path(), RUNNING);
+        let path = dir.path().join("a.tar.gz");
+        let mut entries = binaries();
+        entries.extend(extra);
+        std::fs::write(&path, archive(entries)).expect("write");
+        let err = update::install_archive(&path, NEWER, &exe).expect_err(name);
+        assert!(matches!(err, UpdateError::Archive(_)), "{name}: {err}");
+        assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
+        assert_eq!(leftovers(dir.path()), Vec::<String>::new(), "{name}");
+        assert_eq!(library(dir.path()), Vec::<String>::new(), "{name}");
+        assert!(!dir.path().join("escaped").exists(), "{name}");
+    }
+}
+
+/// 0.2.0 updates only the two programs. The new version then adds its Pi
+/// from its own signed release, and from no other one.
+#[tokio::test]
+async fn a_server_updated_without_pi_adds_it_from_its_own_release() {
+    use aitvaras_agents::pi_release::{bundled_with, version};
+    const OWN: &str = NEWER;
+    let with_pi = |pi: &str| {
+        let mut entries = binaries();
+        entries.extend(pi_entries(pi));
+        archive(entries)
+    };
+    // The release of version `says`, offered at the running version's place.
+    let publish = |feed: &FeedServer, key: &TestKey, says: &str, archive: Vec<u8>| {
+        let manifest = manifest(says, &archive);
+        feed.put(
+            &format!("download/v{OWN}/{SIGNATURE_NAME}"),
+            key.sign(&manifest),
+        );
+        feed.put(&format!("download/v{OWN}/{MANIFEST_NAME}"), manifest);
+        feed.put(&format!("download/v{OWN}/{}", file_name(says)), archive);
+    };
+    let (key, foreign) = (TestKey::generate(), TestKey::generate());
+    let feed = FeedServer::start();
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let updater = |kind| {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        Updater::new(kind, Some(key.public()), feed.feed(), exe.clone(), tx)
+    };
+    // A build between releases has none of its own to ask for.
+    let archive_install = updater(InstallKind::Archive);
+    let unreleased = archive_install.complete().await;
+    assert!(!unreleased.expect("nothing to do"));
+    assert_eq!(feed.hits().len(), 0);
+
+    publish(&feed, &foreign, OWN, with_pi(version()));
+    let err = archive_install
+        .complete_as(OWN)
+        .await
+        .expect_err("foreign key");
+    assert!(matches!(err, UpdateError::BadSignature), "{err}");
+    publish(&feed, &key, OLDER, with_pi(version()));
+    let err = archive_install.complete_as(OWN).await.expect_err("replay");
+    assert!(matches!(err, UpdateError::Manifest(_)), "{err}");
+    publish(&feed, &key, OWN, with_pi("9.0.0"));
+    let err = archive_install
+        .complete_as(OWN)
+        .await
+        .expect_err("another Pi");
+    assert!(matches!(err, UpdateError::Archive(_)), "{err}");
+    publish(&feed, &key, OWN, with_pi(version()));
+    feed.put(
+        &format!("download/v{OWN}/{}", file_name(OWN)),
+        with_pi("9.0.0"),
+    );
+    let err = archive_install.complete_as(OWN).await.expect_err("swapped");
+    assert!(matches!(err, UpdateError::ChecksumMismatch), "{err}");
+    assert_eq!(library(dir.path()), Vec::<String>::new());
+
+    publish(&feed, &key, OWN, with_pi(version()));
+    let packaged = updater(InstallKind::Deb).complete_as(OWN).await;
+    assert!(!packaged.expect("the package manager's business"));
+    assert!(archive_install.complete_as(OWN).await.expect("added"));
+    assert!(bundled_with(&exe).is_some());
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+    let asked = feed.hits().len();
+    assert!(
+        !archive_install
+            .complete_as(OWN)
+            .await
+            .expect("there already")
+    );
+    assert_eq!(feed.hits().len(), asked);
 }

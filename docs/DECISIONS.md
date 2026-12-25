@@ -1282,7 +1282,10 @@ background process, or a job that runs on a schedule or a trigger.
     user's own folder, so it replaces its binary and restarts through
     systemd. On its own it checks every six hours, installs only while no
     chat works and restarts at once. The `.deb` (package manager in charge) and the Docker image
-    (pull) show "update available" with the command instead.
+    (pull) show "update available" with the command instead. Pi, which
+    ships with it, comes with the same archive. A server that lacks it,
+    because an older version installed the update, gets it from the signed
+    release of its own version, on the same schedule as the update check.
   - **Mac:** Sparkle. Every release is signed with one stable identity, so
     the permissions macOS gave the app survive updates: a self-signed
     certificate until there is a Developer ID, then the Developer ID with

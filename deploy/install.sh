@@ -17,7 +17,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 prefix="$HOME/.local/lib/aitvarasd"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
-mkdir -p "$prefix/bin" "$units" "$HOME/.local/bin"
+mkdir -p "$prefix/bin" "$prefix/lib/aitvarasd" "$units" "$HOME/.local/bin"
 # Through a temporary name and a rename, so a running service keeps its
 # old binary until it restarts. The sandbox helper agents run in (D31)
 # goes next to it, where aitvarasd looks for it.
@@ -25,6 +25,15 @@ for bin in aitvarasd aitvaras-sandbox; do
     cp "$here/bin/$bin" "$prefix/bin/$bin.install"
     chmod 0755 "$prefix/bin/$bin.install"
     mv -f "$prefix/bin/$bin.install" "$prefix/bin/$bin"
+done
+# Pi, which runs local models: under its version, so a running service
+# keeps its own until it restarts and removes it.
+for pi in "$here"/lib/aitvarasd/pi-*; do
+    place="$prefix/lib/aitvarasd/$(basename "$pi")"
+    rm -rf "$prefix/lib/aitvarasd/.pi.update-new"
+    cp -R "$pi" "$prefix/lib/aitvarasd/.pi.update-new"
+    rm -rf "$place"
+    mv "$prefix/lib/aitvarasd/.pi.update-new" "$place"
 done
 ln -sf "$prefix/bin/aitvarasd" "$HOME/.local/bin/aitvarasd"
 cp "$here/aitvarasd.service" "$units/aitvarasd.service"

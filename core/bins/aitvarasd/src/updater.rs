@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use aitvaras_agents::pi_release::bundled_with;
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_peer::{UPDATE_TOOL, UpdateStatus};
 use async_trait::async_trait;
@@ -102,6 +103,35 @@ impl Updater {
             },
         });
         Ok(release)
+    }
+
+    /// Adds the Pi this version ships with if it isn't here
+    /// ([`update::install_pi`]). Says whether it did.
+    pub async fn complete(&self) -> Result<bool, UpdateError> {
+        self.complete_as(&self.running).await
+    }
+
+    /// [`Self::complete`] for a given running version (tests).
+    pub async fn complete_as(&self, running: &str) -> Result<bool, UpdateError> {
+        // Without the lock an update is running, and it brings its own.
+        let Ok(installed) = self.busy.try_lock() else {
+            return Ok(false);
+        };
+        let Some(key) = &self.key else {
+            return Ok(false);
+        };
+        // Between releases (0.2.0+7) there is no release of its own.
+        let released = !running.contains('+');
+        if installed.is_some()
+            || !released
+            || !self.installs_itself()
+            || bundled_with(&self.exe).is_some()
+        {
+            return Ok(false);
+        }
+        let client = update::http_client(&self.feed)?;
+        update::install_pi(&client, &self.feed, key, running, &self.exe).await?;
+        Ok(true)
     }
 
     async fn run_update(&self, restart: Restart) -> Result<String, UpdateError> {

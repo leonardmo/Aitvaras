@@ -14,20 +14,29 @@
 //! 3. The archive's SHA-256 matches the signed manifest.
 //! 4. Only the two expected entries (`bin/aitvarasd` and the sandbox
 //!    helper `bin/aitvaras-sandbox`, regular files) are read from the
-//!    archive and written to paths this code chooses; no path from the
-//!    archive is ever used, so traversal entries can't write anywhere.
+//!    archive and written to paths this code chooses, and the files below
+//!    `lib/aitvarasd/pi-<version>/` (Pi, D32) into a new folder of their
+//!    own. A path there that could lead out of it, a link or a second Pi
+//!    refuses the whole archive; other entries are never written.
 //! 5. Both new binaries must run and report the signed version.
 //!
-//! Only then each is swapped with one `rename`, the helper first (it reads
+//! Only then Pi's folder is put in place under its version, which the
+//! running server doesn't look at, and each binary is swapped with one
+//! `rename`, the helper first (it reads
 //! the policies the server sends, and new fields have defaults); if the
 //! server's swap fails, the old helper is put back. Leftover temporary
-//! files are removed on the next start.
+//! files, and the Pi of another version, are removed on the next start.
+//!
+//! An archive without Pi, or with one that doesn't start here, still
+//! updates: Pi only runs local models, and an update may fix something
+//! that can't wait. [`install_pi`] adds a Pi that is missing.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use aitvaras_agents::pi_release;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
@@ -45,12 +54,21 @@ pub const ARCHIVE_BINARY: &str = "bin/aitvarasd";
 pub const ARCHIVE_HELPER: &str = "bin/aitvaras-sandbox";
 /// The helper's file name next to the binary.
 pub const HELPER_NAME: &str = "aitvaras-sandbox";
+/// The folder in the archive that holds Pi in one named after its version
+/// ([`pi_release::folder_name`]).
+pub const ARCHIVE_LIBRARY: &str = "lib/aitvarasd/";
+/// Pi while it is unpacked, in the server's own library folder.
+const STAGED_PI: &str = ".pi.update-new";
 /// The releases of the public repository (D32: no update server).
 pub const RELEASES: &str = "https://github.com/leonardmo/Aitvaras/releases";
 
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
+/// What Pi may unpack to: about ten times what it has today, in files and
+/// three times in bytes.
+const MAX_PI_FILES: usize = 2_000;
+const MAX_PI_BYTES: u64 = 384 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const VERSION_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -201,6 +219,22 @@ pub fn verify_offer(
     running: &str,
     target: &str,
 ) -> Result<Option<Release>, UpdateError> {
+    let manifest = verify_manifest(key, manifest_bytes, signature)?;
+    let offered = semver::Version::parse(&manifest.version)
+        .map_err(|e| UpdateError::Manifest(format!("version: {e}")))?;
+    let current = semver::Version::parse(running)
+        .map_err(|e| UpdateError::Manifest(format!("running version: {e}")))?;
+    if offered <= current {
+        return Ok(None);
+    }
+    asset_for(manifest, target).map(Some)
+}
+
+fn verify_manifest(
+    key: &UpdateKey,
+    manifest_bytes: &[u8],
+    signature: &[u8],
+) -> Result<Manifest, UpdateError> {
     key.verify(manifest_bytes, signature)?;
     let manifest: Manifest =
         serde_json::from_slice(manifest_bytes).map_err(|e| UpdateError::Manifest(e.to_string()))?;
@@ -209,13 +243,10 @@ pub fn verify_offer(
             found: manifest.product,
         });
     }
-    let offered = semver::Version::parse(&manifest.version)
-        .map_err(|e| UpdateError::Manifest(format!("version: {e}")))?;
-    let current = semver::Version::parse(running)
-        .map_err(|e| UpdateError::Manifest(format!("running version: {e}")))?;
-    if offered <= current {
-        return Ok(None);
-    }
+    Ok(manifest)
+}
+
+fn asset_for(manifest: Manifest, target: &str) -> Result<Release, UpdateError> {
     let asset = manifest
         .assets
         .into_iter()
@@ -227,10 +258,10 @@ pub fn verify_offer(
     if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(UpdateError::Manifest("asset checksum".into()));
     }
-    Ok(Some(Release {
+    Ok(Release {
         version: manifest.version,
         asset,
-    }))
+    })
 }
 
 fn is_plain_file_name(name: &str) -> bool {
@@ -355,6 +386,178 @@ async fn download_to(
     Ok(())
 }
 
+/// Adds the Pi this version ships with, from the running version's own
+/// signed release: a server updated by one from before Pi (0.2.0) has only
+/// the two binaries. Every check of an update applies, except that the
+/// version must be the running one.
+pub async fn install_pi(
+    client: &reqwest::Client,
+    feed: &Feed,
+    key: &UpdateKey,
+    running: &str,
+    exe: &Path,
+) -> Result<(), UpdateError> {
+    let file = |name: &str| feed.url(&format!("download/v{running}/{name}"));
+    let manifest = fetch_small(client, &file(MANIFEST_NAME)?).await?;
+    let signature = fetch_small(client, &file(SIGNATURE_NAME)?).await?;
+    let manifest = verify_manifest(key, &manifest, &signature)?;
+    if manifest.version != running {
+        return Err(UpdateError::Manifest(format!(
+            "it is for {}, not the running {running}",
+            manifest.version
+        )));
+    }
+    let release = asset_for(manifest, &current_target())?;
+    let download = sibling(exe, DOWNLOAD_SUFFIX);
+    let result = async {
+        let url = file(&release.asset.file)?;
+        download_to(client, &url, &download, &release.asset.sha256).await?;
+        let (archive, exe) = (download.clone(), exe.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let staged = extract_pi(&archive, &exe)?
+                .filter(|pi| pi.name == pi_release::folder_name(pi_release::version()))
+                .ok_or_else(|| {
+                    UpdateError::Archive(format!("no Pi {} in it", pi_release::version()))
+                })?;
+            staged.put_in_place()
+        })
+        .await
+        .map_err(|e| UpdateError::Io(e.to_string()))?
+    }
+    .await;
+    let _ = fs::remove_file(&download);
+    result
+}
+
+/// Pi, unpacked next to its place. Removed again unless it is put there.
+#[derive(Debug)]
+struct StagedPi {
+    folder: PathBuf,
+    /// Such as `pi-1.11.0`.
+    name: String,
+}
+
+impl StagedPi {
+    /// One that is there already stays: it was put there whole by the same
+    /// rename, and a chat may be running it.
+    fn put_in_place(self) -> Result<(), UpdateError> {
+        let place = self.folder.with_file_name(&self.name);
+        if !place.join("pi").is_file() {
+            let _ = fs::remove_dir_all(&place);
+            fs::rename(&self.folder, &place)?;
+            if let Some(Ok(dir)) = place.parent().map(File::open) {
+                let _ = dir.sync_all();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StagedPi {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// The folder and file of Pi an entry of the archive is, as
+/// `("pi-1.11.0", "theme/dark.json")`. `None` for entries that aren't Pi's.
+fn pi_entry(name: &str) -> Result<Option<(&str, &str)>, UpdateError> {
+    let Some(rest) = name.strip_prefix(ARCHIVE_LIBRARY) else {
+        return Ok(None);
+    };
+    let Some((folder, file)) = rest.split_once('/').filter(|(f, _)| f.starts_with("pi-")) else {
+        return Ok(None);
+    };
+    let plain = |part: &str| {
+        !part.is_empty() && part != "." && part != ".." && !part.contains(['\\', '\0'])
+    };
+    let version = &folder["pi-".len()..];
+    if semver::Version::parse(version).is_err()
+        || !is_plain_file_name(folder)
+        || !file.trim_end_matches('/').split('/').all(plain) && !file.is_empty()
+    {
+        return Err(UpdateError::Archive("a path of Pi leads elsewhere".into()));
+    }
+    Ok(Some((folder, file)))
+}
+
+/// Unpacks the archive's Pi for the server at `exe`; `None` if it has none.
+fn extract_pi(archive: &Path, exe: &Path) -> Result<Option<StagedPi>, UpdateError> {
+    let library = pi_release::library(exe)
+        .ok_or_else(|| UpdateError::Io("the server isn't in a folder of its own".into()))?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(File::open(archive)?));
+    let malformed = |e: std::io::Error| UpdateError::Archive(e.to_string());
+    let mut staged: Option<StagedPi> = None;
+    let (mut files, mut bytes) = (0, 0);
+    for entry in tar.entries().map_err(malformed)? {
+        let mut entry = entry.map_err(malformed)?;
+        let path = entry.path().map_err(malformed)?.into_owned();
+        let name = path.to_string_lossy();
+        let name = name.strip_prefix("./").unwrap_or(&name);
+        let Some((folder, file)) = pi_entry(name)? else {
+            continue;
+        };
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            continue;
+        }
+        if !kind.is_file() || file.is_empty() || file.ends_with('/') {
+            return Err(UpdateError::Archive(format!(
+                "{name} is not a regular file"
+            )));
+        }
+        let into = match &staged {
+            Some(pi) if pi.name != folder => {
+                return Err(UpdateError::Archive("it holds two versions of Pi".into()));
+            }
+            Some(pi) => pi.folder.clone(),
+            None => {
+                let into = library.join(STAGED_PI);
+                fs::create_dir_all(&library)?;
+                let _ = fs::remove_dir_all(&into);
+                fs::create_dir(&into)?;
+                staged = Some(StagedPi {
+                    folder: into.clone(),
+                    name: folder.to_owned(),
+                });
+                into
+            }
+        };
+        files += 1;
+        if files > MAX_PI_FILES {
+            return Err(UpdateError::TooLarge("Pi"));
+        }
+        let out = into.join(file);
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        // Never over a file that is there: each name comes once.
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut target = options.open(&out).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                UpdateError::Archive(format!("{name} appears twice"))
+            }
+            _ => e.into(),
+        })?;
+        let left = MAX_PI_BYTES - bytes;
+        bytes += std::io::copy(&mut (&mut entry).take(left + 1), &mut target)?;
+        if bytes > MAX_PI_BYTES {
+            return Err(UpdateError::TooLarge("Pi"));
+        }
+        target.sync_all()?;
+        if file == "pi" {
+            set_executable(&out)?;
+        }
+    }
+    if let Some(pi) = &staged
+        && !pi.folder.join("pi").is_file()
+    {
+        return Err(UpdateError::Archive("Pi's program is missing".into()));
+    }
+    Ok(staged)
+}
+
 /// The sandbox helper's place next to the binary at `exe`.
 pub fn helper_path(exe: &Path) -> PathBuf {
     exe.with_file_name(HELPER_NAME)
@@ -370,6 +573,9 @@ pub fn install_archive(archive: &Path, version: &str, exe: &Path) -> Result<(), 
         extract_entry(archive, ARCHIVE_HELPER, &staged_helper)?;
         check_new_binary(&staged, "version", version)?;
         check_new_binary(&staged_helper, "--version", version)?;
+        if let Some(pi) = extract_pi(archive, exe)? {
+            pi.put_in_place()?;
+        }
         let had_helper = helper.is_file();
         if had_helper {
             swap(&staged_helper, &helper)?;
@@ -501,17 +707,27 @@ fn swap(staged: &Path, exe: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Removes temporary files an interrupted update left next to `exe`.
-/// Returns how many it removed.
+/// Removes temporary files an interrupted update left next to `exe`, and
+/// the Pi of any other version. Returns how many it removed.
 pub fn clean_leftovers(exe: &Path) -> usize {
-    [
+    let files = [
         sibling(exe, NEW_SUFFIX),
         sibling(exe, DOWNLOAD_SUFFIX),
         sibling(&helper_path(exe), NEW_SUFFIX),
-    ]
-    .iter()
-    .filter(|p| fs::remove_file(p).is_ok())
-    .count()
+    ];
+    let own = pi_release::folder_name(pi_release::version());
+    let old = pi_release::library(exe)
+        .and_then(|library| fs::read_dir(library).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name == STAGED_PI || name.starts_with("pi-") && name != own.as_str()
+        });
+    files.iter().filter(|p| fs::remove_file(p).is_ok()).count()
+        + old.filter(|e| fs::remove_dir_all(e.path()).is_ok()).count()
 }
 
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {

@@ -67,7 +67,9 @@ pub use crate::core::{
     QuestionAnswer, RemoteDevice, UpdateWishes,
 };
 pub use access::{ACCESS_TOOL, AccessRow};
-pub use accounts::{ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView};
+pub use accounts::{
+    ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView, BundledPi, pi_notices,
+};
 pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
     WindowRequest,

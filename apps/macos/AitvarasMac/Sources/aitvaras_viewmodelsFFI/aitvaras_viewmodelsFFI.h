@@ -904,6 +904,12 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_usagelistener(const Unif
 void uniffi_aitvaras_viewmodels_fn_method_usagelistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_pi_notices(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
 RustBuffer ffi_aitvaras_viewmodels_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -1162,6 +1168,12 @@ void ffi_aitvaras_viewmodels_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUST_FUTURE_COMPLETE_VOID
 void ffi_aitvaras_viewmodels_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_PI_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_PI_NOTICES
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_pi_notices(void
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_AGENTSLISTENER_ON_AGENTS
