@@ -57,52 +57,18 @@ pub fn always_asks_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
     always_asks(&quote(args), place)
 }
 
-/// Whether a shell that ran `command` is certainly in the project folder
-/// afterwards, whichever of its parts fail. For shells that keep their
-/// folder between commands.
+/// Whether a shell that ran `command` is in the project folder afterwards,
+/// as far as the warnings can tell: assuming every `cd` runs and works. For
+/// shells that keep their folder between commands.
 pub fn ends_in_project(command: &str, place: &Place) -> bool {
-    // Changes where `cd src` leads.
-    if command.contains("CDPATH") || command.contains("cdpath") {
-        return false;
-    }
-    if let Some(certain) = reads::ends_in_project(command, place) {
-        return certain;
-    }
-    // The grammar doesn't say which parts run, and it misreads some text, so
-    // here a `cd` to anywhere else is enough, and so is one it didn't see.
-    let folder = place.folder.as_deref().map(place::normal);
-    let plain = command.replace("\\\n", "");
-    folder.is_some()
-        && place.start() == folder
-        && !is_too_long(command)
-        && [command, &plain].iter().all(|command| {
-            let found = run(command, place);
-            !found.strayed && !found.broken && moves_in(&plain) == Some(found.moves)
-        })
+    run(command, place).cwd == place.folder.as_deref().map(place::normal)
 }
 
-/// How often `command` names `cd`, `pushd` or `popd` anywhere, in strings and
-/// comments too. `None` when it has something else that may move the shell.
-fn moves_in(command: &str) -> Option<usize> {
-    let bare = command.replace(['\'', '"', '\\'], "");
-    let ends = |c: char| c.is_whitespace() || ";&|(){}<>`=,!".contains(c);
-    let mut moves = 0;
-    // Whether a command may start here, for `. file`.
-    let mut start = true;
-    for part in bare.split_inclusive(ends) {
-        let word = part.trim_end_matches(ends);
-        match word {
-            "cd" | "pushd" | "popd" => moves += 1,
-            "source" | "eval" | "alias" | "autoload" | "chdir" => return None,
-            "." if start => return None,
-            _ => {}
-        }
-        if !word.is_empty() {
-            start = reads::SHELL_WORDS.contains(&word);
-        }
-        start |= part.ends_with(['\n', ';', '&', '|', '(', '{', '`', '!']);
-    }
-    Some(moves)
+/// Whether it is certainly there, whichever parts of `command` run and
+/// succeed. Only a plain list of programs can be certain. Decides whether a
+/// later git command may count as a read ([`Place::moved`]).
+pub fn certainly_in_project(command: &str, place: &Place) -> bool {
+    reads::certainly_in_project(command, place)
 }
 
 fn run(command: &str, place: &Place) -> scan::Found {

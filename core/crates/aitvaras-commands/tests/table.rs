@@ -544,6 +544,35 @@ fn where_the_shell_ends() {
         // zsh: `cd OLD NEW` replaces OLD in the current path with NEW.
         (true, "cd /home/user/project /tmp/repo", false),
         (false, "cd project other", false),
+    ] {
+        let place = Place {
+            moved,
+            ..Place::new(folder)
+        };
+        assert_eq!(
+            aitvaras_commands::ends_in_project(command, &place),
+            expected,
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn where_the_shell_certainly_ends() {
+    let folder = std::path::Path::new("/home/user/project");
+    for (moved, command, expected) in [
+        (false, "ls", true),
+        (false, "cd src", false),
+        (false, "cd src && cd ..", true),
+        (false, "(cd src && ls)", false),
+        (false, "cd \"$X\"", false),
+        (false, "cd -", false),
+        (true, "ls", false),
+        (true, "cd ..", false),
+        (true, "cd /home/user/project/", true),
+        // zsh: `cd OLD NEW` replaces OLD in the current path with NEW.
+        (true, "cd /home/user/project /tmp/repo", false),
+        (false, "cd project other", false),
         // Joined lines, which the grammar reads differently.
         (false, "c\\\nd src", false),
         (false, "ls\n\\\ncd src", false),
@@ -552,6 +581,7 @@ fn where_the_shell_ends() {
         // Not every part runs, succeeds or moves this shell.
         (false, "cd libs/inner || cd ../..", false),
         (false, "cd nodir; cd ..", false),
+        (false, "cd -P && cd ..", false),
         (false, "cd src; false && cd ..", false),
         (false, "cd src; cd .. | cat", false),
         (false, "cd src & cd ..", false),
@@ -569,7 +599,7 @@ fn where_the_shell_ends() {
         (true, "cd /home/user/project/nodir/..; ls", false),
         // A `cd` that isn't the first word, or isn't written as one.
         (false, "if [ -d libs/inner ]; then cd libs/inner; fi", false),
-        (false, "if [ -d src ]; then ls src; fi", true),
+        (false, "if [ -d src ]; then ls src; fi", false),
         (true, "if false; then\ncd /home/user/project\nfi", false),
         (false, "{ cd src; }", false),
         (true, "true || { ls; cd /home/user/project; }", false),
@@ -582,7 +612,26 @@ fn where_the_shell_ends() {
         (false, "{cd,src}", false),
         (false, "X=cd; $X src", false),
         (false, "X=$(x); $X -P src", false),
-        // What the grammar misreads.
+        // Scripts, however they are started.
+        (false, "FOO=bar . ./go.sh", false),
+        (false, "case $(uname) in Darwin) . ./go.sh ;; esac", false),
+        (false, "2>/dev/null . ./go.sh; X=1", false),
+        (false, "2>/dev/null . ./go.sh", false),
+        (false, "time -p . ./go.sh", false),
+        (false, "repeat 1 . ./go.sh", false),
+        (false, "$'source' ./go.sh", false),
+        (false, "$'chdir' src", false),
+        (false, "trap -- '. ./go.sh' DEBUG; ls", false),
+        (false, "emulate sh -c '. ./go.sh'", false),
+        (false, "() { cd src; }", false),
+        (false, "X=c; cat > f <<EOF; ${X}d src\nx\nEOF", false),
+        (false, "foo { $X }", false),
+        (false, "X=.; $X ./go.sh prod", false),
+        (false, "X=c; time { ${X}d src; }", false),
+        (false, "/usr/bin/cd .; trap -- 'cd src' DEBUG; ls", false),
+        (false, "PWD=src; cd \"$PWD\"; ls", false),
+        (false, "mapfile -C 'cd src' -c 1 < f", false),
+        // More that isn't a plain list.
         (false, "time { cd src && ls; }", false),
         (false, "time { . ./go.sh; }", false),
         (false, "! { cd src; }", false),
@@ -592,8 +641,12 @@ fn where_the_shell_ends() {
         (false, "trap -- 'cd src' DEBUG", false),
         (false, "emulate sh -c 'cd src'", false),
         (false, "set -P; cd src/..", false),
-        (false, "echo $X; grep -rn x . | head; find . -name $X", true),
-        (false, "cat > f <<EOF\nx\nEOF", true),
+        (
+            false,
+            "echo $X; grep -rn x . | head; find . -name $X",
+            false,
+        ),
+        (false, "cat > f <<EOF\nx\nEOF", false),
         (false, "CDPATH=..; cd src && cd ..", false),
         (false, "CDPATH=/other; cd src/..", false),
         (false, "CDPATH=/other cargo test; ls", false),
@@ -601,11 +654,12 @@ fn where_the_shell_ends() {
         (true, "cd /home/user/project | cat", false),
         (false, "ls | head && cd src | cat", false),
         (true, "cd /home/user/project; ls src", true),
+        (false, "cargo test && make -j4 | tail; echo done 2>&1", true),
         (true, "ls; cd /home/user/project && cargo test", true),
         (false, "cd src && ls && cd ../", false),
         (false, "ls src | head; cat x || true", true),
-        (false, "cargo test $(x) && (cd src; ls)", true),
-        (false, "cd /home/user/project && echo $X", true),
+        (false, "cargo test $(x) && (cd src; ls)", false),
+        (false, "cd /home/user/project && echo $X", false),
         (false, "ssh host 'cd /srv && ls $X'", true),
     ] {
         let place = Place {
@@ -613,7 +667,7 @@ fn where_the_shell_ends() {
             ..Place::new(folder)
         };
         assert_eq!(
-            aitvaras_commands::ends_in_project(command, &place),
+            aitvaras_commands::certainly_in_project(command, &place),
             expected,
             "{command}"
         );

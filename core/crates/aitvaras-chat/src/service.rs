@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
-    AgentApproval, ApprovalGate, Backend, Judged, agent_name, agent_title, command_warnings,
+    AgentApproval, ApprovalGate, Backend, Judged, Moved, agent_name, agent_title, command_warnings,
     definition, is_command, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
@@ -339,12 +339,12 @@ impl Drop for Tools {
     }
 }
 
-/// Whether the agent's shell left the project folder, for the warnings.
+/// Whether the agent's shell left the project folder.
 #[derive(Debug, Default)]
 struct Shell {
-    moved: bool,
+    moved: Moved,
     /// Where each running call leaves it.
-    calls: HashMap<String, bool>,
+    calls: HashMap<String, Moved>,
 }
 
 #[derive(Debug, Default)]
@@ -490,14 +490,14 @@ impl Session {
     /// The warnings for a tool call of this chat's agent (D30).
     fn warnings(&self, tool: &str, input: &serde_json::Value) -> Vec<CommandWarning> {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved;
+        let moved = lock(&self.shell).moved.seen;
         command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
     /// What one request of this chat's agent is, for the policy (D14).
     fn judge(&self, tool: &str, input: &serde_json::Value) -> Judged {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved;
+        let moved = lock(&self.shell).moved.maybe;
         crate::bridge::judge(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
@@ -513,7 +513,11 @@ impl Session {
         let mut shell = lock(&self.shell);
         if let Some(moved) = shell.calls.remove(call) {
             // A `cd` back counts only if it ran.
-            shell.moved = moved || (shell.moved && *status != ToolStatus::Succeeded);
+            let ran = *status == ToolStatus::Succeeded;
+            shell.moved = Moved {
+                seen: moved.seen || (shell.moved.seen && !ran),
+                maybe: moved.maybe || (shell.moved.maybe && !ran),
+            };
         }
     }
 

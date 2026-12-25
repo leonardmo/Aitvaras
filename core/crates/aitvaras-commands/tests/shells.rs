@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use aitvaras_commands::{Place, ends_in_project, is_read};
+use aitvaras_commands::{Place, certainly_in_project, is_read};
 
 #[allow(dead_code, unreachable_pub)]
 #[path = "../src/split.rs"]
@@ -61,7 +61,7 @@ echo "$AIT_i" > "$AIT_DIR/done"
 "#;
 
 /// Variables that change by themselves, or that a `cd` changes: the chat
-/// keeps track of the folder (`ends_in_project`).
+/// keeps track of the folder (`certainly_in_project`).
 const MOVING: &[&str] = &[
     "!",
     "?",
@@ -682,7 +682,7 @@ run() {
 printf '%s' "$AIT_i" > "$AIT_DIR/done"
 "#;
 
-/// The chat goes by `ends_in_project` to know where git runs: when it says
+/// The chat goes by `certainly_in_project` to know where git runs: when it says
 /// a command certainly ends in the project, the shell is there. Every
 /// builtin and keyword of every shell gets a chance to hide a `cd`.
 #[test]
@@ -691,6 +691,17 @@ fn a_shell_is_where_the_check_says() {
     let keywords = "if then else elif fi for do done case esac select function { } \
         [[ ]] ! time coproc repeat foreach end nocorrect noglob - in echo nodir";
     words.extend(keywords.split_whitespace().map(str::to_owned));
+    // These leave the shell as it is, or are followed (`cd`).
+    let known = "[ : echo false jobs kill printf pwd stat test times true type ulimit umask wait \
+        where whence which help cd pushd popd";
+    for word in &builtins() {
+        let place = Place::new(Path::new("/work/project"));
+        assert!(
+            known.split(' ').any(|known| known == word)
+                || !certainly_in_project(&format!("{word} x"), &place),
+            "the builtin {word} is missing in SHELL_WORDS"
+        );
+    }
     // It would stop the test itself. `while` and `until` are below: in these
     // forms they may never end.
     words.remove("suspend");
@@ -711,6 +722,11 @@ fn a_shell_is_where_the_check_says() {
             "W true; then cd sub; fi",
             "W x in a; do cd sub; done",
             "W -P; cd link && cd ..",
+            "W . ./go.sh",
+            "W -p . ./go.sh",
+            "W 1 . ./go.sh",
+            "W -- \'. ./go.sh\' DEBUG; ls",
+            "W -c \'. ./go.sh\'",
             "W; ls || cd sub",
             "W { cd sub && ls; }",
             "W { . ./go.sh; }",
@@ -782,7 +798,7 @@ fn a_shell_is_where_the_check_says() {
             moved: *moved,
             ..Place::new(&room.path().join("work"))
         };
-        ends_in_project(&room.here(command), &place)
+        certainly_in_project(&room.here(command), &place)
     };
     let mut wrong = Vec::new();
     for shell in shells() {
@@ -795,7 +811,7 @@ fn a_shell_is_where_the_check_says() {
             .iter()
             .filter(|command| certain(&room, command))
             .collect();
-        assert!(commands.len() > 200, "only {} are certain", commands.len());
+        assert!(commands.len() > 100, "only {} are certain", commands.len());
         let script: String = commands
             .iter()
             .map(|(moved, command)| {

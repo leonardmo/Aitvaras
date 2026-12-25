@@ -2006,13 +2006,16 @@ async fn moves_a_shell(stored: impl Fn(&Path) -> PathBuf) {
     let back = format!("cd {}", root.display());
     // Out of the temporary folder the test runs in, which is free to use.
     let up = "cat ../../../../../../../../../../../../../../../../../../../../etc/x";
-    let table: [(&str, &[CommandWarning]); 7] = [
+    let table: [(&str, &[CommandWarning]); 9] = [
         (up, &[OutsideProject]),
         ("cd src && ls", &[]),
         (up, &[]),
         ("ls", &[]),
         ("cat /etc/hosts", &[OutsideProject]),
         (&back, &[]),
+        (up, &[OutsideProject]),
+        // Hard to follow, but no reason to drop the next warning.
+        ("echo $X", &[]),
         (up, &[OutsideProject]),
     ];
     for (i, (command, _)) in table.iter().enumerate() {
@@ -2445,6 +2448,85 @@ async fn a_known_read_runs_without_a_card_in_ask() {
     let card = s.pending_card().await;
     assert!(card.summary.contains("rm -rf src"), "{}", card.summary);
     assert!(!agent.answers().iter().any(|(id, _)| id == "change"));
+}
+
+/// Git reads only in the project's own repository. After a command that may
+/// have left it, though it looks as if it came back, git asks; once the
+/// shell is certainly back, it doesn't.
+#[tokio::test(flavor = "multi_thread")]
+async fn git_asks_where_the_shell_may_be_elsewhere() {
+    use aitvaras_agents::{Answer, RequestId, RequestKind, ToolStatus};
+    use serde_json::json;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let root = s.dir.path().canonicalize().unwrap().join("site");
+    std::fs::create_dir(&root).unwrap();
+    let folder = root.to_string_lossy().into_owned();
+    let project = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Site")?;
+            aitvaras_store::chats::set_folder(ctx, project.id, Some(&folder))?;
+            Ok(project.id)
+        })
+        .await
+        .unwrap();
+    s.service
+        .start_chat_in_mode(project, CLAUDE, "go", Some(aitvaras_model::Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    let ran = |call: &str, command: &str, status: ToolStatus| {
+        agent.emit(AgentEvent::ToolStarted {
+            call: call.into(),
+            name: "Bash".into(),
+            input: json!({ "command": command }),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: call.into(),
+            status,
+            output: json!(""),
+        });
+    };
+    let git = |id: &str| {
+        agent.emit(AgentEvent::Request {
+            id: RequestId(id.into()),
+            call: None,
+            kind: RequestKind::Approval {
+                tool: "Bash".into(),
+                input: json!({ "command": "git status" }),
+            },
+        });
+    };
+    let allowed = |id: &str| {
+        agent
+            .answers()
+            .iter()
+            .any(|(answered, answer)| answered == id && matches!(answer, Answer::Allow { .. }))
+    };
+    let back = format!("cd {}", root.display());
+
+    git("at the start");
+    s.wait_until("the first read", |_| allowed("at the start").then_some(()))
+        .await;
+    ran("1", "cd inner || cd ..", ToolStatus::Succeeded);
+    ran("2", &back, ToolStatus::Succeeded);
+    git("back");
+    s.wait_until("the read after coming back", |_| {
+        allowed("back").then_some(())
+    })
+    .await;
+    ran("3", "cd inner || cd ..", ToolStatus::Succeeded);
+    // Back only if it ran.
+    ran("4", &back, ToolStatus::Failed);
+    ran("5", "ls", ToolStatus::Succeeded);
+    git("elsewhere");
+    let card = s.pending_card().await;
+    assert!(card.summary.contains("git status"), "{}", card.summary);
+    assert!(!allowed("elsewhere"));
 }
 
 #[tokio::test]

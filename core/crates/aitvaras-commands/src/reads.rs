@@ -226,28 +226,54 @@ pub fn is_read_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
     is_read(&quoted.join(" "), place)
 }
 
-/// Words that start or hide other commands, or change how the shell runs
-/// them or finds folders. After one of these, a list of programs doesn't
-/// say where the shell ends. `tests/shells.rs` tries every word shells have.
-pub(crate) const SHELL_WORDS: &[&str] = &[
+/// Shell syntax, and every builtin that isn't known to leave the shell as it
+/// is: they can hide another command, end the shell or change how it finds
+/// folders. After one, nothing is certain. `tests/shells.rs` asks each shell
+/// for its builtins, so a new one can't be missed.
+const SHELL_WORDS: &[&str] = &[
     "-",
     ".",
     "[[",
     "]]",
     "alias",
     "autoload",
+    "bg",
+    "bind",
     "bindkey",
     "break",
     "builtin",
+    "bye",
+    "caller",
+    "cap",
     "case",
     "chdir",
+    "clone",
     "command",
+    "compadd",
+    "comparguments",
+    "compcall",
+    "compctl",
+    "compdescribe",
+    "compfiles",
+    "compgen",
+    "compgroups",
+    "complete",
+    "compopt",
+    "compquote",
+    "compset",
+    "comptags",
+    "comptry",
+    "compvalues",
     "continue",
     "coproc",
     "declare",
+    "dirs",
     "disable",
+    "disown",
     "do",
     "done",
+    "echotc",
+    "echoti",
     "elif",
     "else",
     "emulate",
@@ -259,46 +285,75 @@ pub(crate) const SHELL_WORDS: &[&str] = &[
     "exit",
     "export",
     "fc",
+    "fg",
     "fi",
     "float",
     "for",
     "foreach",
     "function",
     "functions",
+    "getcap",
+    "getln",
+    "getopts",
+    "hash",
+    "history",
     "if",
     "integer",
-    "kill",
     "let",
+    "limit",
     "local",
+    "log",
     "logout",
-    "noglob",
+    "mapfile",
     "nocorrect",
+    "noglob",
+    "print",
     "private",
+    "pushln",
+    "r",
     "read",
+    "readarray",
     "readonly",
+    "rehash",
     "repeat",
     "return",
     "sched",
     "select",
     "set",
+    "setcap",
     "setopt",
+    "shift",
     "shopt",
     "source",
     "suspend",
     "then",
     "time",
     "trap",
+    "ttyctl",
     "typeset",
     "unalias",
     "unfunction",
     "unhash",
+    "unlimit",
     "unset",
     "unsetopt",
     "until",
     "vared",
     "while",
-    "zmodload",
+    "zcompile",
+    "zformat",
+    "zftp",
     "zle",
+    "zmodload",
+    "zparseopts",
+    "zprof",
+    "zpty",
+    "zregexparse",
+    "zselect",
+    "zsocket",
+    "zstat",
+    "zstyle",
+    "ztcp",
     "{",
     "}",
 ];
@@ -307,20 +362,23 @@ pub(crate) const SHELL_WORDS: &[&str] = &[
 type Folders = BTreeSet<Option<PathBuf>>;
 
 /// Whether a shell is certainly in the project folder after `command`,
-/// whichever of its parts run and succeed. `None` for a command that isn't a
+/// whichever of its parts run and succeed. Never for a command that isn't a
 /// plain list of programs.
-pub(crate) fn ends_in_project(command: &str, place: &Place) -> Option<bool> {
+pub(crate) fn certainly_in_project(command: &str, place: &Place) -> bool {
     let folder = place.folder.as_deref().map(normal);
-    let commands = split::commands(command)?;
-    for command in &commands {
-        let name = command.words.iter().find(|word| word.text != "!")?;
-        // `{cd,src}`, and zsh's `function; cd src`, which calls it at once.
-        if (name.glob && name.text != "{" && name.text != "[[") || name.text == "function" {
-            return Some(false);
-        }
-        if name.text.contains('=') || SHELL_WORDS.contains(&name.text.as_str()) {
-            return None;
-        }
+    let Some(commands) = split::commands(command) else {
+        return false;
+    };
+    let plain = commands.iter().all(|command| {
+        let name = command.words.iter().find(|word| word.text != "!");
+        name.is_some_and(|name| {
+            // Not `{cd,src}`, nor an assignment, which may set `CDPATH`.
+            let text = name.text.as_str();
+            name.is_fixed() && !text.contains('=') && !SHELL_WORDS.contains(&text)
+        })
+    });
+    if !plain {
+        return false;
     }
     // `&` takes the whole `cd a && b` before it along.
     let background = commands
@@ -350,7 +408,7 @@ pub(crate) fn ends_in_project(command: &str, place: &Place) -> Option<bool> {
         {
             // In a pipe or the background it may move only a copy.
             if background || piped {
-                return Some(false);
+                return false;
             }
             let target = match args {
                 [to] if name.text == "cd" && to.is_fixed() && !to.text.starts_with('-') => {
@@ -378,11 +436,11 @@ pub(crate) fn ends_in_project(command: &str, place: &Place) -> Option<bool> {
         failed.append(&mut stay);
         // A chain of `cd`s has too many ways to end.
         if worked.len() + failed.len() > 64 {
-            return Some(false);
+            return false;
         }
     }
     worked.append(&mut failed);
-    Some(folder.is_some() && worked == [folder].into())
+    folder.is_some() && worked == [folder].into()
 }
 
 /// Where `cd target` leads from `from`.
