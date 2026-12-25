@@ -43,7 +43,7 @@ impl Launcher for RealPi {
         profile.home = Some(pi_sessions(&self.home, "chat", true).unwrap());
         let mut spec = LaunchSpec::new(cwd, profile);
         spec.policy = mode.policy();
-        spec.model_access = Some(pi_access(None));
+        spec.model_access = Some(pi_access());
         let host = Host {
             home: Some(self.home.clone()),
             ..Host::default()
