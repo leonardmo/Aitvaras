@@ -393,8 +393,9 @@ pub struct MeshSetup {
     /// Whether this device has a screen, where the user can approve other
     /// devices (D9). A server never can.
     pub role: DeviceRole,
-    /// Serve this device's screens and actions to the devices that may use
-    /// it (D35). A server and a Mac do; a phone can't be used.
+    /// The devices that may use this one can (D35): it serves its screens
+    /// and actions, and takes chats, workers and updates. A server and a
+    /// Mac do; a phone can't be used, whatever its list says.
     pub serve_screens: bool,
 }
 
@@ -909,6 +910,7 @@ impl Core {
                 }),
             )
             .with_join(joiner.clone())
+            .usable(setup.serve_screens)
             .with_app(Arc::new(AppRouter {
                 host: host.clone(),
                 client: client.clone(),

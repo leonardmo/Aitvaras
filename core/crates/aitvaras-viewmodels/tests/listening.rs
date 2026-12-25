@@ -121,8 +121,7 @@ impl Mac {
 }
 
 async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    // By itself a device looks at the others once a minute.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(50);
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "never: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -247,7 +246,7 @@ async fn a_mac_that_a_device_may_use_listens_beside_a_server() {
     assert!(answers(&used).await);
     // Only that one can have connected: it doesn't listen itself.
     // As when its app comes to the front; by itself it looks once a minute.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(50);
     while !has_garden(&user) {
         assert!(tokio::time::Instant::now() < deadline, "it never connects");
         user.core.look_for_devices().await;
@@ -445,9 +444,20 @@ async fn a_phone_is_never_used() {
         .unwrap();
     eventually("the address", || !user.addrs(&used).is_empty()).await;
     for (what, result) in tries(&user, &used).await {
-        assert!(what == "access" || result.is_err(), "{what} works");
+        let refused = matches!(result, Err(CoreError::NotAllowed { .. }));
+        assert!(what == "access" || refused, "{what}: {result:?}");
     }
-    assert_eq!(chats(&used), 0);
+    // It takes no chat that nobody could use there.
+    let chat = user
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Stay")
+        .await
+        .unwrap();
+    // Whether it says no now or once the turn is over: the chat stays.
+    let options = aitvaras_viewmodels::MoveOptions::default();
+    let _ = user.core.move_chat(&chat, &used.id, options).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!((chats(&used), chats(&user)), (0, 1), "it moved to a phone");
     let server = "5e".repeat(32);
     used.core
         .store()
@@ -472,7 +482,9 @@ async fn a_removed_mac_stops_listening() {
         .unwrap();
     eventually("it listens", || !used.addrs(&used).is_empty()).await;
     let on = user.core.on(&used.id).unwrap();
-    while on.list_folder(None, false).await.is_err() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while let Err(error) = on.list_folder(None, false).await {
+        assert!(tokio::time::Instant::now() < deadline, "{error}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     user.core.unpair(&used.id).await.unwrap();

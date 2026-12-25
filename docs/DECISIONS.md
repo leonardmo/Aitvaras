@@ -286,8 +286,9 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     trusted before the upgrade, claim then to have a screen. It can tell
     another device that it was removed without removing it: that device
     then shows "Removed" and its own removals stay on it, while every other
-    device still lists it. A Mac told so also stops listening, so the
-    others can't use it. Pairing it again brings it back.
+    device still lists it. A Mac told so also takes no new connections from
+    the others; those it has or makes itself go on. Pairing it again brings
+    it back.
 - **No discovery.** Addresses come from the pairing link, a manual entry or
   the user's VPN, and paired devices tell each other new addresses over the
   mesh. Nothing announces Aitvaras or a device name to the network, not on
@@ -1368,8 +1369,8 @@ background process, or a job that runs on a schedule or a trigger.
   switches on **May use this device** for it, on the used device's page. The
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
-- **Servers and Macs can be used, phones never.** A phone serves nothing,
-  whatever its list says.
+- **Servers and Macs can be used, phones never.** A phone refuses every use,
+  also a chat moved to it, whatever its list says.
 - **It opens the device.** A Mac with such a yes listens for connections, also
   when the user has a server (D9), on the addresses chosen in "Reachable on".
   Only paired devices get past the handshake. Beside a server and without any
@@ -1391,7 +1392,8 @@ background process, or a job that runs on a schedule or a trigger.
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it
   started go on; Stop is on the used device.
-- Devices paired before this rule may still use each other. One that comes
+- Devices paired before this rule may still use each other, a Mac included,
+  until the user switches it off. One that comes
   back with a new key has to be allowed again.
 → [features/devices-and-sync.md](features/devices-and-sync.md)
 

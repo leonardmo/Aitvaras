@@ -102,7 +102,7 @@ async fn start_with(
         } else {
             DeviceRole::Screen
         },
-        serve_screens: server,
+        serve_screens: true,
     })
     .unwrap();
     net.bring_back(mesh.local_id());
