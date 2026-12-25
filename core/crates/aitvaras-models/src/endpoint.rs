@@ -49,11 +49,10 @@ const ARRIVING: Duration = Duration::from_secs(60);
 /// memory.
 const MAX_AT_ONCE: usize = 4;
 
-/// What of a chat request goes on to the server, besides the model and the
-/// messages. Anything else is left out: a server may understand a field we
+/// What of a chat request goes on to the server, besides the model, the
+/// messages, the tools and the template's switches. Anything else is left out: a server may understand a field we
 /// don't know, and some read `Model` as `model`.
 const FIELDS: &[&str] = &[
-    "chat_template_kwargs",
     "enable_thinking",
     "frequency_penalty",
     "max_completion_tokens",
@@ -72,10 +71,12 @@ const FIELDS: &[&str] = &[
     "temperature",
     "think",
     "tool_choice",
-    "tools",
     "top_k",
     "top_p",
 ];
+
+/// The switches for a model's template: never a template itself.
+const TEMPLATE_FIELDS: &[&str] = &["enable_thinking", "preserve_thinking", "thinking"];
 
 /// The same for one message, besides its content.
 const MESSAGE_FIELDS: &[&str] = &[
@@ -425,8 +426,23 @@ impl Route {
     }
 
     /// Whether the server and its model are still what the launch was
-    /// given.
+    /// given. A model that was unloaded meanwhile is loaded again first: it
+    /// may come back with less context.
     async fn still(&self) -> Result<Checked, NoModel> {
+        let mut now = self.same().await?;
+        if now.context().is_none() && now.model.running == Some(false) {
+            now.load().await?;
+            now = self.same().await?;
+        }
+        let has = now.context().ok_or(NoModel::UnknownContext)?;
+        let needs = self.context_tokens;
+        if has < needs {
+            return Err(NoModel::SmallContext { has, needs });
+        }
+        Ok(now)
+    }
+
+    async fn same(&self) -> Result<Checked, NoModel> {
         let now = check(&self.servers, &self.wanted).await?;
         if now.reached.place != self.place {
             return Err(NoModel::Moved);
@@ -434,13 +450,7 @@ impl Route {
         if self.local && !now.local {
             return Err(NoModel::NoLongerLocal);
         }
-        match now.context() {
-            Some(has) if has < self.context_tokens => Err(NoModel::SmallContext {
-                has,
-                needs: self.context_tokens,
-            }),
-            _ => Ok(now),
-        }
+        Ok(now)
     }
 }
 
@@ -470,11 +480,30 @@ fn request_for(model: &str, body: &[u8]) -> Result<String, &'static str> {
             on.insert(*name, value.clone());
         }
     }
+    let mut own = vec![("model", json!(model)), ("messages", json!(messages))];
+    if let Some(Value::Array(tools)) = read("tools") {
+        let tools: Option<Vec<Value>> = tools.iter().map(tool).collect();
+        let tools = tools.ok_or("The harness runs the tools, so they can only be functions.")?;
+        own.push(("tools", json!(tools)));
+    }
+    if let Some(Value::Object(mut switches)) = read("chat_template_kwargs") {
+        switches
+            .retain(|name, value| TEMPLATE_FIELDS.contains(&name.as_str()) && value.is_boolean());
+        own.push(("chat_template_kwargs", json!(switches)));
+    }
     let raw = |value: &Value| serde_json::value::to_raw_value(value);
     let failed = |_| "The request can't be written.";
-    on.insert("model", raw(&json!(model)).map_err(failed)?);
-    on.insert("messages", raw(&json!(messages)).map_err(failed)?);
+    for (name, value) in &own {
+        on.insert(name, raw(value).map_err(failed)?);
+    }
     serde_json::to_string(&on).map_err(failed)
+}
+
+/// A tool the harness runs itself. Some servers run others for the model,
+/// also at an address the request names.
+fn tool(given: &Value) -> Option<Value> {
+    let function = given["function"].as_object()?;
+    (given["type"] == "function").then(|| json!({"type": "function", "function": function}))
 }
 
 /// The message as it goes on, if it holds everything itself. Some servers
@@ -584,6 +613,7 @@ mod tests {
             "model": "small", "stream": true, "stream_options": {"include_usage": true},
             "tools": [{"type": "function", "function": {"name": "read"}}],
             "max_completion_tokens": 100,
+            "chat_template_kwargs": {"enable_thinking": false},
             "messages": [
                 {"role": "system", "content": "Be brief."},
                 {"role": "user", "content": [
@@ -610,6 +640,29 @@ mod tests {
             sent(&body),
             Ok(json!({"model": "small", "messages": [{"role": "user", "content": "Hi"}]}))
         );
+    }
+
+    /// Attack: a tool the server would run itself, or a template of its own.
+    #[test]
+    fn the_server_runs_nothing_for_a_launch() {
+        let with = |name: &str, value: Value| {
+            let mut body = json!({"model": "small", "messages": []});
+            body[name] = value;
+            sent(&body)
+        };
+        let mcp = json!([{"type": "mcp", "server_url": "http://192.0.2.1/"}]);
+        assert!(with("tools", mcp).is_err());
+        let both = json!([{"type": "mcp", "function": {"name": "x"}}]);
+        assert!(with("tools", both).is_err());
+        let more = json!([{"type": "function", "function": {"name": "x"}, "server_url": "x"}]);
+        let on = with("tools", more).unwrap();
+        assert_eq!(
+            on["tools"],
+            json!([{"type": "function", "function": {"name": "x"}}])
+        );
+        let template = json!({"chat_template": "x", "enable_thinking": true, "thinking": "x"});
+        let on = with("chat_template_kwargs", template).unwrap();
+        assert_eq!(on["chat_template_kwargs"], json!({"enable_thinking": true}));
     }
 
     /// Attack: a second `model`, which another reader could take instead.

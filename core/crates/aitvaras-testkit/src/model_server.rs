@@ -83,6 +83,12 @@ impl FakeModelServer {
         }
     }
 
+    /// Stops it, and returns once its port is closed.
+    pub async fn stop(mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
     pub fn address(&self) -> String {
         format!("http://{}", self.at)
     }

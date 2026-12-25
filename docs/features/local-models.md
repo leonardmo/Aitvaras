@@ -383,10 +383,13 @@ Built in the core (#509).
   `/v1/chat/completions`. Everything else on that port is still the proxy.
 - **What goes on to the server** is written anew: the launch's model, the known
   fields of a chat request, and messages with text and images that they hold
-  themselves. A server never fetches an address or reads a file for a launch.
+  themselves. Tools can only be functions, which the harness runs. So no server
+  fetches an address, reads a file or runs a tool for a launch.
 - **Before every request** the server is looked at again. If it is in another
   network by now, no longer counts as local, lost the model or runs it with
-  less context, the request fails with the reason, and nothing is sent.
+  less context, the request fails with the reason, and nothing is sent. Two
+  networks that can't be told from others ("Model servers") count as the same
+  here; a model there counts as cloud anyway.
 - **A model that isn't loaded is loaded before the launch,** because only then
   its server says how much context it really has.
 - **One request per model at a time,** across all chats. Stop, or the end of

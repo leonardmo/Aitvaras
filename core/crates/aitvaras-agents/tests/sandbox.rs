@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use aitvaras_agents::launch::{self, Gateway, LaunchSpec, LaunchToken, Profile};
 use aitvaras_agents::sandbox::{self, Host, SandboxSpec};
 use aitvaras_agents::{
-    AgentKind, LaunchModel, PermissionPolicy, Prepared, ProcessSpec, user_shell,
+    AgentKind, LaunchModel, PermissionPolicy, Prepared, ProcessSpec, ProcessTransport, Transport,
+    user_shell,
 };
 use aitvaras_sandbox::escape::{Layout, check};
 use aitvaras_sandbox::proxy::GATEWAY_HOST;
@@ -2263,8 +2264,26 @@ async fn ask(port: u16, request: &str) -> String {
     answer
 }
 
+async fn prepared_answers(mut prepared: Prepared, port: u16, request: &str) {
+    prepared.command.args.clear();
+    let transport = ProcessTransport::start(prepared).expect("start");
+    assert_eq!(ask(port, request).await, request);
+    transport.close().await;
+    let closed = async {
+        while tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    };
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(20), closed);
+    closed.await.expect("the port outlives its launch");
+    drop(transport);
+}
+
 /// A launch's model answers on the port of its proxy, in the sandbox and
-/// outside it. Attack: the model server itself, which has every model, from
+/// outside it, until the launch is closed. Attack: the model server itself, which has every model, from
 /// inside the sandbox.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launch_reaches_its_model_only_at_its_own_address() {
@@ -2293,6 +2312,21 @@ async fn a_launch_reaches_its_model_only_at_its_own_address() {
     assert!(out.starts_with("BLOCKED"), "{out}");
     let port = prepared.proxy.as_ref().expect("a proxy").port();
     assert_eq!(ask(port, request).await, request);
+    // Outside the sandbox Pi gets a port for it alone. Attack: something of
+    // the launch still holds the port when it is closed.
+    let mut outside = process.clone();
+    outside.sandbox = None;
+    outside.program = "/bin/cat".into();
+    outside.args = Vec::new();
+    let mut access = LaunchSpec::new(&layout.project, Profile::default_home("x"));
+    access.model_access = Some(aitvaras_testkit::record::pi_access(None));
+    outside.pi = aitvaras_agents::pi::Folder::new(&access);
+    let prepared = Prepared::new(&outside).expect("prepare");
+    let port = prepared.proxy.as_ref().expect("a port").port();
+    prepared.command.env.iter().for_each(|(_, value)| {
+        assert!(!value.contains(&port.to_string()), "no variable names it");
+    });
+    prepared_answers(prepared, port, request).await;
     // Another proxy's, such as `run_with_hosts` has, answers for no model.
     process.model = None;
     let without = Prepared::new(&process).expect("prepare");

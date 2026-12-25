@@ -160,7 +160,7 @@ async fn a_plain_server_is_cloud_until_the_user_says_it_is_theirs() {
     assert!(!rows[0].models[0].local);
 
     // It can be confirmed only where it is, so it has to answer.
-    drop(server);
+    server.stop().await;
     let refused = h.core.confirm_model_server(id, &shown).await;
     assert!(
         matches!(refused, Err(CoreError::Invalid { .. })),

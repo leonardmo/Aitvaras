@@ -62,6 +62,17 @@ fn running(name: &str, context: u64) -> Value {
 
 impl Device {
     async fn new() -> Self {
+        let device = Self::unconfirmed().await;
+        let shown = device.servers.list().await.unwrap()[0]
+            .confirmable()
+            .unwrap();
+        let confirmed = device.servers.confirm(device.id, &shown);
+        confirmed.await.unwrap();
+        device
+    }
+
+    /// Its models count as cloud.
+    async fn unconfirmed() -> Self {
         let server = FakeModelServer::start().await;
         server.ollama(
             &json!([
@@ -92,8 +103,6 @@ impl Device {
             .unwrap()
             .id;
         servers.refresh(true).await.unwrap();
-        let shown = servers.list().await.unwrap()[0].confirmable().unwrap();
-        servers.confirm(id, &shown).await.unwrap();
         Device {
             server,
             home,
@@ -337,7 +346,7 @@ async fn a_server_that_is_down_or_breaks_off_holds_nobody_up() {
     assert_eq!(soon(launch.status(&hello(SMALL))).await, 200);
 
     let Device { server, .. } = device;
-    drop(server);
+    server.stop().await;
     assert_eq!(soon(launch.status(&hello(SMALL))).await, 502);
 }
 
@@ -431,6 +440,41 @@ async fn the_context_is_known_before_the_launch() {
     // One in Ollama's cloud isn't loaded, and says that it isn't local.
     let cloud = device.route("big:cloud").await.unwrap();
     assert!(!cloud.local());
+}
+
+/// Attack: the same with a server the user never confirmed, whose models
+/// don't count as local anyway.
+#[tokio::test]
+async fn a_cloud_model_isnt_taken_from_another_network_either() {
+    let device = Device::unconfirmed().await;
+    let launch = device.launch().await;
+    assert_eq!(launch.status(&hello(SMALL)).await, 200);
+    *device.home.card.lock().unwrap() = "card b".into();
+    assert_eq!(launch.status(&hello(SMALL)).await, 502);
+    assert_eq!(device.server.chatted().len(), 1);
+}
+
+/// The model comes back with less context than the launch was told, or was
+/// started again with less.
+#[tokio::test]
+async fn a_model_with_less_context_than_before_gets_nothing() {
+    let device = Device::new().await;
+    let launch = device.launch().await;
+    let run = |models: Value| {
+        let running = json!({"models": models});
+        device.server.answer_json("/api/ps", &running);
+    };
+    device
+        .server
+        .answer_json("/api/generate", &json!({"done": true}));
+    run(json!([]));
+    device.server.loads(&json!([running(SMALL, 4_096)]));
+    assert_eq!(launch.status(&hello(SMALL)).await, 502, "loaded again");
+    assert_eq!(launch.status(&hello(SMALL)).await, 502, "runs with less");
+    assert!(device.server.chatted().is_empty());
+    run(json!([]));
+    device.server.loads(&json!([running(SMALL, 40_000)]));
+    assert_eq!(launch.status(&hello(SMALL)).await, 200);
 }
 
 /// Attack: while a launch runs, the device joins another network where
