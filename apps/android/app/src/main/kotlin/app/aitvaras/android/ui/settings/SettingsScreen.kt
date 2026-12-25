@@ -196,7 +196,7 @@ val DeviceRow.status: String
  */
 val DeviceRow.outOfReach: String?
     get() = if (syncsThrough == null) null else
-        "It's off or asleep, or this phone can't reach it. If it's awake, put both on the same network or VPN, and check on $name that it can be reached there: Settings, its own page, Reachable on."
+        "It's off or asleep, or this phone can't reach it. If it's awake, put both on the same network or VPN. Then check on $name, in Settings on its own page, that this phone may use it and that it's reachable on that network."
 
 /** What does something on a phone. The updater, the Mac's backdrop and its shortcuts don't. */
 fun SettingRow.isForPhone() = id !in setOf(
