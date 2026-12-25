@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { apps, compare, core, gaps, paths, reads } from '../scripts/core-state.mjs';
+
+// Generated bindings in short: a turn, what stopped it, a worker, an input.
+const records = `
+data class Turn (
+    /**
+     * Not: var \`fake\`: kotlin.String
+     */
+    var \`stuck\`: kotlin.Boolean = false
+    ,
+    var \`calls\`: kotlin.UInt
+){
+    companion object
+}
+data class Stop (
+    var \`reason\`: kotlin.String = ""
+    ,
+    var \`after\`: kotlin.ULong
+){
+}
+data class Worker (
+    var \`reason\`: kotlin.String
+    ,
+    var \`choices\`: List<kotlin.String>
+){
+}
+data class Live (
+    var \`stop\`: Stop?
+    ,
+    var \`turn\`: Turn
+){
+}
+data class Search (
+    var \`words\`: kotlin.String
+){
+}
+public interface LiveListener {
+    fun \`onLive\`(\`live\`: Live)
+    fun \`onWorker\`(\`worker\`: Worker)
+}
+`;
+const functions = `
+    suspend fun \`search\`(\`request\`: Search): kotlin.UInt
+`;
+const state = core(records, functions);
+const readBy = (...files) => [...reads(files, state)].sort();
+
+test('the fields come from the records, without comments and what an app only sends', () => {
+  assert.deepEqual(state.fields.map((f) => `${f.type}.${f.name}`), ['Turn.stuck', 'Turn.calls', 'Stop.reason', 'Stop.after', 'Worker.reason', 'Worker.choices', 'Live.stop', 'Live.turn']);
+});
+
+test('a read counts, a comment, an import, a call and an enum case do not', () => {
+  assert.deepEqual(readBy('if turn.stuck { }'), ['Turn.stuck']);
+  assert.deepEqual(readBy('live.turn?.stuck'), ['Live.turn', 'Turn.stuck']);
+  assert.deepEqual(readBy('// turn.stuck\n/* turn.stuck */\nimport a.b.stuck\nturn.stuck()\nshow(.stuck)'), []);
+  assert.deepEqual(readBy('rows.map(\\.stuck)'), ['Turn.stuck']);
+  assert.deepEqual(readBy('rows.map(Turn::stuck)'), ['Turn.stuck']);
+});
+
+test('inside an extension the fields need no receiver', () => {
+  assert.deepEqual(readBy('fun Turn.words() = if (stuck) "Stuck" else ""'), ['Turn.stuck']);
+  assert.deepEqual(readBy('extension Turn { var words: String { stuck ? "Stuck" : "" } }'), ['Turn.stuck']);
+  assert.deepEqual(readBy('fun Turn.more() = copy(stuck = true)'), []);
+});
+
+test("another record's field of the same name is told apart", () => {
+  // The case it was made for: Android shows a worker's reason, never a stop's.
+  assert.deepEqual(readBy('fun Card(worker: Worker) { Text(worker.reason) }', 'fun Row(stop: Stop) { Retry(stop.after) }'), ['Stop.after', 'Worker.reason']);
+  // Also when both are in one file and the types are written down.
+  assert.deepEqual(readBy('fun Card(worker: Worker, stop: Stop) { Text(worker.reason); Retry(stop.after) }'), ['Stop.after', 'Worker.reason']);
+  assert.deepEqual(readBy('fun Row(stop: Stop) { Text(stop.reason) }'), ['Stop.reason']);
+});
+
+test('what it cannot tell apart counts as read, so nothing is reported wrongly', () => {
+  assert.deepEqual(readBy('live.stop?.let { Text(it.reason) }'), ['Live.stop', 'Stop.reason']);
+  assert.ok(readBy('val stop = live.stop\nText(stop.reason)').includes('Stop.reason'));
+  // Held by the app under a name of its own.
+  assert.ok(readBy('class Row(val held: Stop)', 'Text(row.held.reason)').includes('Stop.reason'));
+  assert.ok(readBy('var held by mutableStateOf<Stop?>(null)', 'Text(row.held?.reason)').includes('Stop.reason'));
+});
+
+const fields = state.fields;
+const read = { mac: new Set(['Turn.stuck', 'Turn.calls', 'Stop.reason', 'Stop.after']), android: new Set(['Turn.calls']) };
+const check = (baseline, by = read) => compare(gaps(by), by, fields, baseline);
+
+test('a gap without an entry fails and names the field and what to do', () => {
+  const { problems } = check({ android: { 'Turn.stuck': '#12', 'Stop.after': '#12' } });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /Android never reads Stop\.reason.*"#123"/);
+});
+
+test('an entry needs an issue or a reason', () => {
+  assert.deepEqual(check({ android: { 'Turn.stuck': '#12', Stop: 'The phone never stops a turn' } }).problems, []);
+  assert.match(check({ android: { 'Turn.stuck': 'later', Stop: '#12' } }).problems[0], /"Turn\.stuck" under "android" needs an issue/);
+});
+
+test('a whole record covers its fields only while the app reads none of them', () => {
+  const { problems } = check({ android: { Turn: '#12', Stop: '#12' } });
+  assert.ok(problems.some((p) => /never reads Turn\.stuck/.test(p)));
+});
+
+test('an entry goes away with its gap', () => {
+  const both = { ...read, android: new Set([...read.mac]) };
+  const { problems, settled } = check({ android: { 'Turn.stuck': '#12' } }, both);
+  assert.match(problems[0], /"Turn\.stuck" is no longer a gap of Android.*--update/);
+  assert.deepEqual(settled, [['android', 'Turn.stuck']]);
+});
+
+test('the script fails on a new gap, and when it finds nothing to compare', () => {
+  const root = mkdtempSync(join(tmpdir(), 'core-state-'));
+  const write = (path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  try {
+    write('design/scripts/x', '');
+    cpSync(new URL('../scripts/core-state.mjs', import.meta.url), join(root, 'design/scripts/core-state.mjs'));
+    const names = Array.from({ length: 120 }, (_, i) => `field${i}`);
+    write(paths.records, `data class Big (\n${names.map((n) => `    var \`${n}\`: kotlin.String`).join('\n    ,\n')}\n)\n`);
+    write(paths.functions, '');
+    write(paths.baseline, '{}');
+    write(`${apps.mac.sources}/All.swift`, names.map((n) => `big.${n}`).join('\n'));
+    const android = (list) => write(`${apps.android.sources}/All.kt`, list.map((n) => `big.${n}`).join('\n'));
+    const run = (...args) => spawnSync(process.execPath, [join(root, 'design/scripts/core-state.mjs'), ...args], { encoding: 'utf8' });
+    android(names);
+    assert.equal(run().status, 0);
+    android(names.slice(1));
+    const failed = run();
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /Android never reads Big\.field0/);
+    write(paths.baseline, '{"android": {"Big.field0": "#12"}}');
+    assert.equal(run().status, 0);
+    android(names);
+    assert.equal(run().status, 1);
+    assert.equal(run('--update').status, 0);
+    assert.equal(run().status, 0);
+    android([]);
+    assert.match(run().stderr, /only 0 fields read by android found/);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});

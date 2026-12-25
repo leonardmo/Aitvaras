@@ -28,6 +28,13 @@ Decisions: D23, D24.
 
 ## Checks
 
+- **No ignored core state.** `design/scripts/core-state.mjs` (`make design`, CI)
+  compares which fields of the core's view models each app reads. One that an
+  app shows and another never reads fails, unless
+  `design/core-state-baseline.json` names its issue or the reason it doesn't
+  apply. An entry goes away with its gap
+  (`node scripts/core-state.mjs --update`). It reads source text, so it is
+  quiet rather than complete; the top of the script lists what it can't see.
 - **Gallery.** Each app has a gallery screen rendering every component state
   from the specs. A component is added when its first screen is built.
 - **Snapshot tests** compare the gallery against the app's own checked-in
