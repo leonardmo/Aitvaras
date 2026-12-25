@@ -293,6 +293,14 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            // Comes with the server, never from the user's PATH.
+            match probe::pi() {
+                Ok(version) => println!("✓ Pi {version} (for local models)"),
+                Err(error) => {
+                    all = false;
+                    println!("✗ Pi — {error}");
+                }
+            }
             // Agents run only in the sandbox (D31): check it works here.
             // In container mode the CLIs' own settings must already be
             // read-only, or every launch is refused.

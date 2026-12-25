@@ -277,6 +277,7 @@ install() {
     else
         say "Building (kept in $build_dir)"
         CARGO_TARGET_DIR="$build_dir/cargo" "$root/scripts/core-bindings.sh"
+        "$root/scripts/pi-bundle.sh" macos-aarch64 "$root/apps/macos/.build-rust/pi"
         (cd "$root/apps/macos" && xcodegen generate --quiet)
         mkdir -p "$build_dir/xcode"
         # Xcode doesn't remove files a build no longer makes from the
@@ -334,6 +335,8 @@ install() {
     "$root/scripts/mac-sign-check.sh" "$stage" --self-signed "$expected" "$entitlements"
     [ "$(plist_get "$stage" CFBundleVersion)" = "$build" ] || die "the signed app's version changed"
     [ "$(plist_get "$stage" SUPublicEDKey)" = "$key" ] || die "the signed app's update key changed"
+
+    [ -n "${AITVARAS_INSTALL_PREBUILT:-}" ] || "$root/scripts/mac-pi-check.sh" "$stage"
 
     say "Installing into $install_dir"
     quit_installed "$installed"

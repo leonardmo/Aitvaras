@@ -35,6 +35,27 @@ targets:
           - $(SRCROOT)/.build-rust/aitvaras-mcp
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/aitvaras-mcp
+      # The pinned Pi for local models (scripts/pi-bundle.sh, D32). It isn't
+      # in every checkout: a Debug build works without, a release never is.
+      - name: Embed Pi
+        basedOnDependencyAnalysis: false
+        script: |
+          pi="$SRCROOT/.build-rust/pi"
+          out="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/pi"
+          rm -rf "$out"
+          if [ ! -x "$pi/pi" ]; then
+            if [ "$CONFIGURATION" = Release ]; then
+              echo "error: a Release build needs Pi: make pi"
+              exit 1
+            fi
+            echo "warning: built without Pi, so local models can't run. To add it: make pi"
+            exit 0
+          fi
+          ditto "$pi" "$out"
+          # Hardened runtime and no entitlement, like every nested piece.
+          find "$out" -type f \( -name pi -o -name '*.node' \) -print | while IFS= read -r code; do
+            codesign --force --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" $OTHER_CODE_SIGN_FLAGS "$code"
+          done
     info:
       path: App/Info.plist
       properties:

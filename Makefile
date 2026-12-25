@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing pi test-pi-bundle test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -135,7 +135,16 @@ MAC_SIGN ?= $(eval MAC_SIGN := $(shell security find-identity -v -p codesigning 
 MAC_SIGNING = $(if $(filter-out -,$(MAC_SIGN)),AITVARAS_SIGN_IDENTITY="$(MAC_SIGN)" AITVARAS_SIGN_FLAGS=--timestamp CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
 	$(if $(subst Aitvaras Release,,$(MAC_SIGN)),,AITVARAS_ENTITLEMENTS=App/SelfSigned.entitlements))
 
+pi: ## The pinned Pi for local models: download once (about 50 MB), check, unpack for the Mac app
+	scripts/pi-bundle.sh macos-aarch64 $(MAC_DIR)/.build-rust/pi
+
+test-pi-bundle: ## Tests scripts/pi-bundle.sh: a wrong hash, a wrong version and links stop the build
+	scripts/test-pi-bundle.sh
+
+# Puts in the Pi this Mac already has; without it (exit 3) the app is built
+# without, and says so.
 app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode (Developer ID if in the Keychain, else ad-hoc)
+	@scripts/pi-bundle.sh --cached macos-aarch64 $(MAC_DIR)/.build-rust/pi || [ $$? -eq 3 ]
 	cd $(MAC_DIR) && xcodegen generate --quiet
 	@mkdir -p $(MAC_DIR)/.build-xcode; xcodebuild $(MAC_FLAGS) -configuration Debug \
 		-derivedDataPath $(MAC_DIR)/.build-xcode $(MAC_SIGNING) build > $(MAC_DIR)/.build-xcode/build.log 2>&1 \
@@ -162,7 +171,7 @@ release-mac: ## Release build of the new Mac app into apps/macos/.build-release 
 	@test -z "$(AITVARAS_UPDATE_PUBLIC_KEY)" || printf '%s' '$(MAC_VERSION)' | grep -Eq '^[0-9]{1,9}(\.[0-9]{1,9}){2} [0-9]{1,9}(\.[0-9]{1,9}){2,3}$$' || \
 		{ scripts/mac-version.sh --check-origin > /dev/null; \
 		  echo 'AITVARAS_UPDATE_PUBLIC_KEY needs a version from a release tag on origin, or leave the key out (docs/INSTALL.md).'; exit 1; }
-	$(MAKE) bindings
+	$(MAKE) bindings pi
 	cd $(MAC_DIR) && xcodegen generate --quiet
 	@mkdir -p $(MAC_DIR)/.build-release; xcodebuild $(MAC_FLAGS) -configuration Release \
 		-derivedDataPath $(MAC_DIR)/.build-release $(MAC_SIGNING) \
@@ -187,6 +196,7 @@ release-mac: ## Release build of the new Mac app into apps/macos/.build-release 
 		else \
 			scripts/mac-sign-check.sh "$$app" "$$(codesign -dv "$$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"; \
 		fi; \
+		scripts/mac-pi-check.sh "$$app"; \
 		if [ -n '$(AITVARAS_UPDATE_PUBLIC_KEY)' ]; then \
 			plist="$$app/Contents/Info.plist"; \
 			[ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$$plist")" = '$(word 2,$(MAC_VERSION))' ] \
@@ -234,7 +244,7 @@ samples: bindings ## Draw the same sample states with both apps, to see them sid
 	cd $(MAC_DIR)/AitvarasMac && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/mac" swift test --filter SharedSamplesTests
 	cd apps/android && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/android" ./gradlew -q :app:testDebugUnitTest --tests '*SharedSamplesTest' --rerun
 
-check: privacy rules core bindings-check design test ## Everything except the app builds (before every commit)
+check: privacy rules test-pi-bundle core bindings-check design test ## Everything except the app builds (before every commit)
 
 smoke: check app ## check + app build (before PRs touching App/ or project.yml)
 

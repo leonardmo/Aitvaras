@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use aitvaras_agents::login::LoginCli;
+use aitvaras_agents::pi_release;
 use aitvaras_chat::{Backend, agent_name, agent_title};
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_store::accounts::{self, Account};
@@ -76,6 +77,32 @@ pub struct AgentAccount {
     pub models: Vec<ChatModel>,
 }
 
+/// The Pi that came with a device's Aitvaras, for local models. It has no
+/// account and updates only with Aitvaras (D32).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct BundledPi {
+    pub version: String,
+    /// Whether it is there: a build can be made without it.
+    pub found: bool,
+}
+
+impl BundledPi {
+    pub(crate) fn here() -> Self {
+        BundledPi {
+            version: pi_release::version().to_owned(),
+            found: pi_release::bundled().is_some(),
+        }
+    }
+}
+
+/// The licenses of Pi and of what is compiled into it.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn pi_notices() -> String {
+    pi_release::NOTICES.to_owned()
+}
+
 /// This device's own agents.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -86,6 +113,8 @@ pub struct AgentsView {
     pub clis: Vec<CliRow>,
     /// Sign-ins in progress, and how each account's last one ended.
     pub logins: Vec<LoginRow>,
+    /// What runs local models here.
+    pub pi: Option<BundledPi>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
