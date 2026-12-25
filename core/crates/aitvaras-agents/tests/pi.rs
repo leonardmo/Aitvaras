@@ -539,6 +539,8 @@ async fn calls_with_an_id_used_before_are_told_apart() {
         turn.extend([
             started("", "bash"),
             question(n, "", "bash", ls),
+            json!({ "type": "tool_execution_update", "toolCallId": "", "toolName": "bash",
+                "partialResult": { "content": [{ "type": "text", "text": "o" }] } }),
             ended("", "bash", true),
         ]);
     }
@@ -561,6 +563,11 @@ async fn calls_with_an_id_used_before_are_told_apart() {
             named.collect()
         };
         assert_eq!(calls(false), calls(true));
+        let output = events.iter().filter_map(|event| match event {
+            AgentEvent::ToolOutput { call, .. } => Some(call.clone()),
+            _ => None,
+        });
+        assert_eq!(output.collect::<Vec<_>>(), calls(false));
         seen.extend(calls(false));
     }
     assert_eq!(seen.len(), 4);

@@ -835,11 +835,17 @@ impl ChatService {
         .await
         .map_err(|_| ChatError::Invalid("the attachment cleanup was cancelled".into()))?;
         for chat in self.launcher.kept_chats().await {
-            let owned = self
-                .read(move |store| store.read(|conn| aitvaras_store::mirrors::owns(conn, chat)))
+            // Only what this database knows was deleted: another state
+            // folder's chats keep theirs in the same place.
+            let deleted = self
+                .read(move |store| {
+                    store.read(|conn| {
+                        use aitvaras_store::mirrors::{is_deleted, owns};
+                        Ok(is_deleted(conn, chat)? && !owns(conn, chat)?)
+                    })
+                })
                 .await;
-            // When in doubt, keep.
-            if matches!(owned, Ok(false)) {
+            if matches!(deleted, Ok(true)) {
                 self.launcher.forget_chat(chat).await;
             }
         }

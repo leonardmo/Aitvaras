@@ -334,14 +334,20 @@ async fn a_deleted_chats_sessions_go_with_it() {
     assert_eq!(*fake.forgotten.lock().unwrap(), [chat]);
 }
 
-/// Sessions whose chat went while Aitvaras couldn't remove them are
-/// removed at the next start.
+/// Sessions of a deleted chat that couldn't be removed then are removed at
+/// the next start. Those of a chat this database doesn't know stay: every
+/// state folder under one home keeps its chats' sessions in the same place.
 #[tokio::test(flavor = "multi_thread")]
-async fn sessions_left_behind_are_removed_at_the_next_start() {
+async fn only_a_deleted_chats_sessions_are_removed_at_the_next_start() {
     let (s, fake, chat) = start(PI, None).await;
     end(&s, chat, &fake.latest(), "one").await;
-    let gone = ChatId(uuid::Uuid::from_u128(77));
-    *fake.kept.lock().unwrap() = vec![chat, gone];
+    let elsewhere = ChatId(uuid::Uuid::from_u128(77));
+    *fake.kept.lock().unwrap() = vec![chat, elsewhere];
     s.service.recover().await.unwrap();
-    assert_eq!(*fake.forgotten.lock().unwrap(), [gone]);
+    assert!(fake.forgotten.lock().unwrap().is_empty());
+
+    s.service.delete(chat).await.unwrap();
+    fake.forgotten.lock().unwrap().clear();
+    s.service.recover().await.unwrap();
+    assert_eq!(*fake.forgotten.lock().unwrap(), [chat]);
 }
