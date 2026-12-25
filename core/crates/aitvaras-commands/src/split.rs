@@ -47,6 +47,9 @@ pub(crate) struct Redirect {
 pub(crate) struct Command {
     pub(crate) words: Vec<Word>,
     pub(crate) redirects: Vec<Redirect>,
+    /// It has `&>`. dash reads that as `&` and `>`, so a word after it would
+    /// be another program there.
+    closed: bool,
 }
 
 impl Command {
@@ -74,6 +77,11 @@ pub(crate) fn commands(source: &str) -> Option<Vec<Command>> {
     loop {
         let continued = split.blanks();
         let Some(c) = split.peek(0) else { break };
+        // zsh opens `{name} \` and `>file` on the next line as `{name}>file`,
+        // and `#` isn't certainly a comment there.
+        if continued && matches!(c, '<' | '>' | '#') {
+            return None;
+        }
         match c {
             '\n' => {
                 split.at += 1;
@@ -85,6 +93,7 @@ pub(crate) fn commands(source: &str) -> Option<Vec<Command>> {
             '&' if split.peek(1) == Some('>') => {
                 let redirect = split.redirect()?;
                 command.redirects.push(redirect);
+                command.closed = true;
                 continue;
             }
             ';' | '&' | '|' => {
@@ -99,12 +108,9 @@ pub(crate) fn commands(source: &str) -> Option<Vec<Command>> {
                 } else if c == '|' && split.peek(0) == Some('&') {
                     split.at += 1;
                 }
+                split.operator_ends()?;
             }
             '#' => {
-                // Not certainly a comment after a joined line.
-                if continued {
-                    return None;
-                }
                 while split.peek(0).is_some_and(|c| c != '\n') {
                     split.at += 1;
                 }
@@ -132,6 +138,9 @@ pub(crate) fn commands(source: &str) -> Option<Vec<Command>> {
                         command.redirects.push(redirect);
                         continue;
                     }
+                }
+                if command.closed {
+                    return None;
                 }
                 command.words.push(word);
                 continue;
@@ -179,6 +188,17 @@ impl Split {
         }
     }
 
+    /// `None` when a joined line continues the operator before it: bash reads
+    /// `&`, a backslash, a newline and `>` as `&>`.
+    fn operator_ends(&self) -> Option<()> {
+        let mut ahead = 0;
+        while self.peek(ahead) == Some('\\') && self.peek(ahead + 1) == Some('\n') {
+            ahead += 2;
+        }
+        let continued = ahead > 0 && matches!(self.peek(ahead), Some('&' | '|' | ';' | '<' | '>'));
+        (!continued).then_some(())
+    }
+
     /// The operator and the one word it takes. What follows that word is an
     /// argument of the program again.
     fn redirect(&mut self) -> Option<Redirect> {
@@ -194,6 +214,7 @@ impl Split {
             _ => return None,
         };
         self.at += operator.len();
+        self.operator_ends()?;
         self.blanks();
         if self.peek(0) == Some('#') {
             return None;
@@ -227,7 +248,13 @@ impl Split {
                 '\\' => {
                     self.at += 1;
                     let next = self.peek(0)?;
-                    if next != '\n' {
+                    if next == '\n' {
+                        // Only at a word's end, with a blank after it: shells
+                        // disagree about what a joined word is.
+                        if word.text.ends_with('}') || !matches!(self.peek(1), Some(' ' | '\t')) {
+                            return None;
+                        }
+                    } else {
                         word.quoted = true;
                         word.text.push(next);
                     }
@@ -239,8 +266,11 @@ impl Split {
                 '$' => return None,
                 _ => {
                     word.brace |= c == '{';
-                    // `^` and `#` are patterns with zsh's EXTENDED_GLOB.
-                    word.glob |= matches!(c, '*' | '?' | '[' | '{' | '#') || (first && c == '^');
+                    // `^` and `#` are patterns with zsh's EXTENDED_GLOB. A
+                    // later `^` keeps the word's start, so it matters only in
+                    // an option: `HEAD^` stays plain.
+                    word.glob |= matches!(c, '*' | '?' | '[' | '{' | '#')
+                        || (c == '^' && (first || word.text.starts_with('-')));
                     word.path |= first && matches!(c, '~' | '=');
                     word.text.push(c);
                 }
@@ -318,7 +348,7 @@ mod tests {
             ("a # b; c\nd", &[&["a"], &["d"]]),
             ("a ''#; b", &[&["a", "#"], &["b"]]),
             ("a \\ #; b", &[&["a", " #"], &["b"]]),
-            ("a b\\\nc \\\n d", &[&["a", "bc", "d"]]),
+            ("a b\\\n c \\\n d", &[&["a", "b", "c", "d"]]),
             ("a \"x\\\"\\n$\" y$", &[&["a", "x\"\\n$", "y$"]]),
             ("a 2>/dev/null b < in c", &[&["a", "b", "c"]]),
             ("a x2>/dev/null", &[&["a", "x2"]]),
@@ -368,6 +398,16 @@ mod tests {
             "a\0",
             "a \\\n#b",
             "a \"$\\\n(b)\"",
+            "a &\\\n>b",
+            "a &\\\n& b",
+            "a |\\\n| b",
+            "a >\\\n>b",
+            "a b\\\nc",
+            "a 1\\\n>b",
+            "a {b} \\\n>c",
+            "a {b}\\\n c",
+            "a &>b c",
+            "a &>>b c",
         ] {
             assert_eq!(commands(source), None, "{source}");
         }

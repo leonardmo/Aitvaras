@@ -544,6 +544,11 @@ fn where_the_shell_ends() {
         // zsh: `cd OLD NEW` replaces OLD in the current path with NEW.
         (true, "cd /home/user/project /tmp/repo", false),
         (false, "cd project other", false),
+        // Joined lines, which the grammar reads differently.
+        (false, "c\\\nd src", false),
+        (false, "ls\n\\\ncd src", false),
+        (false, r"ls \ #; cd src", false),
+        (false, "ls; pushd src", false),
     ] {
         let place = Place {
             moved,

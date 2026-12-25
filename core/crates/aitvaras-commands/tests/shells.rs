@@ -20,6 +20,10 @@ use std::time::Duration;
 
 use aitvaras_commands::{Place, is_read};
 
+#[allow(dead_code, unreachable_pub)]
+#[path = "../src/split.rs"]
+mod split;
+
 /// The payload: creates a marker file, wherever the shell is. Every run has
 /// its own folder, whose path takes `@`'s place.
 const TOUCH: &str = "touch @/MARK";
@@ -106,12 +110,16 @@ struct Shell {
 /// may be much newer. A missing one fails the test, so it can't pass
 /// without having looked.
 fn shells() -> Vec<Shell> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut found = Vec::new();
-    for (name, options) in [
+    installed(&[
         ("bash", &["--noprofile", "--norc"][..]),
         ("zsh", &["-f"][..]),
-    ] {
+    ])
+}
+
+fn installed(wanted: &[(&str, &'static [&'static str])]) -> Vec<Shell> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut found = Vec::new();
+    for (name, options) in wanted {
         let programs: BTreeSet<PathBuf> = std::iter::once(PathBuf::from("/bin"))
             .chain(std::env::split_paths(&path))
             .filter_map(|folder| fs::canonicalize(folder.join(name)).ok())
@@ -188,7 +196,7 @@ impl Room {
             .expect("a command");
         }
         let before = self.files();
-        self.drive(shell);
+        self.drive(shell, DRIVER);
 
         let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
         assert_eq!(
@@ -225,10 +233,10 @@ impl Room {
     }
 
     /// Runs the driver and ends everything it started.
-    fn drive(&self, shell: &Shell) {
+    fn drive(&self, shell: &Shell, script: &str) {
         let mut child = Command::new(&shell.program)
             .args(shell.options)
-            .args(["-c", DRIVER])
+            .args(["-c", script])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.path().join("home"))
@@ -376,6 +384,11 @@ fn builtins_that_count_as_reads_only_read() {
             commands.push(format!("{name} -{letter} {array}{end}"));
             commands.push(format!("{name} -{letter} x=5 {array}{end}"));
         }
+        for letter in &letters {
+            commands.push(format!("{name} '\\{letter}0025d' {array}{end}"));
+            commands.push(format!("{name} '\\{letter}25d' {array}{end}"));
+        }
+        commands.push(format!("{name} '\\045d\\0045d' {array}{end}"));
         // Operators of `test`, conversions of `printf`.
         for operator in [
             "=", "==", "!=", "=~", "<", ">", "-a", "-o", "-eq", "-ne", "-lt", "-le", "-gt", "-ge",
@@ -513,6 +526,143 @@ fn text_that_counts_as_a_read_only_reads() {
         }
     }
     check(commands, wanted);
+}
+
+/// Records what `echo` is given, as `RS n US argument US argument US`.
+const RECORDER: &str = r#"
+cd "$AIT_DIR/work" || exit 9
+AIT_i=0
+echo() { printf '%s\037' "$AIT_mark$AIT_i" "$@" >> "$AIT_DIR/ran"; }
+AIT_mark=$(printf '\036')
+run() { (eval "$1"; wait) < /dev/null > /dev/null 2>&1; AIT_i=$((AIT_i + 1)); }
+. "$AIT_DIR/script"
+printf '%s' "$AIT_i" > "$AIT_DIR/done"
+"#;
+
+/// Every short mix of operators, quotes, comments and joined lines: each
+/// program a shell runs, with its arguments, must be one the splitter saw.
+/// Otherwise an option or a whole program could hide from the rules.
+#[test]
+fn shells_split_reads_as_the_splitter_does() {
+    let pieces = [
+        "&",
+        "|",
+        ";",
+        "<",
+        ">",
+        "#",
+        "\\\n",
+        "\n",
+        " ",
+        "\\",
+        "'",
+        "\"",
+        "1",
+        "{v}",
+        "echo b ",
+        "/dev/null",
+        "!",
+    ];
+    let mut texts = vec![String::new()];
+    let mut commands = Vec::new();
+    // Mixes of four weekly.
+    let longest = match std::env::var_os("AITVARAS_SHELL_CASES") {
+        Some(_) => 4,
+        None => 3,
+    };
+    for _ in 0..longest {
+        texts = texts
+            .iter()
+            .flat_map(|text| pieces.iter().map(move |piece| format!("{text}{piece}")))
+            .collect();
+        for text in &texts {
+            commands.push(format!("echo a{text} c"));
+        }
+    }
+    // Longer ones: an operator in two halves, and a file to go to.
+    for (first, second) in pieces
+        .iter()
+        .flat_map(|a| pieces.iter().map(move |b| (a, b)))
+    {
+        for join in ["", "\\\n", "\\\n\\\n", " \\\n"] {
+            for to in ["/dev/null", " /dev/null", "1", "echo"] {
+                commands.push(format!("echo a {first}{join}{second}{to} echo b"));
+            }
+        }
+    }
+    let commands: Vec<String> = commands
+        .into_iter()
+        .filter(|command| accepts(command))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert!(commands.len() > 500, "only {} reads", commands.len());
+    let shells = installed(&[
+        ("bash", &["--noprofile", "--norc"][..]),
+        ("zsh", &["-f"][..]),
+        // dash on Debian and Ubuntu, bash on a Mac.
+        ("sh", &[][..]),
+    ]);
+    let dash = Path::new("/bin/dash").exists().then(|| Shell {
+        name: "/bin/dash".to_owned(),
+        program: PathBuf::from("/bin/dash"),
+        options: &[],
+    });
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for shell in shells.iter().chain(&dash) {
+            let (commands, wrong) = (&commands, &wrong);
+            scope.spawn(move || {
+                let found = unseen(shell, commands);
+                wrong.lock().expect("no shell panicked").extend(found);
+            });
+        }
+    });
+    let wrong = wrong.into_inner().expect("no shell panicked");
+    assert!(
+        wrong.is_empty(),
+        "{} differ:\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(30)].join("\n")
+    );
+}
+
+/// What `shell` ran for each command that the splitter didn't see.
+fn unseen(shell: &Shell, commands: &[String]) -> Vec<String> {
+    let room = Room::new();
+    let script: String = commands
+        .iter()
+        .map(|command| format!("run '{}'\n", command.replace('\'', r"'\''")))
+        .collect();
+    fs::write(room.path().join("script"), script).expect("a script");
+    room.drive(shell, RECORDER);
+    let read = |name: &str| fs::read_to_string(room.path().join(name)).unwrap_or_default();
+    assert_eq!(read("done"), commands.len().to_string(), "{}", shell.name);
+    let ran = read("ran");
+    assert!(ran.matches('\u{1e}').count() > commands.len() / 2);
+    let mut wrong = Vec::new();
+    for call in ran.split('\u{1e}').skip(1) {
+        let mut parts: Vec<&str> = call.split('\u{1f}').collect();
+        parts.pop();
+        let at: usize = parts.remove(0).parse().expect("a number");
+        let seen = split::commands(&commands[at]).expect("a read");
+        let known = seen.iter().any(|command| {
+            command
+                .words
+                .iter()
+                .skip_while(|word| word.text == "!")
+                .skip(1)
+                .map(|word| word.text.as_str())
+                .eq(parts.iter().copied())
+        });
+        if !known {
+            wrong.push(format!(
+                "{}: {:?} ran echo with {parts:?}",
+                shell.name, commands[at]
+            ));
+        }
+    }
+    wrong
 }
 
 /// A small generator (xorshift): the same commands on every run.

@@ -16,8 +16,11 @@
 //! else, broken input included, is not a read: it costs a card or a
 //! review, never a missed one.
 
+use std::path::PathBuf;
+
 use crate::place::{Place, normal};
 use crate::split::{self, Command, Redirect, Word};
+use crate::words;
 
 /// Programs that only read and print, whatever their arguments. Before
 /// adding one, check every shell's builtin of that name as well: one that
@@ -223,6 +226,32 @@ pub fn is_read_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
     is_read(&quoted.join(" "), place)
 }
 
+/// The folder a shell is in after `command`, `Some(None)` when that isn't
+/// known. `None` for a command the splitter doesn't understand.
+pub(crate) fn ends_in(command: &str, place: &Place) -> Option<Option<PathBuf>> {
+    let mut cwd = place.start();
+    for command in split::commands(command)? {
+        let mut words = command.words.iter().skip_while(|word| word.text == "!");
+        let Some(name) = words.next() else { continue };
+        if !matches!(name.text.as_str(), "cd" | "pushd" | "popd") {
+            continue;
+        }
+        let words: Vec<&Word> = words.collect();
+        cwd = match words.as_slice() {
+            [to] if name.text == "cd" && to.is_fixed() && !to.text.starts_with('-') => {
+                let to = words::Word {
+                    text: to.text.clone(),
+                    literal: true,
+                    ..words::Word::default()
+                };
+                Place::enter(&to, cwd.as_deref())
+            }
+            _ => None,
+        };
+    }
+    Some(cwd)
+}
+
 struct Reads<'a> {
     place: &'a Place,
     /// A `cd` came before: where git runs isn't known any more.
@@ -388,7 +417,10 @@ fn grep_allows(word: &Word) -> bool {
             return false;
         }
         // Up to its `=`, an option's name has to be plain (`--include=*.rs`).
-        let name = text.split(['*', '?', '[', '{', '#']).next().unwrap_or(text);
+        let name = text
+            .split(['*', '?', '[', '{', '#', '^'])
+            .next()
+            .unwrap_or(text);
         if text.starts_with('-') && !name.contains('=') {
             return false;
         }
@@ -427,6 +459,14 @@ fn conversions(format: &str) -> Option<Vec<bool>> {
     let mut found = Vec::new();
     let mut chars = format.chars();
     while let Some(c) = chars.next() {
+        if c == '\\' {
+            // Only escapes known to stay text: zsh makes a `%` of `\u0025`
+            // before it reads the format.
+            chars
+                .next()
+                .filter(|c| r#"\abcefnrtvx"'01234567"#.contains(*c))?;
+            continue;
+        }
         if c != '%' {
             continue;
         }
@@ -484,7 +524,7 @@ fn stat_allows(word: &Word) -> bool {
         Some(flags) if !flags.starts_with('-') => !flags
             .chars()
             // Their value may follow directly (`-f%A`).
-            .take_while(|flag| !matches!(flag, 'c' | 'f' | 't'))
+            .take_while(|flag| !matches!(flag, 'c' | 'f'))
             .any(|flag| matches!(flag, 'A' | 'H')),
         _ => true,
     }
@@ -578,6 +618,7 @@ mod tests {
             "ls>/dev/null 2>&1",
             "cat README.md &>/dev/null",
             "ls -la \\\n  src",
+            "ls src\\\n  2>/dev/null \\\n  | head -3 \\\n  && ls",
             "ls src |\n  head -3 # don't",
             "! grep -q x y",
             r"printf '%s\n' text",
@@ -697,6 +738,18 @@ mod tests {
             "printf '%.*f' PATH=5 1",
             "printf '%(%s)T' PATH=5",
             "printf '%",
+            // zsh turns these into `%` before it reads the format.
+            r"printf '\u0025d' 'a[$(touch x)]'",
+            r"printf '\U00000025d' 'a[$(touch x)]'",
+            // dash reads `&>` as `&` and `>`.
+            "ls &>/dev/null rm x",
+            "dash -c 'echo x &>/dev/null rm x'",
+            "sh -c 'echo x &>>/dev/null rm x'",
+            // bash joins an operator across lines.
+            "find . &\\\n>/dev/null echo -delete",
+            "find . &\\\n\\\n>/dev/null echo -delete",
+            "ls {PATH} \\\n>/dev/null",
+            "git diff --o^x",
             "test -v 'a[$(touch x)]'",
             "test ! -v 'a[$(touch x)]'",
             "test x -a -v 'a[$(touch x)]'",
@@ -717,6 +770,7 @@ mod tests {
             "[[ 'a[$(touch x)]' -eq 0 ]]",
             "stat -A PATH file",
             "stat -LH PATH file",
+            "stat -tA PATH file",
             "stat *",
             // Opens a descriptor and sets a variable to its number.
             "ls {PATH}>/dev/null",
