@@ -54,8 +54,8 @@ Values that start with `-` or contain anything but letters, digits and
 A read that fails, even on a later page, keeps the last list.
 
 A device's status report carries the lists of the CLIs its probe found
-(peer protocol 1.7; the server probes, the Mac app doesn't yet), so
-another device can offer them. That device drops any value that fails the
+(peer protocol 1.7), so another device can offer them. One that may not
+use the device (D35) hears of no CLIs. That device drops any value that fails the
 same check, and the device that runs the chat checks the choice against
 its own list.
 

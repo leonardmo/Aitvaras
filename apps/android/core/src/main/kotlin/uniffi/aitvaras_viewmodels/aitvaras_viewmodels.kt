@@ -1157,6 +1157,8 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_aitvaras_viewmodels_checksum_func_pi_notices(
+    ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents(
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_method_activitylistener_on_patches(
@@ -1391,6 +1393,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_viewmodels_fn_method_usagelistener_on_patches(`ptr`: Long,`patches`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_func_pi_notices(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_aitvaras_viewmodels_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_aitvaras_viewmodels_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1510,6 +1514,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_pi_notices() and 0xFFFF) != 21352) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents() and 0xFFFF) != 22875) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -8644,6 +8651,11 @@ data class AgentsView (
      * Sign-ins in progress, and how each account's last one ended.
      */
     var `logins`: List<LoginRow>
+    , 
+    /**
+     * What runs local models here.
+     */
+    var `pi`: BundledPi?
     
 ){
     
@@ -8663,19 +8675,22 @@ public object FfiConverterTypeAgentsView: FfiConverterRustBuffer<AgentsView> {
             FfiConverterSequenceTypeAgentAccount.read(buf),
             FfiConverterSequenceTypeCliRow.read(buf),
             FfiConverterSequenceTypeLoginRow.read(buf),
+            FfiConverterOptionalTypeBundledPi.read(buf),
         )
     }
 
     override fun allocationSize(value: AgentsView) = (
             FfiConverterSequenceTypeAgentAccount.allocationSize(value.`accounts`) +
             FfiConverterSequenceTypeCliRow.allocationSize(value.`clis`) +
-            FfiConverterSequenceTypeLoginRow.allocationSize(value.`logins`)
+            FfiConverterSequenceTypeLoginRow.allocationSize(value.`logins`) +
+            FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`)
     )
 
     override fun write(value: AgentsView, buf: ByteBuffer) {
             FfiConverterSequenceTypeAgentAccount.write(value.`accounts`, buf)
             FfiConverterSequenceTypeCliRow.write(value.`clis`, buf)
             FfiConverterSequenceTypeLoginRow.write(value.`logins`, buf)
+            FfiConverterOptionalTypeBundledPi.write(value.`pi`, buf)
     }
 }
 
@@ -8939,6 +8954,51 @@ public object FfiConverterTypeBackendSessionView: FfiConverterRustBuffer<Backend
     override fun write(value: BackendSessionView, buf: ByteBuffer) {
             FfiConverterTypeChatAgent.write(value.`agent`, buf)
             FfiConverterULong.write(value.`newMessages`, buf)
+    }
+}
+
+
+
+/**
+ * The Pi that came with a device's Aitvaras, for local models. It has no
+ * account and updates only with Aitvaras (D32).
+ */
+data class BundledPi (
+    var `version`: kotlin.String
+    , 
+    /**
+     * Whether it is there: a build can be made without it.
+     */
+    var `found`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBundledPi: FfiConverterRustBuffer<BundledPi> {
+    override fun read(buf: ByteBuffer): BundledPi {
+        return BundledPi(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BundledPi) = (
+            FfiConverterString.allocationSize(value.`version`) +
+            FfiConverterBoolean.allocationSize(value.`found`)
+    )
+
+    override fun write(value: BundledPi, buf: ByteBuffer) {
+            FfiConverterString.write(value.`version`, buf)
+            FfiConverterBoolean.write(value.`found`, buf)
     }
 }
 
@@ -9380,6 +9440,58 @@ public object FfiConverterTypeChatSearch: FfiConverterRustBuffer<ChatSearch> {
             FfiConverterBoolean.write(value.`thinking`, buf)
             FfiConverterBoolean.write(value.`attachmentNames`, buf)
             FfiConverterOptionalULong.write(value.`selected`, buf)
+    }
+}
+
+
+
+/**
+ * What one chat's mark depends on.
+ */
+data class ChatSignal (
+    var `state`: ChatState
+    , 
+    /**
+     * `ChatSummary::proposal_waits`.
+     */
+    var `proposalWaits`: kotlin.Boolean
+    , 
+    /**
+     * `ChatSummary::stuck` is set.
+     */
+    var `stuck`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatSignal: FfiConverterRustBuffer<ChatSignal> {
+    override fun read(buf: ByteBuffer): ChatSignal {
+        return ChatSignal(
+            FfiConverterTypeChatState.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatSignal) = (
+            FfiConverterTypeChatState.allocationSize(value.`state`) +
+            FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
+            FfiConverterBoolean.allocationSize(value.`stuck`)
+    )
+
+    override fun write(value: ChatSignal, buf: ByteBuffer) {
+            FfiConverterTypeChatState.write(value.`state`, buf)
+            FfiConverterBoolean.write(value.`proposalWaits`, buf)
+            FfiConverterBoolean.write(value.`stuck`, buf)
     }
 }
 
@@ -9831,6 +9943,11 @@ data class DeviceDetails (
      * How it can be reached. An older peer says nothing.
      */
     var `network`: NetworkView? = null 
+    , 
+    /**
+     * The Pi that came with its Aitvaras. An older peer has none.
+     */
+    var `pi`: BundledPi? = null 
     
 ){
     
@@ -9858,6 +9975,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeAccessRow.read(buf),
             FfiConverterOptionalTypeNetworkView.read(buf),
+            FfiConverterOptionalTypeBundledPi.read(buf),
         )
     }
 
@@ -9872,7 +9990,8 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterSequenceTypeAgentAccount.allocationSize(value.`accounts`) +
             FfiConverterBoolean.allocationSize(value.`mayUse`) +
             FfiConverterSequenceTypeAccessRow.allocationSize(value.`access`) +
-            FfiConverterOptionalTypeNetworkView.allocationSize(value.`network`)
+            FfiConverterOptionalTypeNetworkView.allocationSize(value.`network`) +
+            FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`)
     )
 
     override fun write(value: DeviceDetails, buf: ByteBuffer) {
@@ -9887,6 +10006,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterBoolean.write(value.`mayUse`, buf)
             FfiConverterSequenceTypeAccessRow.write(value.`access`, buf)
             FfiConverterOptionalTypeNetworkView.write(value.`network`, buf)
+            FfiConverterOptionalTypeBundledPi.write(value.`pi`, buf)
     }
 }
 
@@ -12526,6 +12646,47 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.write(value.`links`, buf)
             FfiConverterString.write(value.`glyph`, buf)
             FfiConverterBoolean.write(value.`glyphChosen`, buf)
+    }
+}
+
+
+
+data class ProjectStatus (
+    var `kind`: ProjectStatusKind
+    , 
+    /**
+     * The hover text, such as "1 chat needs you".
+     */
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProjectStatus: FfiConverterRustBuffer<ProjectStatus> {
+    override fun read(buf: ByteBuffer): ProjectStatus {
+        return ProjectStatus(
+            FfiConverterTypeProjectStatusKind.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProjectStatus) = (
+            FfiConverterTypeProjectStatusKind.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: ProjectStatus, buf: ByteBuffer) {
+            FfiConverterTypeProjectStatusKind.write(value.`kind`, buf)
+            FfiConverterString.write(value.`text`, buf)
     }
 }
 
@@ -19062,6 +19223,52 @@ public object FfiConverterTypeProjectMirrors : FfiConverterRustBuffer<ProjectMir
 
 
 /**
+ * Most urgent first: this is the order.
+ */
+
+enum class ProjectStatusKind {
+    
+    NEEDS_YOU,
+    FAILED,
+    /**
+     * A running turn that doesn't get on.
+     */
+    STUCK,
+    RUNNING,
+    /**
+     * Finished, and the user hasn't looked yet.
+     */
+    FINISHED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProjectStatusKind: FfiConverterRustBuffer<ProjectStatusKind> {
+    override fun read(buf: ByteBuffer) = try {
+        ProjectStatusKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ProjectStatusKind) = 4UL
+
+    override fun write(value: ProjectStatusKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Where a project's files live, and so how a chat's files move (D22).
  */
 sealed class ProjectStorage {
@@ -21885,6 +22092,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
         } else {
             buf.put(1)
             FfiConverterByteArray.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeBundledPi: FfiConverterRustBuffer<BundledPi?> {
+    override fun read(buf: ByteBuffer): BundledPi? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeBundledPi.read(buf)
+    }
+
+    override fun allocationSize(value: BundledPi?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeBundledPi.allocationSize(value)
+        }
+    }
+
+    override fun write(value: BundledPi?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeBundledPi.write(value, buf)
         }
     }
 }
@@ -24900,4 +25139,17 @@ public object FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBu
         }
     }
 }
+        /**
+         * The licenses of Pi and of what is compiled into it.
+         */ fun `piNotices`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_pi_notices(
+    
+        _status)
+}
+    )
+    }
+    
+
 

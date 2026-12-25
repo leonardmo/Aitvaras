@@ -7,10 +7,13 @@ import SwiftUI
 struct GlyphIcon: View {
     let glyph: AitvarasGlyph
     var state: DotState = .seen
+    /// Says more than the state's name, also on hover.
+    var label: String?
 
-    init(_ glyph: AitvarasGlyph, state: DotState = .seen) {
+    init(_ glyph: AitvarasGlyph, state: DotState = .seen, label: String? = nil) {
         self.glyph = glyph
         self.state = state
+        self.label = label
     }
 
     /// A name outside the set shows the fallback.
@@ -19,6 +22,14 @@ struct GlyphIcon: View {
     }
 
     var body: some View {
+        if let label {
+            icon.contentShape(.rect).help(label).accessibilityLabel(label)
+        } else {
+            icon
+        }
+    }
+
+    private var icon: some View {
         Image(systemName: glyph.sfSymbol)
             .font(.system(size: AitvarasTokens.Icon.glyph))
             .foregroundStyle(AitvarasTokens.Color.Text.primary)

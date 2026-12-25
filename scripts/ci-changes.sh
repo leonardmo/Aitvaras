@@ -23,6 +23,9 @@ while IFS= read -r file; do
         "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/*) ;;
         .github/workflows/ci.yml | scripts/ci-changes.sh) code=true; core=true; design=true; mac=true; android=true ;;
         scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) code=true; core=true ;;
+        # Pi for the Mac app and the server; the core's job tests the script.
+        scripts/pi-bundle.sh | scripts/test-pi-bundle.sh) core=true; mac=true ;;
+        scripts/mac-pi-check.sh) mac=true ;;
         # The apps link the core and their tests run against it, so any core
         # change can break them (store, policy, bindings).
         core/*) core=true; mac=true; android=true ;;

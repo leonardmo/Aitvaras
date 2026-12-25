@@ -168,6 +168,7 @@ issues from that app that are still wanted.
   | State | Look |
   |---|---|
   | running | dot with the flowing running gradient |
+  | not responding | orange dot with three dots in it, nothing moves |
   | needs you | amber dot, and the row's background in amber |
   | finished, unseen | green dot |
   | failed | red dot with an exclamation mark |
@@ -177,7 +178,9 @@ issues from that app that are still wanted.
   Titles look the same in every state
   ([shell-and-sidebar.md](../../design/components/shell-and-sidebar.md)).
 
-  A collapsed project shows its most urgent hidden state. The Chat tab gets a
+  A collapsed project shows its chats' most urgent state as one circle at its
+  icon: needs you, failed, not responding, running, finished but not seen. The
+  core decides the order (Android follows with #555). The Chat tab gets a
   badge when any chat needs the user.
 - **Archive** moves a chat into a collapsed "Archived (n)" row at the end of
   its project. Archive is available between turns, and the open chat stays
@@ -251,8 +254,8 @@ issues from that app that are still wanted.
     in a running chat carries a catch-up handover (Transcript, above).
     Not built yet: accounts and local models.
   - For a chat on another device, the chip offers that device's lists:
-    the status report of a device that runs chats for others (the server)
-    carries the models of the CLIs it found, and
+    the status report of a device that runs chats for others (a server, or
+    a Mac that others may use) carries the models of the CLIs it found, and
     this device checks them on receipt (only values a chat could pass on,
     at most 64 models and 12 efforts each, names shortened). The device
     that runs the chat checks every choice against its own list again.
@@ -260,9 +263,9 @@ issues from that app that are still wanted.
     choice (its project's model, or the last one picked there): the chip
     says "Device's choice", and its menu has that row to go back to. While
     the device is offline its chats' models can't be changed, and a model
-    that is gone doesn't hold Send. A device on an older version, or a Mac
-    (whose report lists no CLIs yet), reports no lists; there the chip
-    offers only "Device's choice", and a running chat's chip stays hidden.
+    that is gone doesn't hold Send. A device on an older version reports
+    no lists; there the chip offers only "Device's choice", and a running
+    chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is

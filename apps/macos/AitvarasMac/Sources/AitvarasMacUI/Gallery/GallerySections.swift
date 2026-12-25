@@ -119,11 +119,11 @@ private struct SidebarSection: View {
             VStack(spacing: 0) {
                 SidebarContent(
                     model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
-                    projectMenu: { _, _ in EmptyView() }, collapsed: ["recipes", "travel"])
+                    projectMenu: { _, _ in EmptyView() }, collapsed: ["recipes", "photos", "travel"])
                 SidebarBottomRow(
                     model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance)
             }
-                .frame(width: width, height: 540)
+                .frame(width: width, height: 640)
                 .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }
                 .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
         }
