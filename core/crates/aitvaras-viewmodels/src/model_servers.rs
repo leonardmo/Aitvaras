@@ -115,7 +115,7 @@ impl From<ServerKind> for ModelServerKind {
             ServerKind::Ollama => ModelServerKind::Ollama,
             ServerKind::LlamaCpp => ModelServerKind::LlamaCpp,
             ServerKind::LmStudio => ModelServerKind::LmStudio,
-            ServerKind::Other => ModelServerKind::Other,
+            ServerKind::Other | ServerKind::Several => ModelServerKind::Other,
         }
     }
 }

@@ -52,6 +52,8 @@ pub enum Refused {
     Unreachable(#[from] Unreachable),
     #[error(transparent)]
     NoModels(#[from] ProbeError),
+    #[error("The server answers differently than shown. Look at it again first.")]
+    Changed,
     #[error("This server is on the internet, so its models always count as cloud.")]
     Public,
     #[error(
@@ -175,6 +177,14 @@ impl ModelServers {
             return Err(Refused::Public);
         }
         let kind = probe::probe(&server.address, &reached).await?.kind;
+        let shown = self
+            .states
+            .borrow()
+            .get(&id)
+            .and_then(|state| state.found.as_ref().ok().map(|found| found.kind));
+        if shown != Some(kind) {
+            return Err(Refused::Changed);
+        }
         let word = confirmation(&reached.place, kind).ok_or(Refused::Unknown)?;
         self.store
             .write(move |ctx| model_servers::set_confirmed(ctx, id, Some(&word)))

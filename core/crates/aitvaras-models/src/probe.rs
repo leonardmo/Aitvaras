@@ -31,6 +31,8 @@ pub enum ServerKind {
     LmStudio,
     /// Anything else with an OpenAI-compatible model list.
     Other,
+    /// It answers like more than one of the known kinds.
+    Several,
 }
 
 impl ServerKind {
@@ -47,6 +49,7 @@ impl ServerKind {
             ServerKind::LlamaCpp => "llama.cpp",
             ServerKind::LmStudio => "lm studio",
             ServerKind::Other => "other",
+            ServerKind::Several => "several",
         }
     }
 }
@@ -164,28 +167,24 @@ pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, 
         lm_studio(&ask),
         ask.get::<PlainList>("/v1/models"),
     );
+    let (ollama, elsewhere) = ollama.unzip();
+    let elsewhere = elsewhere.unwrap_or_default();
     let mut known: Vec<Found> = [ollama, llama, studio].into_iter().flatten().collect();
     if known.len() == 1 {
         return Ok(tidy(known.remove(0)));
     }
-    let elsewhere: Vec<String> = known
-        .into_iter()
-        .flat_map(|found| found.models)
-        .filter(|model| model.remote)
-        .map(|model| model.id)
-        .collect();
+    let model = |model: PlainModel| Model {
+        remote: elsewhere.contains(&model.id),
+        ..model.model()
+    };
     match plain {
         Answer::Read(list) => Ok(tidy(Found {
-            kind: ServerKind::Other,
-            models: list
-                .data
-                .into_iter()
-                .map(PlainModel::model)
-                .map(|model| Model {
-                    remote: elsewhere.contains(&model.id),
-                    ..model
-                })
-                .collect(),
+            kind: if known.is_empty() {
+                ServerKind::Other
+            } else {
+                ServerKind::Several
+            },
+            models: list.data.into_iter().map(model).collect(),
         })),
         Answer::Denied(error) => Err(error),
         Answer::No => Err(ProbeError::NoList),
@@ -258,7 +257,17 @@ struct OllamaProcess {
     context_length: Option<u64>,
 }
 
-async fn ollama(ask: &Asker<'_>) -> Option<Found> {
+impl OllamaModel {
+    fn runs_elsewhere(&self) -> bool {
+        let said = |text: &Option<String>| text.as_ref().is_some_and(|text| !text.is_empty());
+        said(&self.remote_model)
+            || said(&self.remote_host)
+            || crate::trust::named_cloud(&self.details.parent_model)
+    }
+}
+
+/// Its chat models, and the names of all its models that run elsewhere.
+async fn ollama(ask: &Asker<'_>) -> Option<(Found, Vec<String>)> {
     let (version, tags, running) = tokio::join!(
         ask.get::<OllamaVersion>("/api/version"),
         ask.get::<OllamaTags>("/api/tags"),
@@ -267,6 +276,8 @@ async fn ollama(ask: &Asker<'_>) -> Option<Found> {
     version.ok()?;
     let tags = tags.ok()?;
     let running = running.ok().map(|running| running.models);
+    let elsewhere = tags.models.iter().filter(|model| model.runs_elsewhere());
+    let elsewhere = elsewhere.map(|model| model.name.clone()).collect();
     let models = tags.models.into_iter().filter_map(|model| {
         let can = |what: &str| {
             let known = model.capabilities.as_ref()?;
@@ -279,23 +290,21 @@ async fn ollama(ask: &Asker<'_>) -> Option<Found> {
         let process = running
             .as_ref()
             .map(|all| all.iter().find(|process| process.name == model.name));
-        let said = |text: &Option<String>| text.as_ref().is_some_and(|text| !text.is_empty());
         Some(Model {
             context_tokens: process.flatten().and_then(|process| process.context_length),
             max_context_tokens: model.details.context_length,
             images: can("vision"),
             tools: can("tools"),
             running: process.map(|process| process.is_some()),
-            remote: said(&model.remote_model)
-                || said(&model.remote_host)
-                || crate::trust::named_cloud(&model.details.parent_model),
+            remote: model.runs_elsewhere(),
             id: model.name,
         })
     });
-    Some(Found {
+    let found = Found {
         kind: ServerKind::Ollama,
         models: models.collect(),
-    })
+    };
+    Some((found, elsewhere))
 }
 
 // llama.cpp's server, with one model or as a router:

@@ -330,7 +330,7 @@ async fn a_plain_or_contradictory_server_on_loopback_counts_as_cloud() {
     studio(&server);
     server.ollama(&json!([ollama_model("x:4b", 262_144)]), &json!([]));
     let listed = device.only().await;
-    assert_eq!(kind(&listed), ServerKind::Other);
+    assert_eq!(kind(&listed), ServerKind::Several);
     assert_eq!(local(&listed), [("ignored".to_owned(), false)]);
 }
 
@@ -373,6 +373,7 @@ async fn a_public_address_is_never_local() {
     let home = Home::new(&server);
     let device = Device::new(home.clone());
     let id = device.add("Box", &home.name("http")).await;
+    device.only().await;
     device.servers.confirm(id).await.unwrap();
     *home.ip.lock().unwrap() = "93.184.215.14".parse().unwrap();
     let before = server.asked().len();
@@ -544,6 +545,7 @@ async fn the_users_word_is_for_the_kind_of_server_they_saw() {
     let home = Home::new(&server);
     let device = Device::new(home.clone());
     let id = device.add("Box", &home.name("http")).await;
+    device.only().await;
     device.servers.confirm(id).await.unwrap();
     let as_ollama = [("mine:latest".to_owned(), false), ("x:4b".to_owned(), true)];
     assert_eq!(local(&device.only().await), as_ollama);
@@ -556,18 +558,49 @@ async fn the_users_word_is_for_the_kind_of_server_they_saw() {
     assert_eq!(local(&device.only().await), cloud);
 
     // It answers like two kinds: what either says still counts, also after
-    // the user confirms it as it is.
-    server.ollama(&json!([ollama_model("x:4b", 262_144)]), &json!([]));
+    // the user confirms it as it is, and for a model that can't chat.
     studio(&server);
     server.plain(&["mine:latest", "x:4b"]);
-    let mut elsewhere = ollama_model("mine:latest", 262_144);
-    elsewhere["remote_host"] = json!("https://ollama.com:443");
-    server.answer_json("/api/tags", &json!({"models": [elsewhere]}));
-    device.servers.confirm(id).await.unwrap();
-    assert_eq!(local(&device.only().await), as_ollama);
+    for can in ["completion", "embedding"] {
+        let mut elsewhere = ollama_model("mine:latest", 262_144);
+        elsewhere["remote_host"] = json!("https://ollama.com:443");
+        elsewhere["capabilities"] = json!([can]);
+        server.answer_json("/api/tags", &json!({"models": [elsewhere]}));
+        assert_eq!(local(&device.only().await)[0], cloud[0]);
+        device.servers.confirm(id).await.unwrap();
+        assert_eq!(local(&device.only().await), as_ollama, "{can}");
+    }
+    // Then like none of them: that isn't what was confirmed.
+    server.answer("/api/tags", 500, "");
+    server.answer("/api/v1/models", 500, "");
+    assert_eq!(local(&device.only().await), cloud);
 }
 
-/// The test above this one's `ollama_reports_…` in a process that is told
+/// Attack: the server changes between what the user saw and their tap.
+#[tokio::test]
+async fn only_a_server_as_it_was_shown_is_confirmed() {
+    let server = FakeModelServer::start().await;
+    let mut elsewhere = ollama_model("mine:latest", 262_144);
+    elsewhere["remote_host"] = json!("https://ollama.com:443");
+    server.ollama(&json!([elsewhere]), &json!([]));
+    server.plain(&["mine:latest"]);
+    let home = Home::new(&server);
+    let device = Device::new(home.clone());
+    let id = device.add("Box", &home.name("http")).await;
+    let refused = device.servers.confirm(id).await;
+    assert!(
+        matches!(refused, Err(Refused::Changed)),
+        "never shown: {refused:?}"
+    );
+    device.only().await;
+    server.answer("/api/tags", 500, "");
+    let refused = device.servers.confirm(id).await;
+    assert!(matches!(refused, Err(Refused::Changed)), "{refused:?}");
+    let cloud = [("mine:latest".to_owned(), false)];
+    assert_eq!(local(&device.only().await), cloud);
+}
+
+/// `ollama_reports_…` again, in a process that is told
 /// to use a proxy: nothing may go there.
 #[tokio::test]
 async fn a_proxy_in_the_environment_isnt_used() {

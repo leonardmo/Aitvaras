@@ -296,14 +296,16 @@ fn linux_neighbor(text: &str) -> Option<String> {
     card(neighbors.first()?.get("lladdr")?.as_str()?)
 }
 
-/// Cards a pair of routers shares (VRRP, HSRP, GLBP): the same ones in every
-/// network that has such a pair.
+/// Cards a pair of routers shares (VRRP, HSRP, GLBP, FortiGate's HA): the
+/// same ones in every network that has such a pair.
 const SHARED: &[&[u8]] = &[
     &[0x00, 0x00, 0x5e, 0x00, 0x01],
     &[0x00, 0x00, 0x5e, 0x00, 0x02],
     &[0x00, 0x00, 0x0c, 0x07, 0xac],
     &[0x00, 0x00, 0x0c, 0x9f],
+    &[0x00, 0x05, 0x73, 0xa0],
     &[0x00, 0x07, 0xb4],
+    &[0x00, 0x09, 0x0f, 0x09],
 ];
 
 /// The one network card named in an answer, written the same way each
@@ -380,6 +382,8 @@ mod tests {
             "0:0:c:7:ac:1",
             "0:0:c:9f:f0:1",
             "0:7:b4:0:1:1",
+            "0:5:73:a0:0:1",
+            "0:9:f:9:0:1",
         ] {
             assert_eq!(card(nothing), None, "{nothing}");
         }
