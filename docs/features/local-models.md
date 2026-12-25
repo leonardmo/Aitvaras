@@ -128,18 +128,22 @@ harnesses the user adds. Claude Code and Codex stay as they are.
   project", with the command exactly as it is stored. Settings → Permissions
   shows and removes entries. Like other grants it belongs to the project.
 - **An entry is one exact command:** the same program and arguments in the same
-  order, run in the chat's folder. `npm test -- --watch` is another command, and
-  `cd other && npm test` asks.
+  order, compared as the shell reads them. `npm test -- --watch` is another
+  command. It holds for the project folder it was allowed in, its worktrees
+  included, and `cd other && npm test` asks.
 - **Each part of a compound command** (`&&`, `||`, `;`, `|`, a new line) must be
   a known read or on the list by itself. The card offers no entry for the whole.
-- **Nothing before it may change the shell or feed it.** In the same call a listed
-  command asks after a `cd` or anything that sets a variable
-  (`printf -v PATH …`), and when a pipe or `<` gives it input: `sqlite3 app.db`
-  does whatever the input says.
-- **Never matched:** substitutions, variables, globs, braces (`{a,b}`), assignments
-  in front (`PATH=. npm test`), here-documents, functions, loops, subshells,
-  background commands (`&`), redirects to or from a file, a program named by path,
-  and anything the parser can't read or is too long for it.
+- **Nothing before it may change the shell or feed it.** In the same call a
+  listed command asks after a `cd` or anything that sets a variable (`printf -v
+  PATH …`), and when a pipe or `<` gives it input: `sqlite3 app.db` does
+  whatever the input says.
+- **A builtin that sets or looks up a variable isn't a known read** (`printf`
+  and `test` with `-v`), because the shell evaluates the name.
+- **Never matched:** substitutions, variables, globs, braces (`{a,b}`),
+  assignments in front (`PATH=. npm test`), here-documents, here-strings,
+  functions, loops, subshells, background commands (`&`), redirects to or from a
+  file, a program named by path, and anything the parser can't read or is too
+  long for it.
 - **A command with a D30 warning** can only be allowed once. If an entry gets a
   warning later through a new rule, it asks again.
 - **Only the user adds an entry,** by the card or in Settings. An agent can
@@ -315,7 +319,9 @@ run commands as well. So Aitvaras decides what each launch loads:
   - a model on a paired device that is local there by these rules. That device
     decides and passes the answer on.
 
-  A public address is always cloud, whatever it calls itself.
+  A public address is always cloud, whatever it calls itself. A tunnel or proxy
+  the user puts on loopback that answers like Ollama or llama.cpp looks local;
+  Aitvaras can't tell.
 - **The context size is read, never assumed.** A model with less than 32k
   usable tokens isn't offered for coding chats.
 - **One queue per model.** The user's chats go first, then background jobs.
@@ -399,7 +405,12 @@ whichever way it would get there:
 - **The mark travels** with the chat to its mirrors and copies, and a device
   that can't apply it doesn't get them.
 - **Only the user** can lift it for a chat, after a warning.
+- **The Aitvaras chat can start over.** There is only one, so "a new chat" is no
+  way out. **Proposal:** the user can start it again with an empty context. The
+  old part stays restricted, and the user can still read it.
 
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP
-server's tool. The warning for leaving the sandbox says so.
+server's tool. The warning for leaving the sandbox says so. Neither is what a
+cloud agent in Full access finds in Aitvaras's own files, because it runs
+without a sandbox.
