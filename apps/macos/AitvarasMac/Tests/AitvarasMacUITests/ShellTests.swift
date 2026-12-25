@@ -324,6 +324,7 @@ final class ShellTests: XCTestCase {
             .user(text: "Also this", accepted: true, attachments: [], intoTurn: true), actions: TranscriptActions())
         guard case .text(let last) = read.parts.last else { return XCTFail("a line of text") }
         XCTAssertEqual(last.string, "Delivered")
+        XCTAssertEqual(TranscriptSelection.plain(last), "", "it isn't part of the message")
         XCTAssertEqual(read.parts.count, 2)
         XCTAssertEqual(bubble("Also this").parts.count, 1, "a turn's own message says nothing")
     }

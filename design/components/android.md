@@ -30,6 +30,7 @@ and then it has an issue.
 | Button labels | `fontWeight.medium` | `fontWeight.semibold` | At arm's length and in sunlight, and a plain button has nothing but its label. |
 | State dots | `icon.badge` (9), chat glyphs `icon.badgeSm` (7) | `icon.badgeTouch` (11), chat glyphs too | A phone is glanced at. One size, because its rows have the room. |
 | Marks in the step list | `icon.stepMark` (12) | `icon.stepMarkTouch` (16) | The rows' text is larger, and the check has to stay readable. |
+| The other ways to send while a turn runs | an arrow beside Send, a right-click, ⌥Return | holding Send | The dock's one round button has no room beside it. |
 | Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
 

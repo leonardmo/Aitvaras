@@ -338,7 +338,10 @@ enum TranscriptLayouts {
                 parts.append(.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary)))
             }
             if intoTurn {
-                parts.append(.text(RowStyle.caption("Delivered", color: text.tertiary)))
+                // The app's word, not the user's: a copied message is without it.
+                let note = NSMutableAttributedString(attributedString: RowStyle.caption("Delivered", color: text.tertiary))
+                note.addAttribute(.copiesAs, value: "", range: NSRange(location: 0, length: note.length))
+                parts.append(.text(note))
             }
             return RowLayout(
                 style: .bubble,
