@@ -543,7 +543,9 @@ format (UUIDv7) and ownership and version fields from the start.
     runs outside the sandbox asks about **every** call that reaches Aitvaras,
     reads included, whatever the new mode: Auto counts on a sandbox this turn
     doesn't have. That covers Aitvaras's own and connected tools as well. No
-    grant covers these calls and none is given there. The process ends with the
+    grant covers these calls and none is given there, with one exception: the
+    user can connect the two chats on a message's card (D34), since the message
+    needs it. The turn's next message still asks. The process ends with the
     turn. What it started before keeps running until then, and Claude Code
     reads files in the project folder without asking, as in every mode.
     Stopping the turn ends all of it sooner.

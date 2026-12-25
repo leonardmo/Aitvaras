@@ -1542,11 +1542,11 @@ impl aitvaras_model::Tool for Message {
     }
 }
 
-/// A message to another chat from a turn left outside the sandbox: an
-/// existing connection doesn't let it through, and allowing it sends the one
-/// message without connecting the chats.
+/// A message to another chat from a turn left outside the sandbox: it asks,
+/// also between connected chats. The user can connect the two there, as a
+/// message needs it, but not allow all chats of the project.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_left_outside_connects_no_chats() {
+async fn a_turn_left_outside_asks_about_every_message() {
     let s = setup(&[]).await;
     let chat = a_chat();
     let definition = aitvaras_model::conversation::definition();
@@ -1568,6 +1568,11 @@ async fn a_turn_left_outside_connects_no_chats() {
         .set_full_access(chat, Some(FullAccess::LeftOutside));
     let sent = message();
     let card = s.pending_card().await;
+    assert!(matches!(
+        s.engine.approve(card.id, ApprovalScope::Project).await,
+        Err(DecisionError::OnceOnly)
+    ));
+    assert!(!connected());
     s.engine
         .approve(card.id, ApprovalScope::Pair)
         .await
@@ -1576,18 +1581,10 @@ async fn a_turn_left_outside_connects_no_chats() {
         sent.await.unwrap().unwrap(),
         CallResult::Succeeded(_)
     ));
-    assert!(!connected());
-
-    // Inside again it connects, and then no longer asks.
-    s.engine.set_full_access(chat, None);
-    let sent = message();
-    let card = s.pending_card().await;
-    s.engine
-        .approve(card.id, ApprovalScope::Pair)
-        .await
-        .unwrap();
-    sent.await.unwrap().unwrap();
     assert!(connected());
+
+    // Inside again it no longer asks.
+    s.engine.set_full_access(chat, None);
     message().await.unwrap().unwrap();
 
     s.engine

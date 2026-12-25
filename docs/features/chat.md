@@ -292,8 +292,9 @@ issues from that app that are still wanted.
   - **Out of Full access during a turn:** the next call is judged by the new
     mode. A turn that runs outside the sandbox asks about every call until
     it ends, reads and Aitvaras's own and connected tools included, and
-    offers only Allow once and Deny. Allowing a message to another chat there
-    allows that message and connects nothing. Its process ends with the turn, before anything queued or a turn the CLI starts itself runs. The
+    offers only Allow once and Deny. A message to another chat needs the two
+    to be connected, so its card offers that; the turn's next message still
+    asks. Its process ends with the turn, before anything queued or a turn the CLI starts itself runs. The
     header says "Outside the sandbox" for as long as that is true.
   - After a crash, a usage limit or a restart the chosen mode stays.
   A message that waits for its handover card (over budget, below) was sent

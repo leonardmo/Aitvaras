@@ -3589,6 +3589,17 @@ mod conversations {
     use uuid::Uuid;
 
     async fn call(peer: &Peer, source: ChatId, input: Value, approve: Option<bool>) -> CallResult {
+        call_in(peer, source, input, approve, None).await
+    }
+
+    /// `chat_mode`: as the gateway makes the call, in the chat's own mode.
+    async fn call_in(
+        peer: &Peer,
+        source: ChatId,
+        input: Value,
+        approve: Option<bool>,
+        chat_mode: Option<Mode>,
+    ) -> CallResult {
         let spec = LaunchSpec::new(peer.dir.path(), Profile::default_home("default"));
         let (_tx, state) = tokio::sync::watch::channel(CallState {
             mode: Mode::FullAccess,
@@ -3606,8 +3617,8 @@ mod conversations {
             tool: tool.definition().name.clone(),
             project: launch.project,
             input,
-            chat_mode: false,
-            mode: Mode::FullAccess,
+            chat_mode: chat_mode.is_some(),
+            mode: chat_mode.unwrap_or(Mode::FullAccess),
             provenance: Provenance {
                 chat: Some(source),
                 trigger: Trigger::Agent,
@@ -3669,6 +3680,22 @@ mod conversations {
         eventually("accepted", || !agent.sent().is_empty()).await;
         chat.parse().unwrap()
     }
+    /// Full access ended during a turn outside the sandbox: the message asks,
+    /// and once allowed it goes out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_message_from_a_turn_left_outside_asks_and_goes_out() {
+        let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        let (a, b) = (chat(&mac).await, chat(&server).await);
+        mac.core
+            .engine()
+            .set_full_access(a, Some(aitvaras_policy::FullAccess::LeftOutside));
+        for text in ["Hi", "Connected by now, and it still asks"] {
+            let input = json!({ "chat": b, "kind": "info", "text": text });
+            let sent = call_in(&mac, a, input, Some(false), Some(Mode::Ask)).await;
+            assert!(status(&mac, a, queued(sent)).is_some());
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn conversation_retries_until_receipt_and_quotes_the_body() {
         let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
