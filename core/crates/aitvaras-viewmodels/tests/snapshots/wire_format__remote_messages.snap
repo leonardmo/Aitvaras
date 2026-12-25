@@ -252,6 +252,21 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "setFullAccess",
+      "chat": "c",
+      "open": true
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "endFullAccess",
+      "chat": "c"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "setChatModel",
       "chat": "c",
       "model": "big-1",
