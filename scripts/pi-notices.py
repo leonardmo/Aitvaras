@@ -192,6 +192,14 @@ def parts(text):
     return found + ([([], body)] if re.search(r"\w", body) else [])
 
 
+# The GitHub repositories of what Bun's list links to elsewhere.
+ON_GITHUB = {
+    "https://boringssl.googlesource.com/boringssl/": "google/boringssl",
+    "https://crates.io/crates/oxc-toml": "oxc-project/oxc-toml",
+    "https://crates.io/crates/sort-package-json": "oxc-project/sort-package-json",
+}
+
+
 def main():
     pin = json.loads(PIN.read_text())
     version, repo = pin["version"], pin["repository"]
@@ -218,6 +226,11 @@ def main():
         wanted[f"{project.lower()} (in Bun)"] = (github, project)
     for name in re.findall(r"https://npmjs\.com/package/([\w@/.-]+)", bun):
         wanted[f"{name} (in Bun)"] = (npm, name, "latest")
+    for link in re.findall(r"https://(?!github\.com/|npmjs\.com/)[^\s)>]+", bun):
+        project = next((to for start, to in ON_GITHUB.items() if link.startswith(start)), None)
+        if not project:
+            sys.exit(f"Bun's list has a link this script doesn't know: {link}")
+        wanted[f"{project} (in Bun)"] = (github, project)
 
     def fetch(item):
         title, (get, *arguments) = item

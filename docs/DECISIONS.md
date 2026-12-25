@@ -1285,7 +1285,8 @@ background process, or a job that runs on a schedule or a trigger.
     (pull) show "update available" with the command instead. Pi, which
     ships with it, comes with the same archive. A server that lacks it,
     because an older version installed the update, gets it from the signed
-    release of its own version, on the same schedule as the update check.
+    release of its own version where "Update on its own" is on, as a part
+    of `device.update` in the activity log, or else with its next update.
   - **Mac:** Sparkle. Every release is signed with one stable identity, so
     the permissions macOS gave the app survive updates: a self-signed
     certificate until there is a Developer ID, then the Developer ID with

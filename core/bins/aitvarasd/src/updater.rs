@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use aitvaras_agents::pi_release::bundled_with;
+use aitvaras_agents::pi_release::{self, bundled_with};
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_peer::{UPDATE_TOOL, UpdateStatus};
 use async_trait::async_trait;
@@ -51,6 +51,18 @@ impl Updater {
         exe: PathBuf,
         restart: mpsc::Sender<Restart>,
     ) -> Arc<Self> {
+        Self::of_version(kind, key, feed, exe, restart, crate::VERSION)
+    }
+
+    /// [`Self::new`] for a given running version (tests).
+    pub fn of_version(
+        kind: InstallKind,
+        key: Option<UpdateKey>,
+        feed: Feed,
+        exe: PathBuf,
+        restart: mpsc::Sender<Restart>,
+        running: &str,
+    ) -> Arc<Self> {
         let status = if key.is_none() && kind == InstallKind::Archive {
             UpdateStatus::Unsupported {
                 reason: UpdateError::NoKey.to_string(),
@@ -63,7 +75,7 @@ impl Updater {
             key,
             feed,
             exe,
-            running: crate::VERSION.to_owned(),
+            running: running.to_owned(),
             status: Mutex::new(status),
             busy: tokio::sync::Mutex::new(None),
             restart,
@@ -108,11 +120,6 @@ impl Updater {
     /// Adds the Pi this version ships with if it isn't here
     /// ([`update::install_pi`]). Says whether it did.
     pub async fn complete(&self) -> Result<bool, UpdateError> {
-        self.complete_as(&self.running).await
-    }
-
-    /// [`Self::complete`] for a given running version (tests).
-    pub async fn complete_as(&self, running: &str) -> Result<bool, UpdateError> {
         // Without the lock an update is running, and it brings its own.
         let Ok(installed) = self.busy.try_lock() else {
             return Ok(false);
@@ -120,18 +127,18 @@ impl Updater {
         let Some(key) = &self.key else {
             return Ok(false);
         };
-        // Between releases (0.2.0+7) there is no release of its own.
-        let released = !running.contains('+');
-        if installed.is_some()
-            || !released
-            || !self.installs_itself()
-            || bundled_with(&self.exe).is_some()
-        {
+        if installed.is_some() || !self.lacks_pi() {
             return Ok(false);
         }
         let client = update::http_client(&self.feed)?;
-        update::install_pi(&client, &self.feed, key, running, &self.exe).await?;
+        update::install_pi(&client, &self.feed, key, &self.running, &self.exe).await?;
         Ok(true)
+    }
+
+    /// Whether the Pi this version ships with is missing and can be added: a
+    /// build between releases (0.2.0+7) has no release to take it from.
+    pub fn lacks_pi(&self) -> bool {
+        self.installs_itself() && !self.running.contains('+') && bundled_with(&self.exe).is_none()
     }
 
     async fn run_update(&self, restart: Restart) -> Result<String, UpdateError> {
@@ -214,6 +221,58 @@ impl Tool for UpdateTool {
                 tracing::warn!(error = %e, "update failed");
                 Err(ToolError::Failed(e.to_string()))
             }
+        }
+    }
+}
+
+/// The rest of an update that a version from before Pi installed: adds the
+/// Pi the running version ships with. Part of `device.update` for the
+/// policy, so only the user's "Update on its own" lets it run without a card.
+#[derive(Debug)]
+pub struct AddPiTool {
+    updater: Arc<Updater>,
+    definition: ToolDefinition,
+}
+
+impl AddPiTool {
+    pub fn new(updater: Arc<Updater>) -> Arc<Self> {
+        Arc::new(AddPiTool {
+            updater,
+            definition: ToolDefinition {
+                name: UPDATE_TOOL.to_owned(),
+                title: "Finish updating this device".to_owned(),
+                description: "Adds the Pi that comes with the running version.".to_owned(),
+                risk: Risk::Confirmable,
+                input_schema: serde_json::json!({"type": "object", "properties": {}}),
+                annotations: None,
+                always_asks: false,
+            },
+        })
+    }
+}
+
+#[async_trait]
+impl Tool for AddPiTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &serde_json::Value) -> String {
+        format!(
+            "Add Pi {} from the release of aitvarasd {}",
+            pi_release::version(),
+            self.updater.running
+        )
+    }
+
+    async fn run(&self, _input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        match self.updater.complete().await {
+            Ok(true) => Ok(ToolOutput {
+                summary: format!("Added Pi {}", pi_release::version()),
+                detail: None,
+            }),
+            Ok(false) => Err(ToolError::Failed("Pi couldn't be added now".into())),
+            Err(e) => Err(ToolError::Failed(e.to_string())),
         }
     }
 }

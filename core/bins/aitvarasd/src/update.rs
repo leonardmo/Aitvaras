@@ -27,8 +27,8 @@
 //! server's swap fails, the old helper is put back. Leftover temporary
 //! files, and the Pi of another version, are removed on the next start.
 //!
-//! An archive without Pi, or with one that doesn't start here, still
-//! updates: Pi only runs local models, and an update may fix something
+//! An archive without Pi, or with one that can't be put in place or doesn't
+//! start here, still updates: Pi only runs local models, and an update may fix something
 //! that can't wait. [`install_pi`] adds a Pi that is missing.
 
 use std::fs::{self, File, OpenOptions};
@@ -573,8 +573,11 @@ pub fn install_archive(archive: &Path, version: &str, exe: &Path) -> Result<(), 
         extract_entry(archive, ARCHIVE_HELPER, &staged_helper)?;
         check_new_binary(&staged, "version", version)?;
         check_new_binary(&staged_helper, "--version", version)?;
-        if let Some(pi) = extract_pi(archive, exe)? {
-            pi.put_in_place()?;
+        let pi = extract_pi(archive, exe).and_then(|pi| pi.map_or(Ok(()), StagedPi::put_in_place));
+        match pi {
+            // No room, say. The archive itself is as it should be.
+            Err(UpdateError::Io(e)) => tracing::warn!(error = %e, "updating without Pi"),
+            other => other?,
         }
         let had_helper = helper.is_file();
         if had_helper {

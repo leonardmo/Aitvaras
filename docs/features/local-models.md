@@ -307,6 +307,9 @@ run commands as well. So Aitvaras decides what each launch loads:
   the `PATH` or the home folder, so a Pi of the user's is never started.
 - **Signed** like every nested piece of the app: hardened runtime, no
   entitlement. `scripts/mac-pi-check.sh` checks that and that it starts.
+  Without the entitlement for a JIT its own JavaScript runs several times slower.
+  That is accepted: a turn mostly waits for the model, and the live tests
+  run in about the same time.
 - **Licenses:** `pi/NOTICES.txt` beside the pin has Pi's license and those of
   everything compiled into it. `scripts/pi-notices.py` writes it again for a new
   version; the build fails while it is for another one. It lies next to Pi,
@@ -317,7 +320,8 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **It updates with Aitvaras** (D32). The server's updater puts the new Pi next
   to the old one, which goes after the restart. A server that was updated by a
   version from before Pi came along (0.2.0) gets it afterwards, from the signed
-  release of the version it runs. If Pi can't be put in, the server still updates.
+  release of the version it runs, if "Update on its own" is on. Otherwise
+  it comes with the next update. If Pi can't be put in, the server still updates.
 - **New versions of Pi:** a scheduled job sees a new Pi release,
   pins version and hash, and opens a PR. The PR
   runs the gate, loading and offline tests against the new version. A

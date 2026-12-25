@@ -709,53 +709,121 @@ async fn a_server_updated_without_pi_adds_it_from_its_own_release() {
     let feed = FeedServer::start();
     let dir = tempfile::tempdir().expect("dir");
     let exe = installed(dir.path(), RUNNING);
-    let updater = |kind| {
+    let updater = |kind, version| {
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
-        Updater::new(kind, Some(key.public()), feed.feed(), exe.clone(), tx)
+        Updater::of_version(
+            kind,
+            Some(key.public()),
+            feed.feed(),
+            exe.clone(),
+            tx,
+            version,
+        )
     };
     // A build between releases has none of its own to ask for.
-    let archive_install = updater(InstallKind::Archive);
-    let unreleased = archive_install.complete().await;
+    let unreleased = updater(InstallKind::Archive, "9.0.0+7").complete().await;
     assert!(!unreleased.expect("nothing to do"));
     assert_eq!(feed.hits().len(), 0);
+    let archive_install = updater(InstallKind::Archive, OWN);
 
     publish(&feed, &foreign, OWN, with_pi(version()));
-    let err = archive_install
-        .complete_as(OWN)
-        .await
-        .expect_err("foreign key");
+    let err = archive_install.complete().await.expect_err("foreign key");
     assert!(matches!(err, UpdateError::BadSignature), "{err}");
     publish(&feed, &key, OLDER, with_pi(version()));
-    let err = archive_install.complete_as(OWN).await.expect_err("replay");
+    let err = archive_install.complete().await.expect_err("replay");
     assert!(matches!(err, UpdateError::Manifest(_)), "{err}");
     publish(&feed, &key, OWN, with_pi("9.0.0"));
-    let err = archive_install
-        .complete_as(OWN)
-        .await
-        .expect_err("another Pi");
+    let err = archive_install.complete().await.expect_err("another Pi");
     assert!(matches!(err, UpdateError::Archive(_)), "{err}");
     publish(&feed, &key, OWN, with_pi(version()));
     feed.put(
         &format!("download/v{OWN}/{}", file_name(OWN)),
         with_pi("9.0.0"),
     );
-    let err = archive_install.complete_as(OWN).await.expect_err("swapped");
+    let err = archive_install.complete().await.expect_err("swapped");
     assert!(matches!(err, UpdateError::ChecksumMismatch), "{err}");
     assert_eq!(library(dir.path()), Vec::<String>::new());
 
     publish(&feed, &key, OWN, with_pi(version()));
-    let packaged = updater(InstallKind::Deb).complete_as(OWN).await;
+    let packaged = updater(InstallKind::Deb, OWN).complete().await;
     assert!(!packaged.expect("the package manager's business"));
-    assert!(archive_install.complete_as(OWN).await.expect("added"));
+    assert!(archive_install.complete().await.expect("added"));
     assert!(bundled_with(&exe).is_some());
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
     assert_eq!(leftovers(dir.path()), Vec::<String>::new());
     let asked = feed.hits().len();
-    assert!(
-        !archive_install
-            .complete_as(OWN)
-            .await
-            .expect("there already")
-    );
+    assert!(!archive_install.complete().await.expect("there already"));
     assert_eq!(feed.hits().len(), asked);
+}
+
+/// Pi is only added on the user's standing yes, and the activity log says
+/// so. A mere check, or a device kept at its version, installs nothing.
+#[tokio::test]
+async fn a_missing_pi_is_added_only_where_updates_install_on_their_own() {
+    use aitvaras_agents::pi_release::{bundled_with, version};
+    use aitvaras_model::settings::id;
+    use aitvaras_viewmodels::{AgentSource, Core, CoreConfig};
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    let mut entries = binaries();
+    entries.extend(pi_entries(version()));
+    let archive = archive(entries);
+    feed.publish(&key, NEWER, archive.clone());
+    let own = manifest(NEWER, &archive);
+    let at = |name: &str| format!("download/v{NEWER}/{name}");
+    feed.put(&at(SIGNATURE_NAME), key.sign(&own));
+    feed.put(&at(MANIFEST_NAME), own);
+    feed.put(&at(&file_name(NEWER)), archive);
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.agents = AgentSource::Disabled;
+    let core = Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+        .await
+        .expect("core");
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let updater = Updater::of_version(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe.clone(),
+        tx,
+        NEWER,
+    );
+    let logged = || {
+        let db = rusqlite::Connection::open(dir.path().join("core.sqlite")).expect("db");
+        let count = "SELECT count(*) FROM activity WHERE tool = 'device.update'";
+        db.query_row(count, [], |row| row.get::<_, i64>(0))
+            .expect("count")
+    };
+    for (automatic, keep) in [("false", "false"), ("true", "true"), ("true", "false")] {
+        for (setting, on) in [
+            (id::UPDATES_AUTOMATIC, automatic),
+            (id::UPDATES_KEEP_VERSION, keep),
+        ] {
+            let done = core.set_setting(setting, None, Some(on), None).await;
+            done.expect("set");
+        }
+        let tool = UpdateTool::new(updater.clone());
+        aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+        let wanted = automatic == "true" && keep == "false";
+        assert_eq!(bundled_with(&exe).is_some(), wanted, "{automatic} {keep}");
+        assert_eq!(logged(), i64::from(wanted), "{automatic} {keep}");
+    }
+    core.shutdown().await;
+}
+
+/// No room for Pi, or something in its way: the server still updates.
+#[test]
+fn an_update_goes_on_when_pi_cant_be_put_in() {
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    std::fs::write(dir.path().join("lib"), "in the way").expect("write");
+    let path = dir.path().join("a.tar.gz");
+    let mut entries = binaries();
+    entries.extend(pi_entries("9.0.0"));
+    std::fs::write(&path, archive(entries)).expect("write");
+    update::install_archive(&path, NEWER, &exe).expect("it updates");
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
 }
