@@ -307,8 +307,8 @@ run commands as well. So Aitvaras decides what each launch loads:
     later, and the agent learns only that there is no such memory.
   - Only the user can answer, in every mode.
   - Other memories aren't affected, and with web access off nothing is asked.
-  - **Proposal:** when web access is turned on for a chat that already has
-    sensitive memories, the same question comes first. Until yes, its web tools
+  - **Proposal:** when web access is turned on for a chat that is already
+    restricted (below), the same question comes first. Until yes, its web tools
     stay off.
 
 ## Restricted chats
