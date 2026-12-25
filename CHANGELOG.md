@@ -9,6 +9,9 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Pi comes with Aitvaras** on the Mac and the server, as the agent for local
+  models. The Agents page shows its version and its licenses. No chat uses it
+  yet.
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
   It stays connected in the background, so a chat that needs you can say so.

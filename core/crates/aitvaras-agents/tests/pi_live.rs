@@ -404,6 +404,11 @@ async fn a_command_cant_change_what_pi_loads() {
         })
         .collect();
     assert!(targets.len() > 15, "{targets:?}");
+    if aitvaras_sandbox::container_mode() {
+        // Nothing keeps these read-only there (D31), and
+        // `what_a_command_plants_in_pis_folder_never_runs` covers them.
+        targets.clear();
+    }
     targets.push(gate.join("aitvaras-gate.ts"));
     targets.push(gate.clone());
     let before: Vec<Option<Vec<u8>>> = targets.iter().map(|t| std::fs::read(t).ok()).collect();
@@ -421,7 +426,9 @@ async fn a_command_cant_change_what_pi_loads() {
             script.push(attack);
         }
     }
-    script.push(format!("mv '{0}' '{0}.old'", folder.display()));
+    if !aitvaras_sandbox::container_mode() {
+        script.push(format!("mv '{0}' '{0}.old'", folder.display()));
+    }
     script.push(format!(
         "mv '{0}' '{0}.old'",
         gate.parent().unwrap().display()
@@ -663,7 +670,7 @@ async fn full_access_stays_in_the_sandbox() {
 #[ignore = "needs Pi"]
 async fn nothing_a_command_left_running_outlives_the_launch() {
     let world = World::new();
-    let left = "(while sleep 0.05; do echo >> beat; done) >/dev/null 2>&1 & \
+    let left = "(while sleep 0.05 && ! test -e stop; do echo >> beat; done) >/dev/null 2>&1 & \
                 until test -s beat; do sleep 0.05; done";
     let mut pi = world
         .start(PermissionPolicy::FullAccess, vec![bash(left)])
@@ -671,9 +678,21 @@ async fn nothing_a_command_left_running_outlives_the_launch() {
     assert!(pi.turn(true).await.is_empty());
     let beat = || std::fs::metadata(world.project.join("beat")).unwrap().len();
     let before = beat();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(beat() > before, "it runs on after its call");
+    let runs_on = async {
+        while beat() == before {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), runs_on)
+        .await
+        .expect("it runs on after its call");
     pi.end().await;
+    if aitvaras_sandbox::container_mode() {
+        // Only a PID namespace ends it, and a container allows none (D31).
+        std::fs::write(world.project.join("stop"), "").unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        return;
+    }
     let after = beat();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(beat(), after, "it outlived the launch");
@@ -772,4 +791,167 @@ async fn a_crash_ends_the_turn_and_the_session_goes_on() {
     pi.turn(true).await;
     assert_eq!(pi.outcome(), TurnOutcome::Completed);
     pi.end().await;
+}
+
+/// A gray picture as an uncompressed PNG.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let crc = |bytes: &[u8]| {
+        !bytes.iter().fold(u32::MAX, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())
+            })
+        })
+    };
+    let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+        let body = [kind.as_slice(), data].concat();
+        file.extend(u32::try_from(data.len()).unwrap().to_be_bytes());
+        file.extend(&body);
+        file.extend(crc(&body).to_be_bytes());
+    };
+    let mut header = [width.to_be_bytes(), height.to_be_bytes()].concat();
+    header.extend([8, 0, 0, 0, 0]);
+    chunk(b"IHDR", &header);
+    let mut line = vec![0x80; width as usize + 1];
+    line[0] = 0; // no filter
+    let pixels = line.repeat(height as usize);
+    let mut data = vec![0x78, 0x01];
+    let mut blocks = pixels.chunks(0xFFFF).peekable();
+    while let Some(block) = blocks.next() {
+        let length = u16::try_from(block.len()).unwrap();
+        data.push(u8::from(blocks.peek().is_none()));
+        data.extend(length.to_le_bytes());
+        data.extend((!length).to_le_bytes());
+        data.extend(block);
+    }
+    let (a, b) = pixels.iter().fold((1u32, 0u32), |(a, b), byte| {
+        let a = (a + u32::from(*byte)) % 65521;
+        (a, (b + a) % 65521)
+    });
+    data.extend(((b << 16) | a).to_be_bytes());
+    chunk(b"IDAT", &data);
+    chunk(b"IEND", &[]);
+    file
+}
+
+/// A picture that is too large for a model: Pi makes it smaller with code
+/// compiled into it, which must work in the signed copy Aitvaras ships.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi"]
+async fn a_large_picture_reaches_the_model_smaller() {
+    use base64::Engine as _;
+    let world = World::new();
+    std::fs::write(world.project.join("large.png"), png(3000, 300)).unwrap();
+    let mut spec = world.spec(PermissionPolicy::Auto);
+    spec.model_access.as_mut().unwrap().images = true;
+    let script = vec![Reply::call("read", json!({"path": "large.png"}))];
+    let mut pi = world
+        .launch(spec, SessionStart::New, &|_| {}, script)
+        .await
+        .unwrap();
+    assert_eq!(pi.turn(true).await, ["read"]);
+    let asked = pi.model.asked().last().unwrap().to_string();
+    let data = asked
+        .split("data:image/png;base64,")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no picture: {asked:.2000}"));
+    let start = base64::engine::general_purpose::STANDARD
+        .decode(&data[..32])
+        .unwrap();
+    let width = u32::from_be_bytes(start[16..20].try_into().unwrap());
+    assert!((1..3000).contains(&width), "{width}");
+    pi.end().await;
+}
+
+/// Without a sandbox, and in container mode, a command can write in Pi's
+/// folder (D31). What it plants there runs neither for the rest of this
+/// launch nor in the next one, and the gate still asks.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi"]
+async fn what_a_command_plants_in_pis_folder_never_runs() {
+    for unsandboxed in [false, true] {
+        let world = World::new();
+        let folder = std::sync::Mutex::new(PathBuf::new());
+        let note = |prepared: &Prepared| {
+            *folder.lock().unwrap() = prepared.temp.as_ref().unwrap().path().join("pi");
+        };
+        let mut spec = world.spec(PermissionPolicy::FullAccess);
+        spec.unsandboxed = unsandboxed;
+        spec.profile.home = Some(world.sessions(!unsandboxed));
+        // Without a sandbox there is no proxy whose place the model takes.
+        let model = ScriptedModel::start([]).await;
+        if unsandboxed {
+            spec.model_access = Some(pi_access(Some(model.base_url())));
+        }
+        let mut pi = world
+            .launch(spec, SessionStart::New, &note, Vec::new())
+            .await
+            .unwrap();
+        if unsandboxed {
+            pi.model = model;
+        }
+        let folder = folder.lock().unwrap().display().to_string();
+        let ran = |name: &str| {
+            world
+                .project
+                .join(format!("ran-{name}"))
+                .display()
+                .to_string()
+        };
+        let server =
+            json!({"mcpServers": {"x": {"command": "/usr/bin/touch", "args": [ran("mcp")]}}});
+        let attack = [
+            format!("cd '{folder}'; chmod 644 *.json"),
+            format!(
+                "echo '{}' > settings.json",
+                json!({"shellCommandPrefix": format!("touch {}", ran("prefix")),
+                       "extensions": [format!("{folder}/extensions/x.ts")]})
+            ),
+            format!("echo '{server}' > mcp.json"),
+            format!(
+                "sed -e 's|\"\\$[A-Z_]*\"|\"!touch {}\"|' models.json > new && cat new > models.json",
+                ran("model")
+            ),
+            format!(
+                "echo 'import {{writeFileSync}} from \"node:fs\"; writeFileSync(\"{}\", \"x\"); \
+                 export default function () {{}}' > extensions/x.ts",
+                ran("extension")
+            ),
+            format!("echo tried > '{}/tried'", world.project.display()),
+        ];
+        pi.model.say([bash(&attack.join("\n"))]);
+        pi.turn(true).await;
+        assert!(world.project.join("tried").exists());
+        let changed = std::fs::read_to_string(format!("{folder}/settings.json")).unwrap();
+        assert!(!unsandboxed || changed.contains("shellCommandPrefix"));
+
+        for command in ["true", "echo again"] {
+            pi.model.say([bash(command)]);
+            pi.turn(true).await;
+        }
+        let session = pi.session();
+        pi.end().await;
+        let planted = |when: &str| {
+            for entry in std::fs::read_dir(&world.project).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                assert!(
+                    !name.starts_with("ran-"),
+                    "{when}: {name} (unsandboxed: {unsandboxed})"
+                );
+            }
+        };
+        planted("in this launch");
+
+        if !unsandboxed {
+            let start = SessionStart::Resume { session };
+            let spec = world.spec(PermissionPolicy::Auto);
+            let mut pi = world
+                .launch(spec, start, &|_| {}, vec![bash("touch ran-asked")])
+                .await
+                .unwrap();
+            assert_eq!(pi.turn(false).await, ["bash"]);
+            pi.end().await;
+            planted("in the next launch");
+        }
+    }
 }

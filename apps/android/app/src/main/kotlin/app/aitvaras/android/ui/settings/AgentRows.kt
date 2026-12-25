@@ -97,6 +97,9 @@ fun AgentRows(session: Session, device: PairedDevice) {
                 SignInStatus(gitHub.state, gitHub.problem != null, signIns, signIns.isBusy(SignInCli.GIT_HUB, null)) { signIns.start(SignInCli.GIT_HUB, null) }
             }
         }
+        details.pi?.let { pi ->
+            ListRow("Pi", if (pi.found) "Version ${pi.version}. Comes with Aitvaras, for local models." else "Missing from Aitvaras on ${device.row.name}, so local models can't run there.", symbol = R.drawable.sym_extension)
+        }
         ListRow("Add agent", if (details.accounts.isEmpty()) "Chats on ${device.row.name} need one." else "", symbol = R.drawable.sym_add, onClick = { adding = true }) { Next() }
     }
     for (login in details.logins) Box(Modifier.padding(bottom = T.Space.xl)) { SignInCard(session, device, signIns, login) }
