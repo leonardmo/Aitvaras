@@ -249,6 +249,13 @@ pub(crate) struct AppRouter {
     pub(crate) mirrorer: Arc<crate::mirrors::Mirrorer>,
 }
 
+impl AppRouter {
+    /// Whether `from` may use this device now. Nobody can use a phone.
+    async fn may_use(&self, from: DeviceId) -> bool {
+        self.host.is_some() && crate::access::may_use(self.client.store(), from).await
+    }
+}
+
 #[async_trait]
 impl AppHandler for AppRouter {
     async fn handle(
@@ -258,8 +265,9 @@ impl AppHandler for AppRouter {
     ) -> Result<serde_json::Value, String> {
         let message: AppMessage =
             serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
-        if !crate::access::allows(&message)
-            && !crate::access::may_use(self.client.store(), from).await
+        let allows = crate::access::allows(&message);
+        if !allows
+            && !self.may_use(from).await
             && !match self.client.core.upgrade() {
                 Some(core) => core.reports_to_creator(from, &message).await,
                 None => false,
@@ -358,7 +366,15 @@ impl AppHandler for AppRouter {
                 Err(error) => Reply::Failed { error },
             },
             m => match &self.host {
-                Some(host) => host.handle(from, m).await?,
+                Some(host) => {
+                    let reply = host.handle(from, m).await?;
+                    // Taken back while it subscribed: the end of what it
+                    // watches came before this screen.
+                    if !allows && !self.may_use(from).await {
+                        host.forget(&from);
+                    }
+                    reply
+                }
                 None => return Err("this device doesn't serve screens".into()),
             },
         };

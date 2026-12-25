@@ -74,6 +74,7 @@ pub struct PeerServer {
     host: Arc<dyn PeerHost>,
     app: Option<Arc<dyn AppHandler>>,
     join: Option<Arc<dyn JoinHandler>>,
+    usable: bool,
 }
 
 impl fmt::Debug for PeerServer {
@@ -90,6 +91,7 @@ impl PeerServer {
             host,
             app: None,
             join: None,
+            usable: true,
         }
     }
 
@@ -104,6 +106,13 @@ impl PeerServer {
     #[must_use]
     pub fn with_app(mut self, app: Arc<dyn AppHandler>) -> Self {
         self.app = Some(app);
+        self
+    }
+
+    /// With `false` (a phone) no device can use this one, whatever its list
+    /// says (D35).
+    pub fn usable(mut self, usable: bool) -> Self {
+        self.usable = usable;
         self
     }
 
@@ -176,6 +185,9 @@ impl PeerServer {
 
     /// Whether the user lets `from` use this device; unreadable is a no.
     async fn may_use(&self, from: MeshDeviceId) -> bool {
+        if !self.usable {
+            return false;
+        }
         let (store, id) = (self.store.clone(), from.to_hex());
         blocking(move || store.read(|conn| access::may_use(conn, &id)))
             .await

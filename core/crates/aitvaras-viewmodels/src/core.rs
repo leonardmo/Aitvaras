@@ -393,8 +393,9 @@ pub struct MeshSetup {
     /// Whether this device has a screen, where the user can approve other
     /// devices (D9). A server never can.
     pub role: DeviceRole,
-    /// Serve this device's screens and actions to paired devices (the
-    /// server does; the Mac doesn't need to yet, #159).
+    /// The devices that may use this one can (D35): it serves its screens
+    /// and actions, and takes chats, workers and updates. A server and a
+    /// Mac do; a phone can't be used, whatever its list says.
     pub serve_screens: bool,
 }
 
@@ -909,6 +910,7 @@ impl Core {
                 }),
             )
             .with_join(joiner.clone())
+            .usable(setup.serve_screens)
             .with_app(Arc::new(AppRouter {
                 host: host.clone(),
                 client: client.clone(),
@@ -1196,19 +1198,35 @@ impl Core {
     /// A Mac listens only while other devices need to reach it (D9): while
     /// it shows a pairing link, while it waits for the user's OK itself,
     /// while a device that paired here hasn't heard yet whether it is in,
-    /// and as long as none of the user's devices is a server.
+    /// as long as none of the user's devices is a server, and while one
+    /// with a screen may use it (D35): that takes a connection of its own,
+    /// the server passes only synced data on. Once it hears that it was
+    /// removed from the user's devices, nobody needs to reach it.
     async fn listen_if_needed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
         if mesh.joiner.role == DeviceRole::Server || !mesh.network.listens_on_demand() {
             return Ok(());
         }
         let me = mesh.network.local_id().to_hex();
-        let (no_server, to_tell) = self.store.read(move |conn| {
-            let group = accepted::group(conn)?;
+        let usable = mesh.host.is_some();
+        let (no_server, used, to_tell) = self.store.read(move |conn| {
+            let group = if belongs(conn, &me)? {
+                accepted::group(conn)?
+            } else {
+                Vec::new()
+            };
             let mut others = group.iter().filter(|d| d.mesh_id != me).peekable();
             // One that didn't say yet what it is may be a server.
             let no_server =
                 others.peek().is_some() && others.all(|d| d.role == Some(DeviceRole::Screen));
+            // A server that may use it listens itself, so this device
+            // connects to it. One that didn't say yet may be a server.
+            let mut used = false;
+            for device in group.iter().filter(|d| d.mesh_id != me) {
+                used |= usable
+                    && device.role == Some(DeviceRole::Screen)
+                    && aitvaras_store::access::may_use(conn, &device.mesh_id)?;
+            }
             // One that was removed hears nothing from here any more.
             let mut to_tell = false;
             for device in accepted::to_tell(conn)? {
@@ -1217,10 +1235,10 @@ impl Core {
             // While it waits itself: the device it paired with may have
             // dialed in and has no address to dial again.
             let waits = accepted::joining(conn)?.is_some();
-            Ok((no_server, to_tell || waits))
+            Ok((no_server, used, to_tell || waits))
         })?;
         let shows_link = mesh.network.pairing_window().borrow().is_some();
-        let needed = no_server || shows_link || to_tell;
+        let needed = no_server || used || shows_link || to_tell;
         mesh.network
             .set_listening(needed)
             .map_err(|e| CoreError::Invalid {
@@ -1348,11 +1366,13 @@ impl Core {
     /// Starts this device's mesh the way an app does: its identity from the
     /// OS secret store, paired devices from `peers_file`, listening only
     /// while other devices need to reach it (D9), on a port that stays.
+    /// `usable`: the devices that may use this one can (D35); never a phone.
     pub async fn connect_devices(
         self: &Arc<Self>,
         keys: Arc<dyn crate::remote::keys::DeviceKeyStore>,
         peers_file: PathBuf,
         info: Arc<dyn PeerHost>,
+        usable: bool,
     ) -> Result<String, CoreError> {
         use aitvaras_mesh::{QuicConfig, QuicMesh};
         let failed = |e: aitvaras_mesh::MeshError| CoreError::Invalid {
@@ -1391,7 +1411,7 @@ impl Core {
             peers_file,
             info,
             role: DeviceRole::Screen,
-            serve_screens: false,
+            serve_screens: usable,
         })?;
         Ok(me)
     }

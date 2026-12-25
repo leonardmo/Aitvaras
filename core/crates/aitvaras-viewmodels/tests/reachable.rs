@@ -64,6 +64,7 @@ async fn start(name: &'static str, keys: Arc<Keys>, dir: Arc<tempfile::TempDir>)
             keys.clone(),
             dir.path().join("peers.json"),
             Arc::new(Info(name)),
+            true,
         )
         .await
         .unwrap();
