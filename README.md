@@ -9,7 +9,7 @@
 Chat with Claude Code and Codex from native Mac and Android apps.<br>
 Agents run in a sandbox on your Mac or your own server, and your devices sync directly with each other.
 
-[![CI](https://github.com/leonardmo/Aitvaras/actions/workflows/ci.yml/badge.svg)](https://github.com/leonardmo/Aitvaras/actions/workflows/ci.yml)
+[![CI](https://github.com/leonardmo/Aitvaras/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/leonardmo/Aitvaras/actions/workflows/ci.yml)
 ![Core: Rust](https://img.shields.io/badge/core-Rust-B7410E)
 ![Mac: SwiftUI](https://img.shields.io/badge/Mac-SwiftUI-0A84FF)
 ![Android: Jetpack Compose](https://img.shields.io/badge/Android-Jetpack_Compose-3DDC84)
@@ -32,7 +32,8 @@ stops. Leave the desk and nobody answers the question the agent is waiting on.
 Aitvaras gives them one home. A chat can move to an always-on server and keep
 working there, and you can follow it, answer it and approve its actions from
 the Mac or the phone. There is no Aitvaras cloud in between: your chats,
-projects and memory stay on your own devices.
+projects and memory are stored on your own devices, and only the agent you pick
+sends what it works on to its provider.
 
 ## What it does
 
@@ -41,11 +42,12 @@ projects and memory stay on your own devices.
   can switch the agent in the middle of a chat, and the new one gets a
   catch-up.
 - **Work that moves.** Start a chat on the Mac and move it to the server with
-  its files. Every device can keep a copy of every chat, and can carry on from
-  it when the owner is offline.
+  its files. Every device can keep a copy of every chat to read when the owner
+  is offline, and a Mac or server can carry on from its copy.
 - **Approvals that mean something.** In Auto, a reviewer model checks risky
   actions against what you asked for. You get a card only when something needs
-  your decision, and it explains the command in plain words.
+  your decision, and it warns when a command deletes files, sends data out or
+  rewrites git history.
 - **Git built in.** Worktrees, a Changes view, commits, pushes and pull
   requests, all from the chat.
 - **Chats that work together.** Chats in a project see each other's running
@@ -91,7 +93,7 @@ background and tells you when an agent needs you.
     <td width="58%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/android-approval-dark.png">
-        <img src="docs/images/android-approval-light.png" alt="An approval card on Android for a risky command">
+        <img src="docs/images/android-approval-light.png" alt="An approval card on Android for a command that deletes files">
       </picture>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/android-question-dark.png">
@@ -110,21 +112,13 @@ state of every screen. The apps are native and thin: they draw what the core
 describes and send actions back. The server is the same core without a screen.
 
 ```mermaid
-flowchart TB
-    subgraph mac["Mac"]
-        macui["SwiftUI app"] <-->|UniFFI| maccore["Rust core"]
-    end
-    subgraph phone["Android"]
-        phoneui["Compose app"] <-->|UniFFI| phonecore["Rust core"]
-    end
-    subgraph server["Linux server"]
-        daemon["aitvarasd<br/>Rust core, headless"]
-    end
-    maccore <-->|"QUIC + mutual TLS"| daemon
-    phonecore <-->|"QUIC + mutual TLS"| daemon
-    phonecore <-->|"QUIC + mutual TLS"| maccore
-    maccore --> macagents["Claude Code · Codex<br/>sandboxed"]
-    daemon --> serveragents["Claude Code · Codex<br/>sandboxed"]
+flowchart LR
+    phone["<b>Android</b><br/>Compose app<br/>Rust core"]
+    mac["<b>Mac</b><br/>SwiftUI app<br/>Rust core<br/>sandboxed agents"]
+    server["<b>Linux server</b><br/>aitvarasd (Rust core)<br/>sandboxed agents"]
+    phone <-->|"QUIC + mTLS"| mac
+    mac <-->|"QUIC + mTLS"| server
+    phone <-->|"QUIC + mTLS"| server
 ```
 
 A few decisions that shape it:
@@ -157,17 +151,18 @@ the agent behaving well.
 | **Transport** | TLS 1.3 only, pinned Ed25519 device keys and a post-quantum key exchange (X25519MLKEM768). Unknown devices are refused in the handshake. |
 | **Pairing** | A new device needs a yes on a device you already trust, and a separate permission before it can run anything on another one. |
 
-Full access turns the sandbox off for a chat you started. It ends on its own,
-after 60 minutes by default.
+Full access turns the sandbox off, only for a chat you started and only when
+you choose it.
 
 ## Status
 
 Aitvaras is a personal project in active development. The Mac app and the
-server had their first releases in December 2026, and the Android app is new.
+server reached their first versions in December 2026, and the Android app is
+new.
 
 | | |
 | --- | --- |
-| ✅ **Mac app and server** | Chats, git, memory, moving between devices, signed updates |
+| ✅ **Mac app and server** | Chats, git, memory, moving between devices |
 | 🧪 **Android app** | Chats, approvals, memory, projects and settings; not in a release yet |
 | 🚧 **In progress** | Chats on local models |
 | 🔜 **Next** | One chat across all projects, calendars and mail, voice |
