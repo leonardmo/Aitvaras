@@ -19,7 +19,7 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
   (gitignored).
 
 A change to what the user sees starts in the spec and reaches the Android app
-too, or the PR says `Not on Android: #<issue>` (`AGENTS.md`, "One design,
+too, or the PR says `Not on Android:` with the issue, or the spec section that says why (`AGENTS.md`, "One design,
 every app").
 
 ## Commands

@@ -69,8 +69,8 @@ import app.aitvaras.android.ui.chat.title
 import app.aitvaras.tokens.AitvarasTokens as T
 import app.aitvaras.tokens.LocalDarkAppearance
 
-private val SHEET_RADIUS = 36.dp
-private val WELL_RADIUS = 14.dp
+private val SHEET_RADIUS = T.Radius.sheetTouch
+private val WELL_RADIUS = T.Radius.smTouch
 
 /** What a popover or a menu is on the Mac: a sheet that floats near the bottom edge (android.md, "Sheets and dialogs"). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -256,7 +256,7 @@ fun TextDialog(
 /** A question with named buttons, for what can't be undone or needs one answer. */
 @Composable
 fun Ask(title: String?, close: () -> Unit, dismiss: String? = "Cancel", confirm: @Composable () -> Unit, content: @Composable () -> Unit) = AlertDialog(
-    onDismissRequest = close, containerColor = T.Color.Surface.card(), shape = RoundedCornerShape(28.dp), tonalElevation = 0.dp,
+    onDismissRequest = close, containerColor = T.Color.Surface.card(), shape = RoundedCornerShape(T.Radius.dialogTouch), tonalElevation = 0.dp,
     title = title?.let { { Text(it, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold)) } },
     text = content, confirmButton = confirm, dismissButton = dismiss?.let { { AitvarasButton(it, kind = ButtonKind.Plain, onClick = close) } },
 )

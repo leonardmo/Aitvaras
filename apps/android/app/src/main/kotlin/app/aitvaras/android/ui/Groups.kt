@@ -52,7 +52,7 @@ import app.aitvaras.android.ui.chat.hint
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.tokens.AitvarasTokens as T
 
-private val GROUP_RADIUS = 20.dp
+private val GROUP_RADIUS = T.Radius.lgTouch
 
 @Composable
 fun GroupTitle(text: String, modifier: Modifier = Modifier) = Text(

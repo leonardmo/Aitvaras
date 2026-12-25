@@ -12,6 +12,26 @@
     "full": {
       "$value": "999px",
       "$description": "Capsules: chips, gauges, Send, state dots."
+    },
+    "smTouch": {
+      "$value": "14px",
+      "$description": "Phones: buttons, choices, command boxes and other wells. Rounder because a button is 48 dp high there, not 28 pt."
+    },
+    "lgTouch": {
+      "$value": "20px",
+      "$description": "Phones: cards, message bubbles, the groups in Settings, the working pill. Rounder because they stand 12 to 20 dp from a screen with round corners."
+    },
+    "tileTouch": {
+      "$value": "12px",
+      "$description": "Phones: the 40 dp icon tile that leads a card."
+    },
+    "sheetTouch": {
+      "$value": "36px",
+      "$description": "Phones: a bottom sheet, 8 dp from the edges, so its corners follow the screen's."
+    },
+    "dialogTouch": {
+      "$value": "28px",
+      "$description": "Phones: a dialog, as in Android's own."
     }
   },
   "space": {
@@ -74,6 +94,18 @@
     "stepMark": {
       "$value": "12px",
       "$description": "Every mark in the activity step list (done, running, failed, pending) has this size."
+    },
+    "badgeTouch": {
+      "$value": "11px",
+      "$description": "Every state dot on phones, chat glyphs included."
+    },
+    "badgeLargeTouch": {
+      "$value": "16px",
+      "$description": "Phones: the state dot on the 76 dp tile that heads a device's page."
+    },
+    "stepMarkTouch": {
+      "$value": "16px",
+      "$description": "Every mark in the activity step list on phones."
     }
   },
   "control": {

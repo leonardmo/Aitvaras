@@ -255,7 +255,9 @@ run commands as well. So Aitvaras decides what each launch loads:
   card. The folder itself stays writable, because Pi creates a lock in it and
   doesn't answer without one.
 - **Variables** that make Pi or its runtime load code (`PI_`, `BUN_`, `NODE_`
-  and `JITI_`) never reach it, whoever set them.
+  and `JITI_`) never reach it, whoever set them. The launch itself sets one
+  `BUN_` variable, the runtime's limit for a silent model ("The launch's
+  address"), and takes it from every command with a fixed line in front of it.
 - The user's own Pi (`~/.pi`) is never read or changed. `HOME` stays the
   user's, because commands need it for git.
 - **The gate file** is in Aitvaras's own files, where no agent can write. Pi
@@ -432,6 +434,9 @@ Built in the core (#509).
   less context, the request fails with the reason, and nothing is sent. Two
   networks that can't be told from others ("Model servers") count as the same
   here; a model there counts as cloud anyway.
+- **Pi waits as long as the address does.** Its own limit of five silent minutes
+  and its runtime's of about six are off: a chat behind a long answer would lose
+  its place. The address gives up on a server that says nothing for 30 minutes.
 - **A model that isn't loaded is loaded before the launch,** because only then
   its server says how much context it really has. One that was unloaded since is
   loaded and measured again before the next request. Where the server has room
