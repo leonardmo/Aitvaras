@@ -1133,7 +1133,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let propose = async |turn: &str, change: Value| {
+        let propose_in = async |chat: ChatId, project: ProjectId, turn: &str, change: Value| {
             let (_mode, state) = tokio::sync::watch::channel(CallState {
                 mode: Mode::FullAccess,
                 turn: Some(turn.into()),
@@ -1144,6 +1144,8 @@ mod tests {
             let tool = submit.for_launch(&launch).unwrap();
             tool.run(json!({ "changes": [change] })).await
         };
+        let propose =
+            async |turn: &str, change: Value| propose_in(chat, project, turn, change).await;
         for command in [
             "npm test && id",
             "npm test > a",
@@ -1187,6 +1189,36 @@ mod tests {
             }
             assert_eq!(grants(), entries);
         }
+
+        // General's chats have a folder without the user choosing one.
+        let general = ChatId::new(store.ids().as_ref());
+        store
+            .write(move |ctx| {
+                chats::create(
+                    ctx,
+                    &NewChat::by_user(general, ProjectId::GENERAL, "pi", "Test it."),
+                )
+            })
+            .await
+            .unwrap();
+        let change =
+            json!({"kind": "allow_command", "project": ProjectId::GENERAL, "command": "npm test"});
+        propose_in(general, ProjectId::GENERAL, "3", change)
+            .await
+            .unwrap();
+        let card = store
+            .read(move |conn| proposals::waiting(conn, general))
+            .unwrap()
+            .remove(0);
+        core.decide_proposal(&card.id.to_string(), 1, true, vec![])
+            .await
+            .unwrap();
+        let entry = grants()
+            .iter()
+            .filter(|grant| grant.project == ProjectId::GENERAL)
+            .find_map(|grant| aitvaras_model::AllowedCommand::from_tool(&grant.tool))
+            .unwrap();
+        assert!(entry.folder.ends_with("/general"), "{}", entry.folder);
         core.shutdown().await;
     }
 
