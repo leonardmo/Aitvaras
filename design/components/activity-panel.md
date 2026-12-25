@@ -97,7 +97,12 @@ which row the panel is below (`below`).
    - The agent is asked to keep a plan on longer tasks. Aitvaras never invents
      steps: a run without a plan shows no steps and no progress bar.
 4. **Tool bar.** A capsule row; each tool call (or batch, below) adds a 28 pt
-   glass bubble with the tool's symbol at the right end. Its tooltip names the
+   bubble with the tool's symbol at the right end. It keeps the ground its live
+   view had: `surface.terminal` with the symbol in `text.terminal` for a
+   command, `surface.code` with the symbol in the primary text color for
+   everything else, also when the call was too short for a live view. A failed
+   call has the red dot (or a red count) at its corner on either ground. Its
+   tooltip names the
    call ("Terminal: cargo test sync"). When it overflows it scrolls and stays
    pinned to the newest bubble. Empty: "Tool calls land here".
 5. **Stage.** A fixed area: the live view of the current action; between
@@ -154,7 +159,7 @@ summary, a line range) is left out, never guessed.
 
 | Tool | Live view |
 |---|---|
-| Terminal | dark terminal: the command at once; its output when the CLI reports it, sliding the block up (transform) without reflow. Claude Code reports it only when the command ends |
+| Terminal | dark terminal in both appearances (`surface.terminal`, a soft dark gray in light mode; the command in `text.terminalCommand`, its output in `text.terminal`): the command at once; its output when the CLI reports it, sliding the block up (transform) without reflow. Claude Code reports it only when the command ends |
 | Read | file name, line range, the lines read; nothing is highlighted, since no CLI says which line matters |
 | Search | query, match count, matches as file:line |
 | Edit | see below |
@@ -179,8 +184,9 @@ shrinks into its new bubble in **one continuous move** (`activity.liveToToolbar`
   into an oval: it stays a rounded rectangle, becomes a capsule, and lands as a
   28 pt square with 14 pt corners, which is the bubble's circle;
 - its content fades in the first 30% of the move;
-- its own color (dark for a terminal) cross-fades into the bubble's color from
-  10% to 55%;
+- its own color (dark for a terminal) stays, since the bubble has the same one.
+  Only when a batch of different tools lands does it cross-fade into the
+  bubble's color, from 10% to 55%;
 - the bubble's icon fades in from 45%, under the landing view, which then
   dissolves into it;
 - the thinking layer fades back in at once, so the stage is never blank.
@@ -197,7 +203,20 @@ queues animations behind the agent:
   the current view ends, one batch view lists them ("Reading 5 files", the
   names appearing one by one) and lands as **one bubble with a count** per tool.
   Mixed tools in one batch: one view, one bubble per tool, each with its count.
+  A batch of commands only is a dark view, as one command is.
 - The details always list every call individually.
+
+### Once, and only while it is watched
+
+What happened while nobody looked isn't played back. A panel that comes on
+screen (coming back to its chat, scrolling to it, a jump with Find) shows its
+current state at once: the bubbles, the live view, the plan and the sentence
+are simply there. An action or bubble that is new while the chat is on screen
+animates in, once.
+
+While a turn runs, its chat remembers whether the panel is open or the pill,
+also when the user looks at other chats in between. The next turn starts open
+again.
 
 ## Between actions: thinking
 

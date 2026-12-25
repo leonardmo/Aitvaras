@@ -137,6 +137,11 @@ class Session(
     /** What the user put into a card of [chat], by the request that asked. */
     fun cardInputs(chat: String, request: String): CardInputs = cardInputs.getOrPut(chat to request) { CardInputs() }
 
+    private val panelMemories = mutableMapOf<String, PanelMemory>()
+
+    /** How the running turn of [chat] shows its panel, also while the chat is closed. */
+    fun panelMemory(chat: String): PanelMemory = panelMemories.getOrPut(chat) { PanelMemory() }
+
     /** The first message of a chat that isn't started yet. */
     var newDraft by mutableStateOf("")
 

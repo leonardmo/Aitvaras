@@ -15,13 +15,13 @@ public final class OpenChat {
     public let isMirror: Bool
     private var subscription: WindowScreenSubscription?
 
-    init(id: String, place: Place, target: ChatTarget, actions: TranscriptActions, mirror: Bool = false) throws {
+    init(id: String, place: Place, target: ChatTarget, actions: TranscriptActions, panels: PanelMemory, mirror: Bool = false) throws {
         self.id = id
         self.place = place
         self.target = target
         isMirror = mirror
         var requestWindow: (WindowRequest) -> Void = { _ in }
-        transcript = TranscriptListController(request: { requestWindow($0) }, motion: .animated)
+        transcript = TranscriptListController(request: { requestWindow($0) }, motion: .animated, panels: panels)
         transcript.actions = actions
         let feed = PatchFeed<TranscriptPatch> { [weak transcript] in transcript?.apply($0) }
         let window = WindowRequest.tail(rows: TranscriptListController.tailRows)

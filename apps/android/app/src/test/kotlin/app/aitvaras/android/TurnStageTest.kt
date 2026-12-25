@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.TurnStage
 import app.aitvaras.android.session.TurnWords
 import org.junit.Assert.assertEquals
@@ -25,7 +26,7 @@ class TurnStageTest {
     private fun turn(vararg calls: ActivityEntry, phase: TurnPhase = TurnPhase.WORKING, files: Int = 0, narration: String? = null, all: Int = calls.size) =
         TurnActivity(phase, true, emptyList(), calls.toList(), all.toUInt(), files.toUInt(), narration, null, 0uL, null, 0uL)
 
-    private fun stage(first: TurnActivity = turn()) = TurnStage(first) { time }
+    private fun stage(first: TurnActivity = turn()) = TurnStage(first, now = { time })
 
     /** Steps through [ms], as the panel does while something is under way. */
     private fun TurnStage.run(ms: Int) = repeat(ms / 10) {
@@ -83,6 +84,48 @@ class TurnStageTest {
         val stage = stage(turn(call(1, ToolRowState.SUCCEEDED), call(2), phase = TurnPhase.FINISHED))
         assertNull(stage.live)
         assertEquals(2, stage.bubbles.size)
+    }
+
+    @Test
+    fun onlyWhatComesWhileItIsWatchedIsNew() {
+        val stage = stage(turn(call(1, ToolRowState.SUCCEEDED)))
+        assertFalse("it was there from the start", stage.isNew(stage.bubbles[0]))
+        stage.update(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.SUCCEEDED)))
+        while (stage.bubbles.size < 2) stage.run(10)
+        assertTrue(stage.isNew(stage.bubbles[1]))
+        time += 600
+        assertFalse("nobody drew it in time", stage.isNew(stage.bubbles[1]))
+    }
+
+    @Test
+    fun aRunningTurnRemembersHowItWasLeft() {
+        val memory = PanelMemory()
+        val turn = turn(call(1, ToolRowState.SUCCEEDED)).copy(startedMs = 1uL)
+        time = 100
+        val since = TurnStage(turn, memory) { time }.idleSince
+        memory.opened(turn, true)
+        time = 60_000
+        assertEquals(true, memory.isOpen(turn))
+        assertEquals("it still thinks", since, TurnStage(turn, memory) { time }.idleSince)
+        // An earlier turn the user opens says nothing about the running one.
+        memory.opened(turn.copy(phase = TurnPhase.FINISHED, startedMs = 0uL), false)
+        assertEquals(true, memory.isOpen(turn))
+        // Calls came meanwhile: they ended nobody knows when.
+        assertEquals(60_000L, TurnStage(turn.copy(calls = 2u), memory) { time }.idleSince)
+        val next = turn.copy(startedMs = 2uL)
+        assertNull(memory.isOpen(next))
+        TurnStage(next, memory) { time }
+        assertEquals("a new turn starts as the pill", false, memory.isOpen(next))
+    }
+
+    @Test
+    fun aBubbleKeepsItsActionsGround() {
+        val stage = stage()
+        stage.update(turn(call(1, ToolRowState.SUCCEEDED, ActivityKind.TERMINAL), call(2, ToolRowState.SUCCEEDED)))
+        stage.run(10)
+        assertEquals("a mixed batch", false, stage.live?.dark)
+        stage.run(3_000)
+        assertEquals(listOf(true, false), stage.bubbles.map { it.dark })
     }
 
     @Test

@@ -22,13 +22,19 @@ val ToolRowState?.isBad get() = this == ToolRowState.FAILED || this == ToolRowSt
  * panel runs behind the agent calmly: calls that come faster than views open
  * are shown as one batch (activity-panel.md, "Faster than the animation").
  */
-class TurnStage(activity: TurnActivity, private val now: () -> Long = SystemClock::uptimeMillis) {
-    /** A tool's place in the tool bar. */
-    data class Bubble(val id: ULong, val kind: ActivityKind, val name: String, val label: String, val count: Int = 1, val failed: Boolean = false)
+class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelMemory(), private val now: () -> Long = SystemClock::uptimeMillis) {
+    /** A tool's place in the tool bar; [arrived] is when it came, unless it was there from the start. */
+    data class Bubble(
+        val id: ULong, val kind: ActivityKind, val name: String, val label: String, val count: Int = 1, val failed: Boolean = false, val arrived: Long? = null,
+    ) {
+        /** On the terminal's ground, as its live view was. */
+        val dark get() = kind == ActivityKind.TERMINAL
+    }
 
     /** What the stage shows: one call, or several as a batch. */
     data class Live(val calls: List<ActivityEntry>, val opened: Long) {
         val id get() = calls.first().seq
+        val dark get() = calls.all { it.kind == ActivityKind.TERMINAL }
     }
 
     var activity by mutableStateOf(activity)
@@ -41,7 +47,7 @@ class TurnStage(activity: TurnActivity, private val now: () -> Long = SystemCloc
     var landing by mutableStateOf<Live?>(null)
 
     /** Since when no call runs. */
-    var idleSince by mutableStateOf(now())
+    var idleSince by mutableStateOf(memory.idleSince(activity) ?: now())
         private set
     private val seen = mutableSetOf<ULong>()
 
@@ -51,12 +57,14 @@ class TurnStage(activity: TurnActivity, private val now: () -> Long = SystemCloc
     init {
         for (call in activity.entries) if (call.kind != ActivityKind.NARRATION) {
             seen += call.seq
-            if (activity.phase.isActive && call.state == ToolRowState.RUNNING) live = Live(live?.calls.orEmpty() + call, now()) else land(listOf(call))
+            if (activity.phase.isActive && call.state == ToolRowState.RUNNING) live = Live(live?.calls.orEmpty() + call, now()) else land(listOf(call), null)
         }
+        memory.idle(activity, idleSince)
     }
 
     fun update(next: TurnActivity) {
         activity = next
+        memory.idle(next, idleSince)
         val bySeq = next.entries.associateBy { it.seq }
         waiting = waiting.map { (entry, arrived) -> (bySeq[entry.seq] ?: entry) to arrived } +
             next.entries.filter { it.kind != ActivityKind.NARRATION && seen.add(it.seq) }.map { it to now() }
@@ -64,7 +72,7 @@ class TurnStage(activity: TurnActivity, private val now: () -> Long = SystemCloc
         for ((index, bubble) in bubbles.withIndex()) if (!bubble.failed && bySeq[bubble.id]?.state.isBad) bubbles[index] = bubble.copy(failed = true)
         if (!next.phase.isActive) {
             // The turn is over: whatever was still to come only lands.
-            land(live?.calls.orEmpty() + waiting.map { it.first })
+            land(live?.calls.orEmpty() + waiting.map { it.first }, now())
             live = null
             waiting = emptyList()
         }
@@ -78,8 +86,9 @@ class TurnStage(activity: TurnActivity, private val now: () -> Long = SystemCloc
         if (shown != null) {
             if (shown.calls.none { it.state == ToolRowState.RUNNING } && time - shown.opened >= T.Duration.liveMinDwell) {
                 live = null
-                land(shown.calls)
+                land(shown.calls, time)
                 idleSince = time
+                memory.idle(activity, time)
                 landing = shown
             }
         } else if (first != null) {
@@ -87,7 +96,7 @@ class TurnStage(activity: TurnActivity, private val now: () -> Long = SystemCloc
             else if (time - first.second >= T.Duration.iconOnlyBelow) {
                 if (first.first.state != ToolRowState.RUNNING && first.first.detail.isEmpty()) {
                     // Over already, and nothing to see.
-                    land(listOf(first.first))
+                    land(listOf(first.first), time)
                     waiting = emptyList()
                 } else open(time)
             }
@@ -101,11 +110,56 @@ class TurnStage(activity: TurnActivity, private val now: () -> Long = SystemCloc
     }
 
     /** One bubble per tool of a batch, with its count. */
-    private fun land(calls: List<ActivityEntry>) {
+    private fun land(calls: List<ActivityEntry>, arrived: Long?) {
         for (same in calls.groupBy { if (it.kind == ActivityKind.OTHER) it.name else it.kind.name }.values) {
             val first = same.first()
-            bubbles += Bubble(first.seq, first.kind, first.name, TurnWords.label(first), same.size, same.any { it.state.isBad })
+            bubbles += Bubble(first.seq, first.kind, first.name, TurnWords.label(first), same.size, same.any { it.state.isBad }, arrived)
         }
+    }
+
+    /**
+     * Whether [bubble] still animates in. What came while nobody looked at the panel is simply there
+     * (activity-panel.md, "Once, and only while it is watched").
+     */
+    fun isNew(bubble: Bubble) = bubble.arrived != null && now() - bubble.arrived < NEW_FOR
+
+    private companion object {
+        const val NEW_FOR = 500L
+    }
+}
+
+/** How one chat's running turn shows its panel, kept while the chat isn't on screen. */
+class PanelMemory {
+    private var turn: ULong? = null
+    private var open = false
+    private var idle: Pair<UInt, Long>? = null
+
+    /** The core's row numbers are missing for older peers. */
+    private fun key(activity: TurnActivity) = activity.startedMs ?: activity.first
+
+    /** Whether the user left the panel open; null when nobody knows. */
+    fun isOpen(activity: TurnActivity): Boolean? = if (activity.phase.isActive && turn == key(activity)) open else null
+
+    fun opened(activity: TurnActivity, isOpen: Boolean) {
+        if (begins(activity)) open = isOpen
+    }
+
+    /** Since when no call runs. Calls that came since then ended at a time nobody told. */
+    fun idleSince(activity: TurnActivity): Long? = idle?.takeIf { turn == key(activity) && it.first == activity.calls }?.second
+
+    fun idle(activity: TurnActivity, since: Long) {
+        if (begins(activity)) idle = activity.calls to since
+    }
+
+    /** Only a running turn is remembered. Another one starts as the pill again. */
+    private fun begins(activity: TurnActivity): Boolean {
+        if (!activity.phase.isActive) return false
+        if (turn != key(activity)) {
+            turn = key(activity)
+            open = false
+            idle = null
+        }
+        return true
     }
 }
 

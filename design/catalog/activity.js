@@ -276,7 +276,8 @@ function newSlot(panel, ic, label, count) {
   const slots = panel.querySelector('.slots');
   const slot = document.createElement('span');
   slot.className = 'slot';
-  slot.innerHTML = `<span class="bubble" title="${label}">${icon(ic, { size: 14 })}${count ? `<span class="count">${count}</span>` : ''}</span>`;
+  // On the ground its live view had: dark for a command.
+  slot.innerHTML = `<span class="bubble ${ic === tools.terminal.icon ? 'dark' : ''}" title="${label}">${icon(ic, { size: 14 })}${count ? `<span class="count">${count}</span>` : ''}</span>`;
   slots.append(slot);
   slots.parentElement.scrollLeft = slots.parentElement.scrollWidth; // pinned to the newest
   return slot.querySelector('.bubble');
@@ -311,8 +312,8 @@ async function think(panel, lines) {
 // bubble's. All four sides move in evenly and the corner radius grows in real
 // points, so the box never turns into an oval; it ends as a 28 pt square with
 // 14 pt corners, which is the bubble's circle. Meanwhile the content fades, the
-// view's color (dark for a terminal) cross-fades into the bubble's, and the
-// thinking layer is already back beneath it, so the stage is never blank.
+// view's color (dark for a terminal) stays, as the bubble has the same one,
+// and the thinking layer is already back beneath it, so the stage is never blank.
 async function toToolbar(panel, ic, label, count) {
   const stage = panel.querySelector('.stage-live');
   const live = stage.querySelector('.live');
@@ -336,9 +337,6 @@ async function toToolbar(panel, ic, label, count) {
   const content = live.querySelector('.live-content');
   Object.assign(content.style, { position: 'absolute', left: `${from.left - u.left}px`, top: `${from.top - u.top}px`, width: `${from.width}px`, height: `${from.height}px` });
   ghost.append(content);
-  const tint = document.createElement('div');
-  tint.className = 'ghost-tint';
-  ghost.append(tint);
   panel.append(ghost);
   live.remove();
 
@@ -346,7 +344,6 @@ async function toToolbar(panel, ic, label, count) {
   const off = motionOff();
   const move = animate(ghost, [{ clipPath: inset(from, r0) }, { clipPath: inset(to, to.height / 2) }], { spring: 'glide' });
   content.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.3, easing: 'ease-out', fill: 'both' });
-  tint.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.45, delay: off ? 0 : t.duration * 0.1, easing: 'ease-in-out', fill: 'both' });
   // The bubble's icon fades in under the landing ghost; the ghost then
   // dissolves into it.
   setTimeout(() => { bubble.style.opacity = ''; animate(bubble, [{ opacity: 0 }, { opacity: 1 }], { duration: 'fast', easing: 'out' }); }, off ? 0 : t.duration * 0.45);

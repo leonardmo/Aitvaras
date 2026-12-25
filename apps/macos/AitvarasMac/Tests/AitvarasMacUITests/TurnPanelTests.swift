@@ -74,6 +74,75 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertEqual(model.title(at: time), "Stopped")
     }
 
+    // MARK: Once, and only while it is watched
+
+    func testWhatWasThereIsNotNewAndWhatComesIsOnce() {
+        let model = model(working([call(1, .succeeded), call(2, .running)]))
+        XCTAssertEqual(model.bubbles.count, 1)
+        XCTAssertFalse(model.isNew(model.bubbles[0].arrived), "it was there from the start")
+        XCTAssertNotNil(model.live)
+        XCTAssertFalse(model.isNew(model.live?.arrived))
+        model.update(working([call(1, .succeeded), call(2, .succeeded), call(3, .succeeded)]))
+        after(2, model)
+        XCTAssertTrue(model.isNew(model.bubbles[1].arrived))
+        after(0.6, model)
+        XCTAssertFalse(model.isNew(model.bubbles[1].arrived), "nobody drew it in time")
+        XCTAssertTrue(model.isNew(model.bubbles[2].arrived), "it came just now")
+    }
+
+    func testARunningTurnRemembersHowItWasLeft() {
+        let memory = PanelMemory()
+        var turn = working([call(1, .succeeded)])
+        func open() -> TurnPanelModel { TurnPanelModel(turn, memory: memory, clock: { self.time }, automatic: false) }
+        let first = open()
+        first.toggle()
+        let since = first.idleSince
+        time.addTimeInterval(60)
+        XCTAssertFalse(open().isOpen)
+        XCTAssertEqual(open().idleSince, since, "it still thinks")
+        // Calls came meanwhile: they ended nobody knows when.
+        turn = working([call(1, .succeeded), call(2, .succeeded)])
+        XCTAssertFalse(open().isOpen)
+        XCTAssertEqual(open().idleSince, time)
+        // The next turn is another one.
+        turn.startedMs = 1_700_000_050_000
+        XCTAssertTrue(open().isOpen)
+    }
+
+    func testATurnThatEndsIsForgotten() {
+        let memory = PanelMemory()
+        let turn = working([])
+        let model = TurnPanelModel(turn, memory: memory, clock: { self.time }, automatic: false)
+        model.toggle()
+        model.update(GallerySample.activity(.finished, entries: [], narration: nil))
+        XCTAssertNil(memory.panel(of: turn))
+    }
+
+    /// A pill nobody closed opens once the turn has a panel, also when that
+    /// came while the user looked elsewhere.
+    func testATurnThatWasTooSmallOpensLater() {
+        let memory = PanelMemory()
+        var turn = working([])
+        turn.panel = false
+        XCTAssertFalse(TurnPanelModel(turn, memory: memory, clock: { self.time }, automatic: false).isOpen)
+        turn.panel = true
+        XCTAssertTrue(TurnPanelModel(turn, memory: memory, clock: { self.time }, automatic: false).isOpen)
+    }
+
+    // MARK: Ground
+
+    func testABubbleKeepsItsActionsGround() {
+        let model = model(working([]))
+        model.update(working([call(1, .succeeded, detail: "ok"), GallerySample.call(2, .read, "Read", "a.rs")]))
+        after(0.1, model)
+        XCTAssertEqual(model.live?.dark, false, "a mixed batch")
+        after(2, model)
+        XCTAssertEqual(model.bubbles.map(\.dark), [true, false])
+        model.update(working([call(1, .succeeded), call(3, .running), call(4, .running)]))
+        after(0.1, model)
+        XCTAssertEqual(model.live?.dark, true, "commands only")
+    }
+
     // MARK: Is it really working?
 
     private func stuck(_ kind: StuckKind, _ note: String? = nil) -> TurnActivity {

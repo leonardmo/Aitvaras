@@ -66,7 +66,7 @@ object AitvarasMotion {
             val liveOpacity = Track(Value.Number(0f), Value.Number(1f), 80, Drive.Curve(AitvarasTokens.Duration.slow, AitvarasTokens.Easing.out))
             val liveOffsetY = Track(Value.Number(14f), Value.Number(0f), 0, Drive.Spring(AitvarasTokens.Spring.calm))
         }
-        /** One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color cross-fades into the bubble's and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once. */
+        /** One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color stays (or cross-fades into the bubble's, when a batch of different tools lands) and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once. */
         object LiveToToolbar {
             /** the outline itself shrinks and moves: no scale, so no oval. Web: an animated clip over the area spanning both frames; SwiftUI and Compose: the shape's frame */
             val liveFrame = Track(null, Value.Named("toolbar.slot.bubble"), 0, Drive.Spring(AitvarasTokens.Spring.glide))
@@ -74,7 +74,7 @@ object AitvarasMotion {
             val liveCornerRadius = Track(null, Value.Named("full"), 0, Drive.Spring(AitvarasTokens.Spring.glide))
             /** over the first 30% of glide */
             val liveContentOpacity = Track(null, Value.Number(0f), 0, Drive.Curve(AitvarasTokens.Duration.standard, AitvarasTokens.Easing.out))
-            /** the bubble's color over the view's own color */
+            /** the bubble's color over the view's own color; the same one unless a batch of different tools lands */
             val liveTintOpacity = Track(Value.Number(0f), Value.Number(1f), 74, Drive.Curve(AitvarasTokens.Duration.standard, AitvarasTokens.Easing.inOut))
             val toolbarSlotBubbleOpacity = Track(Value.Number(0f), Value.Number(1f), 333, Drive.Curve(AitvarasTokens.Duration.fast, AitvarasTokens.Easing.out))
             val liveOpacity = Track(null, Value.Number(0f), 740, Drive.Curve(AitvarasTokens.Duration.fast, AitvarasTokens.Easing.out))
