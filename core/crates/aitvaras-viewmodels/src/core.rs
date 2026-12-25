@@ -1198,8 +1198,8 @@ impl Core {
     /// while a device that paired here hasn't heard yet whether it is in,
     /// as long as none of the user's devices is a server, and while one
     /// with a screen may use it (D35): that takes a connection of its own,
-    /// the server passes only synced data on. One that was removed from the
-    /// user's devices is reached by nobody.
+    /// the server passes only synced data on. Once it hears that it was
+    /// removed from the user's devices, nobody needs to reach it.
     async fn listen_if_needed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
         if mesh.joiner.role == DeviceRole::Server || !mesh.network.listens_on_demand() {

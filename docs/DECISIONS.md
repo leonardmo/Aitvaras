@@ -286,7 +286,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     trusted before the upgrade, claim then to have a screen. It can tell
     another device that it was removed without removing it: that device
     then shows "Removed" and its own removals stay on it, while every other
-    device still lists it. Pairing it again brings it back.
+    device still lists it. A Mac told so also stops listening, so the
+    others can't use it. Pairing it again brings it back.
 - **No discovery.** Addresses come from the pairing link, a manual entry or
   the user's VPN, and paired devices tell each other new addresses over the
   mesh. Nothing announces Aitvaras or a device name to the network, not on
@@ -1372,7 +1373,8 @@ background process, or a job that runs on a schedule or a trigger.
 - **It opens the device.** A Mac with such a yes listens for connections, also
   when the user has a server (D9), on the addresses chosen in "Reachable on".
   Only paired devices get past the handshake. Beside a server and without any
-  yes it stays shut, and so does one that was removed from the user's devices.
+  yes it stays shut, and so does one that was removed from the user's devices,
+  once it hears of it.
 - **Who can switch it on:** the user at the device itself (`aitvarasd allow
   <device id>` on a server), or on another device with a screen, after Touch
   ID or the password there. A device can do it for itself only if there was

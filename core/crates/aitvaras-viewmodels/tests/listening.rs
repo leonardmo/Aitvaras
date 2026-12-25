@@ -121,7 +121,8 @@ impl Mac {
 }
 
 async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    // By itself a device looks at the others once a minute.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "never: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -245,7 +246,13 @@ async fn a_mac_that_a_device_may_use_listens_beside_a_server() {
     eventually("it listens", || !used.addrs(&used).is_empty()).await;
     assert!(answers(&used).await);
     // Only that one can have connected: it doesn't listen itself.
-    eventually("the other one connects", || has_garden(&user)).await;
+    // As when its app comes to the front; by itself it looks once a minute.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while !has_garden(&user) {
+        assert!(tokio::time::Instant::now() < deadline, "it never connects");
+        user.core.look_for_devices().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(user.addrs(&user).is_empty(), "nobody may use that one");
 
     // After a restart too.
@@ -554,16 +561,29 @@ async fn the_users_port_and_addresses_apply() {
             .set_setting(setting, None, Some(&value), None)
             .await
     };
-    let held = std::net::UdpSocket::bind(("::", 0)).unwrap();
-    let free = held.local_addr().unwrap().port();
-    drop(held);
     for bad in ["80", "70000", "-1", "\"x\""] {
         let refused = set(&first, id::NETWORK_PORT, bad.into()).await;
         assert!(refused.is_err(), "{bad}");
     }
-    set(&first, id::NETWORK_PORT, free.to_string())
-        .await
-        .unwrap();
+    // Another test may take a free port before this Mac does: then the next.
+    let free = 'free: loop {
+        let held = std::net::UdpSocket::bind(("::", 0)).unwrap();
+        let free = held.local_addr().unwrap().port();
+        drop(held);
+        set(&first, id::NETWORK_PORT, free.to_string())
+            .await
+            .unwrap();
+        loop {
+            let view = first.core.network().await.unwrap().unwrap();
+            if view.port == free {
+                break 'free free;
+            }
+            if view.problem.is_some_and(|p| p.contains(&free.to_string())) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
     eventually("the second hears of the port", || {
         let told = second.addrs(&first);
         !told.is_empty() && told.iter().all(|a| a.port() == free)
