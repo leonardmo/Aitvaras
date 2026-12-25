@@ -257,7 +257,7 @@ run commands as well. So Aitvaras decides what each launch loads:
   - inside and outside the sandbox a chat has separate sessions. Switching
     uses the catch-up, and Pi never opens a session outside that a sandboxed
     turn could write;
-  - a deleted or moved chat takes its sessions here with it.
+  - a deleted or moved chat takes its sessions here with it;
   - before Pi opens one, Aitvaras checks that it names the chat's folder.
     If not, the chat starts a new session with the catch-up;
   - the transcript is Aitvaras's own record, never this file.
