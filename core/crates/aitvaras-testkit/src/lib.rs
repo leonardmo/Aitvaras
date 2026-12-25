@@ -9,6 +9,8 @@
 //! - [`scenario`]: scripted sessions shared by the recorder and the tests.
 //! - [`record`] and `aitvaras-record`: re-recording fixtures from the
 //!   installed CLIs into sanitized files.
+//! - [`scripted_model`]: an OpenAI-compatible server that answers by a
+//!   script, for agents on local models.
 //! - [`tracker`] and `aitvaras-fake-tracker`: a fake MCP server with a
 //!   browser sign-in.
 //!
@@ -22,6 +24,7 @@ pub mod record;
 pub mod replay;
 pub mod sanitize;
 pub mod scenario;
+pub mod scripted_model;
 pub mod sink;
 pub mod tracker;
 
@@ -29,4 +32,5 @@ pub use agent::FakeAgent;
 pub use fakes::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
 pub use fixture::{Entry, Fixture};
 pub use replay::{End, Replay};
+pub use scripted_model::{Reply, ScriptedModel};
 pub use sink::Sink;

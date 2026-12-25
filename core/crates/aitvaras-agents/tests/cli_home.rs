@@ -354,6 +354,7 @@ async fn every_agent_process_starts_from_a_clean_home() {
         cwd: home.dir.path().to_owned(),
         env: home.env(),
         sandbox: None,
+        pi: None,
     };
     home.plant();
     let transport = ProcessTransport::spawn(&spec).unwrap();

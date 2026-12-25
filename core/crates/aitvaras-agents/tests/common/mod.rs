@@ -8,8 +8,9 @@ use std::sync::Arc;
 use aitvaras_agents::claude::ClaudeAdapter;
 use aitvaras_agents::codex::CodexAdapter;
 use aitvaras_agents::launch::{LaunchSpec, Profile};
+use aitvaras_agents::pi::PiAdapter;
 use aitvaras_agents::{Agent, AgentEvent, AgentKind, PermissionPolicy, SessionStart};
-use aitvaras_testkit::record::CODEX_MODEL;
+use aitvaras_testkit::record::{CODEX_MODEL, meta_name, pi_access};
 use aitvaras_testkit::scenario::{self, PROJECT, Run, Scenario};
 use aitvaras_testkit::{End, Fixture, Replay};
 use serde_json::{Value, json};
@@ -19,6 +20,13 @@ pub fn codex_spec(policy: PermissionPolicy) -> LaunchSpec {
     spec.policy = policy;
     spec.model = Some(CODEX_MODEL.into());
     spec.effort = Some("low".into());
+    spec
+}
+
+pub fn pi_spec(policy: PermissionPolicy) -> LaunchSpec {
+    let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+    spec.policy = policy;
+    spec.model_access = Some(pi_access(None));
     spec
 }
 
@@ -52,6 +60,7 @@ fn build(
                 .with_policy(policy),
         ),
         AgentKind::Codex => Box::new(CodexAdapter::new(transport, codex_spec(policy))),
+        AgentKind::Pi => Box::new(PiAdapter::new(transport, pi_spec(policy))),
     }
 }
 
@@ -64,11 +73,7 @@ pub async fn replay_scenario(kind: AgentKind, name: &str) -> Run {
 }
 
 pub async fn replay_with(kind: AgentKind, name: &str, scenario: &Scenario) -> Run {
-    let agent_dir = match kind {
-        AgentKind::Claude => "claude",
-        AgentKind::Codex => "codex",
-    };
-    let fixture = Fixture::named(agent_dir, name);
+    let fixture = Fixture::named(meta_name(kind), name);
     replay_fixture(kind, &fixture, scenario).await
 }
 
