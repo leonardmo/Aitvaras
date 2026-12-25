@@ -8,6 +8,14 @@
 - [ ] `make app` (if `App/` or `project.yml` changed)
 - [ ] Isolated-profile run (if behavior is visible), see `docs/TESTING.md`, "Isolated profiles"
 
+## Design
+
+<!-- Only for changes to an app's UI, a component spec or the catalog (AGENTS.md, "One design, every app"); otherwise delete this section. When an app or the spec is left out, write the line that applies, outside this comment:
+Not on Android: #123 (or the reason; also: Not on Mac)
+Spec unchanged: the reason
+No visible change: what it is (covers both)
+-->
+
 ## Review
 
 <!-- Copy both lines from the review-pr report (full SHA): the first after every round, the second once no Must fix is open. After a new round, delete the old `Reviewed up to` line. CI reads the last of each: same commit, no Must fix open, and `critical` where the review-pr skill requires it. -->
