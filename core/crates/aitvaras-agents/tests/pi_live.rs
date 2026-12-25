@@ -967,7 +967,7 @@ async fn what_a_command_plants_in_pis_folder_never_runs() {
         pi.turn(true).await;
         assert!(world.project.join("tried").exists());
         let changed = std::fs::read_to_string(format!("{folder}/settings.json")).unwrap();
-        assert!(!unsandboxed || changed.contains("shellCommandPrefix"));
+        assert!(!unsandboxed || changed.contains("ran-prefix"));
 
         for command in ["true", "echo again"] {
             pi.model.say([bash(command)]);
