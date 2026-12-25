@@ -26,8 +26,8 @@ issues from that app that are still wanted.
       session that can't be resumed is replaced by a fresh one with a full
       handover (not built yet: #351). A backend that left without a
       session starts fresh on the whole chat.
-    - A chat that has received a sensitive memory isn't handed to a cloud model
-      ([local-models.md](local-models.md), "Web access").
+    - A restricted chat (it received a sensitive memory) isn't handed to a
+      cloud model ([local-models.md](local-models.md), "Restricted chats").
     - The handover holds user messages and answers in full and one line per
       tool call ("Edited src/a.rs", "Ran cargo test: failed"); tool output
       and thinking stay out. **Budget:** a quarter of the new model's
@@ -782,8 +782,8 @@ files. This includes idle chats and eligible copies of offline chats.
 Archived chats and older mirrors with unknown archive status require
 `includeArchived` on both search and read. In
 General, access is off until the user enables it in Settings > Chats.
-Agents on cloud models don't get chats that have received a sensitive memory
-([local-models.md](local-models.md), "Web access").
+Agents on cloud models don't get restricted chats, which received a sensitive
+memory ([local-models.md](local-models.md), "Restricted chats").
 
 The agent-facing part of the shared SQLite FTS5 index covers titles, accepted
 user messages, final assistant messages and selected native tool calls.

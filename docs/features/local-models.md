@@ -49,7 +49,7 @@ Aitvaras's own agent interface sets the features, not a harness's protocol.
 | `AGENTS.md` | native, nested too | native, nested too | the project's and the folders above it | core for nested ones (#289) |
 | MCP through the gateway | yes | yes | yes | |
 | Memory, titles, project tools | gateway | gateway | gateway | |
-| Sensitive memories | hidden | hidden | **allowed** (D20), see "Web access" | core |
+| Sensitive memories | hidden | hidden | **allowed** (D20), see "Web access" and "Restricted chats" | core |
 | Background commands, wake-ups | native | generic | generic | core |
 | Live command output | generic | native | native | |
 | Effort | yes | yes | only where the model has thinking levels | model access |
@@ -307,17 +307,32 @@ run commands as well. So Aitvaras decides what each launch loads:
     there is no such memory.
   - Only the user can answer, in every mode.
   - Other memories aren't affected, and with web access off nothing is asked.
-  - **A chat that has received a sensitive memory stays with local models,**
-    with or without web access, because its messages may repeat it (D20).
-    **Proposal** for how:
-    - a cloud model can't be picked there; the app offers a new chat without a
-      handover;
-    - agents on cloud models don't find or read it in the project (its title
-      included), and get no messages from it;
-    - titles, summaries and the reviewer use a local model for it;
-    - only the user can lift this, after a warning.
-
-    Not covered: what the agent writes into the project's files or commits.
   - **Proposal:** when web access is turned on for a chat that already has
     sensitive memories, the same question comes first. Until yes, its web tools
     stay off.
+
+## Restricted chats
+
+A chat that has received a sensitive memory may repeat it in any message, title
+or summary. Sensitive memories never reach a cloud model (D20), so neither does
+such a chat. It is **restricted**, with or without web access.
+
+**The rule:** no text of a restricted chat reaches a model that counts as cloud,
+whichever way it would get there. **Proposal** for how:
+
+- **Its own model:** a cloud model can't be picked there. The app offers a new
+  chat without a handover.
+- **Every agent on a cloud model** is kept out, in the project and in the
+  Aitvaras chat: lists, search, reading, messages from it and briefs. The agent
+  sees only that there is a hidden chat.
+- **Jobs about it** (title, summary, reviewer, memory) use a local model.
+- **It passes on.** A chat that gets text of a restricted one is restricted
+  too: Continue Here, a fork, a Move, reading it, a message or a brief from it. If
+  that chat has web access and no yes yet, the user is asked the same question
+  first; without a yes it gets nothing.
+- **The mark travels** with the chat to its mirrors and copies, and a device that
+  can't apply it doesn't get them.
+- **Only the user** can lift it for a chat, after a warning.
+
+Not covered: what the agent writes into the project's files, commits, or a
+memory it doesn't flag as sensitive.

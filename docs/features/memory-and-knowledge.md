@@ -79,7 +79,7 @@ searching.
 - **A local chat with web access** starts without them, like a cloud one, and
   asks the user once per chat when it needs one
   ([local-models.md](local-models.md), "Web access"). A chat that has received
-  one stays with local models.
+  one is restricted to local models (same page, "Restricted chats").
 - **Only the user** can take the flag off, at any time.
 
 ### Staying small

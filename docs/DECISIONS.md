@@ -364,7 +364,8 @@ format (UUIDv7) and ownership and version fields from the start.
 - **Aitvaras's transcript is the only record of a chat.** An agent's native
   session files are used to resume and fork, never to fill in or correct the
   transcript.
-- A chat can switch provider at any time. The next Send carries a bounded,
+- A chat can switch provider at any time, except a restricted one to a cloud
+  model (D20). The next Send carries a bounded,
   acknowledged catch-up of what the new provider missed.
 
 → [features/chat.md](features/chat.md), [features/devices-and-sync.md](features/devices-and-sync.md)
@@ -1113,8 +1114,10 @@ user's own files and is never copied into memory.
 - **Sensitive memories** are saved but restricted to local models, unless
   the user lifts it. A chat with a local model and web access starts without
   them and asks the user once when it needs them, because one could end up in
-  a search or an address. A chat that has received one stays with local
-  models, because its messages may repeat it.
+  a search or an address. A chat that has received one, or text
+  from such a chat, is restricted: nothing of it reaches a cloud model, the
+  Aitvaras chat included, until the user lifts it
+  ([features/local-models.md](features/local-models.md), "Restricted chats").
 - **Synced** through the op log (D8), the same on every device. Search
   indexes are rebuilt locally on each one.
 

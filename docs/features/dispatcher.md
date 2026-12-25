@@ -38,7 +38,10 @@ Read-only, across everything:
   switches on "may go to the cloud" for that scope. It's off by default.
 - Otherwise the model sees a placeholder such as "3 mails hidden, switch to
   a local model to include them".
-- Projects, chats and automations are always visible.
+- Projects, chats and automations are always visible, except chats that
+  received a sensitive memory. A cloud model sees only "1 chat hidden, switch
+  to a local model to include it"
+  ([local-models.md](local-models.md), "Restricted chats").
 
 ## What it may do
 
