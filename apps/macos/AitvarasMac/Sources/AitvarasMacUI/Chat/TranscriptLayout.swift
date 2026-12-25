@@ -328,7 +328,7 @@ enum TranscriptLayouts {
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {
-        case .user(let message, let accepted, let attachments):
+        case .user(let message, let accepted, let attachments, let intoTurn):
             var parts: [RowLayout.Part] = []
             if !attachments.isEmpty {
                 let tiles = attachments.map { AttachmentTileModel($0, owner: actions.attachmentsOwner) }
@@ -336,6 +336,9 @@ enum TranscriptLayouts {
             }
             if !message.isEmpty || attachments.isEmpty {
                 parts.append(.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary)))
+            }
+            if intoTurn {
+                parts.append(.text(RowStyle.caption("Delivered", color: text.tertiary)))
             }
             return RowLayout(
                 style: .bubble,

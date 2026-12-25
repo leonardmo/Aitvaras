@@ -11553,6 +11553,10 @@ public struct QueuedMessage: Equatable, Hashable {
      * Delete works on it.
      */
     public var undelivered: Bool
+    /**
+     * For the running turn: the agent gets it at its next step.
+     */
+    public var intoTurn: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11568,12 +11572,16 @@ public struct QueuedMessage: Equatable, Hashable {
          * Kept on this device, but it won't go out any more: the device that
          * runs the chat answered that the chat's project was deleted. Only
          * Delete works on it.
-         */undelivered: Bool = false) {
+         */undelivered: Bool = false, 
+        /**
+         * For the running turn: the agent gets it at its next step.
+         */intoTurn: Bool = false) {
         self.id = id
         self.text = text
         self.held = held
         self.waitingOn = waitingOn
         self.undelivered = undelivered
+        self.intoTurn = intoTurn
     }
 
     
@@ -11596,7 +11604,8 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
                 text: FfiConverterString.read(from: &buf), 
                 held: FfiConverterBool.read(from: &buf), 
                 waitingOn: FfiConverterOptionString.read(from: &buf), 
-                undelivered: FfiConverterBool.read(from: &buf)
+                undelivered: FfiConverterBool.read(from: &buf), 
+                intoTurn: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -11606,6 +11615,7 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
         FfiConverterBool.write(value.held, into: &buf)
         FfiConverterOptionString.write(value.waitingOn, into: &buf)
         FfiConverterBool.write(value.undelivered, into: &buf)
+        FfiConverterBool.write(value.intoTurn, into: &buf)
     }
 }
 
@@ -12415,6 +12425,11 @@ public struct TranscriptLive: Equatable, Hashable {
     public var queuePaused: Bool
     public var automationPaused: Bool
     /**
+     * The running turn takes a message without stopping. An older peer says
+     * no: there it waits for the turn's end.
+     */
+    public var takesMessages: Bool
+    /**
      * What the stopped row offers, while there is one.
      */
     public var stop: StopActions?
@@ -12461,6 +12476,10 @@ public struct TranscriptLive: Equatable, Hashable {
          * message, Send now, Continue or Retry resumes it.
          */queuePaused: Bool = false, automationPaused: Bool = false, 
         /**
+         * The running turn takes a message without stopping. An older peer says
+         * no: there it waits for the turn's end.
+         */takesMessages: Bool = false, 
+        /**
          * What the stopped row offers, while there is one.
          */stop: StopActions?, 
         /**
@@ -12490,6 +12509,7 @@ public struct TranscriptLive: Equatable, Hashable {
         self.proposals = proposals
         self.queuePaused = queuePaused
         self.automationPaused = automationPaused
+        self.takesMessages = takesMessages
         self.stop = stop
         self.nextWakeupMs = nextWakeupMs
         self.reviewing = reviewing
@@ -12521,6 +12541,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 proposals: FfiConverterSequenceTypeProposalView.read(from: &buf), 
                 queuePaused: FfiConverterBool.read(from: &buf), 
                 automationPaused: FfiConverterBool.read(from: &buf), 
+                takesMessages: FfiConverterBool.read(from: &buf), 
                 stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
                 nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
                 reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf), 
@@ -12538,6 +12559,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterSequenceTypeProposalView.write(value.proposals, into: &buf)
         FfiConverterBool.write(value.queuePaused, into: &buf)
         FfiConverterBool.write(value.automationPaused, into: &buf)
+        FfiConverterBool.write(value.takesMessages, into: &buf)
         FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
         FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
         FfiConverterSequenceTypeToolReviewView.write(value.reviewing, into: &buf)
@@ -18901,6 +18923,93 @@ public func FfiConverterTypeReviewStage_lift(_ buf: RustBuffer) throws -> Review
 
 
 /**
+ * What a message does while a turn runs; without one, it starts a turn.
+ */
+
+public enum SendTiming: Equatable, Hashable {
+    
+    /**
+     * The agent gets it at its next step, without stopping. One that can't
+     * gets it after the turn.
+     */
+    case intoTurn
+    /**
+     * "Send after this turn".
+     */
+    case afterTurn
+    /**
+     * "Stop and send". Kept for a device that is offline, it stops nothing
+     * once it arrives.
+     */
+    case stopTurn
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SendTiming: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSendTiming: FfiConverterRustBuffer {
+    typealias SwiftType = SendTiming
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SendTiming {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .intoTurn
+        
+        case 2: return .afterTurn
+        
+        case 3: return .stopTurn
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SendTiming, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .intoTurn:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .afterTurn:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .stopTurn:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSendTiming_lift(_ buf: RustBuffer) throws -> SendTiming {
+    return try FfiConverterTypeSendTiming.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSendTiming_lower(_ value: SendTiming) -> RustBuffer {
+    return FfiConverterTypeSendTiming.lower(value)
+}
+
+
+
+/**
  * The control a row shows, with what it offers.
  */
 
@@ -20054,7 +20163,10 @@ public enum TranscriptItem: Equatable, Hashable {
     /**
      * The user's message. `accepted` turns true once the agent took it.
      */
-    case user(text: String, accepted: Bool, attachments: [AttachmentView]
+    case user(text: String, accepted: Bool, attachments: [AttachmentView], 
+        /**
+         * Sent into a running turn, and read there ("Delivered").
+         */intoTurn: Bool = false
     )
     /**
      * The agent's answer, or a progress note between tool calls
@@ -20181,7 +20293,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .user(text: try FfiConverterString.read(from: &buf), accepted: try FfiConverterBool.read(from: &buf), attachments: try FfiConverterSequenceTypeAttachmentView.read(from: &buf)
+        case 1: return .user(text: try FfiConverterString.read(from: &buf), accepted: try FfiConverterBool.read(from: &buf), attachments: try FfiConverterSequenceTypeAttachmentView.read(from: &buf), intoTurn: try FfiConverterBool.read(from: &buf)
         )
         
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
@@ -20219,11 +20331,12 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         switch value {
         
         
-        case let .user(text,accepted,attachments):
+        case let .user(text,accepted,attachments,intoTurn):
             writeInt(&buf, Int32(1))
             FfiConverterString.write(text, into: &buf)
             FfiConverterBool.write(accepted, into: &buf)
             FfiConverterSequenceTypeAttachmentView.write(attachments, into: &buf)
+            FfiConverterBool.write(intoTurn, into: &buf)
             
         
         case let .assistant(answer,commentary):

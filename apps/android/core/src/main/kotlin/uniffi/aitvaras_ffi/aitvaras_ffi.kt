@@ -121,6 +121,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeProposalToolChoice
 import uniffi.aitvaras_viewmodels.FfiConverterTypePullRequestDraft
 import uniffi.aitvaras_viewmodels.FfiConverterTypeQuestionAnswer
 import uniffi.aitvaras_viewmodels.FfiConverterTypeReturnedMessage
+import uniffi.aitvaras_viewmodels.FfiConverterTypeSendTiming
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsSearchHit
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSignInCli
@@ -168,6 +169,7 @@ import uniffi.aitvaras_viewmodels.ProposalToolChoice
 import uniffi.aitvaras_viewmodels.PullRequestDraft
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 import uniffi.aitvaras_viewmodels.ReturnedMessage
+import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
 import uniffi.aitvaras_viewmodels.SignInCli
@@ -238,6 +240,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProposalToolChoice
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPullRequestDraft
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferQuestionAnswer
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferReturnedMessage
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSendTiming
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsSearchHit
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSignInCli
@@ -1699,7 +1702,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`attachments`: RustBuffer.ByValue,
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`attachments`: RustBuffer.ByValue,`timing`: RustBufferSendTiming.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_agent(`ptr`: Long,`chatId`: RustBuffer.ByValue,`agent`: RustBufferChatAgent.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,
     ): Long
@@ -1929,7 +1932,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_send_message(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`attachments`: RustBuffer.ByValue,
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`attachments`: RustBuffer.ByValue,`timing`: RustBufferSendTiming.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_access(`ptr`: Long,`device`: RustBuffer.ByValue,`allowed`: Byte,
     ): Long
@@ -2382,7 +2385,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() and 0xFFFF) != 5336) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message_with() and 0xFFFF) != 17619) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message_with() and 0xFFFF) != 5079) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_agent() and 0xFFFF) != 64523) {
@@ -2670,7 +2673,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_send_message() and 0xFFFF) != 24716) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with() and 0xFFFF) != 15078) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with() and 0xFFFF) != 49997) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_access() and 0xFFFF) != 5957) {
@@ -3949,9 +3952,9 @@ public interface AitvarasCoreInterface {
     
     /**
      * Sends a message with staged attachments; the text may be empty
-     * when there are some. A busy chat queues the message and its files.
+     * when there are some. `timing` says what it does while a turn runs.
      */
-    suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>)
+    suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>, `timing`: SendTiming)
     
     /**
      * Switches the chat to another agent from its next turn, with a
@@ -6449,11 +6452,11 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     
     /**
      * Sends a message with staged attachments; the text may be empty
-     * when there are some. A busy chat queues the message and its files.
+     * when there are some. `timing` says what it does while a turn runs.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>) {
+    override suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>, `timing`: SendTiming) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(
@@ -6462,6 +6465,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         FfiConverterString.lower(`chatId`),
         FfiConverterString.lower(`text`),
         FfiConverterSequenceString.lower(`attachments`),
+        FfiConverterTypeSendTiming.lower(`timing`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -9963,7 +9967,7 @@ public interface RemoteCoreInterface {
     
     suspend fun `sendMessage`(`chatId`: kotlin.String, `text`: kotlin.String)
     
-    suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>)
+    suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>, `timing`: SendTiming)
     
     /**
      * Lets `device` use that device, or no longer (D35). Ask for the
@@ -10916,7 +10920,7 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>) {
+    override suspend fun `sendMessageWith`(`chatId`: kotlin.String, `text`: kotlin.String, `attachments`: List<kotlin.String>, `timing`: SendTiming) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(
@@ -10925,6 +10929,7 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         FfiConverterString.lower(`chatId`),
         FfiConverterString.lower(`text`),
         FfiConverterSequenceString.lower(`attachments`),
+        FfiConverterTypeSendTiming.lower(`timing`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -12956,6 +12961,8 @@ object OpenExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Open
             }
         )
 }
+
+
 
 
 
