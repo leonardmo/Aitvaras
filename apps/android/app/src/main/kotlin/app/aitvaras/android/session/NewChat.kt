@@ -142,7 +142,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
                     session.leaveNewChat()
                     session.open(target, id)
                 }
-                session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode)
+                // No time limit is for this chat alone.
+                session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
             } finally {
                 session.startingChat = false
             }

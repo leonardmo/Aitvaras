@@ -542,7 +542,8 @@ format (UUIDv7) and ownership and version fields from the start.
   - **Out of Full access**, by the user or by the clock, a turn that already
     runs outside the sandbox asks about **every** call that reaches Aitvaras,
     reads included, whatever the new mode: Auto counts on a sandbox this turn
-    doesn't have. No grant covers these calls. The process ends with the
+    doesn't have. That covers Aitvaras's own and connected tools as well. No
+    grant covers these calls and none is given there. The process ends with the
     turn. What it started before keeps running until then, and Claude Code
     reads files in the project folder without asking, as in every mode.
     Stopping the turn ends all of it sooner.

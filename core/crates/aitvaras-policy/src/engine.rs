@@ -82,6 +82,9 @@ pub enum DecisionError {
     /// never creates a grant (D33).
     #[error("the reviewer stopped this call, so it can only be allowed once")]
     NoGrantForBlock,
+    /// No grant covers the call, so none is stored for it.
+    #[error("this call can only be allowed once")]
+    OnceOnly,
     #[error("Choose an explicit conversation permission on an updated device")]
     WrongScope,
     #[error(transparent)]
@@ -101,13 +104,17 @@ enum Decision {
     FullAccess,
 }
 
-/// How long a chat's Full access lasts.
+/// A chat's Full access, or what is left of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullAccess {
     /// Until this time (unix ms).
     Until(u64),
     /// Until the user turns it off.
     Open,
+    /// It is over, but the running turn's process still works outside the
+    /// sandbox: until it ends every call asks, reads too, and no grant and
+    /// no review counts.
+    LeftOutside,
 }
 
 /// A call that waits for its decision or its card's answer.
@@ -240,11 +247,30 @@ impl Engine {
         }
     }
 
+    /// Whether the calls of `chat` come from a turn outside the sandbox that
+    /// isn't in Full access any more: then reads ask too. A time limit that
+    /// is over counts until the chat's service has said what follows it.
+    fn left_outside(&self, chat: ChatId) -> bool {
+        let _waiters = self.lock_waiters();
+        let known = self
+            .full_access
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&chat)
+            .copied()
+            .flatten();
+        match known {
+            Some(FullAccess::LeftOutside) => true,
+            Some(FullAccess::Until(_)) => !self.holds(known),
+            Some(FullAccess::Open) | None => false,
+        }
+    }
+
     fn holds(&self, access: Option<FullAccess>) -> bool {
         match access {
             Some(FullAccess::Until(end)) => self.store.now_ms() < end,
             Some(FullAccess::Open) => true,
-            None => false,
+            Some(FullAccess::LeftOutside) | None => false,
         }
     }
 
@@ -277,6 +303,7 @@ impl Engine {
         match known {
             Some(access) if self.holds(access) => (Mode::FullAccess, false),
             Some(_) if mode == Mode::FullAccess => (Mode::Ask, true),
+            Some(Some(FullAccess::LeftOutside)) => (mode, true),
             _ => (mode, false),
         }
     }
@@ -455,7 +482,10 @@ impl Engine {
         // Only shown and logged; no decision below reads them (D30).
         let warnings = tool.warnings(&call.input);
 
-        if !definition.risk.is_effect() && !definition.always_asks {
+        let left_outside = !scoped_grant
+            && call.chat_mode
+            && provenance.chat.is_some_and(|chat| self.left_outside(chat));
+        if !definition.risk.is_effect() && !definition.always_asks && !left_outside {
             // Reads run and aren't logged as effects. A chat's reads are
             // counted per turn and tool instead, so the log stays small
             // (D14).
@@ -509,7 +539,7 @@ impl Engine {
             asks_in_full_access
         } else {
             // What the caller itself has a scope for runs in every mode.
-            definition.always_asks || (stricter && !scoped_grant)
+            definition.always_asks || ((stricter || left_outside) && !scoped_grant)
         };
 
         let hash = definition.hash();
@@ -555,28 +585,30 @@ impl Engine {
         }
         // The reviewer, where the rule uses its verdict (D33).
         let mut blocked = (mode == Mode::Auto).then(|| tool.unreviewed()).flatten();
-        let review = match reviewer.filter(|_| reviews(mode, definition.risk, always_asks)) {
-            None => Review::NotReviewed,
-            Some(reviewer) => tokio::select! {
-                biased;
-                // No card exists yet, so only Full access, a stop or the
-                // engine going away gets here.
-                answer = &mut receiver => match answer {
-                    Ok(Decision::FullAccess) => {
-                        released = true;
-                        Review::NotReviewed
-                    }
-                    _ => return Ok(self.finish_stopped(guard).await),
+        // A released call isn't reviewed: its answer is taken already.
+        let review =
+            match reviewer.filter(|_| !released && reviews(mode, definition.risk, always_asks)) {
+                None => Review::NotReviewed,
+                Some(reviewer) => tokio::select! {
+                    biased;
+                    // No card exists yet, so only Full access, a stop or the
+                    // engine going away gets here.
+                    answer = &mut receiver => match answer {
+                        Ok(Decision::FullAccess) => {
+                            released = true;
+                            Review::NotReviewed
+                        }
+                        _ => return Ok(self.finish_stopped(guard).await),
+                    },
+                    verdict = reviewer.review() => match verdict {
+                        ReviewVerdict::Allow => Review::Allowed,
+                        ReviewVerdict::Block { reason } => {
+                            blocked = Some(reason);
+                            Review::Blocked
+                        }
+                    },
                 },
-                verdict = reviewer.review() => match verdict {
-                    ReviewVerdict::Allow => Review::Allowed,
-                    ReviewVerdict::Block { reason } => {
-                        blocked = Some(reason);
-                        Review::Blocked
-                    }
-                },
-            },
-        };
+            };
         let verdict = if released {
             Verdict::Run(DecidedBy::FullAccess)
         } else {
@@ -584,7 +616,7 @@ impl Engine {
                 mode,
                 definition.risk,
                 granted || connected,
-                always_asks && !connected,
+                always_asks && (!connected || stricter || left_outside),
                 review,
             )
         };
@@ -614,6 +646,7 @@ impl Engine {
                     detail: serde_json::to_string_pretty(&call.input).unwrap_or_default(),
                     warnings,
                     blocked,
+                    once_only: stricter || left_outside,
                     provenance,
                     created_ms: self.store.now_ms(),
                     state: CardState::Pending,
@@ -818,6 +851,9 @@ impl Engine {
                 }
                 if scope == ApprovalScope::Project && current.blocked.is_some() {
                     return Ok(Err(DecisionError::NoGrantForBlock));
+                }
+                if scope == ApprovalScope::Project && current.once_only {
+                    return Ok(Err(DecisionError::OnceOnly));
                 }
                 match approvals::decide(ctx, card, &CardState::Approved { scope })? {
                     Decide::Decided(card) => {

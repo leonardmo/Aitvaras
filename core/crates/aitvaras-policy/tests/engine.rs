@@ -1461,8 +1461,8 @@ async fn full_access_racing_a_stop_or_a_denial_has_one_winner() {
 }
 
 /// A change prepared while Full access was on that arrives after it ended
-/// asks, and the project's grant doesn't cover it. A read runs, as in every
-/// mode.
+/// asks, and the project's grant doesn't cover it. A read runs, unless the
+/// turn may still be outside the sandbox.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_full_access_call_asks() {
     let tool = FakeTool::new("files.write", Risk::ReversibleWrite);
@@ -1477,7 +1477,11 @@ async fn a_late_full_access_call_asks() {
         .await
         .unwrap();
     first.await.unwrap().unwrap();
-    for access in [None, Some(FullAccess::Until(0))] {
+    for access in [
+        None,
+        Some(FullAccess::Until(0)),
+        Some(FullAccess::LeftOutside),
+    ] {
         s.engine.set_full_access(chat, access);
         let late = |name| s.spawn(s.invocation(), s.in_chat(name, chat, Mode::FullAccess));
         let change = late("files.write");
@@ -1487,7 +1491,20 @@ async fn a_late_full_access_call_asks() {
             change.await.unwrap().unwrap(),
             CallResult::Denied { .. }
         ));
-        late("files.read").await.unwrap().unwrap();
+        let reads = late("files.read");
+        if access.is_some() {
+            let card = s.pending_card().await;
+            assert!(card.once_only);
+            assert!(matches!(
+                s.engine.approve(card.id, ApprovalScope::Project).await,
+                Err(DecisionError::OnceOnly)
+            ));
+            s.engine
+                .approve(card.id, ApprovalScope::Once)
+                .await
+                .unwrap();
+        }
+        reads.await.unwrap().unwrap();
     }
-    assert_eq!((tool.runs(), read.runs()), (1, 2));
+    assert_eq!((tool.runs(), read.runs()), (1, 3));
 }

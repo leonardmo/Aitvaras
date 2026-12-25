@@ -5,6 +5,9 @@
 -- full_access_until_ms be NULL in a Full access chat that hasn't ended.
 ALTER TABLE chats ADD COLUMN full_access_open INTEGER NOT NULL DEFAULT 0;
 
+-- 1: no grant covers this card's call, so it offers only Allow once.
+ALTER TABLE approvals ADD COLUMN once_only INTEGER NOT NULL DEFAULT 0;
+
 -- No mode waits for a turn's end any more. A waiting Ask or Auto was the
 -- user's choice to have less running alone, so it applies now; a waiting
 -- Full access never survived a restart.

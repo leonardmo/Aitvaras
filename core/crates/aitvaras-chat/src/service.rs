@@ -342,6 +342,8 @@ struct LiveMode {
     /// Full access counts only before this time.
     until: Option<u64>,
     after: Mode,
+    /// The chat's next process runs inside the sandbox.
+    sandboxed: bool,
 }
 
 impl LiveMode {
@@ -351,6 +353,7 @@ impl LiveMode {
             until: (record.mode == Mode::FullAccess && !record.full_access_open)
                 .then(|| record.full_access_until_ms.unwrap_or(0)),
             after: record.mode_after_full_access(),
+            sandboxed: record.sandboxed(),
         }
     }
 
@@ -536,6 +539,17 @@ impl Session {
             snapshot.thinking.clear();
         }
         snapshot
+    }
+
+    /// The mode its calls are decided in now. A turn left outside the
+    /// sandbox is never in Full access, also when the user has picked that
+    /// for the agent that comes next.
+    fn call_mode(&self, now_ms: u64) -> Mode {
+        let live = *lock(&self.mode);
+        if live.mode == Mode::FullAccess && live.sandboxed && self.runs_outside() {
+            return live.after;
+        }
+        live.at(now_ms)
     }
 
     /// The running agent has no sandbox.
@@ -2057,15 +2071,25 @@ impl ChatService {
     /// user where Full access wouldn't have asked them.
     fn follow_mode(&self, session: &Session, record: &ChatRecord) {
         *lock(&session.mode) = LiveMode::of(record);
-        session.set_tool_mode(record.mode);
-        let access = (record.mode == Mode::FullAccess).then(|| {
-            if record.full_access_open {
-                FullAccess::Open
-            } else {
-                FullAccess::Until(record.full_access_until_ms.unwrap_or(0))
-            }
-        });
-        self.engine.set_full_access(record.id, access);
+        self.apply_mode(session);
+    }
+
+    /// Tells the gateway and the policy what the chat's calls run under:
+    /// again with every new process, and once one has ended.
+    fn apply_mode(&self, session: &Session) {
+        // Held to the end, so two of these can't finish in each other's
+        // place.
+        let live = lock(&session.mode);
+        let full = live.mode == Mode::FullAccess;
+        let left = live.sandboxed && session.runs_outside();
+        session.set_tool_mode(if left && full { live.after } else { live.mode });
+        let access = match live.until {
+            _ if left => Some(FullAccess::LeftOutside),
+            _ if !full => None,
+            Some(until) => Some(FullAccess::Until(until)),
+            None => Some(FullAccess::Open),
+        };
+        self.engine.set_full_access(session.chat, access);
     }
 
     /// Whether the chat's agent works inside Aitvaras's sandbox now, and
@@ -2640,6 +2664,7 @@ impl ChatService {
         drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
         *lock(&session.launched) = None;
+        self.apply_mode(session);
         if let Some(agent) = agent {
             agent.shutdown().await;
         }
@@ -2667,7 +2692,10 @@ impl ChatService {
         // The mode as it is now: the user may have changed it since the turn
         // began.
         let current = self.record(session.chat).await.ok();
-        let mode = LaunchMode::of(current.as_ref().unwrap_or(record), self.web_access().await);
+        let mut mode = LaunchMode::of(current.as_ref().unwrap_or(record), self.web_access().await);
+        // A turn sent in a sandboxed mode runs inside, whatever was picked
+        // since.
+        mode.leaves_sandbox &= !record.sandboxed();
         let turn = session
             .state
             .lock()
@@ -2743,10 +2771,10 @@ impl ChatService {
         *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
-        // It changed while the agent started: its calls follow the change,
-        // and the header says where this process runs.
+        // The mode may have changed while the agent started: its calls
+        // follow the change, and the header says where this process runs.
+        self.apply_mode(session);
         if let Ok(now) = self.record(session.chat).await {
-            session.set_tool_mode(now.mode);
             if self.sandbox(&now).1.is_some() {
                 self.store.announce(Change::Chats);
             }
@@ -2995,7 +3023,7 @@ impl ChatService {
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
-        let mode = lock(&session.mode).at(self.store.now_ms());
+        let mode = session.call_mode(self.store.now_ms());
         if let AgentEvent::InputAccepted { input }
         | AgentEvent::Message {
             role: aitvaras_agents::Role::User,

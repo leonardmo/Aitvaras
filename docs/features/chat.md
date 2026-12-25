@@ -291,8 +291,8 @@ issues from that app that are still wanted.
     runs outside it where Full access does.
   - **Out of Full access during a turn:** the next call is judged by the new
     mode. A turn that runs outside the sandbox asks about every call until
-    it ends, reads included, and offers only Allow once and Deny. Its process ends with the
-    turn, before anything queued or a turn the CLI starts itself runs. The
+    it ends, reads and Aitvaras's own and connected tools included, and
+    offers only Allow once and Deny. Its process ends with the turn, before anything queued or a turn the CLI starts itself runs. The
     header says "Outside the sandbox" for as long as that is true.
   - After a crash, a usage limit or a restart the chosen mode stays.
   A message that waits for its handover card (over budget, below) was sent
@@ -395,7 +395,8 @@ issues from that app that are still wanted.
   - **Without a time limit** it goes on until the user turns it off, also
     after the app or server restarts and in turns the chat starts itself.
     It holds for this chat only: the project doesn't remember it for new
-    chats, and a Move doesn't take it along. The composer says "Full access,
+    chats, nor the hour it had before (new chats start in the mode this
+    chat goes back to), and a Move doesn't take it along. The composer says "Full access,
     no time limit" with a button that ends it, and the chat has a mark in the
     sidebar. Switching between Pi and another agent ends it like any Full
     access.

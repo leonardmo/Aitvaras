@@ -345,15 +345,15 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
         ],
     )?;
     if mode == Mode::FullAccess {
-        let back = match crate::settings::value(
+        // The mode the project's new chats start in otherwise.
+        let usual = start_mode(ctx.conn(), chat.project, &chat.agent)?;
+        let fixed = crate::settings::value(
             ctx.conn(),
             aitvaras_model::settings::id::PROJECT_MODE,
             Some(chat.project),
-        )?
-        .as_str()
-        .and_then(Mode::parse)
-        {
-            Some(Mode::Ask) => Mode::Ask,
+        )?;
+        let back = match (usual, fixed.as_str().and_then(Mode::parse)) {
+            (Mode::Ask, _) | (Mode::FullAccess, Some(Mode::Ask)) => Mode::Ask,
             _ => Mode::Auto,
         };
         start_full_access(ctx, chat.id, back)?;
@@ -576,26 +576,37 @@ pub fn start_mode(conn: &Connection, project: ProjectId, agent: &str) -> Result<
     if let Some(fixed) = crate::settings::fixed_mode(conn, project)? {
         return Ok(fixed);
     }
-    let last: Option<String> = conn
-        .query_row(
-            "SELECT mode FROM project_pi_modes WHERE project = ?1",
-            params![project.as_bytes().as_slice()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(last.as_deref().and_then(Mode::parse).unwrap_or(Mode::Ask))
+    Ok(last_mode_for(conn, project, agent)?.unwrap_or(Mode::Ask))
 }
 
-/// The last mode the user chose in the project on this device, if any.
-pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, StoreError> {
+fn modes_table(agent: &str) -> &'static str {
+    if is_pi(agent) {
+        "project_pi_modes"
+    } else {
+        "project_modes"
+    }
+}
+
+/// The last mode the user chose in the project for a chat on `agent`.
+fn last_mode_for(
+    conn: &Connection,
+    project: ProjectId,
+    agent: &str,
+) -> Result<Option<Mode>, StoreError> {
+    let table = modes_table(agent);
     let text: Option<String> = conn
         .query_row(
-            "SELECT mode FROM project_modes WHERE project = ?1",
+            &format!("SELECT mode FROM {table} WHERE project = ?1"),
             params![project.as_bytes().as_slice()],
             |row| row.get(0),
         )
         .optional()?;
     Ok(text.as_deref().and_then(Mode::parse))
+}
+
+/// The last mode the user chose in the project on this device, if any.
+pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, StoreError> {
+    last_mode_for(conn, project, "")
 }
 
 /// The user chose `mode` for a chat. New chats in the chat's project start
@@ -613,8 +624,9 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
 /// turn it off. In a chat already in Full access only its end changes:
 /// what it was chosen for, and whether Pi left the sandbox, stay.
 ///
-/// Without a limit it is for this chat alone, so the project doesn't
-/// remember it for new ones.
+/// Without a limit it is for this chat alone: the project doesn't remember
+/// it for new ones, and forgets a Full access it remembered (the hour this
+/// chat had before, or started with).
 pub fn set_full_access(ctx: &mut WriteCtx<'_>, id: ChatId, open: bool) -> Result<(), StoreError> {
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
     let runs = chat.mode == Mode::FullAccess && !chat.full_access_ended(ctx.now_ms());
@@ -631,6 +643,11 @@ pub fn set_full_access(ctx: &mut WriteCtx<'_>, id: ChatId, open: bool) -> Result
             "UPDATE chats SET full_access_open = 1, full_access_until_ms = NULL WHERE id = ?1",
             [key],
         )?;
+        let now = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+        if last_mode_for(ctx.conn(), chat.project, &chat.agent)? == Some(Mode::FullAccess) {
+            let back = now.mode_after_full_access();
+            remember_mode(ctx, chat.project, &chat.agent, back)?;
+        }
     } else if !runs || chat.full_access_open {
         // A new choice gets its whole time, also where an ended one is
         // still being put away.
@@ -684,11 +701,7 @@ pub(crate) fn remember_mode(
     agent: &str,
     mode: Mode,
 ) -> Result<(), StoreError> {
-    let table = if is_pi(agent) {
-        "project_pi_modes"
-    } else {
-        "project_modes"
-    };
+    let table = modes_table(agent);
     ctx.conn().execute(
         &format!(
             "INSERT INTO {table} (project, mode) VALUES (?1, ?2) \

@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use aitvaras_agents::{AgentEvent, AgentKind, Answer, RequestId, RequestKind};
 use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, DecidedBy, Mode, Outcome, ProjectId};
 use aitvaras_store::approvals;
-use aitvaras_store::chats::ChatStatus;
+use aitvaras_store::chats::{self, ChatStatus};
 use common::{FakeAgent, FakeLauncher, Says, Setup, poll, setup};
 use serde_json::{Value, json};
 
@@ -271,13 +271,17 @@ async fn a_turn_left_outside_asks_about_everything() {
     w.s.service.set_mode(w.chat, Mode::Ask).await.unwrap();
     w.ask("grant", "Bash", shell("make test"));
     let card = w.s.pending_card().await;
-    let refused = w.s.engine.approve(card.id, ApprovalScope::Project).await;
-    if refused.is_err() {
+    assert!(
         w.s.engine
-            .approve(card.id, ApprovalScope::Once)
+            .approve(card.id, ApprovalScope::Project)
             .await
-            .unwrap();
-    }
+            .is_err(),
+        "no grant from a turn left outside"
+    );
+    w.s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
     w.runs("grant").await;
     w.full(false).await;
     w.ask("full", "Bash", shell("make test"));
@@ -379,4 +383,82 @@ async fn without_a_limit_it_holds_until_the_user_ends_it() {
     // Off is off: once more changes nothing.
     s.service.end_full_access(w.chat).await.unwrap();
     assert_eq!(s.chat(w.chat).mode, Mode::Ask);
+}
+
+/// "Until I turn it off" is for one chat: a new chat started with it, or
+/// one that goes from an hour to no limit, leaves the project where it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_limit_never_becomes_the_projects_mode() {
+    let starts_in = |s: &Setup| {
+        s.store
+            .read(|conn| chats::start_mode(conn, ProjectId::GENERAL, "claude"))
+            .unwrap()
+    };
+    let w = running(AgentKind::Claude, Mode::Ask, Says::NoReviewer).await;
+    let new =
+        w.s.service
+            .start_chat_in_mode(
+                ProjectId::GENERAL,
+                AgentKind::Claude,
+                "y",
+                Some(Mode::FullAccess),
+            )
+            .await
+            .unwrap();
+    assert_eq!(starts_in(&w.s), Mode::FullAccess, "with its usual end");
+    w.s.service.set_full_access(new, true).await.unwrap();
+    assert_eq!(starts_in(&w.s), Mode::Ask);
+    w.s.service.end_full_access(new).await.unwrap();
+    assert_eq!(w.s.chat(new).mode, Mode::Ask);
+
+    w.full(false).await;
+    assert_eq!(starts_in(&w.s), Mode::FullAccess);
+    w.full(true).await;
+    w.s.service.end_full_access(w.chat).await.unwrap();
+    assert_eq!(starts_in(&w.s), Mode::Ask);
+}
+
+/// Picked right after a send, while the agent still starts: the message was
+/// sent in Ask, so its turn runs inside the sandbox, without asking.
+#[tokio::test(flavor = "multi_thread")]
+async fn picked_while_the_agent_starts_the_turn_stays_inside() {
+    for round in 0..20 {
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let chat = s
+            .service
+            .start_chat_in_mode(
+                ProjectId::GENERAL,
+                AgentKind::Claude,
+                "Go on.",
+                Some(Mode::Ask),
+            )
+            .await
+            .unwrap();
+        s.service.set_full_access(chat, false).await.unwrap();
+        s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+            .await;
+        assert!(
+            fake.modes.lock().unwrap()[0].sandboxed(),
+            "round {round}: outside"
+        );
+        fake.latest().request("a", "Bash");
+        poll("the call to run", || !fake.latest().answers().is_empty()).await;
+    }
+}
+
+/// A turn left outside stays one that asks, also when the user picks Pi for
+/// the next message and Full access for that.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_for_the_next_agent_isnt_for_the_turn_left_outside() {
+    let w = outside(Mode::Ask, Says::NoReviewer).await;
+    w.s.service.end_full_access(w.chat).await.unwrap();
+    w.s.service
+        .set_agent(w.chat, AgentKind::Pi, "", "")
+        .await
+        .unwrap();
+    w.full(true).await;
+    if w.s.service.sandbox(&w.s.chat(w.chat)) == (false, Some(true)) {
+        w.is_asked("left", "Bash", shell("git status")).await;
+    }
 }
