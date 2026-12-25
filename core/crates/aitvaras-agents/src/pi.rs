@@ -278,11 +278,8 @@ impl Folder {
         args: &mut Vec<String>,
         env: &mut Vec<(String, String)>,
     ) -> std::io::Result<()> {
-        let base_url = match (&self.access.base_url, port) {
-            (Some(url), _) => url.clone(),
-            (None, Some(port)) => format!("http://127.0.0.1:{port}/v1"),
-            (None, None) => return Err(std::io::Error::other("the model has no address")),
-        };
+        let port = port.ok_or_else(|| std::io::Error::other("the model has no address"))?;
+        let base_url = format!("http://127.0.0.1:{port}/v1");
         let agent = temp.join("pi");
         std::fs::create_dir(&agent)?;
         let mut files = vec![
@@ -355,6 +352,9 @@ impl Folder {
         json!({
             "defaultProvider": PROVIDER,
             "defaultModel": self.access.model,
+            // Pi would give up after five silent minutes and ask again,
+            // behind every other chat. The model's address has its own limit.
+            "httpIdleTimeoutMs": 0,
             "compaction": {
                 "enabled": true,
                 "reserveTokens": quarter.min(16_384),
@@ -1627,7 +1627,6 @@ mod tests {
         let mut spec = LaunchSpec::new(sessions, Profile::default_home("default"));
         spec.profile.home = Some(sessions.to_path_buf());
         spec.model_access = Some(ModelAccess {
-            base_url: None,
             token: LaunchToken::new("token"),
             model: "small:1b".into(),
             context_tokens: 32_768,
@@ -1723,6 +1722,7 @@ mod tests {
         let settings = std::fs::read_to_string(pi.join("settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&settings).unwrap();
         assert_eq!(settings["compaction"]["reserveTokens"], 8_192);
+        assert_eq!(settings["httpIdleTimeoutMs"], 0, "it waits for its turn");
     }
 
     #[cfg(unix)]

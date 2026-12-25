@@ -422,6 +422,9 @@ Built in the core (#509).
   less context, the request fails with the reason, and nothing is sent. Two
   networks that can't be told from others ("Model servers") count as the same
   here; a model there counts as cloud anyway.
+- **Pi waits as long as the address does.** Its own limit of five silent minutes
+  is off: a chat behind a long answer would lose its place. The address gives up
+  on a server that says nothing for 30 minutes.
 - **A model that isn't loaded is loaded before the launch,** because only then
   its server says how much context it really has. One that was unloaded since is
   loaded and measured again before the next request. Where the server has room

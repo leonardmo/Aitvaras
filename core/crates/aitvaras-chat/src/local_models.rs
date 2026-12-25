@@ -37,9 +37,6 @@ impl LocalModels for ServerModels {
         });
         let route = route.await.map_err(|error| error.to_string())?;
         let access = ModelAccess {
-            // On the port of the launch's own proxy, which has one also
-            // outside the sandbox.
-            base_url: None,
             token: LaunchToken::new(route.token()),
             model: route.model().to_owned(),
             context_tokens: route.context_tokens(),
@@ -93,7 +90,7 @@ mod tests {
             let (access, _) = models.access(&choice).await.unwrap();
             assert_eq!(access.model, "hf.co/org/small:4b");
             assert_eq!(access.context_tokens, *context);
-            assert!(access.base_url.is_none() && access.tools && !access.images);
+            assert!(access.tools && !access.images);
             tokens.push(access.token.expose().to_owned());
         }
         assert!(tokens[0].len() >= 32 && tokens[0] != tokens[1]);

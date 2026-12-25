@@ -112,10 +112,6 @@ impl ScriptedModel {
         lock(&self.shared.script).drain(..).collect()
     }
 
-    pub fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}/v1", self.port)
-    }
-
     /// Adds answers to the script.
     pub fn say(&self, replies: impl IntoIterator<Item = Reply>) {
         lock(&self.shared.script).extend(replies);

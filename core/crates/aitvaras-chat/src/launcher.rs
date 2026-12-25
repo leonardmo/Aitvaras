@@ -1807,7 +1807,6 @@ mod mode_tests {
                 return Err(format!("There is no model {model:?}."));
             }
             let access = ModelAccess {
-                base_url: None,
                 token: aitvaras_agents::launch::LaunchToken::new("token"),
                 model: model.to_owned(),
                 context_tokens: 32_768,

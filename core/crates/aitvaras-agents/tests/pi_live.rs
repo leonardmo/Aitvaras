@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,13 +14,15 @@ use aitvaras_agents::launch::{self, LaunchSpec, Profile, pi_sessions};
 use aitvaras_agents::pi::{self, PiAdapter, usable_session};
 use aitvaras_agents::sandbox::{self, Host};
 use aitvaras_agents::{
-    Agent, AgentError, AgentEvent, AgentKind, Answer, FailureKind, InputId, PermissionPolicy,
-    Prepared, ProcessSpec, RequestId, RequestKind, SessionStart, ToolStatus, TurnInput,
-    TurnOutcome,
+    Agent, AgentError, AgentEvent, AgentKind, Answer, FailureKind, InputId, LaunchModel,
+    PermissionPolicy, Prepared, ProcessSpec, RequestId, RequestKind, SessionStart, ToolStatus,
+    TurnInput, TurnOutcome,
 };
+use aitvaras_sandbox::proxy::Answers;
 use aitvaras_testkit::record::{PI_BINARY, pi_access};
 use aitvaras_testkit::{Reply, ScriptedModel};
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
 
 /// Pi's own tools as this version offers them. One that is new must be
 /// judged in `aitvaras-chat`'s bridge first.
@@ -40,6 +43,17 @@ struct Pi {
     /// Every event so far.
     events: Vec<AgentEvent>,
     turns: u8,
+}
+
+/// Gives a launch without a sandbox its port too. The scripted model takes
+/// its place before Pi starts.
+#[derive(Debug)]
+struct Unused;
+
+impl Answers for Unused {
+    fn answer(&self, _: TcpStream, _: Vec<u8>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async {})
+    }
 }
 
 type Tamper<'a> = &'a dyn Fn(&Prepared);
@@ -80,7 +94,7 @@ impl World {
         profile.home = Some(self.sessions(true));
         let mut spec = LaunchSpec::new(&self.project, profile);
         spec.policy = policy;
-        spec.model_access = Some(pi_access(None));
+        spec.model_access = Some(pi_access());
         spec
     }
 
@@ -103,7 +117,7 @@ impl World {
             env: launch::child_env(AgentKind::Pi, &self.env, &spec),
             sandbox: sandbox::for_launch(AgentKind::Pi, &spec, &host),
             pi: pi::Folder::new(&spec),
-            model: None,
+            model: Some(LaunchModel(Arc::new(Unused))),
         };
         let prepared = Prepared::new(&process).unwrap();
         tamper(&prepared);
@@ -878,18 +892,10 @@ async fn what_a_command_plants_in_pis_folder_never_runs() {
         let mut spec = world.spec(PermissionPolicy::FullAccess);
         spec.unsandboxed = unsandboxed;
         spec.profile.home = Some(world.sessions(!unsandboxed));
-        // Without a sandbox there is no proxy whose place the model takes.
-        let model = ScriptedModel::start([]).await;
-        if unsandboxed {
-            spec.model_access = Some(pi_access(Some(model.base_url())));
-        }
         let mut pi = world
             .launch(spec, SessionStart::New, &note, Vec::new())
             .await
             .unwrap();
-        if unsandboxed {
-            pi.model = model;
-        }
         let folder = folder.lock().unwrap().display().to_string();
         let ran = |name: &str| {
             world
