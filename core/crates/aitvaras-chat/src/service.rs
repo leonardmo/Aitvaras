@@ -499,7 +499,10 @@ impl Session {
     /// What one request of this chat's agent is, for the policy (D14).
     fn judge(&self, tool: &str, input: &serde_json::Value) -> Judged {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved.maybe;
+        let shell = lock(&self.shell);
+        // A call still running may move it before this one starts.
+        let moved = shell.moved.maybe || shell.calls.values().any(|moved| moved.maybe);
+        drop(shell);
         crate::bridge::judge(self.kind, tool, input, cwd.as_deref(), moved)
     }
 

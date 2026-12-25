@@ -2450,29 +2450,39 @@ async fn a_known_read_runs_without_a_card_in_ask() {
     assert!(!agent.answers().iter().any(|(id, _)| id == "change"));
 }
 
-/// Commands that run at the same time, and whether each worked.
-type Step<'a> = &'a [(&'a str, bool)];
+/// Commands that run at the same time, and whether each worked; `None` if its
+/// end was never reported. An empty step is a new turn.
+type Step<'a> = &'a [(&'a str, Option<bool>)];
 
 /// Git reads only in the project's own repository. After a command that may
 /// have left it, though it looks as if it came back, git asks; once the
 /// shell is certainly back, it doesn't.
 #[tokio::test(flavor = "multi_thread")]
 async fn git_asks_where_the_shell_may_be_elsewhere() {
-    let left = ("cd inner || cd ..", true);
-    let back = ("cd @", true);
-    let ls = ("ls", true);
-    let background = ("& cd @", true);
-    let table: [(&[Step], bool); 8] = [
+    let left = ("cd inner || cd ..", Some(true));
+    let back = ("cd @", Some(true));
+    let ls = ("ls", Some(true));
+    let background = ("& cd @", Some(true));
+    let table: [(&[Step], bool); 12] = [
         (&[], true),
         (&[&[ls]], true),
         (&[&[left]], false),
         (&[&[left], &[back]], true),
         // Back only if it ran, in this shell.
-        (&[&[left], &[("cd @", false)], &[ls]], false),
+        (&[&[left], &[("cd @", Some(false))], &[ls]], false),
         (&[&[left], &[background]], false),
         // `ls` started before the shell moved, but ends after.
         (&[&[left, ls]], false),
         (&[&[left, ls], &[back]], true),
+        // The CLI calls it a success, but kept the old folder.
+        (
+            &[&[left], &[("cd @ && grep nomatch file", Some(true))]],
+            false,
+        ),
+        // It hasn't ended, or nobody said how.
+        (&[&[("cd inner", None)]], false),
+        (&[&[("cd inner", None)], &[]], false),
+        (&[&[ls, ("ls", None), ("ls", None)], &[], &[back]], true),
     ];
     for (steps, reads) in table {
         assert_eq!(git_reads_after(steps).await, reads, "{steps:?}");
@@ -2481,7 +2491,7 @@ async fn git_asks_where_the_shell_may_be_elsewhere() {
 
 /// Whether `git status` runs without a card after `steps`.
 async fn git_reads_after(steps: &[Step<'_>]) -> bool {
-    use aitvaras_agents::{Answer, RequestId, RequestKind, ToolStatus};
+    use aitvaras_agents::{Answer, RequestId, RequestKind, ToolStatus, TurnOrigin, WakeReason};
     use serde_json::json;
 
     let fake = Arc::new(FakeLauncher::default());
@@ -2506,6 +2516,12 @@ async fn git_reads_after(steps: &[Step<'_>]) -> bool {
         .await;
     let agent = fake.latest();
     for (step, calls) in steps.iter().enumerate() {
+        if calls.is_empty() {
+            agent.end_turn();
+            agent.emit(AgentEvent::TurnStarted {
+                origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+            });
+        }
         for (at, (command, _)) in calls.iter().enumerate() {
             let mut input = json!({ "command": command.replace('@', &root.to_string_lossy()) });
             if let Some(command) = command.strip_prefix("& ") {
@@ -2521,6 +2537,7 @@ async fn git_reads_after(steps: &[Step<'_>]) -> bool {
             });
         }
         for (at, (_, worked)) in calls.iter().enumerate() {
+            let Some(worked) = worked else { continue };
             agent.emit(AgentEvent::ToolFinished {
                 call: format!("{step}-{at}"),
                 status: if *worked {

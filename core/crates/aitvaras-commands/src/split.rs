@@ -175,7 +175,11 @@ pub(crate) fn commands(source: &str) -> Option<Vec<Command>> {
                         continue;
                     }
                 }
-                if command.closed {
+                // bash reads a `!` after a redirect as a program's name.
+                let late = word.is_not()
+                    && !command.redirects.is_empty()
+                    && command.words.iter().all(Word::is_not);
+                if command.closed || late {
                     return None;
                 }
                 command.words.push(word);

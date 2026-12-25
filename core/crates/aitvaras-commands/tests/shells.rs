@@ -744,6 +744,8 @@ fn a_shell_is_where_the_check_says() {
             "W -v 'functions[ls]' 'cd sub'; ls",
             "cd sub; 'W' cd @; ls",
             "cd sub; \\W cd @; ls",
+            "cd sub && </dev/null W cd @ && cd ..; ls",
+            "cd sub && ! 2>/dev/null W cd @ && cd ..; ls",
             "cd sub/deep; W @; cd @; cd +1 && cd ..; ls",
         ] {
             commands.push((false, form.replace('W', word)));

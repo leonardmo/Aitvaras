@@ -631,7 +631,28 @@ fn where_the_shell_certainly_ends() {
         (false, "/usr/bin/cd .; trap -- 'cd src' DEBUG; ls", false),
         (false, "PWD=src; cd \"$PWD\"; ls", false),
         (false, "mapfile -C 'cd src' -c 1 < f", false),
-        // A quoted `!` is a program's name.
+        // Back only if it surely ended with 0: the CLI may call these a
+        // success although it kept the old folder.
+        (true, "cd /home/user/project && grep nomatch file", false),
+        (true, "cd /home/user/project && diff a b", false),
+        (true, "cd /home/user/project && test -f missing", false),
+        (true, "cd /home/user/project && git grep nomatch", false),
+        (true, "cd /home/user/project && tail -f log", false),
+        (true, "cd /home/user/project && git fetch", false),
+        (true, "cd /home/user/project && sleep 600", false),
+        (true, "cd /home/user/project && git status | tail -5", true),
+        (false, "grep nomatch file", true),
+        // A quoted `!` is a program's name, and so is one after a redirect.
+        (
+            false,
+            "cd sub && </dev/null ! cd /home/user/project && cd ..; ls",
+            false,
+        ),
+        (
+            false,
+            "cd sub && ! 2>/dev/null ! cd /home/user/project && cd ..; ls",
+            false,
+        ),
         (false, "cd src; '!' cd /home/user/project; ls", false),
         (false, r"cd src; \! cd /home/user/project; ls", false),
         (true, "! cd /home/user/project", true),
@@ -671,7 +692,8 @@ fn where_the_shell_certainly_ends() {
         (false, "ls | head && cd src | cat", false),
         (true, "cd /home/user/project; ls src", true),
         (false, "cargo test && make -j4 | tail; echo done 2>&1", true),
-        (true, "ls; cd /home/user/project && cargo test", true),
+        (true, "ls; cd /home/user/project && cargo test", false),
+        (true, "ls; cd /home/user/project && ls src", true),
         (false, "cd src && ls && cd ../", false),
         (false, "ls src | head; cat x || true", true),
         (false, "cargo test $(x) && (cd src; ls)", false),
