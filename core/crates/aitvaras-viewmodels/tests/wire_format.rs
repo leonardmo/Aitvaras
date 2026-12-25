@@ -321,10 +321,10 @@ fn remote_messages_as_json() {
         WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
-        AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, ChatMode, CliRow, CoreError,
-        DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch, FolderEntry,
-        FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState, ToolRow,
-        UsageWindow,
+        AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, BundledPi, ChatMode, CliRow,
+        CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch,
+        FolderEntry, FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState,
+        ToolRow, UsageWindow,
     };
 
     let messages = vec![
@@ -619,6 +619,10 @@ fn remote_messages_as_json() {
     let device = vec![DevicePatch::Reset {
         details: DeviceDetails {
             may_use: true,
+            pi: Some(BundledPi {
+                version: "1.11.0".into(),
+                found: true,
+            }),
             access: vec![AccessRow {
                 device: "cd".repeat(32),
                 name: "Laptop".into(),
@@ -747,4 +751,33 @@ fn chats_and_transcripts_from_an_older_peer_still_load() {
     assert!(!live.queue_paused);
     assert_eq!(live.stop, None);
     assert_eq!(live.next_wakeup_ms, None);
+}
+
+/// The model servers of a device (#508), as an app gets them.
+#[test]
+fn a_model_server_as_json() {
+    use aitvaras_viewmodels::{
+        ModelFit, ModelServerKind, ModelServerRow, ModelServerTrust, ServerModel,
+    };
+    let row = ModelServerRow {
+        id: "s".into(),
+        name: "Mine".into(),
+        address: "http://localhost:11434".into(),
+        checking: false,
+        problem: None,
+        kind: Some(ModelServerKind::Ollama),
+        trust: Some(ModelServerTrust::ThisDevice),
+        confirmable: None,
+        models: vec![ServerModel {
+            id: "x:4b".into(),
+            context_tokens: Some(32_768),
+            max_context_tokens: Some(262_144),
+            images: Some(false),
+            tools: Some(true),
+            running: Some(true),
+            local: true,
+            coding: ModelFit::Yes,
+        }],
+    };
+    insta::assert_json_snapshot!("model_server", row);
 }

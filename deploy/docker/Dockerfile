@@ -1,6 +1,7 @@
 # Optional container image of aitvarasd (D5). Built only by the release
 # workflow or a manual run, never on pull requests. The binary comes from
-# the release build (the build context holds `aitvarasd` for this arch).
+# the release build (the build context holds `aitvarasd`, its sandbox
+# helper and `lib/aitvarasd` with Pi for this arch).
 #
 #   docker run -d --name aitvarasd --network host \
 #     -v aitvarasd:/var/lib/aitvarasd ghcr.io/leonardmo/aitvarasd:<version>
@@ -36,6 +37,9 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/c
  && npm cache clean --force
 
 COPY aitvarasd aitvaras-sandbox /usr/local/bin/
+# Pi, for local models: the pinned release Aitvaras ships, unpacked by
+# scripts/pi-bundle.sh. Root's, so no agent can change it.
+COPY lib/aitvarasd /usr/local/lib/aitvarasd
 
 RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologin aitvaras
 # The CLIs' own settings, which every launch loads, belong to root in

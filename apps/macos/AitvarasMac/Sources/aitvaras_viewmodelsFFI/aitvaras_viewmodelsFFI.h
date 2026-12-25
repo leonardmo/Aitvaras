@@ -306,6 +306,13 @@ typedef void (*UniffiCallbackInterfaceMemoryListenerMethod0)(uint64_t, RustBuffe
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_MODEL_SERVERS_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_MODEL_SERVERS_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceModelServersListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERMISSIONS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERMISSIONS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfacePermissionsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -455,6 +462,15 @@ typedef struct UniffiVTableCallbackInterfaceMemoryListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceMemoryListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceMemoryListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MODEL_SERVERS_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MODEL_SERVERS_LISTENER
+typedef struct UniffiVTableCallbackInterfaceModelServersListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceModelServersListenerMethod0 _Nonnull onModelServers;
+} UniffiVTableCallbackInterfaceModelServersListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PERMISSIONS_LISTENER
@@ -719,6 +735,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_memorylistener(const Uni
 void uniffi_aitvaras_viewmodels_fn_method_memorylistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MODELSERVERSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MODELSERVERSLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_modelserverslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_MODELSERVERSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_MODELSERVERSLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_modelserverslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_MODELSERVERSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_MODELSERVERSLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_modelserverslistener(const UniffiVTableCallbackInterfaceModelServersListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MODELSERVERSLISTENER_ON_MODEL_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MODELSERVERSLISTENER_ON_MODEL_SERVERS
+void uniffi_aitvaras_viewmodels_fn_method_modelserverslistener_on_model_servers(uint64_t ptr, RustBuffer servers, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PERMISSIONSLISTENER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PERMISSIONSLISTENER
 uint64_t uniffi_aitvaras_viewmodels_fn_clone_permissionslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -902,6 +938,12 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_usagelistener(const Unif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_USAGELISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_USAGELISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_usagelistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_pi_notices(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
@@ -1164,6 +1206,12 @@ void ffi_aitvaras_viewmodels_rust_future_free_void(uint64_t handle
 void ffi_aitvaras_viewmodels_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_PI_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_PI_NOTICES
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_pi_notices(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_AGENTSLISTENER_ON_AGENTS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_AGENTSLISTENER_ON_AGENTS
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents(void
@@ -1215,6 +1263,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_mcpsigninslistener_on_sign_i
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MEMORYLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MEMORYLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_memorylistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MODELSERVERSLISTENER_ON_MODEL_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MODELSERVERSLISTENER_ON_MODEL_SERVERS
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_modelserverslistener_on_model_servers(void
     
 );
 #endif

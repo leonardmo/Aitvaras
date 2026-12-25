@@ -1,0 +1,30 @@
+[package]
+name = "aitvaras-models"
+description = "The model servers the user runs: which models they have, and which of them count as local (D4, #508)."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aitvaras-model.workspace = true
+aitvaras-store.workspace = true
+async-trait.workspace = true
+futures = "0.3"
+# Finds out which network a server is in.
+if-addrs = "0.16"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "process"] }
+uuid.workspace = true
+
+[dev-dependencies]
+aitvaras-testkit.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }

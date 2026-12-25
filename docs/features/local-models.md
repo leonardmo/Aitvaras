@@ -1,7 +1,9 @@
 # Local models
 
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
-page reading and the Pi adapter with its gate are built; no app offers Pi yet. The comparison of harnesses, the measurements and
+page reading, the Pi adapter with its gate, shipping Pi and the list of model
+servers ("Model servers") are built; no app offers Pi in a chat or shows the
+list yet. The comparison of harnesses, the measurements and
 the attacks tried are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.
@@ -250,7 +252,13 @@ run commands as well. So Aitvaras decides what each launch loads:
   switches the gate off for the next launch that uses the same folder. So every
   launch gets a new temp folder, outside the sandbox too.
 - **In container mode** (D31) files can't be made read-only one by one. There
-  the new Pi folder and temp folder of each launch are what holds.
+  the new Pi folder and temp folder of each launch are what holds. Checked in
+  the image: no command can change the gate, and what one writes into Pi's
+  folder (a shell prefix, an extension, an MCP server, a `!command`) runs neither
+  in this launch nor in the next, because Pi reads those files only when it
+  starts. Two limits are left, as for every agent there (D31): a program
+  planted in the folder's `bin` comes first in the `PATH` of the launch's later
+  commands, and a command left running outlives the launch.
 - **Session files** are in a folder of their own per chat. Aitvaras names it at
   each launch, because Pi otherwise takes the one a project's settings give,
   even when it ignores the rest of them. Pi has to write there, so a command
@@ -290,7 +298,32 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **Pi ships inside Aitvaras,** in the Mac app and the server's archive, with
   its license notices. It is about 46 MB to download and 107 MB unpacked on the
   Mac. Nobody installs or updates it separately.
-- **It updates with Aitvaras** (D32). A scheduled job sees a new Pi release,
+- **One file pins it:** `core/crates/aitvaras-agents/pi/release.json` holds the
+  version and each platform's file name and SHA-256. `scripts/pi-bundle.sh` downloads
+  Pi's release file in the build, checks the hash and unpacks it; anything else
+  in the file (another version, a link, a second folder) stops the build. The
+  whole release goes in unchanged, only the Mac copy is signed again.
+- **Where it is:** in the app `Contents/Resources/pi`; on the server
+  `lib/aitvarasd/pi-<version>` next to `bin`. The core looks only there, never in
+  the `PATH` or the home folder, so a Pi of the user's is never started.
+- **Signed** like every nested piece of the app: hardened runtime, no
+  entitlement. `scripts/mac-pi-check.sh` checks that and that it starts.
+  Without the entitlement for a JIT its own JavaScript runs several times slower.
+  That is accepted: a turn mostly waits for the model, and the live tests
+  run in about the same time.
+- **Licenses:** `pi/NOTICES.txt` beside the pin has Pi's license and those of
+  everything compiled into it. `scripts/pi-notices.py` writes it again for a new
+  version; the build fails while it is for another one. It lies next to Pi,
+  and the Mac's Agents page shows it (Licenses…).
+- **A build without it** works, but local models can't run there: the build,
+  `aitvarasd probe` and the Agents page say so. `make pi` gets it. A Release
+  build of the app fails instead.
+- **It updates with Aitvaras** (D32). The server's updater puts the new Pi next
+  to the old one, which goes after the restart. A server that was updated by a
+  version from before Pi came along (0.2.0) gets it afterwards, from the signed
+  release of the version it runs, if "Update on its own" is on. Otherwise
+  it comes with the next update. If Pi can't be put in, the server still updates.
+- **New versions of Pi:** a scheduled job sees a new Pi release,
   pins version and hash, and opens a PR. The PR
   runs the gate, loading and offline tests against the new version. A
   security fix in Pi gets an Aitvaras patch release.
@@ -338,6 +371,40 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **The context size is read, never assumed.** A model with less than 32k
   usable tokens isn't offered for coding chats.
 - **One queue per model.** The user's chats go first, then background jobs.
+
+### Model servers
+
+Built in the core (#508); the apps show them with #511.
+
+- **Each device has its own list** of servers the user already runs: Ollama,
+  LM Studio, llama.cpp, or any other with an OpenAI-compatible model list. It
+  isn't synced, because an address means something else on every device.
+- **The user adds a server by its address; an agent proposes it** (D16). The
+  card shows the address as it will be reached. An address with a login, a
+  key or a path of its own is refused, and one on the internet needs
+  `https://`. Servers that want a key aren't supported yet.
+- **What a server says is read again each time,** while the list shows. The
+  models of a server that is down or answers something else are gone from it.
+  A server that answers like two kinds at once counts as neither.
+- **Context:** the size the model runs with now, and separately the most it
+  could have. Ollama tells the first only while the model is loaded, so until
+  then the model shows as "known once it runs", never with its maximum.
+- **Requests go to the exact address that was checked,** without a proxy or a
+  redirect, so a name can't lead elsewhere in between.
+- **The user's word is for the server they saw:** its kind and its network,
+  as the list showed them when they confirmed. If another kind of server
+  answers there later, it counts as cloud until the user confirms that one.
+- **"Another network" is told by the hardware there.** The user's word for a
+  server is stored with the network it was given in: on a Mac the router's
+  network card, on Linux the server's own card (the router's for a server
+  behind it), in a VPN this device's own address there. Where none of these
+  can be read, the server can't be confirmed. Limits: on a Mac, another
+  machine that takes the server's address in the same network counts as the
+  server, because macOS hides the cards of other machines from self-signed
+  apps; routers that share one address in pairs (VRRP and the like) can't be told
+  apart, so a server there can't be confirmed; a VPN that gives this device the same address as another one looks the
+  same; and a network card's address can be copied.
+- **A name with any public address is public,** also when it leads home too.
 
 ### Engines
 

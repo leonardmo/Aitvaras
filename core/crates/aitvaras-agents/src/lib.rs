@@ -27,6 +27,7 @@ mod link;
 pub mod login;
 pub mod models;
 pub mod pi;
+pub mod pi_release;
 pub mod probe;
 pub mod sandbox;
 pub mod transcript;

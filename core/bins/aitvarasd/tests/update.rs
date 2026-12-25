@@ -10,7 +10,8 @@ use std::sync::Arc;
 use aitvaras_model::Tool;
 use aitvarasd::install::InstallKind;
 use aitvarasd::update::{
-    self, ARCHIVE_BINARY, ARCHIVE_HELPER, UpdateError, UpdateKey, clean_leftovers, verify_offer,
+    self, ARCHIVE_BINARY, ARCHIVE_HELPER, MANIFEST_NAME, SIGNATURE_NAME, UpdateError, UpdateKey,
+    clean_leftovers, verify_offer,
 };
 use aitvarasd::updater::{Restart, UpdateTool, Updater};
 use common::*;
@@ -156,18 +157,19 @@ fn an_older_install_without_a_helper_gets_one() {
 
 #[test]
 fn if_the_binary_cant_be_swapped_the_old_helper_comes_back() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("dir");
     let exe = installed(dir.path(), RUNNING);
     let helper = dir.path().join("bin/aitvaras-sandbox");
     let before = std::fs::read(&helper).expect("read");
     let path = dir.path().join("a.tar.gz");
-    std::fs::write(&path, good_archive(NEWER)).expect("write");
-    // Keeping the old binary as `.previous` fails: it can't be read.
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-    let result = update::install_archive(&path, NEWER, &exe);
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    assert!(result.is_err());
+    // It answers the check and is gone when its turn to be swapped comes.
+    let gone = format!("#!/bin/sh\nrm -- \"$0\"\necho {NEWER}\n").into_bytes();
+    let entries = vec![
+        Entry::File(ARCHIVE_BINARY, gone),
+        Entry::File(ARCHIVE_HELPER, fake_helper(NEWER)),
+    ];
+    std::fs::write(&path, archive(entries)).expect("write");
+    update::install_archive(&path, NEWER, &exe).expect_err("nothing to swap in");
     assert_eq!(std::fs::read(&helper).expect("read"), before);
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
 }
@@ -530,12 +532,14 @@ async fn the_background_check_does_what_the_user_set() {
         .await
         .expect("core");
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-    let updater = Updater::new(
+    // It lacks its Pi, but the newer release brings one: only that is fetched.
+    let updater = Updater::of_version(
         InstallKind::Archive,
         Some(key.public()),
         feed.feed(),
         exe.clone(),
         tx,
+        OLDER,
     );
     let look = async || {
         let tool = UpdateTool::new(updater.clone());
@@ -562,4 +566,343 @@ async fn the_background_check_does_what_the_user_set() {
     assert_eq!(rx.try_recv().ok(), Some(Restart::WhenIdle));
     assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
     core.shutdown().await;
+    let db = rusqlite::Connection::open(dir.path().join("core.sqlite")).expect("db");
+    let count = "SELECT count(*) FROM activity WHERE tool = 'device.update'";
+    let logged: i64 = db.query_row(count, [], |row| row.get(0)).expect("count");
+    assert_eq!(logged, 1, "the update alone");
+}
+
+/// Files of a stand-in Pi, below its folder in the archive.
+fn pi_entries(version: &str) -> Vec<Entry> {
+    let path = |file: &str| -> &'static str {
+        Box::leak(format!("lib/aitvarasd/pi-{version}/{file}").into_boxed_str())
+    };
+    vec![
+        Entry::File(path("pi"), b"#!/bin/sh\necho pi\n".to_vec()),
+        Entry::File(path("package.json"), b"{}".to_vec()),
+        Entry::File(path("theme/dark.json"), b"{}".to_vec()),
+    ]
+}
+
+fn binaries() -> Vec<Entry> {
+    vec![
+        Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+        Entry::File(ARCHIVE_HELPER, fake_helper(NEWER)),
+    ]
+}
+
+/// What is in the server's library folder.
+fn library(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("lib/aitvarasd"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The new version brings its own Pi in a folder of its own, so the old
+/// server keeps finding the old one until the restart, which cleans up.
+#[test]
+fn an_update_brings_its_pi_and_the_next_start_removes_the_old_one() {
+    use aitvaras_agents::pi_release::{bundled_with, folder_name, version};
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let own = dir
+        .path()
+        .join("lib/aitvarasd")
+        .join(folder_name(version()));
+    std::fs::create_dir_all(&own).expect("dir");
+    std::fs::write(own.join("pi"), "old").expect("write");
+    let path = dir.path().join("a.tar.gz");
+    let mut entries = binaries();
+    entries.extend(pi_entries("99.0.0"));
+    std::fs::write(&path, archive(entries)).expect("write");
+    update::install_archive(&path, NEWER, &exe).expect("install");
+    assert_eq!(
+        library(dir.path()),
+        [folder_name(version()), "pi-99.0.0".into()]
+    );
+    let new = dir.path().join("lib/aitvarasd/pi-99.0.0");
+    assert!(new.join("theme/dark.json").is_file());
+    let answer = std::process::Command::new(new.join("pi")).output();
+    assert_eq!(answer.expect("it runs").stdout, b"pi\n");
+
+    // This program's own version stays, also as a start after a crash.
+    std::fs::create_dir(dir.path().join("lib/aitvarasd/.pi.update-new")).expect("dir");
+    assert_eq!(clean_leftovers(&exe), 2);
+    assert_eq!(library(dir.path()), [folder_name(version())]);
+    assert_eq!(bundled_with(&exe), None, "this one can't be started");
+}
+
+#[test]
+fn a_pi_that_leads_elsewhere_installs_nothing() {
+    let raw = |path: &'static str| Entry::RawName(path, b"pwned".to_vec());
+    let cases: Vec<(&str, Vec<Entry>)> = vec![
+        ("up", vec![raw("lib/aitvarasd/pi-9.0.0/../../../escaped")]),
+        (
+            "in the middle",
+            vec![raw("lib/aitvarasd/pi-9.0.0/a/../../b")],
+        ),
+        ("version", vec![raw("lib/aitvarasd/pi-../escaped")]),
+        ("no version", vec![raw("lib/aitvarasd/pi-x/pi")]),
+        ("absolute", vec![raw("lib/aitvarasd/pi-9.0.0//tmp/escaped")]),
+        (
+            "link",
+            vec![Entry::Symlink("lib/aitvarasd/pi-9.0.0/pi", "/bin/sh")],
+        ),
+        (
+            "linked folder",
+            vec![
+                Entry::Symlink("lib/aitvarasd/pi-9.0.0/theme", "../../../bin"),
+                raw("lib/aitvarasd/pi-9.0.0/theme/aitvarasd"),
+            ],
+        ),
+        ("twice", {
+            let mut twice = pi_entries("9.0.0");
+            twice.extend(pi_entries("9.0.0"));
+            twice
+        }),
+        ("two", {
+            let mut two = pi_entries("9.0.0");
+            two.extend(pi_entries("9.0.1"));
+            two
+        }),
+        (
+            "no program",
+            vec![raw("lib/aitvarasd/pi-9.0.0/package.json")],
+        ),
+    ];
+    for (name, extra) in cases {
+        let dir = tempfile::tempdir().expect("dir");
+        let exe = installed(dir.path(), RUNNING);
+        let path = dir.path().join("a.tar.gz");
+        let mut entries = binaries();
+        entries.extend(extra);
+        std::fs::write(&path, archive(entries)).expect("write");
+        let err = update::install_archive(&path, NEWER, &exe).expect_err(name);
+        assert!(matches!(err, UpdateError::Archive(_)), "{name}: {err}");
+        assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
+        assert_eq!(leftovers(dir.path()), Vec::<String>::new(), "{name}");
+        assert_eq!(library(dir.path()), Vec::<String>::new(), "{name}");
+        assert!(!dir.path().join("escaped").exists(), "{name}");
+    }
+}
+
+/// 0.2.0 updates only the two programs. The new version then adds its Pi
+/// from its own signed release, and from no other one.
+#[tokio::test]
+async fn a_server_updated_without_pi_adds_it_from_its_own_release() {
+    use aitvaras_agents::pi_release::{bundled_with, version};
+    const OWN: &str = NEWER;
+    let with_pi = |pi: &str| {
+        let mut entries = binaries();
+        entries.extend(pi_entries(pi));
+        archive(entries)
+    };
+    // The release of version `says`, offered at the running version's place.
+    let publish = |feed: &FeedServer, key: &TestKey, says: &str, archive: Vec<u8>| {
+        let manifest = manifest(says, &archive);
+        feed.put(
+            &format!("download/v{OWN}/{SIGNATURE_NAME}"),
+            key.sign(&manifest),
+        );
+        feed.put(&format!("download/v{OWN}/{MANIFEST_NAME}"), manifest);
+        feed.put(&format!("download/v{OWN}/{}", file_name(says)), archive);
+    };
+    let (key, foreign) = (TestKey::generate(), TestKey::generate());
+    let feed = FeedServer::start();
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let updater = |kind, version| {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        Updater::of_version(
+            kind,
+            Some(key.public()),
+            feed.feed(),
+            exe.clone(),
+            tx,
+            version,
+        )
+    };
+    // A build between releases has none of its own to ask for.
+    let unreleased = updater(InstallKind::Archive, "9.0.0+7").complete().await;
+    assert!(!unreleased.expect("nothing to do"));
+    assert_eq!(feed.hits().len(), 0);
+    let archive_install = updater(InstallKind::Archive, OWN);
+
+    publish(&feed, &foreign, OWN, with_pi(version()));
+    let err = archive_install.complete().await.expect_err("foreign key");
+    assert!(matches!(err, UpdateError::BadSignature), "{err}");
+    publish(&feed, &key, OLDER, with_pi(version()));
+    let err = archive_install.complete().await.expect_err("replay");
+    assert!(matches!(err, UpdateError::Manifest(_)), "{err}");
+    publish(&feed, &key, OWN, with_pi("9.0.0"));
+    let err = archive_install.complete().await.expect_err("another Pi");
+    assert!(matches!(err, UpdateError::Archive(_)), "{err}");
+    publish(&feed, &key, OWN, with_pi(version()));
+    feed.put(
+        &format!("download/v{OWN}/{}", file_name(OWN)),
+        with_pi("9.0.0"),
+    );
+    let err = archive_install.complete().await.expect_err("swapped");
+    assert!(matches!(err, UpdateError::ChecksumMismatch), "{err}");
+    assert_eq!(library(dir.path()), Vec::<String>::new());
+
+    publish(&feed, &key, OWN, with_pi(version()));
+    let packaged = updater(InstallKind::Deb, OWN).complete().await;
+    assert!(!packaged.expect("the package manager's business"));
+    assert!(archive_install.complete().await.expect("added"));
+    assert!(bundled_with(&exe).is_some());
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+    let asked = feed.hits().len();
+    assert!(!archive_install.complete().await.expect("there already"));
+    assert_eq!(feed.hits().len(), asked);
+}
+
+/// Pi is only added on the user's standing yes, and the activity log says
+/// so. A mere check, or a device kept at its version, installs nothing.
+#[tokio::test]
+async fn a_missing_pi_is_added_only_where_updates_install_on_their_own() {
+    use aitvaras_agents::pi_release::{bundled_with, version};
+    use aitvaras_model::settings::id;
+    use aitvaras_viewmodels::{AgentSource, Core, CoreConfig};
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    let mut entries = binaries();
+    entries.extend(pi_entries(version()));
+    let archive = archive(entries);
+    feed.publish(&key, NEWER, archive.clone());
+    let own = manifest(NEWER, &archive);
+    let at = |name: &str| format!("download/v{NEWER}/{name}");
+    feed.put(&at(SIGNATURE_NAME), key.sign(&own));
+    feed.put(&at(MANIFEST_NAME), own);
+    feed.put(&at(&file_name(NEWER)), archive.clone());
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.agents = AgentSource::Disabled;
+    let core = Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+        .await
+        .expect("core");
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let updater = Updater::of_version(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe.clone(),
+        tx,
+        NEWER,
+    );
+    let logged = || {
+        let db = rusqlite::Connection::open(dir.path().join("core.sqlite")).expect("db");
+        let count = "SELECT count(*) FROM activity WHERE tool = 'device.update'";
+        db.query_row(count, [], |row| row.get::<_, i64>(0))
+            .expect("count")
+    };
+    for (automatic, keep) in [("false", "false"), ("true", "true"), ("true", "false")] {
+        for (setting, on) in [
+            (id::UPDATES_AUTOMATIC, automatic),
+            (id::UPDATES_KEEP_VERSION, keep),
+        ] {
+            let done = core.set_setting(setting, None, Some(on), None).await;
+            done.expect("set");
+        }
+        let tool = UpdateTool::new(updater.clone());
+        aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+        let wanted = automatic == "true" && keep == "false";
+        assert_eq!(bundled_with(&exe).is_some(), wanted, "{automatic} {keep}");
+        assert_eq!(logged(), i64::from(wanted), "{automatic} {keep}");
+    }
+
+    // A download that breaks off is tried again at the next check.
+    std::fs::remove_dir_all(dir.path().join("lib")).expect("remove");
+    feed.put_cut(&at(&file_name(NEWER)), archive.clone());
+    let tool = UpdateTool::new(updater.clone());
+    aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+    assert_eq!((bundled_with(&exe), logged()), (None, 2));
+    feed.put(&at(&file_name(NEWER)), archive);
+    let tool = UpdateTool::new(updater.clone());
+    aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+    assert!(bundled_with(&exe).is_some());
+
+    // Where Pi can't be put in place, it is tried once, not at every check.
+    std::fs::remove_dir_all(dir.path().join("lib")).expect("remove");
+    std::fs::write(dir.path().join("lib"), "in the way").expect("write");
+    for _ in 0..2 {
+        let tool = UpdateTool::new(updater.clone());
+        aitvarasd::daemon::look_for_update(&updater, &core, tool).await;
+        assert_eq!(logged(), 4);
+    }
+    core.shutdown().await;
+}
+
+/// Pi is the last step that needs room: when the old binary can't be kept,
+/// no Pi was put in place that would fill the disk for the next try.
+#[test]
+fn pi_goes_in_after_the_old_binaries_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let path = dir.path().join("a.tar.gz");
+    let mut entries = binaries();
+    entries.extend(pi_entries("9.0.0"));
+    std::fs::write(&path, archive(entries)).expect("write");
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let result = update::install_archive(&path, NEWER, &exe);
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    result.expect_err("can't be read");
+    assert_eq!(library(dir.path()), Vec::<String>::new());
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
+}
+
+/// No room for Pi, or something in its way: the server still updates.
+#[tokio::test]
+async fn an_update_goes_on_when_pi_cant_be_put_in() {
+    use aitvaras_viewmodels::{AgentSource, Core, CoreConfig};
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    std::fs::write(dir.path().join("lib"), "in the way").expect("write");
+    let path = dir.path().join("a.tar.gz");
+    let mut entries = binaries();
+    entries.extend(pi_entries("9.0.0"));
+    std::fs::write(&path, archive(entries)).expect("write");
+    let without_pi = update::install_archive(&path, NEWER, &exe).expect("it updates");
+    assert!(without_pi.is_some(), "it says that Pi is missing");
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+
+    // The user finds it in the activity log.
+    std::fs::write(&exe, fake_binary(RUNNING)).expect("write");
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    let mut entries = binaries();
+    entries.extend(pi_entries("9.0.0"));
+    feed.publish(&key, NEWER, archive(entries));
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.agents = AgentSource::Disabled;
+    let core = Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+        .await
+        .expect("core");
+    let setting = aitvaras_model::settings::id::UPDATES_AUTOMATIC;
+    let done = core.set_setting(setting, None, Some("true"), None).await;
+    done.expect("set");
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let updater = Updater::new(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe,
+        tx,
+    );
+    let updated = core.update_on_its_own(UpdateTool::new(updater)).await;
+    assert!(updated.expect("it updates"));
+    core.shutdown().await;
+    let db = rusqlite::Connection::open(dir.path().join("core.sqlite")).expect("db");
+    let query = "SELECT detail FROM activity WHERE tool = 'device.update'";
+    let detail: String = db.query_row(query, [], |row| row.get(0)).expect("logged");
+    assert!(detail.contains("Pi for local models"), "{detail}");
 }

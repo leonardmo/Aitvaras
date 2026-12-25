@@ -607,3 +607,56 @@ fn the_card_shows_the_real_address() {
         assert!(saved, "{shown} is what is reached");
     }
 }
+
+/// Attack: an agent adds a server and tries to vouch for it, hides where it
+/// leads, or uses an address that isn't one (#508).
+#[test]
+fn a_model_server_is_added_by_approval_and_vouched_for_by_nobody() {
+    use aitvaras_store::model_servers;
+
+    let (_dir, store, chat) = fixture();
+    for vouched in [
+        json!({"kind": "add_model_server", "address": "http://localhost:1", "confirmed": "loopback"}),
+        json!({"kind": "confirm_model_server", "server": Uuid::nil()}),
+    ] {
+        assert!(serde_json::from_value::<ChangeRequest>(vouched).is_err());
+    }
+    let add = |name: &str, address: &str| ChangeRequest::AddModelServer {
+        name: name.into(),
+        address: address.into(),
+    };
+    for refused in [
+        add("x", "http://models.example?key=1"),
+        add("x", "https://models.example/s3cr3t/v1"),
+        add("x", "http://user:pass@localhost:1"),
+        add("x", "http://203.0.113.5:11434"),
+        add("x", "file:///etc/hosts"),
+        add("a\u{202e}b", "http://localhost:1"),
+    ] {
+        assert!(
+            stage(&store, chat, "first", vec![refused.clone()]).is_err(),
+            "{refused:?}"
+        );
+    }
+    // Without names, two on one host still differ.
+    let ours = vec![add("", "localhost:11434/v1/"), add("", "localhost:1234")];
+    let id = stage(&store, chat, "first", ours).unwrap();
+    let shown = store
+        .read(|conn| proposals::list(conn, chat))
+        .unwrap()
+        .remove(0);
+    assert!(shown.diff[0].after.starts_with("http://localhost:11434\n"));
+    assert!(store.read(model_servers::list).unwrap().is_empty());
+    assert_eq!(decide(&store, id, 1, true).unwrap(), Decision::Approved);
+    let servers = store.read(model_servers::list).unwrap();
+    let names: Vec<_> = servers.iter().map(|server| server.name.as_str()).collect();
+    assert_eq!(names, ["localhost:11434", "localhost:1234"]);
+    assert!(servers.iter().all(|server| server.confirmed.is_none()));
+
+    let remove = servers
+        .iter()
+        .map(|server| ChangeRequest::RemoveModelServer { server: server.id });
+    let id = stage(&store, chat, "second", remove.collect()).unwrap();
+    assert_eq!(decide(&store, id, 1, true).unwrap(), Decision::Approved);
+    assert!(store.read(model_servers::list).unwrap().is_empty());
+}

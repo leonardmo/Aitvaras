@@ -9,6 +9,7 @@
 //! - [`scenario`]: scripted sessions shared by the recorder and the tests.
 //! - [`record`] and `aitvaras-record`: re-recording fixtures from the
 //!   installed CLIs into sanitized files.
+//! - [`model_server`]: a fake Ollama, LM Studio, llama.cpp or plain server.
 //! - [`scripted_model`]: an OpenAI-compatible server that answers by a
 //!   script, for agents on local models.
 //! - [`tracker`] and `aitvaras-fake-tracker`: a fake MCP server with a
@@ -20,6 +21,7 @@
 pub mod agent;
 pub mod fakes;
 pub mod fixture;
+pub mod model_server;
 pub mod record;
 pub mod replay;
 pub mod sanitize;
