@@ -134,11 +134,12 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 - **Each part of a compound command** (`&&`, `||`, `;`, `|`, a new line) must be
   a known read or on the list by itself. The card offers no entry for the whole.
 - **Nothing before it may change the shell or feed it.** In the same call a
-  listed command asks after a `cd` or anything that sets a variable (`printf -v
-  PATH …`), and when a pipe or `<` gives it input: `sqlite3 app.db` does
-  whatever the input says.
-- **A builtin that sets or looks up a variable isn't a known read** (`printf`
-  and `test` with `-v`), because the shell evaluates the name.
+  listed command asks after a `cd` or anything that sets a variable, and when a
+  pipe or `<` gives it input: `sqlite3 app.db` does whatever the input says.
+- **A known read never sets or evaluates a variable.** The shell's own builtins
+  on the parser's list, such as `printf`, `test` and `[`, count as reads only
+  with options that are known to be harmless, as `find` does already. Anything
+  else asks.
 - **Never matched:** substitutions, variables, globs, braces (`{a,b}`),
   assignments in front (`PATH=. npm test`), here-documents, here-strings,
   functions, loops, subshells, background commands (`&`), redirects to or from a
