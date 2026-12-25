@@ -18,8 +18,8 @@ and then it has an issue.
 | Part | Mac | Phone | Why |
 |---|---|---|---|
 | Buttons, choices, command boxes and other wells | `radius.sm` (8) | `radius.smTouch` (14) | A button is 48 dp high there, not 28 pt. The same corner on a taller shape looks sharp. |
-| The two large buttons of a pairing screen | none | a capsule 56 dp high | They are the only thing to press on a page of their own. |
-| A button as wide as a group (Unpair…, Delete Project…) | `radius.sm` | `radius.lgTouch` on glass | It stands under the groups as one of them. |
+| The large buttons for pairing: Scan Code, Paste Link, Pair, Show Code…, Stop Waiting and the ones beside them | regular buttons | a capsule 56 dp high | Pairing shows one step at a time with little else on the page. |
+| Unpair… and Delete Project…, alone on a page's backdrop | a menu's entry, a regular button | as wide as the groups, `radius.lgTouch` on glass | Red text is too weak on the bare backdrop, so the button looks like one more group. |
 | Small buttons in a row | `radius.sm` | capsule (`radius.full`) | They are the only small shape in a row of large ones; round, they read as a button without a border. |
 | Rows that can be pressed (chats, projects, menus) and segmented controls | `radius.sm` | `radius.lg` (16) | They are 48 to 56 dp high, not 30 pt. |
 | The working pill | a capsule | `radius.lgTouch` (20) | Its last sentence may take several lines, which a capsule can't hold. |
