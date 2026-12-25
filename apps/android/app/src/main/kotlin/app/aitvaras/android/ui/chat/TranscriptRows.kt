@@ -41,6 +41,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
@@ -76,6 +77,9 @@ interface RowActions {
 
     /** Where the files of a copy stay; none while the chat is live. */
     val filesStayOn: String?
+
+    /** How the chat's running turn shows its panel. */
+    val panels: PanelMemory
 }
 
 @Composable
@@ -84,7 +88,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
         if (!row.grouped) Item(row.seq, row.item, inputs, actions)
         row.activity?.let { activity ->
             val top = remember { floatArrayOf(0f) }
-            TurnPanel(activity, Modifier.onGloballyPositioned { top[0] = it.positionInRoot().y }) { grew(it, top[0]) }
+            TurnPanel(activity, Modifier.onGloballyPositioned { top[0] = it.positionInRoot().y }, memory = actions.panels) { grew(it, top[0]) }
         }
     }
 }

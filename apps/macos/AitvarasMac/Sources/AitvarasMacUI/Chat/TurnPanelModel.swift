@@ -16,21 +16,30 @@ final class TurnPanelModel {
         let id: UInt64
         let symbol: String
         let label: String
+        /// On the terminal's ground, as its live view was.
+        var dark = false
         var count = 1
         var failed = false
+        /// When it came, unless it was there from the start.
+        var arrived: TimeInterval?
     }
 
     /// What the stage shows: one call, or several as a batch.
     struct Live: Equatable {
         var calls: [ActivityEntry]
         let opened: TimeInterval
+        /// When it came, unless it was there from the start.
+        var arrived: TimeInterval?
         var id: UInt64 { calls.first?.seq ?? 0 }
+        var dark: Bool { calls.allSatisfy { $0.kind == .terminal } }
     }
 
     /// A live view on its way into its bubble.
     struct Landing: Identifiable, Equatable {
         let id: UInt64
         let dark: Bool
+        /// The bubble it lands in; another ground only for a mixed batch.
+        let ontoDark: Bool
     }
 
     private(set) var activity: TurnActivity
@@ -59,25 +68,43 @@ final class TurnPanelModel {
     /// Calls not shown yet, with when they arrived.
     @ObservationIgnored private var waiting: [(entry: ActivityEntry, arrived: TimeInterval)] = []
     @ObservationIgnored private var runner: Task<Void, Never>?
+    @ObservationIgnored private let memory: PanelMemory
 
     /// `automatic` off: tests call `step` themselves.
-    init(_ activity: TurnActivity, clock: @escaping () -> Date = Date.init, automatic: Bool = true) {
+    init(
+        _ activity: TurnActivity, memory: PanelMemory = PanelMemory(), clock: @escaping () -> Date = Date.init,
+        automatic: Bool = true
+    ) {
         self.activity = activity
+        self.memory = memory
         self.clock = clock
         self.automatic = automatic
+        let kept = memory.panel(of: activity)
         // The record of an earlier run starts as its pill.
-        isOpen = activity.panel && activity.phase.isActive
-        idleSince = clock()
+        isOpen = activity.panel && activity.phase.isActive && kept?.isOpen != false
+        // Calls that ran or came since then ended at a time nobody told.
+        idleSince = kept.flatMap { $0.calls == activity.calls ? $0.idleSince : nil } ?? clock()
         let calls = activity.entries.filter { $0.kind != .narration }
         seen = Set(calls.map(\.seq))
         for call in calls {
             if activity.phase.isActive, call.state == .running {
                 live = Live(calls: (live?.calls ?? []) + [call], opened: now)
             } else {
-                add([call])
+                add([call], arrived: nil)
             }
         }
+        remember()
         run()
+    }
+
+    private func remember() {
+        // A turn too small for a panel was never closed by the user.
+        // A call that waited for approval has landed and still runs.
+        let idle = live == nil && waiting.isEmpty
+            && !activity.entries.contains { $0.state == .running || $0.state == .waitingForApproval }
+        memory.keep(
+            .init(isOpen: isOpen || !activity.panel, idleSince: idle ? idleSince : nil, calls: activity.calls),
+            of: activity)
     }
 
     private var now: TimeInterval { clock().timeIntervalSinceReferenceDate }
@@ -104,6 +131,7 @@ final class TurnPanelModel {
             bubbles[index].failed = true
         }
         if !next.phase.isActive { finish() }
+        remember()
         run()
         if !next.phase.isActive || height != before { resized() }
     }
@@ -111,6 +139,7 @@ final class TurnPanelModel {
     func toggle() {
         guard activity.panel, activity.phase.isActive else { return }
         isOpen.toggle()
+        remember()
         resized()
     }
 
@@ -141,8 +170,10 @@ final class TurnPanelModel {
             } else if age >= AitvarasTokens.Duration.iconOnlyBelow {
                 if first.entry.state != .running, first.entry.detail.isEmpty {
                     // Over already, and nothing to see.
-                    add([first.entry])
+                    add([first.entry], arrived: time)
                     waiting = []
+                    idleSince = clock()
+                    remember()
                 } else {
                     open([first.entry], at: time)
                 }
@@ -152,16 +183,17 @@ final class TurnPanelModel {
     }
 
     private func open(_ calls: [ActivityEntry], at time: TimeInterval) {
-        live = Live(calls: calls, opened: time)
+        live = Live(calls: calls, opened: time, arrived: time)
         waiting = []
     }
 
     private func land(_ shown: Live) {
         live = nil
-        add(shown.calls)
+        add(shown.calls, arrived: now)
         idleSince = clock()
+        remember()
         guard isOpen, automatic, Motion.allowsMovement else { return }
-        let flight = Landing(id: shown.id, dark: shown.calls.count == 1 && shown.calls[0].kind == .terminal)
+        let flight = Landing(id: shown.id, dark: shown.dark, ontoDark: bubbles.last?.dark ?? shown.dark)
         landing = flight
         Task { [weak self] in
             let last = AitvarasMotion.Activity.LiveToToolbar.liveOpacity
@@ -172,13 +204,13 @@ final class TurnPanelModel {
 
     /// The turn is over: whatever was still to come only lands.
     private func finish() {
-        add((live?.calls ?? []) + waiting.map(\.entry))
+        add((live?.calls ?? []) + waiting.map(\.entry), arrived: now)
         live = nil
         waiting = []
     }
 
     /// One bubble per tool of a batch, with its count.
-    private func add(_ calls: [ActivityEntry]) {
+    private func add(_ calls: [ActivityEntry], arrived: TimeInterval?) {
         var added: [Bubble] = []
         for call in calls {
             let symbol = call.symbol
@@ -187,11 +219,21 @@ final class TurnPanelModel {
                 added[index].failed = added[index].failed || call.state?.isBad == true
             } else {
                 added.append(Bubble(
-                    id: call.seq, symbol: symbol, label: call.title, failed: call.state?.isBad == true))
+                    id: call.seq, symbol: symbol, label: call.title, dark: call.kind == .terminal,
+                    failed: call.state?.isBad == true, arrived: arrived))
             }
         }
         bubbles += added
     }
+
+    /// Whether something that arrived then still animates in. What came
+    /// while nobody looked at the panel is simply there (activity-panel.md,
+    /// "Once, and only while it is watched").
+    func isNew(_ arrived: TimeInterval?) -> Bool {
+        arrived.map { now - $0 < Self.newFor } ?? false
+    }
+
+    private static let newFor: TimeInterval = 0.5
 
     // MARK: What it says
 
@@ -320,6 +362,38 @@ final class TurnPanelModel {
     /// Where the tool bar starts.
     var toolBarTop: CGFloat {
         Self.headHeight + (activity.steps.isEmpty ? 0 : Self.progressHeight + stepsHeight)
+    }
+}
+
+/// How one chat's running turn shows its panel, kept while the chat isn't
+/// on screen.
+@MainActor
+final class PanelMemory {
+    struct Panel: Equatable {
+        var isOpen: Bool
+        /// `nil` while a call ran.
+        var idleSince: Date?
+        /// The turn's calls by then.
+        var calls: UInt32
+    }
+
+    private var kept: (turn: UInt64, panel: Panel)?
+
+    /// A row number alone could be another turn's after a rewind.
+    private static func id(_ turn: TurnActivity) -> UInt64 { turn.startedMs ?? turn.first }
+
+    func panel(of turn: TurnActivity) -> Panel? {
+        guard turn.phase.isActive, let kept, kept.turn == Self.id(turn) else { return nil }
+        return kept.panel
+    }
+
+    /// Only while the turn runs. Earlier turns say nothing about it.
+    func keep(_ panel: Panel, of turn: TurnActivity) {
+        if turn.phase.isActive {
+            kept = (Self.id(turn), panel)
+        } else if kept?.turn == Self.id(turn) {
+            kept = nil
+        }
     }
 }
 
