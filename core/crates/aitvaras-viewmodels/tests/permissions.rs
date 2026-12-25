@@ -237,6 +237,16 @@ async fn a_command_added_in_settings_is_listed_and_removed() {
     assert_eq!(rows[0].folder.as_deref(), Some(folder.as_str()));
     h.core.remove_grant(&rows[0].id).await.unwrap();
     assert!(fresh(&h).await.is_empty());
+    // General works in a folder of its own without the user choosing one.
+    let general = aitvaras_model::ProjectId::GENERAL.to_string();
+    h.core.allow_command(&general, "npm test").await.unwrap();
+    let rows = fresh(&h).await;
+    assert!(rows[0].folder.as_deref().unwrap().ends_with("/general"));
+    h.core.remove_grant(&rows[0].id).await.unwrap();
     let log = h.core.search_activity("allowing".into(), 10).await.unwrap();
-    assert_eq!(log.hits[0].summary, "Stop always allowing npm test");
+    assert!(
+        log.hits
+            .iter()
+            .any(|hit| hit.summary == "Stop always allowing npm test")
+    );
 }

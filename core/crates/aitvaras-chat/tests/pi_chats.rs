@@ -293,8 +293,18 @@ async fn a_compound_command_needs_every_part_on_the_list() {
     answered(&pi, 0).await;
     assert!(!runs(&s, &pi, both).await);
     allow(&s, &pi, "npm test").await;
-    assert!(!runs(&s, &pi, both).await);
-    allow(&s, &pi, "npm run lint").await;
+    // Only one is missing: the card offers that one.
+    ask(&pi, "missing", "bash", json!({ "command": both }));
+    let card = s.pending_card().await;
+    let offered = AllowedCommand::from_tool(&card.tool).unwrap();
+    assert_eq!(offered.command, "npm run lint");
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    s.wait_until("both entries", |s| (grants(s).len() == 3).then_some(()))
+        .await;
+    answered(&pi, 3).await;
     assert!(runs(&s, &pi, both).await);
     logged_as_allowed(&s, "bash: npm run lint && npm test").await;
 
@@ -449,9 +459,17 @@ async fn an_entry_holds_in_worktrees_of_its_folder() {
     end(&s, chat, &inside, "inside").await;
 
     // The project moves to another repository; the worktree stays one of the
-    // old one.
+    // old one, so neither folder's entries count in it.
+    let moved = AllowedCommand {
+        command: "npm test".into(),
+        folder: two.clone(),
+    }
+    .grant(site);
     s.store
-        .write(move |ctx| chats::set_folder(ctx, site, Some(&two)))
+        .write(move |ctx| {
+            chats::set_folder(ctx, site, Some(&two))?;
+            ctx.set_grant(&moved, true)
+        })
         .await
         .unwrap();
     let s = s.restart(fake.clone()).await;

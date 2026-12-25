@@ -145,8 +145,9 @@ How the list matches (`needs_allowed` in `aitvaras-commands`; #543):
   only be allowed once, so nothing on the card can look like something else.
 - **Each part of a compound command** (`&&`, `||`, `;`, `|`, a new line) must be
   a known read or on the list by itself. The card offers no entry for the whole.
-  When exactly one part is missing, it offers that part: `npm test 2>&1 | tail -5`
-  offers `npm test`. When several are, it can only be allowed once.
+  When exactly one part is missing from the list, it offers that part:
+  `npm test 2>&1 | tail -5` offers `npm test`. When several are, it can only be
+  allowed once.
 - **Nothing before it may change the shell or feed it.** In the same call a
   listed command asks after a `cd` or anything that sets a variable, and when a
   pipe or `<` gives it input: `sqlite3 app.db` does whatever the input says.

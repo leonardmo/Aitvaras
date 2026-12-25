@@ -2,7 +2,7 @@
 //! project, each with Remove. Removing passes the policy like any change,
 //! so it is in the activity log; it syncs, so every device stops using it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aitvaras_model::{
@@ -243,18 +243,32 @@ impl Tool for RemoveGrantTool {
 }
 
 /// `command` as an entry of the project's list, for the project's folder on
-/// this device. The error says what is wrong with it.
+/// this device. General without one of its own works in `workspace`, as its
+/// chats do. The error says what is wrong with the command.
 pub(crate) async fn entry(
     store: &Store,
+    workspace: &Path,
     project: ProjectId,
     command: &str,
 ) -> Result<AllowedCommand, ToolError> {
     let (store, command) = (store.clone(), command.to_owned());
+    let general = aitvaras_chat::general_folder(workspace);
     tokio::task::spawn_blocking(move || {
         let folder = store
             .read(|conn| chats::folder(conn, project))
             .map_err(|e| ToolError::Failed(e.to_string()))?
-            .and_then(|folder| aitvaras_sandbox::real_path(Path::new(&folder)))
+            .map(PathBuf::from);
+        let folder = match folder {
+            None if project == ProjectId::GENERAL => {
+                std::fs::create_dir_all(&general).map_err(|e| {
+                    ToolError::Failed(format!("Can't create General's folder: {e}"))
+                })?;
+                Some(general)
+            }
+            folder => folder,
+        };
+        let folder = folder
+            .and_then(|folder| aitvaras_sandbox::real_path(&folder))
             .ok_or_else(|| {
                 ToolError::InvalidInput("This project has no folder on this device.".into())
             })?;
@@ -281,13 +295,15 @@ pub(crate) async fn entry(
 #[derive(Debug)]
 pub struct AllowCommandTool {
     store: Store,
+    workspace: PathBuf,
     definition: ToolDefinition,
 }
 
 impl AllowCommandTool {
-    pub fn new(store: Store) -> Arc<Self> {
+    pub fn new(store: Store, workspace: PathBuf) -> Arc<Self> {
         Arc::new(AllowCommandTool {
             store,
+            workspace,
             definition: ToolDefinition {
                 name: ALLOW_COMMAND_TOOL.to_owned(),
                 title: "Always allow a command".to_owned(),
@@ -329,7 +345,7 @@ impl Tool for AllowCommandTool {
     async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
         let input: AllowInput =
             serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(e.to_string()))?;
-        let entry = entry(&self.store, input.project, &input.command).await?;
+        let entry = entry(&self.store, &self.workspace, input.project, &input.command).await?;
         let summary = format!("Always allowing {}", entry.command);
         let grant = entry.grant(input.project);
         self.store

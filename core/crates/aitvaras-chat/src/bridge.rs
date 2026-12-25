@@ -609,24 +609,22 @@ impl AgentApproval {
     }
 
     /// The same call where the project's list may cover it (#543): every
-    /// one of `commands` has to be allowed in `folder`. With only one, the
+    /// entry in `needs` has to be on it. When only `offer` is missing, the
     /// call is that entry for the policy, so the card can offer it.
-    pub(crate) fn on_the_list(mut self, commands: Vec<String>, folder: &str) -> Self {
-        self.needs = commands
-            .into_iter()
-            .map(|command| {
-                AllowedCommand {
-                    command,
-                    folder: folder.to_owned(),
-                }
-                .definition()
-            })
-            .collect();
-        if let [only] = self.needs.as_slice() {
-            self.definition = only.clone();
+    pub(crate) fn on_the_list(mut self, list: Listed) -> Self {
+        self.needs = list.needs.iter().map(AllowedCommand::definition).collect();
+        if let Some(offer) = list.offer {
+            self.definition = offer.definition();
         }
         self
     }
+}
+
+/// What a command needs on the project's list, and what its card can offer.
+#[derive(Debug, Default)]
+pub(crate) struct Listed {
+    pub(crate) needs: Vec<AllowedCommand>,
+    pub(crate) offer: Option<AllowedCommand>,
 }
 
 /// Whether a command is past what the fixed rules read.

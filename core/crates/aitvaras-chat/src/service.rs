@@ -1,7 +1,7 @@
 //! Running chats: sessions, the event loop and the stored transcript.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -12,7 +12,8 @@ use aitvaras_agents::{
     RequestKind, SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
 use aitvaras_model::{
-    ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger,
+    AllowedCommand, ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance,
+    Trigger,
 };
 use aitvaras_policy::{CallResult, CallReview, Engine, PolicyError, ToolCall, reviews};
 use aitvaras_store::activity::NewActivity;
@@ -28,8 +29,8 @@ use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
-    AgentApproval, ApprovalGate, Backend, Judged, Moved, agent_name, agent_title, command_warnings,
-    definition, is_command, listed_commands, moves_shell,
+    AgentApproval, ApprovalGate, Backend, Judged, Listed, Moved, agent_name, agent_title,
+    command_warnings, definition, is_command, listed_commands, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
 use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
@@ -605,6 +606,11 @@ impl Session {
 /// Folders granted to chat launches during this app run. Removing or
 /// changing a project's folder does not revoke a running sandbox's access.
 type LaunchFolders = Arc<tokio::sync::RwLock<BTreeSet<PathBuf>>>;
+
+/// Where chats in General work when the user chose no folder for it.
+pub fn general_folder(workspace: &Path) -> PathBuf {
+    workspace.join("general")
+}
 
 /// Every chat this device owns. One per core.
 pub struct ChatService {
@@ -2718,7 +2724,7 @@ impl ChatService {
             return Ok(path);
         }
         if project == ProjectId::GENERAL {
-            let path = self.workspace.join("general");
+            let path = general_folder(&self.workspace);
             tokio::fs::create_dir_all(&path)
                 .await
                 .map_err(|error| format!("Can't create General's folder: {error}"))?;
@@ -3122,6 +3128,12 @@ impl ChatService {
                         .rposition(|row| matches!(row, Row::Card { request, .. } if request == id))
                         .map(|index| base + 1 + index as u64)
                 };
+                let listed = match kind {
+                    RequestKind::Approval { tool, input } => {
+                        self.listed(session, tool, input).await
+                    }
+                    _ => Listed::default(),
+                };
                 let pending = {
                     let mut approvals = lock(&session.approvals);
                     if !approvals.accepting {
@@ -3139,7 +3151,7 @@ impl ChatService {
                 let prepared = match (&pending, kind) {
                     (Some(pending), RequestKind::Approval { tool, input }) => {
                         Some(self.prepare_approval(
-                            session, agent, mode, id, pending, tool, input, warnings,
+                            session, agent, mode, id, pending, tool, input, warnings, listed,
                         ))
                     }
                     _ => None,
@@ -3380,6 +3392,45 @@ impl ChatService {
         }
     }
 
+    /// What the command needs on the project's list (#543). The card offers
+    /// the only entry, or the only one that isn't there yet.
+    async fn listed(&self, session: &Session, tool: &str, input: &serde_json::Value) -> Listed {
+        let Some(folder) = lock(&session.list_folder).clone() else {
+            return Listed::default();
+        };
+        let cwd = lock(&session.cwd).clone();
+        let needs: Vec<AllowedCommand> = listed_commands(session.kind, tool, input, cwd.as_deref())
+            .into_iter()
+            .map(|command| AllowedCommand {
+                command,
+                folder: folder.clone(),
+            })
+            .collect();
+        if needs.len() < 2 {
+            let offer = needs.first().cloned();
+            return Listed { needs, offer };
+        }
+        let (project, entries) = (session.project, needs.clone());
+        let missing = self
+            .read(move |store| {
+                store.read(|conn| {
+                    let mut missing = Vec::new();
+                    for entry in entries {
+                        if !ops::has_grant(conn, &entry.grant(project))? {
+                            missing.push(entry);
+                        }
+                    }
+                    Ok(missing)
+                })
+            })
+            .await
+            .unwrap_or_default();
+        let offer = <[AllowedCommand; 1]>::try_from(missing)
+            .ok()
+            .map(|[one]| one);
+        Listed { needs, offer }
+    }
+
     /// The policy call for an agent's approval request: its definition by
     /// what the call is (`bridge::judge`), and in Auto, for a change, the
     /// reviewer (D33). Without one, D30's rules decide instead.
@@ -3394,6 +3445,7 @@ impl ChatService {
         tool: &str,
         input: &serde_json::Value,
         warnings: Vec<CommandWarning>,
+        listed: Listed,
     ) -> PolicyCall {
         let redacted;
         let input = if aitvaras_model::is_configuration_proposal_call(tool, input) {
@@ -3458,12 +3510,8 @@ impl ChatService {
             Arc::clone(&pending.gate),
         )
         .judged(judged);
-        if let Some(folder) = lock(&session.list_folder).clone() {
-            let cwd = lock(&session.cwd).clone();
-            let commands = listed_commands(session.kind, tool, input, cwd.as_deref());
-            if !commands.is_empty() {
-                approval = approval.on_the_list(commands, &folder);
-            }
+        if !listed.needs.is_empty() {
+            approval = approval.on_the_list(listed);
         }
         let approval = Arc::new(approval);
         PolicyCall {

@@ -227,6 +227,49 @@ impl Screen for ApprovalsScreen {
 mod tests {
     use super::*;
 
+    fn card(tool: &str) -> ApprovalCard {
+        ApprovalCard {
+            id: aitvaras_model::CardId(uuid::Uuid::from_u128(1)),
+            invocation: aitvaras_model::InvocationId(uuid::Uuid::from_u128(2)),
+            project: None,
+            tool: tool.into(),
+            tool_title: "Run a command with access to a.example.org".into(),
+            definition_hash: aitvaras_model::DefinitionHash("h".into()),
+            risk: aitvaras_model::Risk::ReversibleWrite,
+            summary: String::new(),
+            detail: String::new(),
+            warnings: Vec::new(),
+            blocked: None,
+            provenance: Provenance::default(),
+            created_ms: 0,
+            state: aitvaras_model::CardState::Pending,
+        }
+    }
+
+    /// On Pi a card offers the one command it would store, or nothing
+    /// (#543); never the whole shell.
+    #[test]
+    fn on_pi_a_card_offers_one_command_or_nothing() {
+        let entry = AllowedCommand {
+            command: "npm test".into(),
+            folder: "/work/site".into(),
+        };
+        let offers = |tool: &str, change: fn(&mut ApprovalCard)| {
+            let mut card = card(tool);
+            card.project = Some(ProjectId::GENERAL);
+            change(&mut card);
+            let view = ApprovalCardView::new(&card, &HashMap::new());
+            (view.can_allow_for_project, view.always_command)
+        };
+        let entry = entry.definition().name;
+        assert_eq!(offers(&entry, |_| {}), (true, Some("npm test".into())));
+        assert_eq!(offers("pi.bash", |_| {}), (false, None));
+        assert_eq!(offers("claude.Bash", |_| {}), (true, None));
+        assert_eq!(offers(&entry, |card| card.project = None), (false, None));
+        let blocked = |card: &mut ApprovalCard| card.blocked = Some("No.".into());
+        assert_eq!(offers(&entry, blocked), (false, None));
+    }
+
     #[test]
     fn only_the_agents_own_tools_have_their_card_in_the_transcript() {
         let by = |agent: Option<&str>| Provenance {
@@ -242,25 +285,7 @@ mod tests {
     /// Attack: a connected server titles its tool like a command with hosts.
     #[test]
     fn a_cards_hosts_come_from_the_policys_name_not_the_title() {
-        let hosts = |tool: &str| {
-            let card = ApprovalCard {
-                id: aitvaras_model::CardId(uuid::Uuid::from_u128(1)),
-                invocation: aitvaras_model::InvocationId(uuid::Uuid::from_u128(2)),
-                project: None,
-                tool: tool.into(),
-                tool_title: "Run a command with access to a.example.org".into(),
-                definition_hash: aitvaras_model::DefinitionHash("h".into()),
-                risk: aitvaras_model::Risk::ReversibleWrite,
-                summary: String::new(),
-                detail: String::new(),
-                warnings: Vec::new(),
-                blocked: None,
-                provenance: Provenance::default(),
-                created_ms: 0,
-                state: aitvaras_model::CardState::Pending,
-            };
-            ApprovalCardView::new(&card, &HashMap::new()).hosts
-        };
+        let hosts = |tool: &str| ApprovalCardView::new(&card(tool), &HashMap::new()).hosts;
         assert_eq!(hosts("network.host.a.example.org"), ["a.example.org"]);
         assert!(hosts("fake__run").is_empty());
         assert!(hosts("network.host.a__run").is_empty());

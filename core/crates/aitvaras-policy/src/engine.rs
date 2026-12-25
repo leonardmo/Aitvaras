@@ -411,8 +411,12 @@ impl Engine {
             false,
             Review::NotReviewed,
         ) == Verdict::Ask;
+        // A call that names its parts runs by all of their grants together,
+        // never by the one it is offered as.
+        let parts = tool.covered_by();
+        let by_name = could_ask && !definition.always_asks && parts.is_empty();
         let granted = scoped_grant
-            || match (could_ask && !definition.always_asks, call.project) {
+            || match (by_name, call.project) {
                 (true, Some(project)) => {
                     let grant = Grant {
                         project,
@@ -441,8 +445,7 @@ impl Engine {
             false
         };
 
-        // A call whose every part the user allowed by itself.
-        let parts = tool.covered_by();
+        // Every part was allowed by itself.
         let covered = match call.project {
             Some(project) if !parts.is_empty() => {
                 let grants: Vec<Grant> = parts

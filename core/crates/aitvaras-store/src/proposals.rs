@@ -457,7 +457,10 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 before: if listed { command.clone() } else { absent },
                 after: format!("{command}\nin {folder}"),
                 warning: Some(aitvaras_model::allowed::LIST_NOTE.into()),
-                applicable: !listed && target.is_some() && place.is_some(),
+                // General works without a folder of its own choice.
+                applicable: !listed
+                    && target.is_some()
+                    && (place.is_some() || *project == ProjectId::GENERAL),
                 snapshot: json!([target, place, listed]),
             }
         }

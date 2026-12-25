@@ -1,6 +1,11 @@
 //! Agent-facing configuration tools and the separate user decision action.
 
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use aitvaras_model::StoredMark;
 use aitvaras_model::settings::{REGISTRY, SettingKind, ValueType};
@@ -27,14 +32,17 @@ use crate::CoreError;
 pub(crate) struct ConfigurationTool {
     store: Store,
     secrets: Arc<dyn McpSecrets>,
+    /// Where General's chats work ([`crate::permissions::entry`]).
+    workspace: PathBuf,
     submit: bool,
 }
 
 impl ConfigurationTool {
-    pub(crate) fn all(store: &Store, secrets: &Arc<dyn McpSecrets>) -> [Self; 2] {
+    pub(crate) fn all(store: &Store, secrets: &Arc<dyn McpSecrets>, workspace: &Path) -> [Self; 2] {
         [false, true].map(|submit| Self {
             store: store.clone(),
             secrets: secrets.clone(),
+            workspace: workspace.to_owned(),
             submit,
         })
     }
@@ -75,6 +83,7 @@ impl AitvarasTool for ConfigurationTool {
             project,
             provenance,
             secrets: self.secrets.clone(),
+            workspace: self.workspace.clone(),
             submit: self.submit,
         }))
     }
@@ -177,6 +186,7 @@ struct ConfigurationCall {
     project: ProjectId,
     provenance: Provenance,
     secrets: Arc<dyn McpSecrets>,
+    workspace: PathBuf,
     submit: bool,
 }
 
@@ -226,7 +236,9 @@ impl Tool for ConfigurationCall {
                     folder,
                 } = change
                 {
-                    let entry = crate::permissions::entry(&self.store, *project, command).await?;
+                    let entry =
+                        crate::permissions::entry(&self.store, &self.workspace, *project, command)
+                            .await?;
                     (*command, *folder) = (entry.command, entry.folder);
                 }
             }
@@ -1128,7 +1140,7 @@ mod tests {
             });
             let spec = LaunchSpec::new(dir.path(), Profile::default_home("example"));
             let launch = LaunchContext::new(&spec, "pi", Some(chat), Some(project), state);
-            let [_, submit] = ConfigurationTool::all(store, &secrets);
+            let [_, submit] = ConfigurationTool::all(store, &secrets, dir.path());
             let tool = submit.for_launch(&launch).unwrap();
             tool.run(json!({ "changes": [change] })).await
         };
@@ -1204,7 +1216,7 @@ mod tests {
             .await
             .unwrap();
         let gateway = Gateway::new(store.clone(), core.engine().clone(), secrets.clone());
-        for tool in ConfigurationTool::all(store, &secrets) {
+        for tool in ConfigurationTool::all(store, &secrets, dir.path()) {
             gateway.add_tool(Arc::new(tool));
         }
         let (_mode, state) = tokio::sync::watch::channel(CallState {

@@ -1393,16 +1393,17 @@ async fn a_call_is_covered_only_by_every_grant_it_names() {
     fn part(name: &str) -> ToolDefinition {
         FakeTool::new(name, Risk::Confirmable).definition().clone()
     }
-    let ask = async |project: Option<ProjectId>| {
+    let both = ToolDefinition {
+        always_asks: true,
+        ..part("both")
+    };
+    let ask_as = async |project: Option<ProjectId>, definition: ToolDefinition| {
         let call = ToolCall {
             project,
-            ..s.call("both")
+            ..s.call(&definition.name)
         };
         let tool = Arc::new(Covered {
-            definition: ToolDefinition {
-                always_asks: true,
-                ..part("both")
-            },
+            definition,
             by: vec![part("a"), part("b")],
         });
         let engine = s.engine.clone();
@@ -1425,6 +1426,7 @@ async fn a_call_is_covered_only_by_every_grant_it_names() {
         running.await.unwrap().unwrap();
         ran
     };
+    let ask = async |project: Option<ProjectId>| ask_as(project, both.clone()).await;
     let grant = |name: &str, on: bool| {
         let part = part(name);
         let grant = Grant {
@@ -1437,6 +1439,8 @@ async fn a_call_is_covered_only_by_every_grant_it_names() {
     assert!(!ask(Some(s.project)).await);
     grant("a", true).await.unwrap();
     assert!(!ask(Some(s.project)).await, "one of two");
+    // Offered as one of its parts: that part's grant isn't enough.
+    assert!(!ask_as(Some(s.project), part("a")).await, "as one of two");
     grant("b", true).await.unwrap();
     assert!(ask(Some(s.project)).await);
     assert!(matches!(
