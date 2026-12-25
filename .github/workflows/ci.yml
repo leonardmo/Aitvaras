@@ -36,6 +36,8 @@ jobs:
         run: scripts/rules-regression.sh
       - name: Core test selection regression tests
         run: scripts/test-core-select.py
+      - name: Change detection regression tests
+        run: scripts/test-ci-changes.sh
       - name: Release publishing regression tests
         run: scripts/test-publish-release.sh
       - name: Update signature regression tests
@@ -68,12 +70,8 @@ jobs:
     name: Detect code changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # `code` means the Swift app or its build inputs changed (macOS jobs);
-    # `core` means the Rust workspace changed (Linux job); `design` means the
-    # design system changed (Linux job); `mac` means the new Mac app, its
-    # FFI surface or its generated tokens changed (macOS job); `android` the
-    # same for the Android app (Linux job). A change to this workflow counts
-    # as all of them.
+    # What each output means, and which files count: scripts/ci-changes.sh.
+    # A change to this workflow counts as all of them.
     outputs:
       code: ${{ steps.diff.outputs.code }}
       core: ${{ steps.diff.outputs.core }}
@@ -99,41 +97,15 @@ jobs:
             *) printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           # Unknown ranges (new branch, force push) count as code changes.
-          if ! files="$(git diff --name-only "$range" 2>/dev/null)"; then
+          # A moved file counts at its old place too.
+          if ! files="$(git -c core.quotepath=false diff --no-renames --name-only "$range" 2>/dev/null)"; then
             printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
-          code=false
-          core=false
-          design=false
-          mac=false
-          android=false
-          while IFS= read -r file; do
-            case "$file" in
-              # Read by aitvaras-agents' tests (scripts/ci-core-select.py, EXTRA_INPUTS).
-              docs/features/agent-capabilities.md) core=true ;;
-              "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
-              .github/workflows/ci.yml) code=true; core=true; design=true; mac=true; android=true ;;
-              scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) code=true; core=true ;;
-              # The Mac app links the core and its tests run against it, so
-              # any core change can break them (store, policy, bindings).
-              core/*) core=true; mac=true; android=true ;;
-              apps/android/* | scripts/core-android.sh) android=true ;;
-              design/generated/kotlin/*) design=true; android=true ;;
-              apps/macos/* | scripts/core-bindings.sh | scripts/test-mac-update.sh | scripts/sparkle-tools.sh | scripts/mac-appcast.sh | scripts/update-key.sh | scripts/mac-sign.sh | scripts/mac-sign-check.sh | scripts/test-mac-sign-check.sh | scripts/install-mac.sh | scripts/mac-version.sh | scripts/test-install-mac.sh) mac=true ;;
-              design/generated/swift/*) design=true; mac=true ;;
-              design/*) design=true ;;
-              Makefile) code=true; mac=true; android=true ;;
-              *) code=true ;;
-            esac
-          done <<< "$files"
-          echo "core=$core" >> "$GITHUB_OUTPUT"
-          echo "Core changed: $core"
-          echo "design=$design" >> "$GITHUB_OUTPUT"
-          echo "Design changed: $design"
-          echo "mac=$mac" >> "$GITHUB_OUTPUT"
-          echo "Mac app changed: $mac"
-          echo "android=$android" >> "$GITHUB_OUTPUT"
-          echo "Android app changed: $android"
+          parts="$(scripts/ci-changes.sh <<< "$files")"
+          echo "$parts"
+          # `code` follows below, once the trailers are read.
+          grep -v '^code=' <<< "$parts" >> "$GITHUB_OUTPUT"
+          code="$(sed -n 's/^code=//p' <<< "$parts")"
           if [[ "$code" == true && "$EVENT" == pull_request ]]; then
             skip="$(git log -1 --format='%(trailers:key=CI-Build,valueonly)' "$PR_HEAD" | head -1)"
             all='^skip([[:space:]]|[(]|$)'
@@ -221,7 +193,7 @@ jobs:
         run: |
           # An unknown range (a base no longer in history) tests everything.
           if [[ "$EVENT" == pull_request ]] \
-            && files="$(git -c core.quotepath=false diff --name-only "$PR_BASE...$PR_HEAD")"; then
+            && files="$(git -c core.quotepath=false diff --no-renames --name-only "$PR_BASE...$PR_HEAD")"; then
             selection="$(scripts/ci-core-select.py <<< "$files")"
           else
             selection=$'scope=all\npackages=\nmesh=true'
@@ -252,8 +224,9 @@ jobs:
         run: cargo deny --locked check
 
   # The design system (design/README.md): generated token code must match the
-  # tokens (drift), contrast pairs, motion choreography and the composer
-  # sizing tests. Linux; success without work when design/ is unchanged.
+  # tokens (drift), contrast pairs, motion choreography, the composer sizing
+  # tests and no new hard-coded values in the apps. Linux; success without
+  # work when neither design/ nor an app changed.
   design:
     name: Design system
     needs: changes
@@ -270,7 +243,7 @@ jobs:
           exit 1
       - name: Not needed
         if: env.DESIGN != 'true'
-        run: echo "Design system unchanged; checks skipped."
+        run: echo "Design system and apps unchanged; checks skipped."
       - uses: actions/checkout@v7
         if: env.DESIGN == 'true'
       - uses: actions/setup-node@v7
@@ -291,6 +264,10 @@ jobs:
         if: env.DESIGN == 'true'
         working-directory: design
         run: node --test test/*.test.mjs
+      - name: No new hard-coded values in the apps
+        if: env.DESIGN == 'true'
+        working-directory: design
+        run: node scripts/hardcoded.mjs
 
   # The Android app (apps/android): the core for arm64, binding drift, unit and
   # layout tests on the JVM and the app build. Linux; success without work when

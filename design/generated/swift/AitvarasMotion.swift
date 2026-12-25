@@ -208,7 +208,7 @@ public enum AitvarasMotion {
             /// the circle shrinks and moves into the glass, never scaled
             public static let dockAitvarasFrame = Track(target: "dock.aitvaras", property: .frame, from: nil, to: .named("composer.send"), delay: 0, animation: AitvarasTokens.Spring.snappy)
             public static let dockPlacesOpacity = Track(target: "dock.places", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
-            public static let dockComposerOpacity = Track(target: "dock.composer", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
+            public static let dockComposerOpacity = Track(target: "dock.composer", property: .opacity, from: .number(0), to: .number(1), delay: 0.08, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast).delay(0.08))
             public static let all = Choreography(name: "phone.openChat", motionClass: .interface, tracks: [chatOffsetX, listOffsetX, dockGlassFrame, dockAitvarasFrame, dockPlacesOpacity, dockComposerOpacity])
         }
         /// The floating bar becomes the search field and rides up on the keyboard.
@@ -217,7 +217,7 @@ public enum AitvarasMotion {
             public static let dockGlassFrame = Track(target: "dock.glass", property: .frame, from: nil, to: .named("search"), delay: 0, animation: AitvarasTokens.Spring.snappy)
             public static let dockAitvarasOpacity = Track(target: "dock.aitvaras", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard))
             public static let dockPlacesOpacity = Track(target: "dock.places", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
-            public static let dockSearchOpacity = Track(target: "dock.search", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast))
+            public static let dockSearchOpacity = Track(target: "dock.search", property: .opacity, from: .number(0), to: .number(1), delay: 0.08, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast).delay(0.08))
             public static let all = Choreography(name: "phone.search", motionClass: .interface, tracks: [dockGlassFrame, dockAitvarasOpacity, dockPlacesOpacity, dockSearchOpacity])
         }
         /// The selection slides to the pressed place; the places cross-fade.

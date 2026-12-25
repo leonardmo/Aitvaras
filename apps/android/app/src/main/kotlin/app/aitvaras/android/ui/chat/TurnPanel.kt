@@ -11,10 +11,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,7 +80,6 @@ import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.isActive
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
-import app.aitvaras.android.ui.Motion
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Surfaces
 import app.aitvaras.android.ui.Symbol
@@ -92,10 +91,14 @@ import app.aitvaras.android.ui.runningFlow
 import app.aitvaras.android.ui.smooth
 import app.aitvaras.android.ui.softShadow
 import app.aitvaras.android.ui.surface
+import app.aitvaras.tokens.AitvarasMotion
+import app.aitvaras.tokens.AitvarasMotion.Activity as Moves
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Duration
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
 import uniffi.aitvaras_viewmodels.ActivityStep
@@ -132,6 +135,15 @@ fun TurnActivity.workedMs(now: Long): Long? =
 /** Numbers that count without making the line jump. */
 private fun TextStyle.steady() = copy(fontFeatureSettings = "tnum")
 
+/** How the pill, the panel's surface and its content fade while one becomes the other. */
+internal class PanelMoves private constructor(val pill: AitvarasMotion.Track, val surface: AitvarasMotion.Track, val content: AitvarasMotion.Track) {
+    companion object {
+        private val opens = PanelMoves(Moves.Expand.pillOpacity, Moves.Expand.panelOpacity, Moves.Expand.panelContentOpacity)
+        private val closes = PanelMoves(Moves.Compact.pillOpacity, Moves.Compact.panelOpacity, Moves.Compact.panelContentOpacity)
+        fun of(open: Boolean) = if (open) opens else closes
+    }
+}
+
 private class Shape {
     var pill = 0
     var panel = 0
@@ -158,21 +170,23 @@ fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boo
         val to = if (open) 1f else 0f
         if (part.value == to) return@LaunchedEffect
         var before = shape.at(part.value)
-        part.animateTo(to, Motion.snappy()) {
+        part.animateTo(to, Moves.Compact.shapeSize.spec()) {
             val high = shape.at(value)
             grew(high - before)
             before = high
         }
     }
-    val pillSeen by animateFloatAsState(if (open) 0f else 1f, Motion.quickFade(if (open) 0 else 80), label = "pill")
-    val panelSeen by animateFloatAsState(if (open) 1f else 0f, if (open) Motion.fade() else Motion.quickFade(), label = "panel")
+    val moves = PanelMoves.of(open)
+    val pillSeen by animateFloatAsState(if (open) 0f else 1f, moves.pill.spec(), label = "pill")
+    val panelSeen by animateFloatAsState(if (open) 1f else 0f, moves.surface.spec(), label = "panel")
+    val contentSeen by animateFloatAsState(if (open) 1f else 0f, moves.content.spec(), label = "content")
     val radius = with(LocalDensity.current) { lerp(20.dp.toPx(), T.Radius.lg.toPx(), part.value).toDp() }
     Layout(
         {
             Box(Modifier.graphicsLayer { alpha = pillSeen }.then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) {
                 WorkingPill(activity, if (activity.panel) ({ wanted = true }) else null)
             }
-            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = panelSeen }) { PanelBody(stage) { wanted = false } } }
+            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage) { wanted = false } } }
         },
         modifier.then(if (panelSeen > 0f) Modifier.softShadow(T.Shadow.floating, radius) { panelSeen } else Modifier).clip(RoundedCornerShape(radius))
             .then(if (panelSeen > 0f) Modifier.background(T.Color.Surface.card().copy(alpha = panelSeen)) else Modifier),
@@ -234,7 +248,7 @@ private val STAGE = 146.dp
 @Composable
 private fun PanelBody(stage: TurnStage, close: () -> Unit) {
     val activity = stage.activity
-    val done by animateFloatAsState(if (activity.phase == TurnPhase.FINISHED) 1f else 0f, tween(T.Duration.slow, easing = T.Easing.standard), label = "done")
+    val done by animateFloatAsState(if (activity.phase == TurnPhase.FINISHED) 1f else 0f, Moves.Finish.progressDoneOpacity.spec(), label = "done")
     var history by rememberSaveable { mutableStateOf(false) }
     val gloss = T.Color.Surface.gloss()
     val tint = T.Color.State.finishedTint()
@@ -297,7 +311,7 @@ private fun Head(activity: TurnActivity, done: Float, close: () -> Unit) {
 @Composable
 private fun Progress(activity: TurnActivity, done: Float) {
     val part by animateFloatAsState(
-        activity.steps.count { it.state == ActivityStepState.DONE } / activity.steps.size.toFloat(), T.Spring.smooth.spec(), label = "progress",
+        activity.steps.count { it.state == ActivityStepState.DONE } / activity.steps.size.toFloat(), Moves.StepAdvance.progressFillScaleX.spec(), label = "progress",
     )
     val (dusk, green) = T.Gradient.dusk().horizontal() to T.Gradient.finished().horizontal()
     Box(
@@ -393,12 +407,12 @@ private fun ToolBar(stage: TurnStage) {
 @Composable
 private fun BubbleView(bubble: TurnStage.Bubble) {
     val shown = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { shown.animateTo(1f, T.Spring.pop.spec()) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, Moves.ToolLand.toolbarSlotBubbleScale.spec()) }
     val label = bubble.label + if (bubble.failed) ", failed" else if (bubble.count > 1) ", ${bubble.count} calls" else ""
     Box(
         Modifier.size(BUBBLE).graphicsLayer {
             alpha = shown.value.coerceIn(0f, 1f)
-            scaleX = 0.5f + shown.value / 2
+            scaleX = lerp(Moves.ToolLand.toolbarSlotBubbleScale.start, 1f, shown.value)
             scaleY = scaleX
         }.semantics { contentDescription = label },
     ) {
@@ -419,10 +433,15 @@ private fun BubbleView(bubble: TurnStage.Bubble) {
 @Composable
 private fun Landing(dark: Boolean, bubbles: Int, landed: () -> Unit) {
     val part = remember { Animatable(0f) }
+    val tint = remember { Animatable(0f) }
     val gone = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
-        part.animateTo(1f, T.Spring.glide.spec())
-        gone.animateTo(0f, Motion.quickFade())
+        // All start together; each track says how long it waits.
+        coroutineScope {
+            launch { part.animateTo(1f, Moves.LiveToToolbar.liveFrame.spec()) }
+            launch { tint.animateTo(1f, Moves.LiveToToolbar.liveTintOpacity.spec()) }
+            launch { gone.animateTo(0f, Moves.LiveToToolbar.liveOpacity.spec()) }
+        }
         landed()
     }
     val from = if (dark) T.Color.Surface.terminal() else T.Color.Surface.code()
@@ -441,10 +460,9 @@ private fun Landing(dark: Boolean, bubbles: Int, landed: () -> Unit) {
         val high = lerp(top, y, at)
         val box = Size(lerp(size.width - 2 * edge, bubble, at).coerceAtLeast(0f), lerp(STAGE.toPx() * large, bubble, at).coerceAtLeast(0f))
         val corner = CornerRadius(lerp(T.Radius.sm.toPx(), bubble / 2, at))
-        val turn = ((at - 0.1f) / 0.45f).coerceIn(0f, 1f)
         drawRoundRect(ground, Offset(left, high), box, corner, alpha = gone.value)
-        drawRoundRect(from, Offset(left, high), box, corner, alpha = gone.value * (1 - turn))
-        drawRoundRect(to, Offset(left, high), box, corner, alpha = gone.value * turn)
+        drawRoundRect(from, Offset(left, high), box, corner, alpha = gone.value * (1 - tint.value))
+        drawRoundRect(to, Offset(left, high), box, corner, alpha = gone.value * tint.value)
     }
 }
 
@@ -452,13 +470,17 @@ private fun Landing(dark: Boolean, bubbles: Int, landed: () -> Unit) {
 @Composable
 private fun StageBox(stage: TurnStage, history: Boolean) {
     val activity = stage.activity
-    Crossfade(if (history) 2 else if (activity.phase.isActive) 0 else 1, animationSpec = Motion.fade(), label = "stage") { shown ->
+    val rise = with(LocalDensity.current) { Moves.LiveOpen.liveOffsetY.start.dp.roundToPx() }
+    Crossfade(if (history) 2 else if (activity.phase.isActive) 0 else 1, animationSpec = Moves.HistoryToggle.stageIncomingOpacity.spec(), label = "stage") { shown ->
         when (shown) {
             0 -> Box(Modifier.fillMaxSize()) {
                 Idle(stage)
                 AnimatedContent(
                     stage.live, contentKey = { it?.id }, label = "live",
-                    transitionSpec = { fadeIn(Motion.fade()) + slideInVertically(T.Spring.calm.spec()) { it / 10 } togetherWith fadeOut(Motion.quickFade()) },
+                    transitionSpec = {
+                        fadeIn(Moves.LiveOpen.liveOpacity.spec()) + slideInVertically(Moves.LiveOpen.liveOffsetY.spec()) { rise } togetherWith
+                            fadeOut(Moves.LiveToToolbar.liveContentOpacity.spec())
+                    },
                 ) { live -> if (live != null) LiveView(live.calls) else Spacer(Modifier.fillMaxSize()) }
             }
             1 -> Summary(activity)
@@ -574,9 +596,13 @@ private fun History(entries: List<ActivityEntry>, earlier: String?) {
 
 /** One sentence in a slot of two lines; the next one takes its place. */
 @Composable
-private fun Narration(text: String, modifier: Modifier) = AnimatedContent(
-    text, modifier, label = "narration",
-    transitionSpec = {
-        fadeIn(tween(T.Duration.narrationFade / 2, T.Duration.fast)) + slideInVertically(T.Spring.calm.spec()) { it / 7 } togetherWith fadeOut(Motion.quickFade())
-    },
-) { Text(it, Modifier.fillMaxSize(), color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TypeRole.Row.style()) }
+private fun Narration(text: String, modifier: Modifier) {
+    val (rise, leave) = with(LocalDensity.current) { Moves.NarrationLine.narrationNewOffsetY.start.dp.roundToPx() to Moves.NarrationLine.narrationOldOffsetY.end.dp.roundToPx() }
+    AnimatedContent(
+        text, modifier, label = "narration",
+        transitionSpec = {
+            fadeIn(Moves.NarrationLine.narrationNewOpacity.spec()) + slideInVertically(Moves.NarrationLine.narrationNewOffsetY.spec()) { rise } togetherWith
+                fadeOut(Moves.NarrationLine.narrationOldOpacity.spec()) + slideOutVertically(Moves.NarrationLine.narrationOldOffsetY.spec()) { leave }
+        },
+    ) { Text(it, Modifier.fillMaxSize(), color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TypeRole.Row.style()) }
+}

@@ -7,16 +7,18 @@ Decisions: D23, D24.
 | Piece | Format | Generates / used by |
 |---|---|---|
 | Tokens | W3C design-tokens JSON: color (light/dark), type, spacing, radii, elevation, materials, motion | Style Dictionary → SwiftUI, Compose, CSS |
+| Choreography | `motion/choreography.json`: what moves, how and in which order | SwiftUI, Compose (`AitvarasMotion`), the catalog |
 | Component specs | one short Markdown file per component: anatomy, states, tokens used, platform differences | humans and agents building any app |
 | Catalog | web page: every component in every state, light and dark, with live token controls that save back to the tokens file | the user's single place to look and adjust |
 | Reference screenshots | PNG per component state, rendered from the catalog | comparing with an app by eye |
 
 **Rules:**
 - **Apps never hard-code** a color, size, radius or duration. They use
-  generated tokens. `make design` counts the hard-coded values left in the
-  Mac app per file (`design/scripts/hardcoded.mjs`) and fails when a file
-  gains one; after removing some, lower `design/hardcoded-baseline.json`
-  with `node scripts/hardcoded.mjs --update`.
+  generated tokens. `make design` and CI count the hard-coded values left in
+  each app per file (`design/scripts/hardcoded.mjs`) and fail when a file
+  gains one; after removing some, lower the baselines
+  (`design/hardcoded-baseline*.json`) with
+  `node scripts/hardcoded.mjs --update`.
 - **A new component starts as a spec.** Then the catalog, then the apps.
 - **Platform differences are written into the spec once**, for example:
   translucent material on Mac; solid surface on Android unless blur is

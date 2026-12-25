@@ -6,8 +6,8 @@ that isn't in the tokens or in `choreography.json`, it's added here first.
 
 ## Two layers
 
-1. **Primitives** (tokens in `../tokens/motion.tokens.json`, generated into CSS
-   and Swift like every other token):
+1. **Primitives** (tokens in `../tokens/motion.tokens.json`, generated into CSS,
+   Swift and Kotlin like every other token):
    - `spring.*` for everything that moves or changes size: `{ response,
      dampingFraction }`.
    - `duration.*` + `easing.*` for color and opacity only.
@@ -20,9 +20,12 @@ that isn't in the tokens or in `choreography.json`, it's added here first.
 duration or easing that doesn't exist. The catalog plays `choreography.json`
 directly (`catalog/motion.js`), so what you see there is the spec.
 
-`make tokens` also writes it as Swift (`../generated/swift/AitvarasMotion.swift`),
-one constant per track: `composer.resize` becomes
-`AitvarasMotion.Composer.Resize`. An app animates with a track's `animation`.
+`make tokens` also writes it as Swift and Kotlin
+(`../generated/swift/AitvarasMotion.swift`,
+`../generated/kotlin/app/aitvaras/tokens/AitvarasMotion.kt`), one constant per
+track: `composer.resize` becomes `AitvarasMotion.Composer.Resize`. An app
+animates with a track's `animation` (SwiftUI) or `spec()` (Compose); both
+already wait for the track's delay.
 
 ## Two classes of motion
 

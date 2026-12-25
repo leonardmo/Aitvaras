@@ -84,7 +84,7 @@ private object Snappy : MotionScheme {
     override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = Motion.fade()
 }
 
-/** The two kinds of motion of `phone.*` in choreography.json. */
+/** The plain moves every screen shares. One the choreography names takes its track from `AitvarasMotion`. */
 object Motion {
     /** Whatever travels or changes its size. */
     fun <V> snappy(): FiniteAnimationSpec<V> = T.Spring.snappy.spec()
@@ -93,5 +93,5 @@ object Motion {
     fun <V> fade(): FiniteAnimationSpec<V> = tween(T.Duration.standard, easing = T.Easing.standard)
 
     /** Content that leaves at once, and content that comes in its place. */
-    fun <V> quickFade(delay: Int = 0): FiniteAnimationSpec<V> = tween(T.Duration.fast, delay, T.Easing.out)
+    fun <V> quickFade(): FiniteAnimationSpec<V> = tween(T.Duration.fast, easing = T.Easing.out)
 }
