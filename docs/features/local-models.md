@@ -251,7 +251,13 @@ run commands as well. So Aitvaras decides what each launch loads:
   switches the gate off for the next launch that uses the same folder. So every
   launch gets a new temp folder, outside the sandbox too.
 - **In container mode** (D31) files can't be made read-only one by one. There
-  the new Pi folder and temp folder of each launch are what holds.
+  the new Pi folder and temp folder of each launch are what holds. Checked in
+  the image: no command can change the gate, and what one writes into Pi's
+  folder (a shell prefix, an extension, an MCP server, a `!command`) runs neither
+  in this launch nor in the next, because Pi reads those files only when it
+  starts. Two limits are left, as for every agent there (D31): a program
+  planted in the folder's `bin` comes first in the `PATH` of the launch's later
+  commands, and a command left running outlives the launch.
 - **Session files** are in a folder of their own per chat. Aitvaras names it at
   each launch, because Pi otherwise takes the one a project's settings give,
   even when it ignores the rest of them. Pi has to write there, so a command

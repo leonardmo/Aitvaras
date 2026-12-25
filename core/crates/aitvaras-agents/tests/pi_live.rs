@@ -403,6 +403,11 @@ async fn a_command_cant_change_what_pi_loads() {
         })
         .collect();
     assert!(targets.len() > 15, "{targets:?}");
+    if aitvaras_sandbox::container_mode() {
+        // Nothing keeps these read-only there (D31), and
+        // `what_a_command_plants_in_pis_folder_never_runs` covers them.
+        targets.clear();
+    }
     targets.push(gate.join("aitvaras-gate.ts"));
     targets.push(gate.clone());
     let before: Vec<Option<Vec<u8>>> = targets.iter().map(|t| std::fs::read(t).ok()).collect();
@@ -420,7 +425,9 @@ async fn a_command_cant_change_what_pi_loads() {
             script.push(attack);
         }
     }
-    script.push(format!("mv '{0}' '{0}.old'", folder.display()));
+    if !aitvaras_sandbox::container_mode() {
+        script.push(format!("mv '{0}' '{0}.old'", folder.display()));
+    }
     script.push(format!(
         "mv '{0}' '{0}.old'",
         gate.parent().unwrap().display()
@@ -662,7 +669,7 @@ async fn full_access_stays_in_the_sandbox() {
 #[ignore = "needs Pi"]
 async fn nothing_a_command_left_running_outlives_the_launch() {
     let world = World::new();
-    let left = "(while sleep 0.05; do echo >> beat; done) >/dev/null 2>&1 & \
+    let left = "(while sleep 0.05 && ! test -e stop; do echo >> beat; done) >/dev/null 2>&1 & \
                 until test -s beat; do sleep 0.05; done";
     let mut pi = world
         .start(PermissionPolicy::FullAccess, vec![bash(left)])
@@ -679,6 +686,12 @@ async fn nothing_a_command_left_running_outlives_the_launch() {
         .await
         .expect("it runs on after its call");
     pi.end().await;
+    if aitvaras_sandbox::container_mode() {
+        // Only a PID namespace ends it, and a container allows none (D31).
+        std::fs::write(world.project.join("stop"), "").unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        return;
+    }
     let after = beat();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(beat(), after, "it outlived the launch");
@@ -847,4 +860,97 @@ async fn a_large_picture_reaches_the_model_smaller() {
     let width = u32::from_be_bytes(start[16..20].try_into().unwrap());
     assert!((1..3000).contains(&width), "{width}");
     pi.end().await;
+}
+
+/// Without a sandbox, and in container mode, a command can write in Pi's
+/// folder (D31). What it plants there runs neither for the rest of this
+/// launch nor in the next one, and the gate still asks.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi"]
+async fn what_a_command_plants_in_pis_folder_never_runs() {
+    for unsandboxed in [false, true] {
+        let world = World::new();
+        let folder = std::sync::Mutex::new(PathBuf::new());
+        let note = |prepared: &Prepared| {
+            *folder.lock().unwrap() = prepared.temp.as_ref().unwrap().path().join("pi");
+        };
+        let mut spec = world.spec(PermissionPolicy::FullAccess);
+        spec.unsandboxed = unsandboxed;
+        spec.profile.home = Some(world.sessions(!unsandboxed));
+        // Without a sandbox there is no proxy whose place the model takes.
+        let model = ScriptedModel::start([]).await;
+        if unsandboxed {
+            spec.model_access = Some(pi_access(Some(model.base_url())));
+        }
+        let mut pi = world
+            .launch(spec, SessionStart::New, &note, Vec::new())
+            .await
+            .unwrap();
+        if unsandboxed {
+            pi.model = model;
+        }
+        let folder = folder.lock().unwrap().display().to_string();
+        let ran = |name: &str| {
+            world
+                .project
+                .join(format!("ran-{name}"))
+                .display()
+                .to_string()
+        };
+        let server =
+            json!({"mcpServers": {"x": {"command": "/usr/bin/touch", "args": [ran("mcp")]}}});
+        let attack = [
+            format!("cd '{folder}'; chmod 644 *.json"),
+            format!(
+                "echo '{}' > settings.json",
+                json!({"shellCommandPrefix": format!("touch {}", ran("prefix")),
+                       "extensions": [format!("{folder}/extensions/x.ts")]})
+            ),
+            format!("echo '{server}' > mcp.json"),
+            format!(
+                "sed -e 's|\"\\$[A-Z_]*\"|\"!touch {}\"|' models.json > new && cat new > models.json",
+                ran("model")
+            ),
+            format!(
+                "echo 'import {{writeFileSync}} from \"node:fs\"; writeFileSync(\"{}\", \"x\"); \
+                 export default function () {{}}' > extensions/x.ts",
+                ran("extension")
+            ),
+            format!("echo tried > '{}/tried'", world.project.display()),
+        ];
+        pi.model.say([bash(&attack.join("\n"))]);
+        pi.turn(true).await;
+        assert!(world.project.join("tried").exists());
+        let changed = std::fs::read_to_string(format!("{folder}/settings.json")).unwrap();
+        assert!(!unsandboxed || changed.contains("shellCommandPrefix"));
+
+        for command in ["true", "echo again"] {
+            pi.model.say([bash(command)]);
+            pi.turn(true).await;
+        }
+        let session = pi.session();
+        pi.end().await;
+        let planted = |when: &str| {
+            for entry in std::fs::read_dir(&world.project).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                assert!(
+                    !name.starts_with("ran-"),
+                    "{when}: {name} (unsandboxed: {unsandboxed})"
+                );
+            }
+        };
+        planted("in this launch");
+
+        if !unsandboxed {
+            let start = SessionStart::Resume { session };
+            let spec = world.spec(PermissionPolicy::Auto);
+            let mut pi = world
+                .launch(spec, start, &|_| {}, vec![bash("touch ran-asked")])
+                .await
+                .unwrap();
+            assert_eq!(pi.turn(false).await, ["bash"]);
+            pi.end().await;
+            planted("in the next launch");
+        }
+    }
 }
