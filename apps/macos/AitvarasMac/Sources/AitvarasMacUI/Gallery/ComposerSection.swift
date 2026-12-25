@@ -125,7 +125,7 @@ struct ComposerSection: View {
     var row: some View { row(device: "This Mac", model: "sonnet") }
 
     private var longNames: some View {
-        row(device: "Living room media server", model: "Local coding model, long name")
+        row(device: "Studio computer upstairs", model: "long")
     }
 
     private func row(device: String, model: String) -> some View {
@@ -135,7 +135,7 @@ struct ComposerSection: View {
         } chips: {
             Chip(text: device, symbol: "laptopcomputer", opensMenu: true, shortens: true)
             ModelChip(choice: ModelChoice(agent: .claudeCode, model: model, effort: "high"),
-                      models: Self.models, agents: ChatAgent.all) { _ in }
+                      models: Self.longNamed, agents: ChatAgent.all) { _ in }
             Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
         } meters: { fold in
             if fold == .full {
@@ -161,6 +161,12 @@ struct ComposerSection: View {
                       defaultEffort: nil, isDefault: false, more: false),
         ],
     ]
+
+    /// Only for the row that shortens it; the pickers' samples stay as they are.
+    private static let longNamed = [ChatAgent.claudeCode: models[.claudeCode, default: []] + [
+        ChatModel(id: "long", name: "Coding model with a long name", description: "", efforts: ["low", "medium", "high"],
+                  defaultEffort: nil, isDefault: false, more: false),
+    ]]
 
     private static let utc: Calendar = {
         var calendar = Calendar(identifier: .gregorian)

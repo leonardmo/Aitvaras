@@ -152,7 +152,7 @@ final class ComposerTests: XCTestCase {
             ComposerControls {
                 EmptyView()
             } chips: {
-                Chip(text: "Living room media server with a long name", symbol: "server.rack", shortens: true)
+                Chip(text: "Studio computer upstairs with a long name", symbol: "server.rack", shortens: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { seen.name = $0 }
                 Chip(text: "Opus", symbol: "cloud", detail: "Medium", shortens: true)
             } meters: { fold in

@@ -2,7 +2,8 @@ import AitvarasTokens
 import SwiftUI
 
 /// A capsule with an optional icon (buttons-and-controls.md, "Chips and
-/// pills"). It never shrinks; rows fold instead.
+/// pills"). It never shrinks; rows fold instead. Only a long name in the
+/// composer's row is shortened first.
 struct Chip: View {
     enum Tone {
         case neutral, risk
