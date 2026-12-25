@@ -2366,6 +2366,16 @@ async fn a_phone_is_offered_the_models_of_a_macs_installed_clis() {
     let report = asking.status().await.unwrap();
     assert_eq!(report.may_use, Some(false));
     assert!(report.tools.is_empty());
+    // Nor does its page there.
+    let page = Arc::new(Mutex::new(None));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _page = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: page.clone(),
+        tx,
+    }));
+    wait_on(&mut rx, || page.lock().unwrap().is_some()).await;
+    let page = page.lock().unwrap().clone().unwrap();
+    assert!(!page.may_use && page.tools.is_empty(), "{page:?}");
 }
 
 /// A device on a version from before the Model chip still starts chats,
