@@ -58,6 +58,7 @@ import app.aitvaras.android.ui.EmptyState
 import app.aitvaras.android.ui.GlassButton
 import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.MotionScale
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
@@ -193,15 +194,18 @@ val DeviceRow.status: String
 fun SettingRow.isForPhone() = id !in setOf(
     "device.updates.check", "device.updates.automatic", "device.updates.keepVersion", "device.notifications.sound",
     // The backdrop has its own swatches.
-    Backdrop.SETTING, "appearance.backdropColors", "appearance.alwaysAnimate", "appearance.chatTextSize",
+    Backdrop.SETTING, "appearance.backdropColors", "appearance.chatTextSize",
 ) && when (control) {
     is SettingControl.Toggle, is SettingControl.Choice, is SettingControl.Text -> true
     is SettingControl.ColorPair, is SettingControl.Addresses, is SettingControl.Port, is SettingControl.Action -> false
 }
 
+/** The core names the Mac's setting; Android calls it something else. */
+private fun SettingRow.onPhone() = if (id == MotionScale.SETTING) copy(name = "Always play animations", hint = "Also when Android is set to remove animations") else this
+
 @Composable
 private fun RegistryPage(session: Session, title: String, pages: List<SettingsPage>, back: () -> Unit, more: LazyListScope.() -> Unit = {}) {
-    val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }
+    val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
     SubPage(title, back) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
         registry(rows) { row, json -> session.set(row, json) }
