@@ -71,7 +71,7 @@ public enum AitvarasMotion {
             public static let liveOffsetY = Track(target: "live", property: .offsetY, from: .number(14), to: .number(0), delay: 0, animation: AitvarasTokens.Spring.calm)
             public static let all = Choreography(name: "activity.liveOpen", motionClass: .agent, tracks: [stageIdleOpacity, liveOpacity, liveOffsetY])
         }
-        /// One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color cross-fades into the bubble's and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once.
+        /// One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color stays (or cross-fades into the bubble's, when a batch of different tools lands) and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once.
         public enum LiveToToolbar {
             /// the outline itself shrinks and moves: no scale, so no oval. Web: an animated clip over the area spanning both frames; SwiftUI and Compose: the shape's frame
             public static let liveFrame = Track(target: "live", property: .frame, from: nil, to: .named("toolbar.slot.bubble"), delay: 0, animation: AitvarasTokens.Spring.glide)
@@ -79,7 +79,7 @@ public enum AitvarasMotion {
             public static let liveCornerRadius = Track(target: "live", property: .cornerRadius, from: nil, to: .named("full"), delay: 0, animation: AitvarasTokens.Spring.glide)
             /// over the first 30% of glide
             public static let liveContentOpacity = Track(target: "live.content", property: .opacity, from: nil, to: .number(0), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.standard))
-            /// the bubble's color over the view's own color
+            /// the bubble's color over the view's own color; the same one unless a batch of different tools lands
             public static let liveTintOpacity = Track(target: "live.tint", property: .opacity, from: .number(0), to: .number(1), delay: 0.074, animation: .timingCurve(AitvarasTokens.Easing.inOut, duration: AitvarasTokens.Duration.standard).delay(0.074))
             public static let toolbarSlotBubbleOpacity = Track(target: "toolbar.slot.bubble", property: .opacity, from: .number(0), to: .number(1), delay: 0.333, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast).delay(0.333))
             public static let liveOpacity = Track(target: "live", property: .opacity, from: nil, to: .number(0), delay: 0.74, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.fast).delay(0.74))

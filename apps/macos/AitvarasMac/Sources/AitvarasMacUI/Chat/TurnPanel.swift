@@ -276,7 +276,7 @@ private struct PanelBody: View {
         }
         .overlay(alignment: .topLeading) {
             if let landing = model.landing {
-                LandingView(dark: landing.dark, from: stageFrame, to: bubbleFrame).id(landing.id)
+                LandingView(landing: landing, from: stageFrame, to: bubbleFrame).id(landing.id)
             }
         }
         .accessibilityElement(children: .contain)
@@ -505,7 +505,8 @@ private struct ToolBar: View {
             ScrollView(.horizontal) {
                 HStack(spacing: Tokens.Space.s) {
                     ForEach(model.bubbles) { bubble in
-                        BubbleView(bubble: bubble, lands: model.landing?.id == bubble.id).id(bubble.id)
+                        BubbleView(bubble: bubble, lands: model.landing?.id == bubble.id, isNew: model.isNew(bubble.arrived))
+                            .id(bubble.id)
                     }
                     if model.bubbles.isEmpty {
                         Text("Tool calls land here")
@@ -534,14 +535,21 @@ private struct BubbleView: View {
     let bubble: TurnPanelModel.Bubble
     /// A live view is landing in it.
     let lands: Bool
-    @State private var shown = false
+    @State private var shown: Bool
     @Environment(\.drawnOffscreen) private var offscreen
+
+    init(bubble: TurnPanelModel.Bubble, lands: Bool, isNew: Bool) {
+        self.bubble = bubble
+        self.lands = lands
+        _shown = State(initialValue: !isNew)
+    }
 
     var body: some View {
         Image(systemName: bubble.symbol)
             .font(.system(size: 12))
+            .foregroundStyle(ink(dark: bubble.dark))
             .frame(width: Tokens.Control.heightMd, height: Tokens.Control.heightMd)
-            .background(Tokens.Color.Surface.card, in: .circle)
+            .background { ActionGround(shape: Circle(), dark: bubble.dark) }
             .overlay { Circle().strokeBorder(Tokens.Color.Line.border, lineWidth: 0.5) }
             .overlay(alignment: .topTrailing) { badge.offset(x: 4, y: -3) }
             .opacity(shown || offscreen ? 1 : 0)
@@ -584,7 +592,7 @@ private struct Stage: View {
                         ? Moves.LiveToToolbar.stageIdleOpacity.animation : Moves.LiveOpen.stageIdleOpacity.animation,
                     value: model.live == nil)
             if let live = model.live {
-                LiveView(model: model, live: live).id(live.id)
+                LiveView(model: model, live: live, isNew: model.isNew(live.arrived)).id(live.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -676,8 +684,14 @@ private struct RecentCall: View {
 private struct LiveView: View {
     let model: TurnPanelModel
     let live: TurnPanelModel.Live
-    @State private var shown = false
+    @State private var shown: Bool
     @Environment(\.drawnOffscreen) private var offscreen
+
+    init(model: TurnPanelModel, live: TurnPanelModel.Live, isNew: Bool) {
+        self.model = model
+        self.live = live
+        _shown = State(initialValue: !isNew)
+    }
 
     var body: some View {
         let visible = shown || offscreen
@@ -708,7 +722,7 @@ private struct LiveView: View {
     @ViewBuilder private var content: some View {
         if live.calls.count == 1 {
             let call = live.calls[0]
-            let dark = call.kind == .terminal
+            let dark = live.dark
             frame(
                 symbol: call.symbol, title: dark ? "Terminal" : call.title, state: call.state,
                 lines: dark ? "$ \(call.text)" : nil, detail: call.detail, dark: dark)
@@ -717,7 +731,7 @@ private struct LiveView: View {
             let shown = names.prefix(5) + (names.count > 5 ? ["and \(names.count - 5) more"] : [])
             frame(
                 symbol: live.calls.first?.symbol ?? "circle", title: batchTitle, state: nil, lines: nil,
-                detail: shown.joined(separator: "\n"), dark: false)
+                detail: shown.joined(separator: "\n"), dark: live.dark)
         }
     }
 
@@ -736,7 +750,7 @@ private struct LiveView: View {
                         Text(time.map { "running for \($0)" } ?? "running").monospacedDigit().opacity(0.7)
                     }
                 case .waitingForApproval: Text("waiting for you").opacity(0.7)
-                case .failed: Text("failed").foregroundStyle(dark ? Tokens.Palette.Red.light : Tokens.Color.Accent.destructive)
+                case .failed: Text("failed").foregroundStyle(dark ? Tokens.Color.Text.terminalFailed : Tokens.Color.Accent.destructive)
                 case .denied: Text("denied").opacity(0.7)
                 case .notRun: Text("not run").opacity(0.7)
                 case .succeeded, nil: EmptyView()
@@ -745,7 +759,7 @@ private struct LiveView: View {
             .font(.system(size: Tokens.Text.footnote))
             VStack(alignment: .leading, spacing: 3) {
                 if let lines {
-                    Text(verbatim: RequestContent.visible(lines)).fontWeight(Tokens.FontWeight.semibold).foregroundStyle(.white).lineLimit(2)
+                    Text(verbatim: RequestContent.visible(lines)).fontWeight(Tokens.FontWeight.semibold).foregroundStyle(Tokens.Color.Text.terminalCommand).lineLimit(2)
                 }
                 if !detail.isEmpty {
                     Text(verbatim: RequestContent.visible(detail)).lineLimit(6).truncationMode(dark ? .head : .tail)
@@ -757,10 +771,8 @@ private struct LiveView: View {
         .padding(.horizontal, Tokens.Space.md)
         .padding(.vertical, Tokens.Space.sm)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .foregroundStyle(dark ? Tokens.Color.Text.terminal : Tokens.Color.Text.primary)
-        // Opaque: it covers the thinking.
-        .background(dark ? Tokens.Color.Surface.terminal : Tokens.Color.Surface.code)
-        .background(Tokens.Color.Surface.content)
+        .foregroundStyle(ink(dark: dark))
+        .background { ActionGround(shape: Rectangle(), dark: dark) }
         .overlay {
             RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
                 .strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5)
@@ -768,10 +780,27 @@ private struct LiveView: View {
     }
 }
 
+/// What an action stands on, from its live view to its bubble: the
+/// terminal's dark gray for commands, the code surface for the rest. Opaque,
+/// because a live view covers the thinking.
+private struct ActionGround<S: Shape>: View {
+    let shape: S
+    let dark: Bool
+
+    var body: some View {
+        ZStack {
+            shape.fill(Tokens.Color.Surface.content)
+            shape.fill(dark ? Tokens.Color.Surface.terminal : Tokens.Color.Surface.code)
+        }
+    }
+}
+
+private func ink(dark: Bool) -> Color { dark ? Tokens.Color.Text.terminal : Tokens.Color.Text.primary }
+
 /// A finished live view shrinking into its bubble: one outline, never
 /// scaled, so it stays a rounded rectangle until it is a circle.
 private struct LandingView: View {
-    let dark: Bool
+    let landing: TurnPanelModel.Landing
     let from: CGRect
     let to: CGRect
     @State private var landed = false
@@ -781,9 +810,8 @@ private struct LandingView: View {
         let shape = RoundedRectangle(
             cornerRadius: landed ? to.width / 2 : Tokens.Radius.sm, style: .continuous)
         ZStack {
-            shape.fill(Tokens.Color.Surface.content)
-            shape.fill(dark ? Tokens.Color.Surface.terminal : Tokens.Color.Surface.code)
-            shape.fill(Tokens.Color.Surface.card)
+            ActionGround(shape: shape, dark: landing.dark)
+            ActionGround(shape: shape, dark: landing.ontoDark)
                 .opacity(landed ? 1 : 0)
                 .animation(Moves.LiveToToolbar.liveTintOpacity.animation, value: landed)
         }

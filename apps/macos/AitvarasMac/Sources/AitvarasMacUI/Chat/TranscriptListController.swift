@@ -94,7 +94,8 @@ public final class TranscriptListController: NSObject {
     private(set) var panels: [UInt64: TurnPanelModel] = [:]
     /// Their views: a panel moves down as the work goes on, and must not
     /// start over in each row.
-    private var panelViews: [UInt64: NSHostingView<TurnPanel>] = [:]
+    private var panelViews: [UInt64: PanelHost] = [:]
+    private let panelMemory: PanelMemory
     /// Turns whose details the user opened.
     private var openDetails: Set<UInt64> = []
     /// What a row shows besides its own item, by `seq`.
@@ -107,8 +108,13 @@ public final class TranscriptListController: NSObject {
     private var footer: NSHostingView<AnyView>?
     private(set) var footerHeight: CGFloat = 0
 
-    public init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
+    public convenience init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
+        self.init(request: request, motion: motion, panels: PanelMemory())
+    }
+
+    init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion, panels: PanelMemory) {
         self.request = request
+        panelMemory = panels
         self.motion = motion
         lastRequest = .tail(rows: Self.tailRows)
 
@@ -381,7 +387,7 @@ public final class TranscriptListController: NSObject {
             if panel.activity != activity { panel.update(activity) }
             return
         }
-        let panel = TurnPanelModel(activity)
+        let panel = TurnPanelModel(activity, memory: panelMemory)
         panel.detailsOpen = openDetails.contains(key)
         panel.resized = { [weak self] in self?.panelResized(key) }
         panel.toggleDetails = { [weak self] in self?.toggleDetails(key) }
@@ -391,8 +397,8 @@ public final class TranscriptListController: NSObject {
 
     private func panelView(_ key: UInt64) -> NSView? {
         guard let panel = panels[key] else { return nil }
-        if let view = panelViews[key] { return view }
-        let view = NSHostingView(rootView: TurnPanel(model: panel))
+        if let view = panelViews[key], !view.wasAway { return view }
+        let view = PanelHost(rootView: TurnPanel(model: panel))
         view.sizingOptions = []
         panelViews[key] = view
         return view
@@ -1018,4 +1024,18 @@ extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
         view.show(layout)
         return view
     }
+}
+
+/// A panel's view. It moves from row to row as the work goes on; one that
+/// was off screen in between would play what it missed when it comes back.
+private final class PanelHost: NSHostingView<TurnPanel> {
+    private var left: TimeInterval?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        left = window == nil ? ProcessInfo.processInfo.systemUptime : nil
+    }
+
+    /// Longer than a move to another row takes.
+    var wasAway: Bool { left.map { ProcessInfo.processInfo.systemUptime - $0 > 0.1 } ?? false }
 }

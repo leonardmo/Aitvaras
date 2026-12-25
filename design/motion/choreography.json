@@ -50,7 +50,7 @@
     "class": "agent"
   },
   "activity.liveToToolbar": {
-    "description": "One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color cross-fades into the bubble's and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once.",
+    "description": "One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color stays (or cross-fades into the bubble's, when a batch of different tools lands) and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once.",
     "tracks": [
       {
         "target": "live",
@@ -82,7 +82,7 @@
         "duration": "standard",
         "easing": "inOut",
         "delay": "0.1 × glide",
-        "note": "the bubble's color over the view's own color"
+        "note": "the bubble's color over the view's own color; the same one unless a batch of different tools lands"
       },
       {
         "target": "toolbar.slot.bubble",

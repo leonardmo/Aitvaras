@@ -106,7 +106,14 @@ function pairs(get, mode) {
   for (const [i, stop] of get('gradient.needsYou').entries()) list.push([`neutral ink on needsYou stop ${i}`, get('palette.neutral.ink'), [content, stop.color], TEXT]);
   for (const [i, stop] of get('gradient.risk').entries()) list.push([`neutral ink on risk stop ${i}`, get('palette.neutral.ink'), [content, stop.color], TEXT]);
   list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
-  list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
+  const terminal = [get('color.surface.terminal')];
+  list.push(['text.terminal on surface.terminal', get('color.text.terminal'), terminal, TEXT]);
+  // Its state words ("running") are at 70%.
+  list.push(['text.terminal at 70% on surface.terminal', withAlpha(get('color.text.terminal'), 0.7), terminal, TEXT]);
+  list.push(['text.terminalCommand on surface.terminal', get('color.text.terminalCommand'), terminal, TEXT]);
+  list.push(['prompt on surface.terminal', get('palette.dusk.light'), terminal, TEXT]);
+  list.push(['green on surface.terminal', get('palette.green.light'), terminal, TEXT]);
+  list.push(['text.terminalFailed on surface.terminal', get('color.text.terminalFailed'), terminal, TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {
     list.push([`text.onAccent on accent.primary stop ${i}`, get('color.text.onAccent'), [content, s.color], TEXT]);
   }

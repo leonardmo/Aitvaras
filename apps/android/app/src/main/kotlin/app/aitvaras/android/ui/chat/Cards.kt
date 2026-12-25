@@ -197,7 +197,7 @@ fun RequestBody(request: RequestContent) {
     }
 }
 
-/** What a terminal stands on: nearly black, with a hint of indigo at its corner. */
+/** What a terminal stands on: its dark gray, with a hint of indigo at its corner. */
 @Composable
 fun terminalGround(): Brush {
     val black = T.Color.Surface.terminal()
@@ -207,7 +207,7 @@ fun terminalGround(): Brush {
 @Composable
 fun command(line: String) = buildAnnotatedString {
     withStyle(SpanStyle(color = T.Palette.Dusk.light)) { append("$ ") }
-    withStyle(SpanStyle(color = Color.White, fontWeight = T.FontWeight.semibold)) { append(line) }
+    withStyle(SpanStyle(color = T.Color.Text.terminalCommand(), fontWeight = T.FontWeight.semibold)) { append(line) }
 }
 
 @Composable

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Transcript
@@ -45,7 +46,8 @@ import uniffi.aitvaras_viewmodels.WindowRequest
 class FollowTest {
     @get:Rule val compose = createComposeRule()
 
-    private object None : RowActions {
+    internal object None : RowActions {
+        override val panels = PanelMemory()
         override fun approve(card: String, forProject: Boolean) {}
         override fun deny(card: String) {}
         override fun answerPlan(request: String, approve: Boolean) {}

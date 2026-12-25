@@ -365,11 +365,11 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .steps .pending { color: var(--color-text-secondary); }
 .terminal { margin: 0 12px 12px; color: var(--color-text-terminal); border-radius: var(--radius-sm); font: var(--text-footnote)/1.5 var(--font-mono); padding: 10px 12px;
   background: linear-gradient(160deg, color-mix(in srgb, var(--palette-dusk-deep-indigo) 22%, var(--color-surface-terminal)), var(--color-surface-terminal) 70%); }
-.terminal .cmd { color: #fff; font-weight: var(--font-weight-semibold); }
+.terminal .cmd { color: var(--color-text-terminal-command); font-weight: var(--font-weight-semibold); }
 .terminal .cmd .prompt { color: var(--palette-dusk-light); }
 .terminal .ok { color: var(--palette-green-light); }
-.terminal .bad { color: var(--palette-red-light); }
-.terminal .dim { color: #9a9aa0; }
+.terminal .bad { color: var(--color-text-terminal-failed); }
+.terminal .dim { color: color-mix(in srgb, var(--color-text-terminal) 70%, var(--color-surface-terminal)); }
 .files { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 12px; }
 .files .chip { height: 22px; font-family: var(--font-mono); font-weight: var(--font-weight-regular); font-size: var(--text-caption); }
 .files .chip .add { color: var(--color-state-finished); font-weight: var(--font-weight-semibold); }
@@ -495,8 +495,10 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .toolbar .slots { display: flex; align-items: center; gap: 6px; }
 .toolbar .slot { flex: none; display: inline-flex; }
 .toolbar .bubble { position: relative; width: var(--control-height-md); height: var(--control-height-md); border-radius: var(--radius-full); display: grid; place-items: center; color: var(--color-text-primary); will-change: transform, opacity;
-  background: linear-gradient(180deg, var(--color-surface-gloss), transparent 60%), var(--color-surface-card);
-  box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 0 0 .5px var(--color-line-border), var(--shadow-card); }
+  background: linear-gradient(var(--color-surface-code), var(--color-surface-code)), var(--color-surface-content);
+  box-shadow: inset 0 0 0 .5px var(--color-line-border); }
+/* A bubble keeps the ground its live view had. */
+.toolbar .bubble.dark { color: var(--color-text-terminal); background: var(--color-surface-terminal); }
 .toolbar .bubble > svg { grid-area: 1 / 1; }
 .toolbar .bubble .count { position: absolute; right: -4px; top: -3px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--radius-full); display: grid; place-items: center; font: var(--font-weight-semibold) 9px/14px var(--font-ui); font-variant-numeric: tabular-nums; color: var(--color-text-on-accent); background: linear-gradient(135deg, var(--gradient-dusk)); }
 .toolbar .toolbar-empty { padding-left: 6px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
@@ -513,9 +515,9 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .terminal-live { color: var(--color-text-terminal); background: linear-gradient(160deg, color-mix(in srgb, var(--palette-dusk-deep-indigo) 22%, var(--color-surface-terminal)), var(--color-surface-terminal) 70%); }
 .terminal-live .term-window { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
 .terminal-live .term-lines { font: var(--text-footnote)/18px var(--font-mono); will-change: transform; }
-.terminal-live .cmd { color: #fff; font-weight: var(--font-weight-semibold); }
+.terminal-live .cmd { color: var(--color-text-terminal-command); font-weight: var(--font-weight-semibold); }
 .terminal-live .ok { color: var(--palette-green-light); }
-.terminal-live .dim, .terminal-live .live-title .dim { color: #9a9aa0; }
+.terminal-live .dim, .terminal-live .live-title .dim { color: color-mix(in srgb, var(--color-text-terminal) 70%, var(--color-surface-terminal)); }
 .file-live { background: var(--color-surface-code); box-shadow: inset 0 0 0 .5px var(--color-line-separator); }
 .file-live .live-title .dim { color: var(--color-text-secondary); }
 .file-live pre { margin: 0; font: var(--text-footnote)/18px var(--font-mono); white-space: pre-wrap; }
@@ -596,7 +598,6 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .idle-head .idle-time { color: var(--color-text-secondary); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 .idle-text { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-footnote); color: var(--color-text-primary); }
 .idle-text p { margin: 0; will-change: transform, opacity; }
-.ghost-tint { position: absolute; inset: 0; opacity: 0; background: linear-gradient(180deg, var(--color-surface-gloss), transparent 60%), var(--color-surface-card); }
 .ghost .live-content { will-change: opacity; }
 .after-panel { will-change: transform, opacity; }
 

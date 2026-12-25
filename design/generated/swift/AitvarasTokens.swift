@@ -69,6 +69,8 @@ public enum AitvarasTokens {
             public static let n925 = SwiftUI.Color.token(0.0863, 0.0863, 0.0941, 1)
             public static let n950 = SwiftUI.Color.token(0.0784, 0.0784, 0.0824, 1)
             public static let n975 = SwiftUI.Color.token(0.0549, 0.0549, 0.0588, 1)
+            /// Text on a dark terminal.
+            public static let terminal = SwiftUI.Color.token(0.902, 0.902, 0.9137, 1)
             public static let ink = SwiftUI.Color.token(0.1137, 0.1137, 0.1216, 1)
             public static let paper = SwiftUI.Color.token(0.9608, 0.9608, 0.9686, 1)
             public static let inkDim = SwiftUI.Color.token(0.6588, 0.6588, 0.6784, 1)
@@ -374,8 +376,8 @@ public enum AitvarasTokens {
             public static let card = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1647, 0.1647, 0.1765, 1))
             public static let userBubble = SwiftUI.Color.token(light: (0.9373, 0.9373, 0.9451, 1), dark: (0.1882, 0.1882, 0.2039, 1))
             public static let code = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1216, 0.1216, 0.1333, 1))
-            /// Inline terminal stays dark in both appearances.
-            public static let terminal = SwiftUI.Color.token(light: (0.1098, 0.1098, 0.1176, 1), dark: (0.0549, 0.0549, 0.0588, 1))
+            /// Terminals stay dark in both appearances: a soft dark gray beside a white page, nearly black in dark mode.
+            public static let terminal = SwiftUI.Color.token(light: (0.2275, 0.2275, 0.2431, 1), dark: (0.0549, 0.0549, 0.0588, 1))
             /// Selected sidebar row and list selection (Dusk tint).
             public static let selection = SwiftUI.Color.token(light: (0.2314, 0.498, 0.8784, 0.12), dark: (0.5098, 0.6667, 1, 0.13))
             /// Shade on the far (bottom) edge of glass.
@@ -393,6 +395,10 @@ public enum AitvarasTokens {
             public static let onAccent = SwiftUI.Color.token(1, 1, 1, 1)
             public static let link = SwiftUI.Color.token(light: (0.1765, 0.4, 0.8235, 1), dark: (0.5098, 0.6667, 1, 1))
             public static let terminal = SwiftUI.Color.token(0.902, 0.902, 0.9137, 1)
+            /// The command itself in a terminal; its output is text.terminal.
+            public static let terminalCommand = SwiftUI.Color.token(light: (0.902, 0.902, 0.9137, 1), dark: (1, 1, 1, 1))
+            /// Failed, inside a terminal.
+            public static let terminalFailed = SwiftUI.Color.token(light: (1, 0.5412, 0.5529, 1), dark: (1, 0.4196, 0.4353, 1))
             public static let onNeedsYou = SwiftUI.Color.token(light: (0.1137, 0.1137, 0.1216, 1), dark: (0.9608, 0.9608, 0.9686, 1))
         }
         public enum Line {
