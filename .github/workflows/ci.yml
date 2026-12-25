@@ -193,7 +193,7 @@ jobs:
         run: |
           # An unknown range (a base no longer in history) tests everything.
           if [[ "$EVENT" == pull_request ]] \
-            && files="$(git -c core.quotepath=false diff --name-only "$PR_BASE...$PR_HEAD")"; then
+            && files="$(git -c core.quotepath=false diff --no-renames --name-only "$PR_BASE...$PR_HEAD")"; then
             selection="$(scripts/ci-core-select.py <<< "$files")"
           else
             selection=$'scope=all\npackages=\nmesh=true'

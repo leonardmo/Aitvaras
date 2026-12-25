@@ -41,7 +41,7 @@ export const apps = {
       // 12.dp, 0.5.dp, (-3).dp, 13.sp; also T.Space.sm + 4.dp.
       /(?<![\w.])\(?-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)f?\)?\.(?:dp|sp)\b/g,
       // A time or a delay as a number, in any argument.
-      /\btween(?:<\w+>)?\((?:[^()\n]|\([^()\n]*\))*?(?<![\w.])[1-9]\d*\b(?!\.)/g,
+      /\btween(?:<\w+>)?\((?:[^()]|\([^()]*\))*?(?<![\w.])[1-9][\d_]*\b(?!\.)/g,
       /\bspring\(\s*(?:\w+\s*=\s*)?\d/g,
       /\bCubicBezierEasing\(/g,
       /\balpha\s*=\s*(?:if\s*\((?:[^()\n]|\([^()\n]*\))*\)\s*)?0?\.\d/g,

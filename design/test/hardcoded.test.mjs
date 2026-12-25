@@ -33,6 +33,9 @@ test('Android: literal dp, sp, times, alphas and colors count; tokens, zero and 
   assert.equal(android('Modifier.alpha(0.5f)'), 1);
   assert.equal(android('tween(T.Duration.fast, 80)'), 1);
   assert.equal(android('tween(T.Duration.slow / 2, easing = T.Easing.standard)'), 1);
+  assert.equal(android('tween(\n    durationMillis = 300,\n    easing = T.Easing.out,\n)'), 1);
+  assert.equal(android('tween(1_200)'), 1);
+  assert.equal(android('fadeIn(tween(T.Duration.fast))\nrepeat(3) { }'), 0);
   assert.equal(android('14f.dp'), 1);
   assert.equal(android('copy(alpha = if (d) 0.55f else 0.3f)'), 1);
   assert.equal(android('// 12.dp in a comment'), 0);
