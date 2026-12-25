@@ -16,7 +16,8 @@ says why, on a line of its own:
     Spec unchanged: <the reason>
 
 It sees which files change, not whether the change is the same in each app,
-and no wording that is written outside the UI code (the Mac's Session/).
+and no words written outside the UI code: the Mac's Session/, Android's
+session/ and device/ (its notifications, for example).
 Tests: scripts/test-both-apps.py.
 """
 import os
@@ -25,8 +26,7 @@ import subprocess
 import sys
 
 # One entry per app. A new platform is a new entry: its name in the lines
-# above, its UI code (without samples, state and symbol files, which show
-# nothing until UI code uses them), and the design files about this app alone.
+# above, its UI code (without samples, state and symbol files), and the design files about this app alone.
 APPS = {
     "Mac": {
         "ui": r"^apps/macos/AitvarasMac/Sources/AitvarasMacUI/(?!Gallery/|Session/)",
@@ -99,8 +99,8 @@ def main():
     for problem in found:
         print(f"✗ {problem}", file=sys.stderr)
     if found:
-        print('  Nothing to see for the user (a refactor, a bug fix back to the spec)? One line in the PR\n'
-              '  description is enough: "No visible change: <what it is>". Rule: AGENTS.md, "One design, every app".', file=sys.stderr)
+        print('  A refactor the user can\'t see? One line in the PR description is enough:\n'
+              '  "No visible change: <what it is>". Rule: AGENTS.md, "One design, every app".', file=sys.stderr)
         sys.exit(1)
     print("✓ the design change reaches every app, or the description says why not")
 
