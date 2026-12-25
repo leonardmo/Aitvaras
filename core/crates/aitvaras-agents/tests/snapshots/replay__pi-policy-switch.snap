@@ -1,0 +1,219 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "scripted:1b"
+    },
+    {
+      "bytes": 206,
+      "event": "context_added"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "user-1",
+      "role": "user",
+      "text": "Say ok."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "message-1",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "1",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "bytes": 127,
+      "event": "context_added"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "item": "user-2",
+      "role": "user",
+      "text": "Plan mode: don't change anything yet. Investigate as needed, then answer with a concise step-by-step plan for the task below.\n\nCreate notes.txt."
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "call": "call-2-0",
+      "event": "tool_started",
+      "input": {
+        "content": "hi\n",
+        "path": "notes.txt"
+      },
+      "name": "write"
+    },
+    {
+      "call": "call-2-0",
+      "event": "tool_finished",
+      "output": [
+        {
+          "text": "Plan mode: nothing changes until the user approves the plan.",
+          "type": "text"
+        }
+      ],
+      "status": {
+        "denied": {
+          "reason": "Plan mode: nothing changes until the user approves the plan."
+        }
+      }
+    },
+    {
+      "event": "text_delta",
+      "text": "I would create it."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "message-3",
+      "role": "assistant",
+      "text": "I would create it."
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "call": null,
+      "event": "request",
+      "id": "plan:2",
+      "kind": {
+        "plan": {
+          "text": "I would create it."
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "plan:2"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "2",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000002"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Say ok."
+    },
+    {
+      "commentary": false,
+      "item": "message-1",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "row": "user",
+      "text": "Create notes.txt."
+    },
+    {
+      "call": "call-2-0",
+      "input": {
+        "content": "hi\n",
+        "path": "notes.txt"
+      },
+      "name": "write",
+      "output": "Plan mode: nothing changes until the user approves the plan.",
+      "row": "tool",
+      "state": {
+        "denied": {
+          "reason": "Plan mode: nothing changes until the user approves the plan."
+        }
+      }
+    },
+    {
+      "commentary": false,
+      "item": "message-3",
+      "row": "assistant",
+      "text": "I would create it."
+    },
+    {
+      "answered": true,
+      "call": null,
+      "kind": {
+        "plan": {
+          "text": "I would create it."
+        }
+      },
+      "request": "plan:2",
+      "row": "card"
+    }
+  ]
+}

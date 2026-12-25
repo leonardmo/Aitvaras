@@ -290,7 +290,7 @@ struct RequestBody: View {
                 .accessibilityElement(children: .combine)
             }
             if let command = content.command {
-                Text("\(Text(verbatim: "$ ").foregroundStyle(AitvarasTokens.Palette.Dusk.light))\(Text(verbatim: command).foregroundStyle(.white).fontWeight(AitvarasTokens.FontWeight.semibold))")
+                Text("\(Text(verbatim: "$ ").foregroundStyle(AitvarasTokens.Palette.Dusk.light))\(Text(verbatim: command).foregroundStyle(AitvarasTokens.Color.Text.terminalCommand).fontWeight(AitvarasTokens.FontWeight.semibold))")
                     .modifier(MonoBlock())
                     .background(AitvarasTokens.Color.Surface.terminal)
             }

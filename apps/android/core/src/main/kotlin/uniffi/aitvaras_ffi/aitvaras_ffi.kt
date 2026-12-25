@@ -1332,6 +1332,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_undo_memory_change(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_unowned_worktrees(
@@ -1557,7 +1559,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_commit_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_confirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,`ownMachine`: Byte,
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_confirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,`shown`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_devices(`ptr`: Long,`keys`: Long,`peersPath`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`appVersion`: RustBuffer.ByValue,
     ): Long
@@ -1780,6 +1782,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_trash_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_turn_action(`ptr`: Long,`chatId`: RustBuffer.ByValue,`action`: RustBufferTurnAction.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_unconfirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_undo_memory_change(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`changeId`: RustBuffer.ByValue,
     ): Long
@@ -2163,7 +2167,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_commit_changes() and 0xFFFF) != 23873) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_confirm_model_server() and 0xFFFF) != 52241) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_confirm_model_server() and 0xFFFF) != 35220) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() and 0xFFFF) != 49384) {
@@ -2497,6 +2501,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() and 0xFFFF) != 14843) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server() and 0xFFFF) != 22586) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_undo_memory_change() and 0xFFFF) != 42412) {
@@ -3633,10 +3640,10 @@ public interface AitvarasCoreInterface {
     
     /**
      * The user says that this server is their own machine and passes
-     * nothing on, so its models count as local, or takes that back. Only
-     * for the user's own tap.
+     * nothing on, so its models count as local. Only for the user's own
+     * tap, with the row's `confirmable` as it was shown.
      */
-    suspend fun `confirmModelServer`(`serverId`: kotlin.String, `ownMachine`: kotlin.Boolean)
+    suspend fun `confirmModelServer`(`serverId`: kotlin.String, `shown`: kotlin.String)
     
     /**
      * Connects to paired devices: the device key from the app's secret
@@ -4134,6 +4141,11 @@ public interface AitvarasCoreInterface {
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
     suspend fun `turnAction`(`chatId`: kotlin.String, `action`: TurnAction)
+    
+    /**
+     * Takes the user's word for a server back.
+     */
+    suspend fun `unconfirmModelServer`(`serverId`: kotlin.String)
     
     /**
      * Takes back a change while it is the memory's latest.
@@ -4866,19 +4878,19 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     
     /**
      * The user says that this server is their own machine and passes
-     * nothing on, so its models count as local, or takes that back. Only
-     * for the user's own tap.
+     * nothing on, so its models count as local. Only for the user's own
+     * tap, with the row's `confirmable` as it was shown.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `confirmModelServer`(`serverId`: kotlin.String, `ownMachine`: kotlin.Boolean) {
+    override suspend fun `confirmModelServer`(`serverId`: kotlin.String, `shown`: kotlin.String) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_confirm_model_server(
                 uniffiHandle,
                 
         FfiConverterString.lower(`serverId`),
-        FfiConverterBoolean.lower(`ownMachine`),
+        FfiConverterString.lower(`shown`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -7531,6 +7543,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 
         FfiConverterString.lower(`chatId`),
         FfiConverterTypeTurnAction.lower(`action`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Takes the user's word for a server back.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `unconfirmModelServer`(`serverId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_unconfirm_model_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },

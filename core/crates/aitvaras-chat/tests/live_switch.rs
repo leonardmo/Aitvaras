@@ -33,6 +33,7 @@ impl ByKind {
         match kind {
             AgentKind::Claude => &self.claude,
             AgentKind::Codex => &self.codex,
+            AgentKind::Pi => unreachable!("this test has no local model"),
         }
     }
 }

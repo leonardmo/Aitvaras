@@ -259,6 +259,140 @@ final class TranscriptScrollTests: XCTestCase {
         XCTAssertFalse(h.controller.state.isFollowing)
     }
 
+    /// Deep in a long answer the row's top is far away and moves as the text
+    /// wraps anew: the line at the viewport's top is what stays, for a whole
+    /// drag and back.
+    func testWidthResizeKeepsTheLineBeingReadInALongAnswer() throws {
+        let h = TranscriptHarness(width: 900)
+        let sentence = "The merge waits for the event before it reads the log, so a slow runner has time. "
+        let text = (1...12).map { "Part \($0). " + String(repeating: sentence, count: 6) }.joined(separator: "\n\n")
+        let rows = messages(1...10) + [answer(11, text), answer(12)] + messages(13...30)
+        h.apply([.reset(rows: rows, total: 30, newer: 0, live: idle, streaming: nil)])
+        let row = h.table.rect(ofRow: 10)
+        h.userScroll(toTop: row.minY + row.height / 2)
+        let place = h.controller.layout(ofRow: 10).place(at: row.height / 2, width: h.viewport.width)
+        XCTAssertNotNil(place.character)
+        /// Where that line is drawn, from the row's top edge in the window.
+        func line() -> CGFloat {
+            h.table.rect(ofRow: 10).minY - h.viewport.minY
+                + h.controller.layout(ofRow: 10).top(of: place, width: h.viewport.width)
+        }
+        let start = line()
+        for width in Array(stride(from: 900.0, through: 340.0, by: -40.0)) + Array(stride(from: 340.0, through: 900.0, by: 40.0)) {
+            h.resize(width: width)
+            XCTAssertEqual(line(), start, accuracy: 1, "width \(width)")
+        }
+        XCTAssertEqual(h.viewport.minY, row.minY + row.height / 2, accuracy: 1, "back where it was")
+        XCTAssertFalse(h.controller.state.isFollowing)
+    }
+
+    /// A long answer, scrolled to its middle, with the width changed once.
+    private func readingAfterAResize() -> TranscriptHarness {
+        let h = TranscriptHarness(width: 900)
+        let sentence = "The merge waits for the event before it reads the log, so a slow runner has time. "
+        let text = (1...12).map { "Part \($0). " + String(repeating: sentence, count: 6) }.joined(separator: "\n\n")
+        let rows = messages(1...10) + [answer(11, text)] + messages(12...30)
+        h.apply([.reset(rows: rows, total: 30, newer: 0, live: idle, streaming: nil)])
+        let row = h.table.rect(ofRow: 10)
+        h.userScroll(toTop: row.minY + row.height / 2)
+        h.resize(width: 700)
+        return h
+    }
+
+    /// The line a resize kept is forgotten once something else changes the
+    /// text: the next resize goes on from what is at the top then.
+    func testAnotherTextSizeAfterAResizeIsWhereReadingGoesOn() {
+        defer { Appearance.shared.resetChatTextSize() }
+        let h = readingAfterAResize()
+        Appearance.shared.chatSize = 17
+        h.layout()
+        let top = h.viewport.minY
+        h.resize(height: 399)
+        XCTAssertEqual(h.viewport.minY, top, accuracy: 0.5, "another height wraps nothing")
+        let place = h.controller.layout(ofRow: 10).place(at: top - h.table.rect(ofRow: 10).minY, width: 700)
+        h.resize(width: 640)
+        XCTAssertEqual(
+            h.table.rect(ofRow: 10).minY + h.controller.layout(ofRow: 10).top(of: place, width: 640),
+            h.viewport.minY, accuracy: 1, "the line at the top of the bigger text")
+    }
+
+    func testMessagesAfterAResizeNearTheEndDontBringBackTheOldPlace() {
+        let h = TranscriptHarness(width: 360)
+        h.apply([.reset(rows: messages(1...30), total: 30, newer: 0, live: idle, streaming: nil)])
+        h.userScroll(toTop: h.bottom - 60)
+        h.resize(width: 1100)
+        XCTAssertFalse(h.controller.state.isFollowing)
+        h.apply([.append(rows: messages(31...45)), .counts(total: 45, newer: 0)])
+        let seq = h.firstVisibleSeq!, position = h.position(of: seq)!
+        h.resize(width: 1090)
+        XCTAssertEqual(h.position(of: seq)!, position, accuracy: 1)
+    }
+
+    func testClosingFindAfterAResizeKeepsThePlace() {
+        let h = readingAfterAResize()
+        h.controller.showMatch(11, preview: "Part 6")
+        h.layout()
+        h.userScroll(toTop: h.table.rect(ofRow: 10).minY + 300)
+        h.resize(width: 680)
+        h.controller.clearMatch()
+        h.layout()
+        let place = h.controller.layout(ofRow: 10).place(at: h.viewport.minY - h.table.rect(ofRow: 10).minY, width: 680)
+        h.resize(width: 670)
+        XCTAssertEqual(
+            h.table.rect(ofRow: 10).minY + h.controller.layout(ofRow: 10).top(of: place, width: 670),
+            h.viewport.minY, accuracy: 1)
+    }
+
+    /// Reading the answer that is still being written.
+    func testWidthResizeKeepsTheLineInTheStreamingAnswer() {
+        let h = TranscriptHarness(width: 900)
+        h.apply([.reset(rows: messages(1...5), total: 5, newer: 0, live: idle, streaming: nil)])
+        let stream = MarkdownStream()
+        var text = (0..<900).map { "word\($0)" }.joined(separator: " ")
+        h.apply([.live(live: TranscriptLive(state: .running)), .stream(change: stream.update(text: text))])
+        let row = h.table.rect(ofRow: 5)
+        h.userScroll(toTop: row.minY + row.height / 2)
+        XCTAssertFalse(h.controller.state.isFollowing)
+        let place = h.controller.layout(ofRow: 5).place(at: row.height / 2, width: 900)
+        for width in stride(from: 880.0, through: 500.0, by: -40.0) {
+            text += " and more"
+            h.apply([.stream(change: stream.update(text: text))])
+            h.resize(width: width)
+            XCTAssertEqual(
+                h.table.rect(ofRow: 5).minY + h.controller.layout(ofRow: 5).top(of: place, width: width),
+                h.viewport.minY, accuracy: 1, "width \(width)")
+        }
+    }
+
+    /// The text being read is stored into a panel, where it takes no room.
+    func testAStreamingAnswerStoredOutOfSightIsNoLongerThePlace() {
+        let h = TranscriptHarness(width: 700, height: 300)
+        h.apply([.reset(rows: messages(1...5), total: 5, newer: 0, live: idle, streaming: nil)])
+        let text = (0..<900).map { "word\($0)" }.joined(separator: " ")
+        h.apply([.live(live: TranscriptLive(state: .running)), .stream(change: MarkdownStream().update(text: text))])
+        let row = h.table.rect(ofRow: 5)
+        h.userScroll(toTop: row.minY + 40)
+        h.resize(width: 690)
+        var stored = message(6)
+        stored.grouped = true
+        h.apply([.append(rows: [stored] + messages(7...40)), .counts(total: 40, newer: 0), .stream(change: .end)])
+        XCTAssertFalse(h.controller.state.isFollowing)
+        let seq = h.firstVisibleSeq!, position = h.position(of: seq)!
+        h.resize(width: 680)
+        XCTAssertEqual(h.position(of: seq)!, position, accuracy: 1)
+    }
+
+    /// The place in a row, taken apart and put together again, at every
+    /// height of every kind of part.
+    func testAPlaceInARowIsFoundAgainAtTheSameWidth() {
+        for row in [answer(1), tool(2, outputLines: 5), message(3, lines: 3)] {
+            let layout = TranscriptLayouts.layout(row.item, actions: TranscriptActions())
+            for y in stride(from: 0, to: layout.height(width: 700), by: 7) {
+                XCTAssertEqual(layout.top(of: layout.place(at: y, width: 700), width: 700), y, accuracy: 0.5)
+            }
+        }
+    }
+
     func testWidthResizeWhileFollowingKeepsTheBottom() {
         let h = TranscriptHarness()
         h.apply([.reset(rows: messages(1...120), total: 120, newer: 0, live: idle, streaming: nil)])

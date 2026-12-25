@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.aitvaras.android.R
+import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.TurnStage
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.isActive
@@ -156,10 +157,15 @@ private class Shape {
  * pixels it got higher, so the list can keep its top where it is.
  */
 @Composable
-fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boolean = false, grew: (Float) -> Unit = {}) {
-    var wanted by rememberSaveable { mutableStateOf(starts) }
+fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boolean = false, memory: PanelMemory? = null, grew: (Float) -> Unit = {}) {
+    val kept = remember { memory ?: PanelMemory() }
+    var wanted by rememberSaveable { mutableStateOf(kept.isOpen(activity) ?: starts) }
+    fun want(open: Boolean) {
+        wanted = open
+        kept.opened(activity, open)
+    }
     val open = wanted && activity.panel
-    val stage = remember { TurnStage(activity) }
+    val stage = remember { TurnStage(activity, kept) }
     LaunchedEffect(activity) {
         stage.update(activity)
         while (stage.step()) delay(100)
@@ -184,9 +190,9 @@ fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boo
     Layout(
         {
             Box(Modifier.graphicsLayer { alpha = pillSeen }.then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) {
-                WorkingPill(activity, if (activity.panel) ({ wanted = true }) else null)
+                WorkingPill(activity, if (activity.panel) ({ want(true) }) else null)
             }
-            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage) { wanted = false } } }
+            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage) { want(false) } } }
         },
         modifier.then(if (panelSeen > 0f) Modifier.softShadow(T.Shadow.floating, radius) { panelSeen } else Modifier).clip(RoundedCornerShape(radius))
             .then(if (panelSeen > 0f) Modifier.background(T.Color.Surface.card().copy(alpha = panelSeen)) else Modifier),
@@ -270,7 +276,8 @@ private fun PanelBody(stage: TurnStage, close: () -> Unit) {
                 Box(Modifier.padding(horizontal = T.Space.md).fillMaxWidth().height(STAGE * large).clip(RoundedCornerShape(T.Radius.sm))) { StageBox(stage, history) }
             }
             stage.landing?.let { shown ->
-                if (history) SideEffect { stage.landing = null } else key(shown.id) { Landing(shown.calls.singleOrNull()?.kind == ActivityKind.TERMINAL, stage.bubbles.size) { stage.landing = null } }
+                val lands = remember(shown.id) { stage.lands }
+                if (history || !lands) SideEffect { stage.landing = null } else key(shown.id) { Landing(shown.dark, stage.bubbles.lastOrNull()?.dark ?: shown.dark, stage.bubbles.size) { stage.landing = null } }
             }
         }
         Row(Modifier.padding(start = T.Space.md, end = T.Space.s, top = T.Space.sm, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
@@ -332,7 +339,12 @@ private fun Steps(steps: List<ActivityStep>) {
     val scroll = rememberScrollState()
     val active = steps.indexOfFirst { it.state != ActivityStepState.DONE }.let { if (it < 0) steps.size - 1 else it }
     val row = with(LocalDensity.current) { (28.dp * large).roundToPx() }
-    LaunchedEffect(active) { if (steps.size > MOST_STEPS) scroll.animateScrollTo(((active - MOST_STEPS / 2) * row).coerceAtLeast(0)) }
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        val to = ((active - MOST_STEPS / 2) * row).coerceAtLeast(0)
+        if (steps.size > MOST_STEPS) if (placed) scroll.animateScrollTo(to) else scroll.scrollTo(to)
+        placed = true
+    }
     Column(
         Modifier.fillMaxWidth().padding(start = T.Space.xs, end = T.Space.xs, top = 2.dp, bottom = T.Space.xs).heightIn(max = 28.dp * large * MOST_STEPS)
             .then(if (steps.size > MOST_STEPS) Modifier.verticalScroll(scroll) else Modifier),
@@ -385,6 +397,7 @@ private fun symbolOf(kind: ActivityKind, name: String) = when (kind) {
     ActivityKind.OTHER, ActivityKind.NARRATION -> toolSymbol(name)
 }
 
+private val HAIRLINE = 0.5.dp
 private val BUBBLE = 28.dp
 private val BAR = 48.dp
 
@@ -399,14 +412,14 @@ private fun ToolBar(stage: TurnStage) {
     ) {
         if (stage.bubbles.isEmpty()) Text("Tool calls land here", Modifier.padding(start = T.Space.md), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         else Row(Modifier.horizontalScroll(scroll).padding(horizontal = 6.dp, vertical = T.Space.s), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (bubble in stage.bubbles) key(bubble.id) { BubbleView(bubble) }
+            for (bubble in stage.bubbles) key(bubble.id) { BubbleView(bubble, stage.isNew(bubble)) }
         }
     }
 }
 
 @Composable
-private fun BubbleView(bubble: TurnStage.Bubble) {
-    val shown = remember { Animatable(0f) }
+private fun BubbleView(bubble: TurnStage.Bubble, isNew: Boolean) {
+    val shown = remember { Animatable(if (isNew) 0f else 1f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, Moves.ToolLand.toolbarSlotBubbleScale.spec()) }
     val label = bubble.label + if (bubble.failed) ", failed" else if (bubble.count > 1) ", ${bubble.count} calls" else ""
     Box(
@@ -416,7 +429,9 @@ private fun BubbleView(bubble: TurnStage.Bubble) {
             scaleY = scaleX
         }.semantics { contentDescription = label },
     ) {
-        Box(Modifier.fillMaxSize().surface(Surfaces.card(), BUBBLE / 2), contentAlignment = Alignment.Center) { Symbol(symbolOf(bubble.kind, bubble.name), size = 15.dp) }
+        Box(
+            Modifier.fillMaxSize().clip(CircleShape).actionGround(bubble.dark).border(HAIRLINE, T.Color.Line.border(), CircleShape), contentAlignment = Alignment.Center,
+        ) { Symbol(symbolOf(bubble.kind, bubble.name), tint = actionInk(bubble.dark), size = 15.dp) }
         if (bubble.count > 1) Box(
             Modifier.align(Alignment.TopEnd).offset(4.dp, (-3).dp).defaultMinSize(14.dp, 14.dp)
                 .background(if (bubble.failed) T.Color.State.failed() else T.Color.Text.secondary(), CircleShape).padding(horizontal = 3.dp),
@@ -431,7 +446,7 @@ private fun BubbleView(bubble: TurnStage.Bubble) {
 
 /** The finished view shrinks into its bubble: one outline, never scaled, a rounded rectangle until it is a circle. */
 @Composable
-private fun Landing(dark: Boolean, bubbles: Int, landed: () -> Unit) {
+private fun Landing(dark: Boolean, ontoDark: Boolean, bubbles: Int, landed: () -> Unit) {
     val part = remember { Animatable(0f) }
     val tint = remember { Animatable(0f) }
     val gone = remember { Animatable(1f) }
@@ -446,7 +461,7 @@ private fun Landing(dark: Boolean, bubbles: Int, landed: () -> Unit) {
     }
     val from = if (dark) T.Color.Surface.terminal() else T.Color.Surface.code()
     val ground = T.Color.Surface.content()
-    val to = T.Color.Surface.card()
+    val to = if (ontoDark) T.Color.Surface.terminal() else T.Color.Surface.code()
     val large = LocalDensity.current.fontScale.coerceAtLeast(1f)
     Canvas(Modifier.fillMaxWidth().height(BAR + T.Space.md + STAGE * large)) {
         val edge = T.Space.md.toPx()
@@ -461,8 +476,11 @@ private fun Landing(dark: Boolean, bubbles: Int, landed: () -> Unit) {
         val box = Size(lerp(size.width - 2 * edge, bubble, at).coerceAtLeast(0f), lerp(STAGE.toPx() * large, bubble, at).coerceAtLeast(0f))
         val corner = CornerRadius(lerp(T.Radius.sm.toPx(), bubble / 2, at))
         drawRoundRect(ground, Offset(left, high), box, corner, alpha = gone.value)
-        drawRoundRect(from, Offset(left, high), box, corner, alpha = gone.value * (1 - tint.value))
-        drawRoundRect(to, Offset(left, high), box, corner, alpha = gone.value * tint.value)
+        drawRoundRect(from, Offset(left, high), box, corner, alpha = gone.value)
+        if (ontoDark != dark) {
+            drawRoundRect(ground, Offset(left, high), box, corner, alpha = gone.value * tint.value)
+            drawRoundRect(to, Offset(left, high), box, corner, alpha = gone.value * tint.value)
+        }
     }
 }
 
@@ -481,7 +499,7 @@ private fun StageBox(stage: TurnStage, history: Boolean) {
                         fadeIn(Moves.LiveOpen.liveOpacity.spec()) + slideInVertically(Moves.LiveOpen.liveOffsetY.spec()) { rise } togetherWith
                             fadeOut(Moves.LiveToToolbar.liveContentOpacity.spec())
                     },
-                ) { live -> if (live != null) LiveView(live.calls) else Spacer(Modifier.fillMaxSize()) }
+                ) { live -> if (live != null) LiveView(live.calls, live.dark) else Spacer(Modifier.fillMaxSize()) }
             }
             1 -> Summary(activity)
             else -> History(activity.entries, TurnWords.earlier(activity))
@@ -523,14 +541,21 @@ private fun Summary(activity: TurnActivity) = Column(
     }
 }
 
+/** What an action stands on, from its live view to its bubble. */
 @Composable
-private fun LiveView(calls: List<ActivityEntry>) {
+private fun Modifier.actionGround(dark: Boolean) =
+    if (dark) background(terminalGround()) else background(T.Color.Surface.content()).background(T.Color.Surface.code())
+
+@Composable
+private fun actionInk(dark: Boolean) = if (dark) T.Color.Text.terminal() else T.Color.Text.primary()
+
+@Composable
+private fun LiveView(calls: List<ActivityEntry>, dark: Boolean) {
     val one = calls.singleOrNull()
-    val dark = one?.kind == ActivityKind.TERMINAL
-    val ink = if (dark) T.Color.Text.terminal() else T.Color.Text.primary()
+    val ink = actionInk(dark)
     val shape = RoundedCornerShape(T.Radius.sm)
-    val ground = if (dark) Modifier.background(terminalGround()) else Modifier.background(T.Color.Surface.content()).background(T.Color.Surface.code()).border(0.5.dp, T.Color.Line.separator(), shape)
-    Column(Modifier.fillMaxSize().clip(shape).then(ground).padding(start = T.Space.md, end = T.Space.md, top = T.Space.sm, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val edge = if (dark) Modifier else Modifier.border(HAIRLINE, T.Color.Line.separator(), shape)
+    Column(Modifier.fillMaxSize().clip(shape).actionGround(dark).then(edge).padding(start = T.Space.md, end = T.Space.md, top = T.Space.sm, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Symbol(symbolOf(calls.first().kind, calls.first().name), tint = ink, size = 15.dp)
             Text(
@@ -539,7 +564,7 @@ private fun LiveView(calls: List<ActivityEntry>) {
             )
             val state = one?.state?.word
             if (state != null) Text(
-                state, color = if (one.state == ToolRowState.FAILED) (if (dark) T.Palette.Red.light else T.Color.Accent.destructive()) else ink.copy(alpha = 0.7f),
+                state, color = if (one.state == ToolRowState.FAILED) (if (dark) T.Color.Text.terminalFailed() else T.Color.Accent.destructive()) else ink.copy(alpha = 0.7f),
                 style = TypeRole.Footnote.style(),
             )
         }

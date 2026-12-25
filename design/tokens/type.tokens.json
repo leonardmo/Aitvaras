@@ -123,15 +123,11 @@
     },
     "columnWidth": {
       "$value": 61.5,
-      "$description": "Prose column width in em of the chat text (61.5 em = 800 pt at 13 pt)."
+      "$description": "Prose column and composer width in em of the chat text (61.5 em = 800 pt at 13 pt)."
     },
     "codeSize": {
       "$value": 0.92,
       "$description": "Code relative to the chat text."
-    },
-    "composerWidth": {
-      "$value": 54,
-      "$description": "Composer maximum width in em of the chat text (54 em = 702 pt at 13 pt); narrower than the column."
     }
   }
 }

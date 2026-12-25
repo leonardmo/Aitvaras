@@ -36,6 +36,7 @@
   --palette-neutral-925: #161618;
   --palette-neutral-950: #141415;
   --palette-neutral-975: #0E0E0F;
+  --palette-neutral-terminal: #E6E6E9;
   --palette-neutral-ink: #1D1D1F;
   --palette-neutral-paper: #F5F5F7;
   --palette-neutral-ink-dim: #A8A8AD;
@@ -99,6 +100,7 @@
   --layout-instructions-height: 96px;
   --composer-editor-min: 38px;
   --composer-send-size: 40px;
+  --composer-name-min: 64px;
   --composer-usage-mini-width: 64px;
   --composer-auto-grow-min: 94px;
   --composer-auto-grow-max: 320px;
@@ -134,7 +136,6 @@
   --chat-ratio-heading-spacing: 1.2;
   --chat-ratio-column-width: 61.5;
   --chat-ratio-code-size: 0.92;
-  --chat-ratio-composer-width: 54;
   --duration-fast: 120ms;
   --duration-standard: 200ms;
   --duration-slow: 320ms;
@@ -179,7 +180,7 @@
   --color-surface-card: #F7F7F8;
   --color-surface-user-bubble: #EFEFF1;
   --color-surface-code: #F7F7F8;
-  --color-surface-terminal: #1C1C1E;
+  --color-surface-terminal: #3A3A3E;
   --color-surface-selection: rgba(59, 127, 224, 0.12);
   --color-surface-glass-shade: rgba(0, 0, 0, 0.07);
   --color-surface-gloss: rgba(255, 255, 255, 0.55);
@@ -189,6 +190,8 @@
   --color-text-on-accent: #FFFFFF;
   --color-text-link: #2D66D2;
   --color-text-terminal: #E6E6E9;
+  --color-text-terminal-command: #E6E6E9;
+  --color-text-terminal-failed: #FF8A8D;
   --color-text-on-needs-you: #1D1D1F;
   --color-line-separator: rgba(0, 0, 0, 0.09);
   --color-line-border: rgba(0, 0, 0, 0.12);
@@ -238,6 +241,8 @@
   --color-text-on-accent: #FFFFFF;
   --color-text-link: #82AAFF;
   --color-text-terminal: #E6E6E9;
+  --color-text-terminal-command: #FFFFFF;
+  --color-text-terminal-failed: #FF6B6F;
   --color-text-on-needs-you: #F5F5F7;
   --color-line-separator: rgba(255, 255, 255, 0.12);
   --color-line-border: rgba(255, 255, 255, 0.18);
@@ -288,6 +293,8 @@
     --color-text-on-accent: #FFFFFF;
     --color-text-link: #82AAFF;
     --color-text-terminal: #E6E6E9;
+    --color-text-terminal-command: #FFFFFF;
+    --color-text-terminal-failed: #FF6B6F;
     --color-text-on-needs-you: #F5F5F7;
     --color-line-separator: rgba(255, 255, 255, 0.12);
     --color-line-border: rgba(255, 255, 255, 0.18);

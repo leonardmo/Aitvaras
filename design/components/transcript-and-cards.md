@@ -53,7 +53,7 @@ belongs to, never across a gap.
 
 | Body | Looks like |
 |---|---|
-| Command | the dark terminal, with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files, Rewrites git history") |
+| Command | the dark terminal (`surface.terminal`, the command in `text.terminalCommand`; the same as in the activity panel), with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files, Rewrites git history") |
 | Changed values | one well per setting, side by side: its name, then old (struck through) → **new** |
 | Something added | a well with its icon, its name and, in mono below, its address or command; alternative icons under it |
 | Branch or commit | from → to, as two chips |

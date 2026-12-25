@@ -104,6 +104,8 @@ pub struct ChatRecord {
     pub full_access_until_ms: Option<u64>,
     /// The mode the chat goes back to when Full access ends.
     pub mode_before: Option<Mode>,
+    /// `None`: for an agent this version doesn't know.
+    pub full_access_for: Option<FullAccessFor>,
     /// A mode the user chose during a turn that can't take it (it moves the
     /// sandbox): it applies once the turn has ended.
     pub mode_next: Option<Mode>,
@@ -135,6 +137,54 @@ impl ChatRecord {
     }
 }
 
+/// What a chat's Full access was chosen for. With Pi it only ends the
+/// questions; leaving the sandbox is a choice of its own there
+/// (local-models.md, "Full access").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FullAccessFor {
+    Cli,
+    Pi,
+    PiOutside,
+}
+
+impl FullAccessFor {
+    fn as_str(self) -> &'static str {
+        match self {
+            FullAccessFor::Cli => "cli",
+            FullAccessFor::Pi => "pi",
+            FullAccessFor::PiOutside => "piOutside",
+        }
+    }
+
+    /// `None` for a name this version doesn't know: it fits no agent.
+    fn parse(text: Option<&str>) -> Option<Self> {
+        match text {
+            None | Some("cli") => Some(FullAccessFor::Cli),
+            Some("pi") => Some(FullAccessFor::Pi),
+            Some("piOutside") => Some(FullAccessFor::PiOutside),
+            Some(_) => None,
+        }
+    }
+
+    /// Without the choice to leave the sandbox.
+    fn of(agent: &str) -> Self {
+        if is_pi(agent) {
+            FullAccessFor::Pi
+        } else {
+            FullAccessFor::Cli
+        }
+    }
+
+    fn fits(chosen: Option<Self>, agent: &str) -> bool {
+        chosen.is_some_and(|chosen| (chosen == FullAccessFor::Cli) != is_pi(agent))
+    }
+}
+
+/// Whether the backend `agent` is Pi, which has rules of its own.
+pub fn is_pi(agent: &str) -> bool {
+    crate::accounts::split(agent).is_some_and(|(kind, _)| kind == "pi")
+}
+
 impl ChatRecord {
     /// The chat is in Full access and its time is up (or was never set).
     pub fn full_access_ended(&self, now_ms: u64) -> bool {
@@ -152,9 +202,32 @@ impl ChatRecord {
         }
     }
 
-    /// Whether the chat's agent runs inside Aitvaras's sandbox (D31).
+    /// Whether the chat's agent runs inside Aitvaras's sandbox (D31): not
+    /// in Full access in a chat the user started, if it was chosen for this
+    /// agent, and on Pi only with the user's choice to leave it.
     pub fn sandboxed(&self) -> bool {
-        !(self.mode == Mode::FullAccess && self.user_started)
+        let agent = self.running_agent();
+        let leaves = match self.full_access_for {
+            Some(FullAccessFor::Cli) => !is_pi(agent),
+            Some(FullAccessFor::PiOutside) => is_pi(agent),
+            Some(FullAccessFor::Pi) | None => false,
+        };
+        !(self.mode == Mode::FullAccess && self.user_started && leaves)
+    }
+
+    /// [`ChatRecord::sandboxed`] once the user has chosen `mode`.
+    pub fn sandboxed_in(&self, mode: Mode) -> bool {
+        let chosen = ChatRecord {
+            mode,
+            full_access_for: Some(FullAccessFor::of(&self.agent)),
+            ..self.clone()
+        };
+        chosen.sandboxed()
+    }
+
+    /// The user let Pi leave the sandbox in this Full access.
+    pub fn leaves_sandbox(&self) -> bool {
+        self.mode == Mode::FullAccess && self.full_access_for == Some(FullAccessFor::PiOutside)
     }
 }
 
@@ -205,7 +278,7 @@ pub struct StoredRow {
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
      mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision, \
-     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, mode_next";
+     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, mode_next, full_access_for";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -249,6 +322,7 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
             .get::<_, Option<String>>(26)?
             .as_deref()
             .and_then(Mode::parse),
+        full_access_for: FullAccessFor::parse(row.get::<_, Option<String>>(27)?.as_deref()),
     })
 }
 
@@ -256,7 +330,7 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
     let now = ctx.now_ms();
     let mode = match chat.mode {
         Some(mode) => mode,
-        None => project_mode(ctx.conn(), chat.project)?,
+        None => start_mode(ctx.conn(), chat.project, &chat.agent)?,
     };
     ctx.conn().execute(
         "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, user_started, model, effort, ran) \
@@ -286,6 +360,7 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
             _ => Mode::Auto,
         };
         start_full_access(ctx, chat.id, back)?;
+        full_access_for(ctx, chat.id, FullAccessFor::of(&chat.agent))?;
     }
     // The user's agent is the project's last choice; one Aitvaras starts
     // itself, or an agent this version doesn't offer, isn't.
@@ -319,8 +394,8 @@ fn remember_model(
 
 /// Changes the model and effort a chat runs with, from its next turn on
 /// (#282). `chosen`: the user picked them, so they and the chat's agent
-/// become the project's last choice. The caller checked them against the
-/// CLI's list.
+/// become the project's last choice, unless this version doesn't offer that
+/// agent. The caller checked them against the CLI's list.
 pub fn set_model(
     ctx: &mut WriteCtx<'_>,
     id: ChatId,
@@ -333,7 +408,9 @@ pub fn set_model(
         "UPDATE chats SET model = ?2, effort = ?3 WHERE id = ?1",
         params![id.as_bytes().as_slice(), model, effort],
     )?;
-    if chosen && chat.user_started && !model.is_empty() {
+    let offered = crate::accounts::split(&chat.agent)
+        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind));
+    if chosen && chat.user_started && !model.is_empty() && offered {
         ctx.remember_choice(
             chat.project,
             aitvaras_model::settings::id::CHATS_AGENT,
@@ -492,6 +569,26 @@ pub fn project_mode(conn: &Connection, project: ProjectId) -> Result<Mode, Store
     Ok(crate::settings::new_chat_defaults(conn, project)?.mode)
 }
 
+/// [`project_mode`] for a chat on `agent`. Pi has no reviewer, so Ask is
+/// its default, whatever the others' is: only a mode the project fixes, or
+/// one the user chose there for a chat on Pi, comes before it.
+pub fn start_mode(conn: &Connection, project: ProjectId, agent: &str) -> Result<Mode, StoreError> {
+    if !is_pi(agent) {
+        return project_mode(conn, project);
+    }
+    if let Some(fixed) = crate::settings::fixed_mode(conn, project)? {
+        return Ok(fixed);
+    }
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT mode FROM project_pi_modes WHERE project = ?1",
+            params![project.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(last.as_deref().and_then(Mode::parse).unwrap_or(Mode::Ask))
+}
+
 /// The last mode the user chose in the project on this device, if any.
 pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, StoreError> {
     let text: Option<String> = conn
@@ -517,7 +614,8 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
     )?;
     if mode != Mode::FullAccess {
         ctx.conn().execute(
-            "UPDATE chats SET full_access_until_ms = NULL, mode_before = NULL WHERE id = ?1",
+            "UPDATE chats SET full_access_until_ms = NULL, mode_before = NULL, \
+             full_access_for = NULL WHERE id = ?1",
             [id.as_bytes().as_slice()],
         )?;
     } else if chat.mode != Mode::FullAccess || chat.full_access_until_ms.is_none() {
@@ -528,7 +626,11 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
         };
         start_full_access(ctx, id, back)?;
     }
-    remember_mode(ctx, chat.project, mode)?;
+    if mode == Mode::FullAccess {
+        // For the agent picked now, and always without leaving Pi's sandbox.
+        full_access_for(ctx, id, FullAccessFor::of(&chat.agent))?;
+    }
+    remember_mode(ctx, chat.project, &chat.agent, mode)?;
     ctx.changed(Change::Chats);
     Ok(())
 }
@@ -538,11 +640,19 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
 pub(crate) fn remember_mode(
     ctx: &mut WriteCtx<'_>,
     project: ProjectId,
+    agent: &str,
     mode: Mode,
 ) -> Result<(), StoreError> {
+    let table = if is_pi(agent) {
+        "project_pi_modes"
+    } else {
+        "project_modes"
+    };
     ctx.conn().execute(
-        "INSERT INTO project_modes (project, mode) VALUES (?1, ?2) \
-         ON CONFLICT (project) DO UPDATE SET mode = excluded.mode",
+        &format!(
+            "INSERT INTO {table} (project, mode) VALUES (?1, ?2) \
+             ON CONFLICT (project) DO UPDATE SET mode = excluded.mode"
+        ),
         params![project.as_bytes().as_slice(), mode.as_str()],
     )?;
     ctx.changed(Change::Projects);
@@ -616,6 +726,77 @@ fn start_full_access(ctx: &mut WriteCtx<'_>, id: ChatId, back: Mode) -> Result<(
     Ok(())
 }
 
+fn full_access_for(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    chosen: FullAccessFor,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET full_access_for = ?2 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), chosen.as_str()],
+    )?;
+    Ok(())
+}
+
+/// The user lets Pi leave the sandbox, or takes that back. Only in the
+/// Full access of a chat they started, which it ends with.
+pub fn set_leaves_sandbox(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    leaves: bool,
+) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    if !leaves && !chat.leaves_sandbox() {
+        return Ok(());
+    }
+    let on_pi = is_pi(&chat.agent) && !chat.switch_pending();
+    if !on_pi || !FullAccessFor::fits(chat.full_access_for, &chat.agent) {
+        return Err(StoreError::Refused("the chat isn't on a local model"));
+    }
+    if chat.mode != Mode::FullAccess || chat.full_access_ended(ctx.now_ms()) {
+        return Err(StoreError::Refused("the chat isn't in Full access"));
+    }
+    if !chat.user_started {
+        return Err(StoreError::Refused("the user didn't start this chat"));
+    }
+    let chosen = if leaves {
+        FullAccessFor::PiOutside
+    } else {
+        FullAccessFor::Pi
+    };
+    full_access_for(ctx, id, chosen)?;
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
+/// Ends a Full access that was chosen for other agents than `agent`, the
+/// one the chat runs on from now: a switch between Pi and another agent
+/// never brings a chat out of the sandbox.
+pub(crate) fn end_other_full_access(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    agent: &str,
+) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    if chat.mode != Mode::FullAccess || FullAccessFor::fits(chat.full_access_for, agent) {
+        return Ok(());
+    }
+    leave_full_access(ctx, &chat)?;
+    Ok(())
+}
+
+/// Back to the mode before Full access.
+fn leave_full_access(ctx: &mut WriteCtx<'_>, chat: &ChatRecord) -> Result<Mode, StoreError> {
+    let back = chat.mode_after_full_access();
+    ctx.conn().execute(
+        "UPDATE chats SET mode = ?2, full_access_until_ms = NULL, mode_before = NULL, \
+         full_access_for = NULL WHERE id = ?1",
+        params![chat.id.as_bytes().as_slice(), back.as_str()],
+    )?;
+    ctx.changed(Change::Chats);
+    Ok(back)
+}
+
 /// Add an Hour: Full access lasts an hour longer, counted from now if its
 /// time is already up. Refused outside Full access.
 pub fn extend_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<u64, StoreError> {
@@ -642,13 +823,7 @@ pub fn end_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<Option<Mode
     if !chat.full_access_ended(ctx.now_ms()) {
         return Ok(None);
     }
-    let back = chat.mode_after_full_access();
-    ctx.conn().execute(
-        "UPDATE chats SET mode = ?2, full_access_until_ms = NULL, mode_before = NULL WHERE id = ?1",
-        params![id.as_bytes().as_slice(), back.as_str()],
-    )?;
-    ctx.changed(Change::Chats);
-    Ok(Some(back))
+    leave_full_access(ctx, &chat).map(Some)
 }
 
 /// The soonest time a Full access chat's time is up, to wake for it.

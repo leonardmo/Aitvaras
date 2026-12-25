@@ -1,7 +1,9 @@
 # Local models
 
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
-page reading and the list of model servers ("Model servers") are built. The comparison of harnesses, the measurements and
+page reading, the Pi adapter with its gate and the list of model servers
+("Model servers") are built; no app offers Pi or shows the list yet. The
+comparison of harnesses, the measurements and
 the attacks tried are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.
@@ -30,7 +32,7 @@ Aitvaras's own agent interface sets the features, not a harness's protocol.
 | Ask / Auto / Full access | core | core | core | |
 | Auto reviewer (D33) | chat's own model | chat's own model | none: fixed rules and a list of allowed commands | core |
 | Command warnings and known reads (D30) | core | core | core; the gate gets the full command | |
-| Sandbox (D31) | yes | yes | runs in a simple one on the Mac; our real profile and Linux not tried | adapter |
+| Sandbox (D31) | yes | yes | yes on the Mac; Pi itself not tried on Linux yet | |
 | Plan mode | native | generic | generic | core (#133) |
 | Questions | native | as text | none; a gateway tool | gateway; Codex gains it too |
 | Step list | yes | yes | none | a gateway tool, later |
@@ -210,6 +212,14 @@ Pi has no approvals of its own and says so. Aitvaras adds them:
   runs in the same sandbox. What must hold against such a command
   is outside: the sandbox, the gateway and its policy in the core.
 - A tool the adapter doesn't know counts as a change.
+- **A call is judged by what Pi will do with it.** Pi ignores input it doesn't
+  know, so a `cwd` a model adds to a call moves nothing. It expands `~` and reads
+  `file:` addresses, so an edit to either asks, wherever it leads.
+- **A message is never one of Pi's commands.** Pi runs a message that starts with
+  `/mcp` itself, so the adapter puts a space before a leading `/`.
+- **Calls the model makes at once** ask one after the other, and none runs before
+  all are answered. Then Pi runs them side by side, so a read can come before the
+  write it was meant to follow.
 
 ### What Pi may load
 
@@ -231,6 +241,8 @@ run commands as well. So Aitvaras decides what each launch loads:
   settings or a `!command` in the model list would run without showing on a
   card. The folder itself stays writable, because Pi creates a lock in it and
   doesn't answer without one.
+- **Variables** that make Pi or its runtime load code (`PI_`, `BUN_`, `NODE_`
+  and `JITI_`) never reach it, whoever set them.
 - The user's own Pi (`~/.pi`) is never read or changed. `HOME` stays the
   user's, because commands need it for git.
 - **The gate file** is in Aitvaras's own files, where no agent can write. Pi
@@ -247,6 +259,7 @@ run commands as well. So Aitvaras decides what each launch loads:
   - inside and outside the sandbox a chat has separate sessions. Switching
     uses the catch-up, and Pi never opens a session outside that a sandboxed
     turn could write;
+  - a deleted or moved chat takes its sessions here with it;
   - before Pi opens one, Aitvaras checks that it names the chat's folder.
     If not, the chat starts a new session with the catch-up;
   - the transcript is Aitvaras's own record, never this file.

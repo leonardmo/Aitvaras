@@ -1033,8 +1033,10 @@ impl Mirrorer {
             agent: head.agent.clone(),
             title: clean(&head.title, MAX_TITLE),
             // Full access is chosen per device: a continuation starts in
-            // Auto rather than inherit it from another device.
+            // Auto (on Pi in Ask, its default) rather than inherit it from
+            // another device.
             mode: Some(match head.mode {
+                Mode::FullAccess if chats::is_pi(&head.agent) => Mode::Ask,
                 Mode::FullAccess => Mode::Auto,
                 mode => mode,
             }),

@@ -78,6 +78,12 @@ struct ComposerSection: View {
                 row.frame(width: 300)
             }
         }
+        sample("Long names with room, and shortened before the usage folds") {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                longNames.frame(width: 700)
+                longNames.frame(width: 620)
+            }
+        }
         sample("Usage details: ahead of pace, and within it") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
                 UsageDetails(agent: "Claude", readings: Self.paced, now: Self.noon)
@@ -116,14 +122,20 @@ struct ComposerSection: View {
             .tokenShadow(AitvarasTokens.Shadow.popover)
     }
 
-    var row: some View {
+    var row: some View { row(device: "This Mac", model: "sonnet") }
+
+    private var longNames: some View {
+        row(device: "Studio computer", model: "long")
+    }
+
+    private func row(device: String, model: String) -> some View {
         ComposerControls {
             Image(systemName: "paperclip")
                 .frame(width: AitvarasTokens.Control.heightSm, height: AitvarasTokens.Control.heightSm)
         } chips: {
-            Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
-            ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
-                      models: Self.models, agents: ChatAgent.all) { _ in }
+            Chip(text: device, symbol: "laptopcomputer", opensMenu: true, shortens: true)
+            ModelChip(choice: ModelChoice(agent: .claudeCode, model: model, effort: "high"),
+                      models: Self.longNamed, agents: ChatAgent.all) { _ in }
             Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
         } meters: { fold in
             if fold == .full {
@@ -149,6 +161,12 @@ struct ComposerSection: View {
                       defaultEffort: nil, isDefault: false, more: false),
         ],
     ]
+
+    /// Only for the row that shortens it; the pickers' samples stay as they are.
+    private static let longNamed = [ChatAgent.claudeCode: models[.claudeCode, default: []] + [
+        ChatModel(id: "long", name: "Long coding model", description: "", efforts: ["low", "medium", "high"],
+                  defaultEffort: nil, isDefault: false, more: false),
+    ]]
 
     private static let utc: Calendar = {
         var calendar = Calendar(identifier: .gregorian)

@@ -55,6 +55,7 @@ impl StuckKind {
                 let provider = match agent {
                     AgentKind::Claude => "Anthropic",
                     AgentKind::Codex => "OpenAI",
+                    AgentKind::Pi => "The model server",
                 };
                 Some(format!("{provider} isn't responding, retrying"))
             }

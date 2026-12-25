@@ -945,10 +945,10 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     /**
      * The user says that this server is their own machine and passes
-     * nothing on, so its models count as local, or takes that back. Only
-     * for the user's own tap.
+     * nothing on, so its models count as local. Only for the user's own
+     * tap, with the row's `confirmable` as it was shown.
      */
-    func confirmModelServer(serverId: String, ownMachine: Bool) async throws 
+    func confirmModelServer(serverId: String, shown: String) async throws 
     
     /**
      * Connects to paired devices: the device key from the app's secret
@@ -1446,6 +1446,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
     func turnAction(chatId: String, action: TurnAction) async throws 
+    
+    /**
+     * Takes the user's word for a server back.
+     */
+    func unconfirmModelServer(serverId: String) async throws 
     
     /**
      * Takes back a change while it is the memory's latest.
@@ -1966,15 +1971,15 @@ open func commitChanges(chatId: String, message: String, paths: [String])async t
     
     /**
      * The user says that this server is their own machine and passes
-     * nothing on, so its models count as local, or takes that back. Only
-     * for the user's own tap.
+     * nothing on, so its models count as local. Only for the user's own
+     * tap, with the row's `confirmable` as it was shown.
      */
-open func confirmModelServer(serverId: String, ownMachine: Bool)async throws   {
+open func confirmModelServer(serverId: String, shown: String)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_confirm_model_server(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterBool.lower(ownMachine)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(shown)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3886,6 +3891,25 @@ open func turnAction(chatId: String, action: TurnAction)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_turn_action(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeTurnAction_lower(action)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Takes the user's word for a server back.
+     */
+open func unconfirmModelServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_unconfirm_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7403,7 +7427,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_commit_changes() != 23873) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_confirm_model_server() != 52241) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_confirm_model_server() != 35220) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() != 49384) {
@@ -7737,6 +7761,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() != 14843) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server() != 22586) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_undo_memory_change() != 42412) {

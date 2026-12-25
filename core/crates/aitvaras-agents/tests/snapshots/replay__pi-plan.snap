@@ -1,0 +1,217 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "scripted:1b"
+    },
+    {
+      "bytes": 206,
+      "event": "context_added"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "bytes": 127,
+      "event": "context_added"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "user-1",
+      "role": "user",
+      "text": "Plan mode: don't change anything yet. Investigate as needed, then answer with a concise step-by-step plan for the task below.\n\nPlan hello.txt."
+    },
+    {
+      "event": "text_delta",
+      "text": "1. Create hello.txt."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "message-1",
+      "role": "assistant",
+      "text": "1. Create hello.txt."
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "call": null,
+      "event": "request",
+      "id": "plan:1",
+      "kind": {
+        "plan": {
+          "text": "1. Create hello.txt."
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "plan:1"
+    },
+    {
+      "bytes": 28,
+      "event": "context_added"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "call": "call-2-0",
+      "event": "tool_started",
+      "input": {
+        "content": "hi\n",
+        "path": "hello.txt"
+      },
+      "name": "write"
+    },
+    {
+      "call": "call-2-0",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "kind": {
+        "approval": {
+          "input": {
+            "content": "hi\n",
+            "path": "hello.txt"
+          },
+          "tool": "write"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000003"
+    },
+    {
+      "call": "call-2-0",
+      "event": "tool_finished",
+      "output": [
+        {
+          "text": "Successfully wrote to hello.txt",
+          "type": "text"
+        }
+      ],
+      "status": "succeeded"
+    },
+    {
+      "event": "text_delta",
+      "text": "Done."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "message-3",
+      "role": "assistant",
+      "text": "Done."
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": 15,
+      "context_window": 32768,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 5
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "2",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Plan hello.txt."
+    },
+    {
+      "commentary": false,
+      "item": "message-1",
+      "row": "assistant",
+      "text": "1. Create hello.txt."
+    },
+    {
+      "answered": true,
+      "call": null,
+      "kind": {
+        "plan": {
+          "text": "1. Create hello.txt."
+        }
+      },
+      "request": "plan:1",
+      "row": "card"
+    },
+    {
+      "call": "call-2-0",
+      "input": {
+        "content": "hi\n",
+        "path": "hello.txt"
+      },
+      "name": "write",
+      "output": "Successfully wrote to hello.txt",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "call-2-0",
+      "kind": {
+        "approval": {
+          "input": {
+            "content": "hi\n",
+            "path": "hello.txt"
+          },
+          "tool": "write"
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000003",
+      "row": "card"
+    },
+    {
+      "commentary": false,
+      "item": "message-3",
+      "row": "assistant",
+      "text": "Done."
+    }
+  ]
+}

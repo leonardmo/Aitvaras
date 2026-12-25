@@ -239,6 +239,7 @@ pub fn account_env(
     let key = match kind {
         AgentKind::Claude => "CLAUDE_CONFIG_DIR",
         AgentKind::Codex => "CODEX_HOME",
+        AgentKind::Pi => return Err(std::io::Error::other("Pi has no accounts")),
     };
     let mut env = login_env(parent);
     env.retain(|(name, _)| name != key);

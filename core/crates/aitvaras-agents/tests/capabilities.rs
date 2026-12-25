@@ -3,10 +3,10 @@
 //! generated from the code.
 
 use aitvaras_agents::capability::{self, CapabilityTable, Feature, Generic, Support};
-use aitvaras_agents::{claude, codex};
+use aitvaras_agents::{claude, codex, pi};
 
-fn tables() -> [CapabilityTable; 2] {
-    [claude::CAPABILITIES, codex::CAPABILITIES]
+fn tables() -> [CapabilityTable; 3] {
+    [claude::CAPABILITIES, codex::CAPABILITIES, pi::CAPABILITIES]
 }
 
 #[test]

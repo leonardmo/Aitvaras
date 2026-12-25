@@ -428,6 +428,7 @@ async fn context_additions_count_the_utf8_sent_to_each_cli() {
                 spec.instructions = Some(instructions.into());
                 Box::new(CodexAdapter::new(codex_sink(), spec))
             }
+            AgentKind::Pi => unreachable!("in tests/pi.rs"),
         };
         agent.start(SessionStart::New).await.unwrap();
         let mut input = TurnInput::text(input_id(1), "Hello");

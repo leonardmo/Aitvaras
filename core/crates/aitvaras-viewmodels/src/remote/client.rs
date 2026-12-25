@@ -248,6 +248,8 @@ impl RemoteClient {
         match kind {
             aitvaras_agents::AgentKind::Claude => report.claude,
             aitvaras_agents::AgentKind::Codex => report.codex,
+            // No device reports local models yet (#511).
+            aitvaras_agents::AgentKind::Pi => Vec::new(),
         }
     }
 

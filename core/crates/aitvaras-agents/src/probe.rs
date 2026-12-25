@@ -48,6 +48,7 @@ pub fn minimum_version(kind: AgentKind) -> (u32, u32, u32) {
     match kind {
         AgentKind::Claude => (2, 1, 341),
         AgentKind::Codex => (0, 166, 0),
+        AgentKind::Pi => (1, 11, 0),
     }
 }
 
@@ -109,6 +110,8 @@ pub async fn probe(
     let status = match kind {
         AgentKind::Claude => run(program, &["auth", "status", "--json"], env).await,
         AgentKind::Codex => run(program, &["login", "status"], env).await,
+        // It has no login; the model's address is each launch's own.
+        AgentKind::Pi => return SetupState::Ready { version: text },
     };
     let (succeeded, out) = match status {
         Ok(result) => result,
@@ -122,6 +125,7 @@ pub async fn probe(
     match kind {
         AgentKind::Claude => claude_login(&out, text),
         AgentKind::Codex => codex_login(succeeded, &out, text),
+        AgentKind::Pi => SetupState::Ready { version: text },
     }
 }
 

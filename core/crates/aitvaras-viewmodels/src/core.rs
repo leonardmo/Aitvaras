@@ -340,7 +340,7 @@ async fn settle_agents(store: &Store, logins: &Logins) -> Result<(), CoreError> 
     }
     let installed: Vec<&'static str> = [ChatAgent::ClaudeCode, ChatAgent::Codex]
         .into_iter()
-        .filter(|agent| logins.installed(crate::accounts::login_cli(*agent)))
+        .filter(|agent| crate::accounts::login_cli(*agent).is_some_and(|cli| logins.installed(cli)))
         .map(|agent| aitvaras_chat::agent_name(agent.kind()))
         .collect();
     store
@@ -564,6 +564,7 @@ impl Core {
                             aitvaras_testkit::record::CLAUDE_MODEL
                         }
                         aitvaras_agents::AgentKind::Codex => aitvaras_testkit::record::CODEX_MODEL,
+                        aitvaras_agents::AgentKind::Pi => "",
                     };
                     launcher = launcher.with_profile(profile, model);
                 }

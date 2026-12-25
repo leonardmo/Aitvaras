@@ -118,6 +118,10 @@
       "975": {
         "$value": "#0E0E0F"
       },
+      "terminal": {
+        "$value": "#E6E6E9",
+        "$description": "Text on a dark terminal."
+      },
       "ink": {
         "$value": "#1D1D1F"
       },

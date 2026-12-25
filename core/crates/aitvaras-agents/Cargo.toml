@@ -1,6 +1,6 @@
 [package]
 name = "aitvaras-agents"
-description = "Agent trait, capability tables and the Claude Code and Codex adapters (D12)."
+description = "Agent trait, capability tables and the Claude Code, Codex and Pi adapters (D12)."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

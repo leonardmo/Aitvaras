@@ -20,6 +20,13 @@
 //! in the background die with it. The group is killed before the process
 //! is reaped, while its id can't belong to anyone else.
 //!
+//! An agent can run its commands in groups of their own (Pi does). On
+//! Linux the sandbox ends those (its PID namespace). On macOS
+//! [`Child::kill`] and dropping it find them: the disclaimed process is
+//! responsible for everything it started, whatever group, session or
+//! parent that has now. One that exits by itself takes only its group
+//! along, because macOS forgets the rest at that moment.
+//!
 //! Every program starts with each signal at its default and none blocked:
 //! one this process ignores would otherwise stay ignored in the agent and
 //! everything it runs, so `kill` would do nothing there (#378). Programs
@@ -45,7 +52,7 @@ pub struct Command {
     pub env: Vec<(String, String)>,
 }
 
-/// A started process. Dropping it kills its process group.
+/// A started process. Dropping it kills it like [`Child::kill`].
 pub struct Child {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildOutput>,
@@ -75,10 +82,11 @@ impl Child {
         self.inner.wait().await
     }
 
-    /// Kills the process and its whole group, then waits for it.
+    /// Kills the process and its whole group, on macOS with everything else
+    /// it started, then waits for it.
     pub async fn kill(&mut self) -> io::Result<ExitStatus> {
         if self.try_wait()?.is_none() {
-            kill_group(self.id());
+            platform::kill(self.id());
         }
         self.wait().await
     }
@@ -112,11 +120,17 @@ fn wait_unreaped(pid: u32) -> bool {
     loop {
         // SAFETY: `info` is a valid, zeroed `siginfo_t` for the kernel to
         // fill; `waitid` with `WNOWAIT` leaves the child waitable.
-        let result = unsafe {
+        let (result, code) = unsafe {
             let mut info: libc::siginfo_t = std::mem::zeroed();
-            libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT)
+            let result = libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT);
+            (result, info.si_code)
         };
         if result == 0 {
+            // macOS also answers for a child that is only stopped.
+            if matches!(code, libc::CLD_STOPPED | libc::CLD_CONTINUED) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            }
             return true;
         }
         if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
@@ -267,6 +281,8 @@ mod platform {
         }
     }
 
+    pub(super) use super::kill_group as kill;
+
     pub(super) fn spawn(command: &Command) -> io::Result<Child> {
         let mut child = tokio::process::Command::new(&command.program);
         default_signals(child.as_std_mut());
@@ -333,6 +349,8 @@ mod platform {
         }
     }
 
+    pub(super) fn kill(_pid: u32) {}
+
     pub(super) fn spawn(_command: &Command) -> io::Result<Child> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -384,9 +402,71 @@ mod platform {
     impl Drop for Inner {
         fn drop(&mut self) {
             if self.status.borrow().is_none() {
-                kill_group(self.pid);
+                kill(self.pid);
             }
         }
+    }
+
+    type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+
+    /// Kills the running child `pid`, its group and everything it started
+    /// that left the group. The child is stopped first, so it starts
+    /// nothing new meanwhile, and dies last: until then the others name it
+    /// as responsible.
+    pub(super) fn kill(pid: u32) {
+        if let Ok(root) = libc::pid_t::try_from(pid)
+            && root > 1
+        {
+            // SAFETY: `kill` takes plain integers. The group is our own
+            // child's, which hasn't been reaped.
+            unsafe {
+                libc::kill(-root, libc::SIGSTOP);
+            }
+            // Again until nothing is left: one of them may have started
+            // another before it died.
+            for _ in 0..50 {
+                let started = started_by(root);
+                if started.is_empty() {
+                    break;
+                }
+                for other in started {
+                    // SAFETY: `kill` takes plain integers. The process was
+                    // named as this launch's a moment ago.
+                    unsafe {
+                        libc::kill(other, libc::SIGKILL);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        kill_group(pid);
+    }
+
+    /// The living processes `root` is responsible for, besides itself.
+    fn started_by(root: libc::pid_t) -> Vec<libc::pid_t> {
+        // SAFETY: looking up a symbol by a NUL-terminated name has no
+        // effects; a null result is handled.
+        let symbol = unsafe {
+            libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"responsibility_get_pid_responsible_for_pid".as_ptr(),
+            )
+        };
+        if symbol.is_null() {
+            return Vec::new();
+        }
+        // SAFETY: the symbol is libSystem's
+        // `pid_t responsibility_get_pid_responsible_for_pid(pid_t)`.
+        let responsible: Responsible =
+            unsafe { std::mem::transmute::<*mut libc::c_void, Responsible>(symbol) };
+        let mut pids: Vec<libc::pid_t> = vec![0; 32_768];
+        let bytes = c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(0);
+        // SAFETY: `pids` is a buffer of `bytes` bytes for the call to fill.
+        let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(count).unwrap_or(0));
+        // SAFETY: the function takes and returns a plain integer.
+        pids.retain(|pid| *pid > 1 && *pid != root && unsafe { responsible(*pid) } == root);
+        pids
     }
 
     fn cstring(bytes: &[u8]) -> io::Result<CString> {
@@ -586,6 +666,7 @@ mod platform {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -666,6 +747,54 @@ mod tests {
         assert_eq!(status.code(), None, "killed by a signal");
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         assert!(!marker.exists(), "the background job outlived the kill");
+    }
+
+    /// Pi runs each command in a session of its own, and a command can
+    /// leave its shell's group and parent altogether.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn kill_ends_what_left_the_group() {
+        for drop_it in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let pids = dir.path().join("pids");
+            // Forks twice and leaves the session: its parent is launchd.
+            let script = format!(
+                "/usr/bin/perl -e 'use POSIX; exit if fork; setsid; exit if fork; \
+                 open F, \">{0}.tmp\"; print F $$; close F; rename \"{0}.tmp\", \"{0}\"; \
+                 close STDOUT; close STDERR; sleep 20'; sleep 20",
+                pids.display()
+            );
+            let mut child = spawn(&sh(&script)).unwrap();
+            let pid: libc::pid_t = loop {
+                if let Ok(text) = std::fs::read_to_string(&pids) {
+                    break text.parse().unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            };
+            if drop_it {
+                drop(child);
+            } else {
+                child.kill().await.unwrap();
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            // SAFETY: signal 0 only asks whether the process is there.
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                assert!(std::time::Instant::now() < deadline, "it outlived the kill");
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }
+    }
+
+    /// A stopped process hasn't exited: nothing kills it.
+    #[tokio::test]
+    async fn a_stopped_process_goes_on_later() {
+        let mut child = spawn(&sh("kill -s STOP $$; echo on")).unwrap();
+        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(child.try_wait().unwrap().is_none());
+        // SAFETY: `kill` takes plain integers; the child is still ours.
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        assert_eq!(child.wait().await.unwrap().code(), Some(0));
     }
 
     #[tokio::test]

@@ -9593,9 +9593,10 @@ public struct ModelServerRow: Equatable, Hashable {
      */
     public var trust: ModelServerTrust?
     /**
-     * The user can say that it is their own machine.
+     * Set where the user can say that it is their own machine: what goes
+     * back with that, so that it holds only for what this row shows.
      */
-    public var canConfirm: Bool
+    public var confirmable: String?
     public var models: [ServerModel]
 
     // Default memberwise initializers are never public by default, so we
@@ -9614,8 +9615,9 @@ public struct ModelServerRow: Equatable, Hashable {
          * `None` while it doesn't answer.
          */trust: ModelServerTrust?, 
         /**
-         * The user can say that it is their own machine.
-         */canConfirm: Bool, models: [ServerModel]) {
+         * Set where the user can say that it is their own machine: what goes
+         * back with that, so that it holds only for what this row shows.
+         */confirmable: String?, models: [ServerModel]) {
         self.id = id
         self.name = name
         self.address = address
@@ -9623,7 +9625,7 @@ public struct ModelServerRow: Equatable, Hashable {
         self.problem = problem
         self.kind = kind
         self.trust = trust
-        self.canConfirm = canConfirm
+        self.confirmable = confirmable
         self.models = models
     }
 
@@ -9650,7 +9652,7 @@ public struct FfiConverterTypeModelServerRow: FfiConverterRustBuffer {
                 problem: FfiConverterOptionString.read(from: &buf), 
                 kind: FfiConverterOptionTypeModelServerKind.read(from: &buf), 
                 trust: FfiConverterOptionTypeModelServerTrust.read(from: &buf), 
-                canConfirm: FfiConverterBool.read(from: &buf), 
+                confirmable: FfiConverterOptionString.read(from: &buf), 
                 models: FfiConverterSequenceTypeServerModel.read(from: &buf)
         )
     }
@@ -9663,7 +9665,7 @@ public struct FfiConverterTypeModelServerRow: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.problem, into: &buf)
         FfiConverterOptionTypeModelServerKind.write(value.kind, into: &buf)
         FfiConverterOptionTypeModelServerTrust.write(value.trust, into: &buf)
-        FfiConverterBool.write(value.canConfirm, into: &buf)
+        FfiConverterOptionString.write(value.confirmable, into: &buf)
         FfiConverterSequenceTypeServerModel.write(value.models, into: &buf)
     }
 }
@@ -13879,6 +13881,10 @@ public enum ChatAgent: Equatable, Hashable {
     
     case claudeCode
     case codex
+    /**
+     * Local models. No app offers it yet (#511).
+     */
+    case pi
 
 
 
@@ -13904,6 +13910,8 @@ public struct FfiConverterTypeChatAgent: FfiConverterRustBuffer {
         
         case 2: return .codex
         
+        case 3: return .pi
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -13918,6 +13926,10 @@ public struct FfiConverterTypeChatAgent: FfiConverterRustBuffer {
         
         case .codex:
             writeInt(&buf, Int32(2))
+        
+        
+        case .pi:
+            writeInt(&buf, Int32(3))
         
         }
     }

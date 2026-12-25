@@ -11889,9 +11889,10 @@ data class ModelServerRow (
     var `trust`: ModelServerTrust?
     , 
     /**
-     * The user can say that it is their own machine.
+     * Set where the user can say that it is their own machine: what goes
+     * back with that, so that it holds only for what this row shows.
      */
-    var `canConfirm`: kotlin.Boolean
+    var `confirmable`: kotlin.String?
     , 
     var `models`: List<ServerModel>
     
@@ -11917,7 +11918,7 @@ public object FfiConverterTypeModelServerRow: FfiConverterRustBuffer<ModelServer
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalTypeModelServerKind.read(buf),
             FfiConverterOptionalTypeModelServerTrust.read(buf),
-            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterSequenceTypeServerModel.read(buf),
         )
     }
@@ -11930,7 +11931,7 @@ public object FfiConverterTypeModelServerRow: FfiConverterRustBuffer<ModelServer
             FfiConverterOptionalString.allocationSize(value.`problem`) +
             FfiConverterOptionalTypeModelServerKind.allocationSize(value.`kind`) +
             FfiConverterOptionalTypeModelServerTrust.allocationSize(value.`trust`) +
-            FfiConverterBoolean.allocationSize(value.`canConfirm`) +
+            FfiConverterOptionalString.allocationSize(value.`confirmable`) +
             FfiConverterSequenceTypeServerModel.allocationSize(value.`models`)
     )
 
@@ -11942,7 +11943,7 @@ public object FfiConverterTypeModelServerRow: FfiConverterRustBuffer<ModelServer
             FfiConverterOptionalString.write(value.`problem`, buf)
             FfiConverterOptionalTypeModelServerKind.write(value.`kind`, buf)
             FfiConverterOptionalTypeModelServerTrust.write(value.`trust`, buf)
-            FfiConverterBoolean.write(value.`canConfirm`, buf)
+            FfiConverterOptionalString.write(value.`confirmable`, buf)
             FfiConverterSequenceTypeServerModel.write(value.`models`, buf)
     }
 }
@@ -15158,7 +15159,11 @@ public object FfiConverterTypeAttachmentKind: FfiConverterRustBuffer<AttachmentK
 enum class ChatAgent {
     
     CLAUDE_CODE,
-    CODEX;
+    CODEX,
+    /**
+     * Local models. No app offers it yet (#511).
+     */
+    PI;
 
     
 

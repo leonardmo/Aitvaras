@@ -2,7 +2,8 @@ import AitvarasTokens
 import SwiftUI
 
 /// A capsule with an optional icon (buttons-and-controls.md, "Chips and
-/// pills"). It never shrinks; rows fold instead.
+/// pills"). It never shrinks; rows fold instead. Only a long name in the
+/// composer's row is shortened first.
 struct Chip: View {
     enum Tone {
         case neutral, risk
@@ -21,6 +22,10 @@ struct Chip: View {
     var detailColor: Color?
     /// Small (22 pt) in headers, medium in the composer.
     var small = false
+    /// The text is a name that may be long: in the composer's row it's cut
+    /// before anything folds. The chip's tooltip has it in full.
+    var shortens = false
+    @Environment(\.chipNamesShorten) private var namesShorten
     @Environment(\.chipLabelsHidden) private var labelHidden
     @Environment(\.chipInPill) private var inPill
 
@@ -49,9 +54,14 @@ struct Chip: View {
                     .accessibilityHidden(true)
             }
             if symbol == nil || !labelHidden {
-                Text(text)
+                if shortens, namesShorten {
+                    ShortenedName { Text(text) }
+                } else {
+                    Text(text).fixedSize()
+                }
                 if let detail {
                     Text(detail)
+                        .fixedSize()
                         .fontWeight(AitvarasTokens.FontWeight.regular)
                         .foregroundStyle(detailColor ?? dim)
                 }
@@ -67,7 +77,6 @@ struct Chip: View {
         .monospacedDigit()
         .foregroundStyle(label)
         .lineLimit(1)
-        .fixedSize()
         .padding(.horizontal, small ? AitvarasTokens.Space.sm : 10)
         .frame(height: height)
         .background(fill, in: .capsule)

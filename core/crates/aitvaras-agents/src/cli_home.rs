@@ -74,6 +74,8 @@ pub fn clean_for(kind: AgentKind, env: &[(String, String)]) -> io::Result<()> {
     let (key, clean_home): (_, fn(&Path) -> io::Result<()>) = match kind {
         AgentKind::Claude => ("CLAUDE_CONFIG_DIR", clean_claude),
         AgentKind::Codex => ("CODEX_HOME", clean_codex),
+        // Its folder is new for every launch.
+        AgentKind::Pi => return Ok(()),
     };
     match var(key) {
         Some(dir) if !users_own(&dir, var("HOME").as_deref()) => clean_home(&dir),
