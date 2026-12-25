@@ -902,6 +902,7 @@ impl Mesh for QuicMesh {
     }
 
     async fn check_connections(&self) {
+        self.inner.offline.clear_all();
         let open: Vec<Connection> = match self.inner.open.lock() {
             Ok(open) => open.iter().map(|(_, conn)| conn.clone()).collect(),
             Err(_) => return,

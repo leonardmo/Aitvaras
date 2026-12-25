@@ -1855,7 +1855,7 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
     remote.set_access(&me, true).await.unwrap();
     // Any contact sees it back (in the app: the subscription's keep-alive
     // or the minute's check), once the mesh's back-off after the failed
-    // contact (10 s, OFFLINE_BACKOFF) is over.
+    // contact (OFFLINE_BACKOFF at most) is over.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while let Err(error @ CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
         assert!(
