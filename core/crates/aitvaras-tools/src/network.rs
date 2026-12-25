@@ -327,6 +327,12 @@ impl Tool for RunWithHosts {
         aitvaras_commands::warnings(&self.request.command, &Place::new(&self.cwd))
     }
 
+    /// Built for Auto it doesn't always ask, but in Full access every call
+    /// is a card (D31).
+    fn asks_in_full_access(&self) -> bool {
+        true
+    }
+
     fn screen(&self, _input: &Value) -> Screening {
         self.stopped()
             .map_or(Screening::Suspicious, Screening::Blocked)
@@ -454,6 +460,16 @@ mod tests {
         assert_eq!(hosts_in(name), ["a.example.org", "b.example.org"]);
         assert!(hosts_in("claude.Bash").is_empty());
         assert!(hosts_in("network.host.localhost,*.example.org").is_empty());
+    }
+
+    /// Attack: Full access picked while such a card waits. It asks in every
+    /// mode, so the card isn't answered with the ordinary ones.
+    #[test]
+    fn its_card_stays_when_full_access_starts() {
+        for mode in [Mode::Ask, Mode::Auto, Mode::FullAccess] {
+            let tool = call("true", json!(["a.example.org"]), mode).unwrap();
+            assert!(tool.asks_in_full_access(), "{mode:?}");
+        }
     }
 
     /// Only Auto leaves a call to the reviewer; no grant covers one.

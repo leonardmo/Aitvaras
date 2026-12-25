@@ -181,9 +181,15 @@ pub struct ChatSummary {
     pub unseen: bool,
     pub updated_ms: u64,
     pub mode: ChatMode,
-    /// The agent runs inside Aitvaras's sandbox. False only in Full access
-    /// in a chat the user started; the chat header says so (D31).
+    /// The agent runs inside Aitvaras's sandbox now. False only in Full
+    /// access in a chat the user started, and until the end of a turn that
+    /// began in it; the chat header says so (D31).
     pub sandboxed: bool,
+    /// Where the next turn runs, when that differs from the running one:
+    /// the sandbox changes only between turns (D14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub sandbox_next: Option<bool>,
     /// The chat this one continues (Continue from mirror, D11).
     #[serde(default)]
     pub continued_from: Option<ChatLink>,
@@ -208,14 +214,15 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub effort: String,
-    /// When Full access ends (unix ms), in a chat in Full access.
+    /// When Full access ends (unix ms), in a chat in Full access with a
+    /// time limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub full_access_ends_ms: Option<u64>,
-    /// A mode chosen during the running turn, which applies when it ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The chat is in Full access until the user turns it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
-    pub pending_mode: Option<ChatMode>,
+    pub full_access_open: bool,
     /// A configuration proposal waits for the user, whatever the chat's
     /// turn does. An older peer sends none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -356,16 +363,19 @@ impl From<&ChatRecord> for ChatSummary {
             updated_ms: record.updated_ms,
             mode: record.mode.into(),
             sandboxed: record.sandboxed(),
+            sandbox_next: None,
             continued_from: None,
             continued_as: Vec::new(),
             worktree: None,
             keep_awake: false,
             model: record.model.clone(),
             effort: record.effort.clone(),
-            full_access_ends_ms: (record.mode == aitvaras_model::Mode::FullAccess)
+            full_access_ends_ms: (record.mode == aitvaras_model::Mode::FullAccess
+                && !record.full_access_open)
                 .then_some(record.full_access_until_ms)
                 .flatten(),
-            pending_mode: record.mode_next.map(Into::into),
+            full_access_open: record.mode == aitvaras_model::Mode::FullAccess
+                && record.full_access_open,
             proposal_waits: false,
             stuck: None,
         }
@@ -452,6 +462,7 @@ impl Screen for ChatsScreen {
                         ..ChatSummary::from(record)
                     }
                     .with_links(conn)?;
+                    (row.sandboxed, row.sandbox_next) = self.service.sandbox(record);
                     row.keep_awake = awake.contains(&record.id);
                     row.proposal_waits =
                         aitvaras_store::proposals::has_unresolved(conn, record.id)?;

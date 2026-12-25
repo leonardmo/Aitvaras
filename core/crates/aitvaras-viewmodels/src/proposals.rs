@@ -633,6 +633,7 @@ pub(crate) async fn decide(
         input: Value::Null,
         project: Some(proposal.project),
         provenance,
+        chat_mode: false,
         mode: Mode::Auto,
     };
 
@@ -1041,6 +1042,7 @@ pub(crate) async fn review_server(
         input: Value::Null,
         project: Some(proposal.project),
         provenance,
+        chat_mode: false,
         mode: Mode::Auto,
     };
     let definition = definition(

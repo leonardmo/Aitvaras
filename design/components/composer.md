@@ -17,14 +17,16 @@ Carry-over: #35.
 - **Controls row**, directly on the glass (no inner bar), left to right:
   attach (plain icon button), **Device** chip, **Model** chip (agent mark,
   model, effort), **Mode** chip (Ask, Auto, or Full access in the risk color
-  with the minutes left), **How** chip (Plan; after the first build), spacer,
+  with the minutes left or "no time limit"), **How** chip (Plan; after the first build), spacer,
   context pill, usage capsule, Send (40 pt Dusk
   capsule). While a turn runs: Stop (40 pt secondary), and Send after it once
   there is text, which queues it. Send's room is kept free before Stop until
   then, so typing never changes the chips or the usage.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
   gone once the chat started.
-- A mode picked while a turn runs shows a clock: it starts with the next one.
+- **Full access, no time limit:** the Mode chip says exactly that and has a
+  second part, an x that ends it with one click ("End Full access"). The x
+  stays when the chips drop their labels.
 - **Width:** as wide as the prose column, `chatRatio.columnWidth` em of the
   chat text (800 pt at 13 pt).
 
@@ -131,8 +133,17 @@ chip says what they are); arrow keys and Return work in them.
   included, reports it through the core's one check. A model's context size ("200k", "1M")
   stands at the end of its row once a turn on it reported one; the CLIs don't
   list it.
-- **Mode:** Full access in the risk
-  color, and while it runs its minutes and Add an Hour.
+- **Mode:** Ask, Auto, Full access in the risk color. Choosing Full access
+  opens its two lengths under it in the same panel, "For an hour" (the time
+  from Settings, chosen when Return is pressed) and "Until I turn it off";
+  nothing changes before one is chosen. While it is on, the panel ends with
+  "Ends in 42 min", Add an Hour and No Time Limit; without a limit with "No
+  time limit" and End Now.
+  - A mode counts from the agent's next step, so the chip never waits. What
+    can't follow at once is one quiet line in the panel: "This turn stays in
+    the sandbox. The next one runs outside it." after choosing Full access,
+    and "This turn still runs outside the sandbox, so it asks about
+    everything." after ending it.
 
 The **context pill** and the **usage capsule** open upward on the same surface.
 Context: the share used, what Aitvaras added, and Compact Now.

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +44,7 @@ import app.aitvaras.android.ui.chat.AttachBody
 import app.aitvaras.android.ui.chat.CardButton
 import app.aitvaras.android.ui.chat.CardTone
 import app.aitvaras.android.ui.chat.FileChip
+import app.aitvaras.android.ui.chat.FullAccess
 import app.aitvaras.android.ui.chat.ModeChip
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
@@ -125,7 +127,8 @@ class LayoutTest {
         SwitchRow("Update on its own", "Installs verified updates: a Mac when you quit the app, a server when no chat is working.", true) {}
         ListRow("Copies of chats", "Read-only, for when the device that runs them is offline.", onClick = {}) { LineButton("Remove") {} }
         val settings = RunSettings(
-            null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {}, fullAccessEndsMs = System.currentTimeMillis() + 3_590_000,
+            null, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {},
+            fullAccess = FullAccess(endsMs = System.currentTimeMillis() + 3_590_000, turnSandboxed = true, addHour = {}),
         )
         ModelChip(settings) {}
         ModeChip(settings) {}
@@ -201,11 +204,42 @@ class LayoutTest {
         val ends = System.currentTimeMillis() + 3_590_000
         show(1f) {
             for (mode in listOf(ChatMode.FULL_ACCESS, ChatMode.AUTO)) {
-                ModeChip(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", mode, {}, {}, {}, {}, {}, fullAccessEndsMs = ends)) {}
+                ModeChip(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", mode, {}, {}, {}, {}, {}, fullAccess = FullAccess(endsMs = ends))) {}
             }
         }
         // Only the one that has it.
         compose.onNodeWithText("60m", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun fullAccessAsksForItsLengthBeforeItStarts() {
+        val started = mutableListOf<Boolean>()
+        show(1f) {
+            Column {
+                SettingsBody(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", ChatMode.ASK, {}, {}, {}, {}, { error("changed at once") }, fullAccess = FullAccess(minutes = 15, start = started::add)))
+            }
+        }
+        compose.onNodeWithText("Full access").performScrollTo().performClick()
+        compose.onNodeWithText("For 15 minutes").assertExists()
+        assertEquals(emptyList<Boolean>(), started)
+        compose.onNodeWithText("Until I turn it off").performScrollTo().performClick()
+        assertEquals(listOf(true), started)
+    }
+
+    @Test
+    fun fullAccessWithoutALimitEndsWithOneTap() {
+        var ended = 0
+        show(1f) {
+            val settings = RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", ChatMode.FULL_ACCESS, {}, {}, {}, {}, {}, fullAccess = FullAccess(open = true, end = { ended++ }))
+            Column {
+                ModeChip(settings) {}
+                SettingsBody(settings)
+            }
+        }
+        compose.onNodeWithText("∞", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("No time limit").assertExists()
+        compose.onNodeWithText("End Now").performScrollTo().performClick()
+        assertEquals(1, ended)
     }
 
     @Test

@@ -87,12 +87,14 @@ fn in_transcript(tool: &str, provenance: &Provenance) -> bool {
         .is_some_and(|rest| rest.starts_with('.'))
 }
 
-/// Whether the card can offer more than "Allow once". Not for a command on
+/// Whether the card can offer more than "Allow once": not for a call the
+/// reviewer stopped (D33), nor for one no grant covers, such as a command on
 /// Pi that can't be on the project's list: allowing Pi's shell as a whole
 /// would allow every command (#543).
 pub(crate) fn can_allow(card: &ApprovalCard) -> bool {
     card.project.is_some()
         && card.blocked.is_none()
+        && !card.once_only
         && !matches!(card.tool.as_str(), "pi.bash" | "pi.powershell")
 }
 
@@ -240,6 +242,7 @@ mod tests {
             detail: String::new(),
             warnings: Vec::new(),
             blocked: None,
+            once_only: false,
             provenance: Provenance::default(),
             created_ms: 0,
             state: aitvaras_model::CardState::Pending,
@@ -268,6 +271,8 @@ mod tests {
         assert_eq!(offers(&entry, |card| card.project = None), (false, None));
         let blocked = |card: &mut ApprovalCard| card.blocked = Some("No.".into());
         assert_eq!(offers(&entry, blocked), (false, None));
+        // From a turn left outside the sandbox (D14).
+        assert_eq!(offers(&entry, |card| card.once_only = true), (false, None));
     }
 
     #[test]

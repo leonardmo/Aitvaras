@@ -23,8 +23,8 @@ mod review;
 mod rule;
 
 pub use engine::{
-    CallResult, DecisionError, Engine, PolicyError, STOPPED_WHILE_RUNNING, StopWatch, Stopped,
-    ToolCall,
+    CallResult, DecisionError, Engine, FullAccess, PolicyError, STOPPED_WHILE_RUNNING, StopWatch,
+    Stopped, ToolCall,
 };
 pub use registry::ToolRegistry;
 pub use review::{CallReview, ReviewVerdict};

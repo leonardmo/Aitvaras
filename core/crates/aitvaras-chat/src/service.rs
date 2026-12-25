@@ -13,9 +13,12 @@ use aitvaras_agents::{
 };
 use aitvaras_model::{
     AllowedCommand, ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance,
-    Trigger,
+    Tool, Trigger,
 };
-use aitvaras_policy::{CallResult, CallReview, Engine, PolicyError, ToolCall, reviews};
+use aitvaras_policy::{
+    CallResult, CallReview, Engine, FullAccess, PolicyError, Review, ToolCall, Verdict, decide,
+    reviews,
+};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
@@ -249,6 +252,9 @@ struct Session {
     /// changed it starts the agent again (resuming its session), so a new
     /// mode and sandbox apply at the next turn (D14, D31).
     launched: Mutex<Option<LaunchMode>>,
+    /// The mode the chat's calls are decided in now
+    /// ([`ChatService::follow_mode`]).
+    mode: Mutex<LiveMode>,
     /// The model and effort the agent was last started with. A turn after
     /// they changed starts the agent again, resuming (#282). Kept when it
     /// ends: naming the chat runs on them too.
@@ -326,6 +332,44 @@ struct Session {
     catch_up_sent: Mutex<Option<(InputId, String)>>,
 }
 
+/// What the user chose with the mode picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModeChoice {
+    Mode(Mode),
+    FullAccess { open: bool },
+    EndFullAccess,
+}
+
+/// A chat's mode as its calls see it, with the end of its Full access.
+#[derive(Clone, Copy, Debug)]
+struct LiveMode {
+    mode: Mode,
+    /// Full access counts only before this time.
+    until: Option<u64>,
+    after: Mode,
+    /// The chat's next process runs inside the sandbox.
+    sandboxed: bool,
+}
+
+impl LiveMode {
+    fn of(record: &ChatRecord) -> Self {
+        LiveMode {
+            mode: record.mode,
+            until: (record.mode == Mode::FullAccess && !record.full_access_open)
+                .then(|| record.full_access_until_ms.unwrap_or(0)),
+            after: record.mode_after_full_access(),
+            sandboxed: record.sandboxed(),
+        }
+    }
+
+    fn at(self, now_ms: u64) -> Mode {
+        match self.until {
+            Some(until) if now_ms >= until => self.after,
+            _ => self.mode,
+        }
+    }
+}
+
 /// One launch's access to the MCP gateway. Dropping it ends the launch's
 /// token, socket and calls.
 struct Tools {
@@ -396,6 +440,8 @@ struct PolicyCall {
     approval: Arc<AgentApproval>,
     call: ToolCall,
     review: Option<Arc<dyn CallReview>>,
+    /// It runs without a card or a review.
+    runs: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -498,6 +544,22 @@ impl Session {
             snapshot.thinking.clear();
         }
         snapshot
+    }
+
+    /// The mode its calls are decided in now. A turn left outside the
+    /// sandbox is never in Full access, also when the user has picked that
+    /// for the agent that comes next.
+    fn call_mode(&self, now_ms: u64) -> Mode {
+        let live = *lock(&self.mode);
+        if live.mode == Mode::FullAccess && live.sandboxed && self.runs_outside() {
+            return live.after;
+        }
+        live.at(now_ms)
+    }
+
+    /// The running agent has no sandbox.
+    fn runs_outside(&self) -> bool {
+        lock(&self.launched).is_some_and(|launched| !launched.sandboxed())
     }
 
     fn is_current(&self, turn: u64) -> bool {
@@ -890,14 +952,10 @@ impl ChatService {
                 // A Move this device was offering can't finish after a
                 // restart: the chat stays here, unfrozen.
                 moves::abort_offered(ctx)?;
-                // No waiting Full access survives a restart, also where
-                // the handover card keeps the chat waiting.
-                chats::drop_all_waiting_full_access(ctx)?;
                 // Nor does an edit of a queued message (#463): its app is
                 // gone or opens the editor again.
                 turns::release_all_held(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
-                    chats::drop_waiting_full_access(ctx, chat)?;
                     let record =
                         chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
                     if let Some(json) = chats::edit_audit(ctx.conn(), chat)? {
@@ -1361,10 +1419,11 @@ impl ChatService {
         mut start: TurnStart,
         from_queue: bool,
     ) -> Result<(), ChatError> {
-        // A mode chosen during the turn before applies first; no turn
-        // starts in Full access after its time is up.
-        let record = self.apply_next_mode(&session, record, false).await?;
+        // No turn starts in Full access after its time is up, nor on an
+        // agent outside the sandbox once Full access is off.
         let record = self.end_ended_full_access(&session, record).await?;
+        self.settle_sandbox(&session, &record).await;
+        self.follow_mode(&session, &record);
         // Moved into the chat's folder by now (`start_turn`).
         let attachments = match &start.attachments {
             Attaching::Committed(refs) => refs.clone(),
@@ -1789,6 +1848,7 @@ impl ChatService {
                 trigger: edit.trigger(),
                 ..Provenance::default()
             },
+            chat_mode: false,
             mode: Mode::Auto,
         };
         let invocation = InvocationId::new(self.store.ids().as_ref());
@@ -1918,12 +1978,33 @@ impl ChatService {
     }
 
     /// The user chose a mode for the chat (Ask / Auto / Full access). It
-    /// applies from the next turn; a running turn keeps its mode. New chats
-    /// in the project start in it. While a turn runs, a choice into or out
-    /// of Full access waits for its end (`apply_next_mode`), whether or not
-    /// the agent leaves the sandbox in it; in an idle chat, leaving ends an
-    /// agent outside the sandbox at once.
+    /// counts from the agent's next call, also during a turn, and new chats
+    /// in the project start in it. Into Full access, it ends after the usual
+    /// time ([`ChatService::set_full_access`]).
+    ///
+    /// Only the sandbox can't follow a running process: into Full access the
+    /// turn stays inside it, out of Full access a turn outside it asks about
+    /// every call until it ends, and its process with it. An idle agent
+    /// outside the sandbox ends at once.
     pub async fn set_mode(&self, chat: ChatId, mode: Mode) -> Result<(), ChatError> {
+        self.choose_mode(chat, ModeChoice::Mode(mode)).await
+    }
+
+    /// The user chose Full access for the chat with its usual end, or
+    /// (`open`) until they turn it off. In a chat already in Full access
+    /// this changes only when it ends.
+    pub async fn set_full_access(&self, chat: ChatId, open: bool) -> Result<(), ChatError> {
+        self.choose_mode(chat, ModeChoice::FullAccess { open })
+            .await
+    }
+
+    /// The user turned Full access off: the chat goes back to the mode it
+    /// had before. Does nothing outside Full access.
+    pub async fn end_full_access(&self, chat: ChatId) -> Result<(), ChatError> {
+        self.choose_mode(chat, ModeChoice::EndFullAccess).await
+    }
+
+    async fn choose_mode(&self, chat: ChatId, choice: ModeChoice) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialize mode changes with Send and with each other, even when
@@ -1933,44 +2014,109 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        let sandboxed_then = record.sandboxed_in(mode);
-        let full = (record.mode == Mode::FullAccess, mode == Mode::FullAccess);
+        let was_full = record.mode == Mode::FullAccess;
+        let mode = match choice {
+            ModeChoice::Mode(mode) => mode,
+            ModeChoice::FullAccess { .. } => Mode::FullAccess,
+            ModeChoice::EndFullAccess if !was_full => return Ok(()),
+            ModeChoice::EndFullAccess => record.mode_after_full_access(),
+        };
         // A message held by the handover card was sent in the old mode and
         // runs in it: not at the card, not while its summary is written
-        // and not after that failed does Full access start. Nothing is
-        // stored, so no composer promises it.
-        if full == (false, true) && self.held_for_handover(&record).await? {
+        // and not after that failed does Full access start.
+        if mode == Mode::FullAccess && !was_full && self.held_for_handover(&record).await? {
             return Err(ChatError::Invalid(
                 "Answer the card first. Full access can start once the waiting message has been sent."
                     .into(),
             ));
         }
         // At its handover card the chat waits with no turn running: leaving
-        // Full access applies at once there, as in an idle chat.
+        // Full access ends the agent at once there, as in an idle chat.
         let turn_runs = record.status.is_active() && !self.waits_at_card(&session, &record).await;
-        if turn_runs && (full.0 != full.1 || record.sandboxed() != sandboxed_then) {
-            // The running turn keeps its mode and can't move the sandbox:
-            // the choice is kept and applies when the turn has ended
-            // (`apply_next_mode`), whatever the app does meanwhile.
-            self.store
-                .write(move |ctx| chats::set_mode_next(ctx, chat, Some(mode)))
-                .await?;
+        if turn_runs
+            && choice == ModeChoice::Mode(Mode::FullAccess)
+            && was_full
+            && !record.full_access_ended(self.store.now_ms())
+        {
+            // Nothing to change, and what it was chosen for can't move under
+            // a running agent.
             return Ok(());
         }
-        if !record.sandboxed() && sandboxed_then {
+        if mode != Mode::FullAccess {
+            // Off before it is stored: no call slips through meanwhile.
+            self.follow_mode(
+                &session,
+                &ChatRecord {
+                    mode,
+                    ..record.clone()
+                },
+            );
+        }
+        let keeps_place = matches!(choice, ModeChoice::FullAccess { .. }) && was_full;
+        if !turn_runs && !record.sandboxed() && !keeps_place && record.sandboxed_in(mode) {
             // End the idle process before the stored mode removes the
             // outside-sandbox badge.
             let _launching = session.launching.lock().await;
             self.detach(&session).await;
         }
-        self.store
-            .write(move |ctx| chats::set_mode(ctx, chat, mode))
-            .await?;
-        // A running turn keeps its mode.
-        if !turn_runs {
-            session.set_tool_mode(mode);
+        let stored = self
+            .store
+            .write(move |ctx| match choice {
+                ModeChoice::Mode(mode) => chats::set_mode(ctx, chat, mode),
+                ModeChoice::FullAccess { open } => chats::set_full_access(ctx, chat, open),
+                ModeChoice::EndFullAccess => chats::turn_off_full_access(ctx, chat),
+            })
+            .await;
+        let record = self.record(chat).await?;
+        self.follow_mode(&session, &record);
+        if !record.status.is_active() {
+            // The turn ended meanwhile, still in the old mode.
+            self.settle_sandbox(&session, &record).await;
         }
-        Ok(())
+        Ok(stored?)
+    }
+
+    /// The chat's calls from now on are decided in `record`'s mode: the
+    /// agent's own, those through the gateway, and those that wait for the
+    /// user where Full access wouldn't have asked them.
+    fn follow_mode(&self, session: &Session, record: &ChatRecord) {
+        *lock(&session.mode) = LiveMode::of(record);
+        self.apply_mode(session);
+    }
+
+    /// Tells the gateway and the policy what the chat's calls run under:
+    /// again with every new process, and once one has ended.
+    fn apply_mode(&self, session: &Session) {
+        // Held to the end, so two of these can't finish in each other's
+        // place.
+        let live = lock(&session.mode);
+        let full = live.mode == Mode::FullAccess;
+        let left = live.sandboxed && session.runs_outside();
+        session.set_tool_mode(if left && full { live.after } else { live.mode });
+        let access = match live.until {
+            _ if left => Some(FullAccess::LeftOutside),
+            _ if !full => None,
+            Some(until) => Some(FullAccess::Until(until)),
+            None => Some(FullAccess::Open),
+        };
+        self.engine.set_full_access(session.chat, access);
+    }
+
+    /// Whether the chat's agent works inside Aitvaras's sandbox now, and
+    /// whether the next turn will, where that differs: the sandbox changes
+    /// only with the process (D14).
+    pub fn sandbox(&self, record: &ChatRecord) -> (bool, Option<bool>) {
+        let next = record.sandboxed();
+        let running = lock(&self.sessions)
+            .get(&record.id)
+            .and_then(|session| *lock(&session.launched))
+            .map(LaunchMode::sandboxed);
+        let now = match running {
+            Some(false) => false,
+            Some(true) if record.status.is_active() => true,
+            _ => next,
+        };
+        (now, (now != next).then_some(next))
     }
 
     /// The user lets Pi leave the sandbox in a chat's Full access, or takes
@@ -1999,43 +2145,21 @@ impl ChatService {
         Ok(())
     }
 
-    /// A mode chosen during the turn before applies: leaving Full access
-    /// ends the agent outside the sandbox first. Called with the chat idle
-    /// and its `sending` lock held. Full access applies only at the end of
-    /// the turn it was chosen in, when that turn completed or was stopped
-    /// (`at_end`): one left waiting by a crash, a limit or a restart is
-    /// dropped, so it can't start later on its own.
-    async fn apply_next_mode(
-        &self,
-        session: &Session,
-        record: ChatRecord,
-        at_end: bool,
-    ) -> Result<ChatRecord, ChatError> {
-        let Some(mode) = record.mode_next else {
-            return Ok(record);
-        };
-        if mode == Mode::FullAccess && !at_end {
-            let chat = record.id;
-            self.store
-                .write(move |ctx| chats::set_mode_next(ctx, chat, None))
-                .await?;
-            return self.record(chat).await;
-        }
-        if !record.sandboxed() && record.sandboxed_in(mode) {
+    /// Ends an agent that still runs outside the sandbox where the chat's
+    /// mode doesn't any more: Full access was turned off, or ran out, during
+    /// its turn. Called between turns, with the `sending` lock held.
+    async fn settle_sandbox(&self, session: &Session, record: &ChatRecord) {
+        if session.runs_outside() && record.sandboxed() {
             let _launching = session.launching.lock().await;
             self.detach(session).await;
+            // The header said where it ran.
+            self.store.announce(Change::Chats);
         }
-        let chat = record.id;
-        self.store
-            .write(move |ctx| chats::set_mode(ctx, chat, mode))
-            .await?;
-        session.set_tool_mode(mode);
-        self.record(chat).await
     }
 
     /// Full access whose time is up ends: the chat goes back to its
     /// earlier mode, and an agent outside the sandbox ends first. Called
-    /// with the chat idle and its `sending` lock held.
+    /// with no turn running and the `sending` lock held.
     async fn end_ended_full_access(
         &self,
         session: &Session,
@@ -2048,20 +2172,22 @@ impl ChatService {
             let _launching = session.launching.lock().await;
             self.detach(session).await;
         }
-        let chat = record.id;
-        if let Some(mode) = self
-            .store
-            .write(move |ctx| chats::end_full_access(ctx, chat))
-            .await?
-        {
-            session.set_tool_mode(mode);
-        }
-        self.record(chat).await
+        self.time_is_up(session, record.id).await
     }
 
-    /// Ends Full access in chats whose time is up and where no turn runs
-    /// (idle, or waiting at the handover card). A running turn keeps it
-    /// until it ends; the next turn can't start in it.
+    /// Stores that a chat's Full access has ended, and has its calls follow.
+    async fn time_is_up(&self, session: &Session, chat: ChatId) -> Result<ChatRecord, ChatError> {
+        self.store
+            .write(move |ctx| chats::end_full_access(ctx, chat))
+            .await?;
+        let record = self.record(chat).await?;
+        self.follow_mode(session, &record);
+        Ok(record)
+    }
+
+    /// Ends Full access in chats whose time is up. A running turn goes on in
+    /// the mode before: from its next call on it asks again (its calls went
+    /// by the clock already), and an agent outside the sandbox ends with it.
     pub async fn end_full_access_sweep(&self) {
         let now = self.store.now_ms();
         let Ok(ended) = self
@@ -2088,10 +2214,14 @@ impl ChatService {
             // At its handover card a chat waits with no turn running.
             let turn_runs =
                 record.status.is_active() && !self.waits_at_card(&session, &record).await;
-            if turn_runs || record.status == ChatStatus::Moving {
+            if record.status == ChatStatus::Moving {
                 continue;
             }
-            let _ = self.end_ended_full_access(&session, record).await;
+            let _ = if turn_runs {
+                self.time_is_up(&session, chat).await
+            } else {
+                self.end_ended_full_access(&session, record).await
+            };
         }
     }
 
@@ -2110,10 +2240,14 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        Ok(self
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        let _sending = session.sending.lock().await;
+        let ends = self
             .store
             .write(move |ctx| chats::extend_full_access(ctx, chat))
-            .await?)
+            .await?;
+        self.follow_mode(&session, &self.record(chat).await?);
+        Ok(ends)
     }
 
     // MARK: Moves
@@ -2540,6 +2674,7 @@ impl ChatService {
         drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
         *lock(&session.launched) = None;
+        self.apply_mode(session);
         if let Some(agent) = agent {
             agent.shutdown().await;
         }
@@ -2564,7 +2699,13 @@ impl ChatService {
             },
             None => SessionStart::New,
         };
-        let mode = LaunchMode::of(record, self.web_access().await);
+        // The mode as it is now: the user may have changed it since the turn
+        // began.
+        let current = self.record(session.chat).await.ok();
+        let mut mode = LaunchMode::of(current.as_ref().unwrap_or(record), self.web_access().await);
+        // A turn sent in a sandboxed mode runs inside, whatever was picked
+        // since.
+        mode.leaves_sandbox &= !record.sandboxed();
         let turn = session
             .state
             .lock()
@@ -2642,13 +2783,19 @@ impl ChatService {
         *lock(&session.list_folder) = list_folder;
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
+        // The mode may have changed while the agent started: its calls
+        // follow the change, and the header says where this process runs.
+        self.apply_mode(session);
+        if let Ok(now) = self.record(session.chat).await
+            && self.sandbox(&now).1.is_some()
+        {
+            self.store.announce(Change::Chats);
+        }
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
         let handle = self.runtime.spawn(async move {
-            service
-                .events(events_session, events_agent, mode.mode)
-                .await;
+            service.events(events_session, events_agent).await;
         });
         *lock(&session.events) = Some(handle);
         Ok(agent)
@@ -2733,7 +2880,7 @@ impl ChatService {
         Err("This project has no folder on this device yet. Choose one first.".into())
     }
 
-    async fn events(self: Arc<Self>, session: Arc<Session>, agent: Arc<dyn Agent>, mode: Mode) {
+    async fn events(self: Arc<Self>, session: Arc<Session>, agent: Arc<dyn Agent>) {
         let mut flush_at: Option<Instant> = None;
         let mut failure: Option<FailureKind> = None;
         loop {
@@ -2770,7 +2917,7 @@ impl ChatService {
                 }
             );
             let ended_turn = matches!(event, AgentEvent::TurnEnded { .. });
-            let flush = self.handle(&session, &agent, mode, event).await;
+            let flush = self.handle(&session, &agent, event).await;
             if (native || ended_turn)
                 && session
                     .agent()
@@ -2885,10 +3032,10 @@ impl ChatService {
         self: &Arc<Self>,
         session: &Arc<Session>,
         agent: &Arc<dyn Agent>,
-        mode: Mode,
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
+        let mode = session.call_mode(self.store.now_ms());
         if let AgentEvent::InputAccepted { input }
         | AgentEvent::Message {
             role: aitvaras_agents::Role::User,
@@ -2997,7 +3144,7 @@ impl ChatService {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
                 let _sending = session.sending.lock().await;
-                let mut record = self.record(chat).await.ok();
+                let record = self.record(chat).await.ok();
                 // Whether a turn runs that this start belongs to. A chat
                 // that only waits at its handover card has none (#412):
                 // what an idle chat does before an own turn happens there
@@ -3007,11 +3154,10 @@ impl ChatService {
                     Some(r) => r.status.is_active() && !self.waits_at_card(session, r).await,
                     None => false,
                 };
-                // A mode that waited for the turn before.
-                if let Some(waiting) = record.clone().filter(|_| !turn_runs)
-                    && waiting.mode_next.is_some()
-                {
-                    record = self.apply_next_mode(session, waiting, false).await.ok();
+                // Full access was turned off, and the agent outside the
+                // sandbox didn't end with its turn (a Stop it didn't take).
+                if let Some(record) = record.as_ref().filter(|_| !turn_runs) {
+                    self.settle_sandbox(session, record).await;
                 }
                 // Leaving Full access ended this process: its turn doesn't run.
                 let retired = session
@@ -3023,13 +3169,7 @@ impl ChatService {
                     .as_ref()
                     .is_some_and(|r| r.full_access_ended(self.store.now_ms()) && !turn_runs);
                 if ended {
-                    if let Ok(Some(mode)) = self
-                        .store
-                        .write(move |ctx| chats::end_full_access(ctx, chat))
-                        .await
-                    {
-                        session.set_tool_mode(mode);
-                    }
+                    let _ = self.time_is_up(session, chat).await;
                     self.store.announce(Change::Chat(chat));
                 }
                 if ended
@@ -3053,7 +3193,7 @@ impl ChatService {
                 }
                 // The mode may have changed during the turn before.
                 if let Some(record) = &record {
-                    session.set_tool_mode(record.mode);
+                    self.follow_mode(session, record);
                 }
                 // The previous turn's end left a baseline; this adds one for
                 // a hooks folder git uses now (core.hooksPath changed).
@@ -3171,7 +3311,9 @@ impl ChatService {
                 });
                 // A call the reviewer judges waits for it, not for the
                 // user: a block's card makes the chat wait (`watch_cards`).
-                if reviewing.is_none() {
+                // One that just runs waits for nobody.
+                let runs = prepared.as_ref().is_some_and(|policy| policy.runs);
+                if reviewing.is_none() && !runs {
                     let _ = self.set_status(chat, ChatStatus::NeedsYou, None).await;
                 } else {
                     self.store.announce(Change::Chat(chat));
@@ -3252,12 +3394,10 @@ impl ChatService {
                 if let Some(window) = reported {
                     self.remember_window(session, window).await;
                 }
-                // A mode that waited for this turn's end. Full access only
-                // after an end the user saw coming (done, or their Stop):
-                // a crash or a limit reports an end too.
-                let at_end = matches!(outcome, TurnOutcome::Completed | TurnOutcome::Interrupted);
+                // Full access ended during this turn: its process, outside
+                // the sandbox, ends before anything else runs.
                 if let Ok(record) = self.record(chat).await {
-                    let _ = self.apply_next_mode(session, record, at_end).await;
+                    self.settle_sandbox(session, &record).await;
                 }
                 if queued {
                     let result = match self.record(chat).await {
@@ -3355,6 +3495,7 @@ impl ChatService {
             approval,
             call,
             review,
+            runs: _,
         } = policy;
         let invoke = async {
             match review {
@@ -3466,9 +3607,19 @@ impl ChatService {
                 device: None,
                 trigger: Trigger::Agent,
             },
+            chat_mode: true,
             mode,
         };
         let judged = session.judge(tool, input);
+        // Full access ended during this turn, whose process keeps running
+        // outside the sandbox: Ask and Auto count on the sandbox, so until
+        // the turn ends every call asks (D14).
+        let outside = mode != Mode::FullAccess && session.runs_outside();
+        let judged = if outside {
+            judged.outside_the_sandbox()
+        } else {
+            judged
+        };
         let reviewed = judged == Judged::Change && reviews(mode, judged.risk(), false);
         let review = if reviewed {
             self.launcher
@@ -3509,15 +3660,26 @@ impl ChatService {
             request.clone(),
             Arc::clone(&pending.gate),
         )
-        .judged(judged);
-        if !listed.needs.is_empty() {
+        .judged(judged, mode == Mode::FullAccess);
+        // What the list lets run counts on the sandbox, too.
+        if !listed.needs.is_empty() && !outside {
             approval = approval.on_the_list(listed);
         }
         let approval = Arc::new(approval);
+        let runs = review.is_none()
+            && match mode {
+                Mode::FullAccess => !approval.asks_in_full_access(),
+                _ => {
+                    let definition = approval.definition();
+                    let (risk, asks) = (definition.risk, definition.always_asks);
+                    decide(mode, risk, false, asks, Review::NotReviewed) != Verdict::Ask
+                }
+            };
         PolicyCall {
             approval,
             call,
             review,
+            runs,
         }
     }
 
@@ -3854,13 +4016,6 @@ impl ChatService {
             self.finish_edits(session, &mut state, Some(status));
             let _ = self.flush(session, &mut state).await;
         }
-        // The CLI didn't report this end, so a waiting Full access doesn't
-        // apply (`apply_next_mode`).
-        let chat = session.chat;
-        let _ = self
-            .store
-            .write(move |ctx| chats::drop_waiting_full_access(ctx, chat))
-            .await;
         self.update_live(session).await;
     }
 
@@ -4081,6 +4236,7 @@ impl ChatService {
             }),
             agent: Mutex::new(None),
             launched: Mutex::new(None),
+            mode: Mutex::new(LiveMode::of(record)),
             launched_model: Mutex::new(None),
             untouched: AtomicBool::new(false),
             stopping: AtomicBool::new(false),

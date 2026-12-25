@@ -220,7 +220,7 @@ struct ChatPane: View {
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
                 if !summary.sandboxed {
-                    UnsandboxedBadge()
+                    UnsandboxedBadge(endsWithTurn: summary.sandboxNext == true)
                 }
                 if hasChanges {
                     let view = Binding(
@@ -535,10 +535,9 @@ struct Composer: View {
     /// The device the open chat is about to move to (the Move sheet).
     @State private var moving: Place?
     @State private var requestingCompaction = false
-    @State private var draftMode: ChatMode?
+    @State private var draftMode: ModeChoice?
     /// A change into or out of Full access the core keeps until the turn
     /// has ended (DS9). The core holds it, so it survives leaving the chat.
-    private var pendingMode: ChatMode? { openSummary?.pendingMode }
     @State private var settingMode = false
     /// The model the user picked for a new chat (#282).
     @State private var draftChoice: ModelChoice?
@@ -593,7 +592,7 @@ struct Composer: View {
 
     private var selectedMode: ChatMode? {
         if session.openChat != nil { return openSummary?.mode }
-        return draftMode ?? session.projectMode(in: newChatProject, on: runOn)
+        return draftMode?.mode ?? session.projectMode(in: newChatProject, on: runOn)
     }
 
     private var canChooseMode: Bool {
@@ -603,67 +602,46 @@ struct Composer: View {
         return selectedMode != nil
     }
 
-    /// The mode the chip shows: one waiting for the turn to end, else the chat's.
-    private var shownMode: ChatMode { pendingMode ?? selectedMode ?? .auto }
+    /// What the Mode chip shows.
+    private var modeState: ModeState {
+        let project = openSummary?.projectId ?? newChatProject
+        let minutes = session.fullAccessMinutes(in: project, on: session.openChat?.place ?? runOn)
+        if session.openChat != nil, let openSummary { return ModeState(chat: openSummary, minutes: minutes) }
+        return ModeState(mode: selectedMode ?? .auto, open: draftMode?.isOpen == true, minutes: minutes)
+    }
 
     private var modePicker: some View {
-        let mode = shownMode
-        // Full access counts down (DS8); a change into or out of it waits
-        // for the running turn (DS9).
-        let left = mode == .fullAccess ? openSummary?.fullAccessEndsMs.map(FullAccessClock.init) : nil
-        return TimelineView(.everyMinute) { time in
-            let minutes = left?.minutes(at: time.date)
-            ChipPicker(chip: Chip(
-                text: mode.title, symbol: pendingMode != nil ? "clock" : mode.symbol,
-                tone: mode == .fullAccess ? .risk : .neutral, opensMenu: true,
-                detail: minutes.map { "\($0) min" },
-                detailColor: minutes.map { $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text })
-            ) { close in
-                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
-                    PickerList(title: "Permissions", options: [ChatMode.ask, .auto, .fullAccess].map { choice in
-                        PickerOption(
-                            id: choice.title, symbol: choice.symbol, title: choice.title, detail: choice.explanation,
-                            selected: choice == mode, risk: choice == .fullAccess
-                        ) {
-                            if choice != mode { changeMode(choice) }
-                            close()
-                        }
-                    })
-                    if mode == .fullAccess, let minutes, let chat = session.openChat {
-                        HStack {
-                            Text("Ends in \(minutes) min")
-                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                                .monospacedDigit()
-                            Spacer()
-                            Button("Add an Hour") { Task { await session.addFullAccessHour(for: chat) } }
-                                .buttonStyle(.aitvaras(.secondary, size: .sm))
-                        }
-                        .font(.aitvaras(.footnote))
-                        .padding(.horizontal, AitvarasTokens.Space.s)
-                    }
-                }
-            }
-            .help(modeHelp(mode, minutes: minutes))
-        }
+        let chat = session.openChat
+        return ModeChip(
+            state: modeState, pick: changeMode,
+            addHour: chat.map { chat in { Task { await session.addFullAccessHour(for: chat) } } },
+            end: endFullAccess
+        )
         .disabled(selectedMode == nil || draft.sending || settingMode)
     }
 
-    private func modeHelp(_ mode: ChatMode, minutes: Int?) -> String {
-        if pendingMode != nil { return "\(mode.title) from the next turn" }
-        if let minutes { return "Full access ends in \(minutes) min" }
-        return mode.explanation
-    }
-
-    private func changeMode(_ mode: ChatMode) {
+    private func changeMode(_ choice: ModeChoice) {
         guard let chat = session.openChat else {
-            draftMode = mode
+            draftMode = choice
             return
         }
-        // Into or out of Full access moves the sandbox, which only a new
-        // turn can do: the core keeps the choice until this one ended (DS9).
+        changing { await session.setMode(choice, for: chat) }
+    }
+
+    private func endFullAccess() {
+        guard let chat = session.openChat else {
+            let before = session.projectMode(in: newChatProject, on: runOn) ?? .auto
+            draftMode = .mode(before == .fullAccess ? .auto : before)
+            return
+        }
+        changing { await session.endFullAccess(for: chat) }
+    }
+
+    /// A message sent meanwhile would still go in the mode before.
+    private func changing(_ change: @escaping () async -> Void) {
         settingMode = true
         Task {
-            await session.setMode(mode, for: chat)
+            await change()
             settingMode = false
         }
     }
@@ -1258,6 +1236,7 @@ struct Composer: View {
         let draft = draft
         let chat = session.openChat
         let (mode, choice, project, place) = (selectedMode, newChoice, newChatProject, runOn)
+        let openFullAccess = draftMode?.isOpen == true
         let inWorktree = offersWorktree && worktree == true
         let session = session
         draft.send { message, attachments in
@@ -1266,7 +1245,7 @@ struct Composer: View {
             // project default, which an older one also understands.
             let started = await session.startChat(
                 from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
-                worktree: inWorktree, attachments: attachments,
+                openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
                 model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
             // The project remembers the choice now. One made meanwhile for
             // another project's new chat stays.
@@ -1312,10 +1291,15 @@ struct FullAccessClock: Equatable {
 /// Full access in a chat the user started runs without Aitvaras's sandbox;
 /// the header always says so (D31).
 struct UnsandboxedBadge: View {
+    /// Full access is off, but the running turn began in it.
+    var endsWithTurn = false
+
     var body: some View {
         Chip(text: "Outside the sandbox", symbol: "exclamationmark.shield", tone: .risk, small: true)
-            .help("Runs without the sandbox, with your access to files and network")
-            .accessibilityLabel("Full access, outside the sandbox")
+            .help(endsWithTurn
+                ? "This turn still runs without the sandbox, so it asks about everything"
+                : "Runs without the sandbox, with your access to files and network")
+            .accessibilityLabel(endsWithTurn ? "Outside the sandbox until this turn ends" : "Full access, outside the sandbox")
     }
 }
 

@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '../apps/android/app/src/main/res/drawable');
 const source = 'https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android';
 const interfaceIcons = `
-  add archive arrow_downward arrow_forward arrow_upward attach_file auto_awesome bolt check
+  add all_inclusive archive arrow_downward arrow_forward arrow_upward attach_file auto_awesome bolt check
   check_circle chevron_left chevron_right close close_fullscreen cloud content_copy
   create_new_folder delete description devices dns edit edit_square error expand_less expand_more
   fingerprint folder fork_right gpp_maybe help history hourglass_empty image info link lock

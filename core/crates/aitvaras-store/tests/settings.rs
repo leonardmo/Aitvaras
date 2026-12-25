@@ -505,3 +505,31 @@ fn a_removed_command_is_gone_on_every_device() {
     sync(&b, &a);
     assert!(!has(&a) && !has(&b));
 }
+
+/// The phone's own memory of a project: no time limit forgets the hour
+/// chosen before it, back to what was chosen there earlier, if anything.
+#[test]
+fn an_empty_mode_forgets_full_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let project = peer
+        .store
+        .write_blocking(|ctx| ctx.create_project("Website"))
+        .unwrap()
+        .id;
+    let choose = |mode: &'static str| {
+        peer.store
+            .write_blocking(move |ctx| ctx.remember_choice(project, id::CHATS_MODE, mode))
+            .unwrap();
+        peer.store
+            .read(|conn| aitvaras_store::chats::last_mode(conn, project))
+            .unwrap()
+    };
+    assert_eq!(choose("fullAccess"), Some(Mode::FullAccess));
+    assert_eq!(choose(""), None);
+    assert_eq!(choose("ask"), Some(Mode::Ask));
+    assert_eq!(choose(""), Some(Mode::Ask), "nothing to forget");
+    choose("fullAccess");
+    assert_eq!(choose("fullAccess"), Some(Mode::FullAccess));
+    assert_eq!(choose(""), Some(Mode::Ask));
+}

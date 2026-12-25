@@ -142,10 +142,11 @@ fn the_token_is_never_on_a_command_line() {
 #[test]
 fn claude_permission_modes() {
     for (policy, mode) in [
-        // Never acceptEdits: the mode lives only in Aitvaras (D14).
+        // Never acceptEdits or bypassPermissions: the mode lives only in
+        // Aitvaras and can change during a turn (D14).
         (PermissionPolicy::Ask, "default"),
         (PermissionPolicy::Auto, "default"),
-        (PermissionPolicy::FullAccess, "bypassPermissions"),
+        (PermissionPolicy::FullAccess, "default"),
         (PermissionPolicy::Plan, "plan"),
         (PermissionPolicy::Lockdown, "default"),
     ] {
@@ -441,7 +442,7 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
 /// classifier never judges a call during Plan (D14, #251). Auto keeps
 /// its edits until the reviewer (D33) decides there.
 #[test]
-fn claude_asks_aitvaras_in_ask_auto_and_plan() {
+fn claude_asks_aitvaras_in_every_mode_of_a_chat() {
     let settings = |policy| {
         let args = claude::arguments(&spec(policy), &SessionStart::New);
         serde_json::from_str::<Value>(&value_after(&args, "--settings").unwrap()).unwrap()
@@ -449,6 +450,7 @@ fn claude_asks_aitvaras_in_ask_auto_and_plan() {
     for policy in [
         PermissionPolicy::Ask,
         PermissionPolicy::Auto,
+        PermissionPolicy::FullAccess,
         PermissionPolicy::Plan,
     ] {
         let s = settings(policy);
@@ -473,12 +475,7 @@ fn claude_asks_aitvaras_in_ask_auto_and_plan() {
         settings(PermissionPolicy::Ask)["permissions"]["allow"],
         json!(["mcp__aitvaras"])
     );
-    for policy in [PermissionPolicy::FullAccess, PermissionPolicy::Lockdown] {
-        assert!(
-            settings(policy)["permissions"]["ask"].is_null(),
-            "{policy:?}"
-        );
-    }
+    assert!(settings(PermissionPolicy::Lockdown)["permissions"]["ask"].is_null());
 }
 
 /// In a chat's modes the gateway's policy decides on the gateway's tools,

@@ -540,6 +540,7 @@ impl Core {
             tool: definition.name.clone(),
             input: json!({"worker":id,"edit":edit}),
             project: Some(project),
+            chat_mode: false,
             mode: Mode::Auto,
             provenance: Provenance {
                 chat: Some(creator),
@@ -807,6 +808,7 @@ impl Core {
             tool: definition.name.clone(),
             input: json!({"worker":order.worker,"creator":order.creator,"agent":order.target.agent,"model":order.target.model,"effort":order.target.effort,"mode":order.mode,"worktree":order.worktree}),
             project: Some(order.project),
+            chat_mode: false,
             mode: Mode::Ask,
             provenance: Provenance {
                 chat: Some(order.worker),

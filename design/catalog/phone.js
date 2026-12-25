@@ -43,7 +43,7 @@ const set = (...phones) => d.panes(() => `<div class="ph-set">${phones.map((p) =
 const modes = {
   ask: ['shield', 'Ask', 'Asks before every change'],
   auto: ['sparkle', 'Auto', 'Works alone, asks when it’s risky'],
-  full: ['shieldAlert', 'Full access', 'Never asks, for 60 minutes'],
+  full: ['shieldAlert', 'Full access', 'Skips routine approvals'],
 };
 const gauges = (five = 64, week = 13, ctx = 35) => `<button class="usage-mini" data-ph="sheet:usage" title="Usage" aria-label="Usage: 5 hours ${five}%, week ${week}%, context ${ctx}%"><span class="${five >= 85 ? 'g-high' : five >= 50 ? 'g-elevated' : 'g-low'}"></span><span class="g-low"></span><span class="ctx" style="--fill:${ctx}%"></span></button>`;
 const modeChip = (mode) => `<button class="chip ph-mode ${mode === 'full' ? 'risk' : ''}" data-ph="sheet:settings" title="${modes[mode][1]}" aria-label="${modes[mode][1]}">${ic(modes[mode][0], 17, mode === 'full' ? '' : 'dim')}${mode === 'full' ? '<span class="num">42m</span>' : ''}</button>`;
@@ -213,7 +213,7 @@ const sheets = {
     <div class="ph-models">${[['Opus', 'Strongest'], ['Sonnet', 'Faster'], ['Haiku', 'Quick tasks']].map(([m, hint], i) => `<button class="ask-option ${i === 0 ? 'on' : ''}" data-ph="model:${m}"><span><b>${m}</b><span>${hint}</span></span></button>`).join('')}</div>
     <div class="ph-effort"><span>Effort</span>${pick(['Low', 'Medium', 'High', 'Max'], 1, 'effort')}</div>
     <div class="group-title">Permissions</div><div class="ask-options" role="radiogroup">${Object.keys(modes).map((m) => modeTile(m, m === mode)).join('')}</div>
-    ${mode === 'full' ? `<div class="ph-ends"><span>Ends in <b class="num">42 min</b></span>${btn('Add an Hour')}</div>` : ''}`, 'Chat settings'),
+    ${mode === 'full' ? `<div class="ph-ends"><span>Ends in <b class="num">42 min</b></span>${btn('Add an Hour')}${btn('No Time Limit')}</div>` : ''}`, 'Chat settings'),
   usage: () => sheet(`<h2>Claude usage</h2>${[['5 hours', 64, 'g-elevated', 'Resets at 16:00', 40, 'At this pace the limit is reached at about 14:05'], ['Week', 13, 'g-low', 'Resets on Monday at 9:00', 43, '']].map(([what, pct, g, when, passed, pace]) => `<div class="ph-limit"><div><b>${what}</b><b class="num">${pct}%</b></div><div class="ph-meter"><i class="${g}" style="width:${pct}%"></i><i class="tick" style="left:${passed}%"></i></div><span>${pace ? `<em>${pace}.</em> ` : ''}${when}</span></div>`).join('')}
     <div class="ph-limit"><div><b>Context</b><b class="num">35%</b></div><div class="ph-meter"><i class="ph-ctx" style="width:35%"></i></div><span>How full this chat is</span></div>${btn('Compact Now')}`, 'Usage'),
   waiting: () => sheet(`<h2>Waiting for you</h2>${approval('notes', 'Website, Draft release notes', 'Run a command', 'npm run build &amp;&amp; npm test', 'terminal')}${approval('week', 'Garden planner, Plan the week', 'Add 3 events', 'To the calendar “Garden”', 'calendar')}`, 'Waiting for you'),

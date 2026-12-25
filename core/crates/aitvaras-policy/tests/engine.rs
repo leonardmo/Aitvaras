@@ -14,7 +14,9 @@ use aitvaras_model::{
     InvocationId, Mode, NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
     ToolDefinition, ToolError, ToolOutput,
 };
-use aitvaras_policy::{CallResult, DecisionError, Engine, PolicyError, ToolCall, ToolRegistry};
+use aitvaras_policy::{
+    CallResult, DecisionError, Engine, FullAccess, PolicyError, ToolCall, ToolRegistry,
+};
 use aitvaras_store::activity;
 use aitvaras_store::approvals;
 use aitvaras_store::ops::has_grant;
@@ -66,6 +68,7 @@ impl Setup {
             input: json!({"path": "notes.md"}),
             project: Some(self.project),
             provenance: Provenance::default(),
+            chat_mode: false,
             mode: Mode::Auto,
         }
     }
@@ -890,6 +893,7 @@ async fn the_agent_gets_the_result_even_if_the_entry_cant_be_written() {
 impl Setup {
     fn call_in(&self, tool: &str, mode: Mode) -> ToolCall {
         ToolCall {
+            chat_mode: false,
             mode,
             ..self.call(tool)
         }
@@ -1088,6 +1092,7 @@ async fn warnings_never_change_the_decision() {
                     tool
                 };
                 let call = ToolCall {
+                    chat_mode: false,
                     mode,
                     ..s.call("shell")
                 };
@@ -1453,4 +1458,299 @@ async fn a_call_is_covered_only_by_every_grant_it_names() {
     assert!(!ask(Some(ProjectId::GENERAL)).await, "another project");
     grant("a", false).await.unwrap();
     assert!(!ask(Some(s.project)).await, "removed");
+}
+
+/// Entries count on the sandbox: a turn left outside it asks, however
+/// complete the list is, and so does a call made while Full access ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_covered_call_asks_once_full_access_ended_under_it() {
+    let s = setup(&[]).await;
+    let chat = a_chat();
+    let part = FakeTool::new("part", Risk::Confirmable)
+        .definition()
+        .clone();
+    let grant = Grant {
+        project: s.project,
+        tool: part.name.clone(),
+        definition_hash: part.hash(),
+    };
+    s.store
+        .write(move |ctx| ctx.set_grant(&grant, true))
+        .await
+        .unwrap();
+    // Offered as its only part, or as a whole that always asks.
+    let whole = ToolDefinition {
+        always_asks: true,
+        ..part.clone()
+    };
+    for definition in [part.clone(), whole] {
+        let call = |mode: Mode| {
+            let tool = Arc::new(Covered {
+                definition: definition.clone(),
+                by: vec![part.clone()],
+            });
+            let (engine, id) = (s.engine.clone(), s.invocation());
+            let call = s.in_chat("part", chat, mode);
+            tokio::spawn(async move { engine.invoke_tool(id, tool, call).await })
+        };
+        for (access, mode) in [
+            (Some(FullAccess::LeftOutside), Mode::Ask),
+            (Some(FullAccess::LeftOutside), Mode::Auto),
+            (Some(FullAccess::Until(0)), Mode::FullAccess),
+            (None, Mode::FullAccess),
+        ] {
+            s.engine.set_full_access(chat, access);
+            let asks = call(mode);
+            let card = s.pending_card().await;
+            assert!(card.once_only, "{access:?} {mode:?}");
+            s.engine.deny(card.id, None).await.unwrap();
+            assert!(matches!(
+                asks.await.unwrap().unwrap(),
+                CallResult::Denied { .. }
+            ));
+        }
+        // Inside again, the list counts.
+        s.engine.set_full_access(chat, None);
+        assert!(matches!(
+            call(Mode::Ask).await.unwrap().unwrap(),
+            CallResult::Succeeded(_)
+        ));
+    }
+}
+
+// MARK: Full access that changes while calls wait (D14)
+
+impl Setup {
+    fn in_chat(&self, tool: &str, chat: aitvaras_model::ChatId, mode: Mode) -> ToolCall {
+        let mut call = self.call(tool);
+        call.provenance.chat = Some(chat);
+        call.chat_mode = true;
+        call.mode = mode;
+        call
+    }
+}
+
+fn a_chat() -> aitvaras_model::ChatId {
+    "00000000-0000-4000-8000-000000000007".parse().unwrap()
+}
+
+/// A call with a mode of its own (a worker order, a message to another
+/// chat) and a tool that always asks keep their cards; only the chat's own
+/// ordinary call runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_releases_only_the_chats_own_ordinary_calls() {
+    let ordinary = FakeTool::new("files.write", Risk::Confirmable);
+    let mut definition = aitvaras_model::Tool::definition(&*ordinary).clone();
+    definition.name = "settings.propose".into();
+    definition.always_asks = true;
+    let proposal = FakeTool::with_definition(definition);
+    let order = FakeTool::new("workers.start", Risk::Confirmable);
+    let s = setup(&[ordinary.clone(), proposal.clone(), order.clone()]).await;
+    let chat = a_chat();
+    let mut own_mode = s.in_chat("workers.start", chat, Mode::Ask);
+    own_mode.chat_mode = false;
+    let run = s.spawn(s.invocation(), s.in_chat("files.write", chat, Mode::Ask));
+    let kept = [
+        s.spawn(
+            s.invocation(),
+            s.in_chat("settings.propose", chat, Mode::Ask),
+        ),
+        s.spawn(s.invocation(), own_mode),
+    ];
+    s.wait_until(|s| (s.store.read(approvals::pending).unwrap().len() == 3).then_some(()))
+        .await;
+    s.engine.set_full_access(chat, Some(FullAccess::Open));
+    assert!(matches!(
+        run.await.unwrap().unwrap(),
+        CallResult::Succeeded(_)
+    ));
+    assert_eq!(s.store.read(approvals::pending).unwrap().len(), 2);
+    assert_eq!((proposal.runs(), order.runs()), (0, 0));
+    for call in kept {
+        assert!(!call.is_finished());
+        call.abort();
+    }
+}
+
+/// A stop, a denial and the user's Full access reach a waiting call at
+/// once: exactly one counts, the call runs only if it was Full access, and
+/// one entry says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_racing_a_stop_or_a_denial_has_one_winner() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let chat = a_chat();
+    let mut runs = 0;
+    for round in 0..60 {
+        s.engine.set_full_access(chat, None);
+        let id = s.invocation();
+        let call = s.spawn(id, s.in_chat("files.write", chat, Mode::Ask));
+        let card = s.pending_card().await;
+        let engine = s.engine.clone();
+        let full = async move { engine.set_full_access(chat, Some(FullAccess::Open)) };
+        let refused = async {
+            if round % 2 == 0 {
+                s.engine.stop(id).await.is_ok()
+            } else {
+                s.engine.deny(card.id, None).await.is_ok()
+            }
+        };
+        let refused = if round % 4 < 2 {
+            tokio::join!(tokio::spawn(full), refused).1
+        } else {
+            tokio::join!(refused, tokio::spawn(full)).0
+        };
+        let result = call.await.unwrap().unwrap();
+        if refused {
+            assert!(
+                matches!(result, CallResult::Cancelled | CallResult::Denied { .. }),
+                "round {round}: {result:?}"
+            );
+        } else {
+            runs += 1;
+            assert!(matches!(result, CallResult::Succeeded(_)), "round {round}");
+        }
+        assert_eq!(tool.runs(), runs, "round {round}");
+        s.wait_until(|s| (s.entries().len() == round + 1).then_some(()))
+            .await;
+        assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    }
+}
+
+/// A change prepared while Full access was on that arrives after it ended
+/// asks, and the project's grant doesn't cover it. A read runs, unless the
+/// turn may still be outside the sandbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_full_access_call_asks() {
+    let tool = FakeTool::new("files.write", Risk::ReversibleWrite);
+    let read = FakeTool::new("files.read", Risk::Read);
+    let s = setup(&[tool.clone(), read.clone()]).await;
+    let chat = a_chat();
+    // The grant exists.
+    let first = s.spawn(s.invocation(), s.in_chat("files.write", chat, Mode::Ask));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap().unwrap();
+    for access in [
+        None,
+        Some(FullAccess::Until(0)),
+        Some(FullAccess::LeftOutside),
+    ] {
+        s.engine.set_full_access(chat, access);
+        let late = |name| s.spawn(s.invocation(), s.in_chat(name, chat, Mode::FullAccess));
+        let change = late("files.write");
+        let card = s.pending_card().await;
+        s.engine.deny(card.id, None).await.unwrap();
+        assert!(matches!(
+            change.await.unwrap().unwrap(),
+            CallResult::Denied { .. }
+        ));
+        let reads = late("files.read");
+        if access.is_some() {
+            let card = s.pending_card().await;
+            assert!(card.once_only);
+            assert!(matches!(
+                s.engine.approve(card.id, ApprovalScope::Project).await,
+                Err(DecisionError::OnceOnly)
+            ));
+            s.engine
+                .approve(card.id, ApprovalScope::Once)
+                .await
+                .unwrap();
+        }
+        reads.await.unwrap().unwrap();
+    }
+    assert_eq!((tool.runs(), read.runs()), (1, 3));
+}
+
+/// Asks to message another chat, as the real conversation tool does.
+#[derive(Debug)]
+struct Message(aitvaras_model::ToolDefinition);
+
+#[async_trait::async_trait]
+impl aitvaras_model::Tool for Message {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        &self.0
+    }
+
+    fn describe(&self, _: &serde_json::Value) -> String {
+        "Message Other".into()
+    }
+
+    async fn conversation_pair(
+        &self,
+        input: &serde_json::Value,
+    ) -> Result<Option<(Grant, String)>, aitvaras_model::ToolError> {
+        let grant = serde_json::from_value(input["grant"].clone()).unwrap();
+        Ok(Some((grant, "Message Other".into())))
+    }
+
+    async fn run(
+        &self,
+        _: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        Ok(aitvaras_model::ToolOutput {
+            summary: "sent".into(),
+            detail: None,
+        })
+    }
+}
+
+/// A message to another chat from a turn left outside the sandbox: it asks,
+/// also between connected chats. The user can connect the two there, as a
+/// message needs it, but not allow all chats of the project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_left_outside_asks_about_every_message() {
+    let s = setup(&[]).await;
+    let chat = a_chat();
+    let definition = aitvaras_model::conversation::definition();
+    let grant = Grant {
+        project: s.project,
+        tool: "pair.test".into(),
+        definition_hash: definition.hash(),
+    };
+    let message = || {
+        let mut call = s.in_chat(&definition.name, chat, Mode::Ask);
+        call.input = json!({ "grant": grant });
+        let (engine, id) = (s.engine.clone(), s.invocation());
+        let tool = Arc::new(Message(definition.clone()));
+        tokio::spawn(async move { engine.invoke_tool(id, tool, call).await })
+    };
+    let connected = || s.store.read(|conn| has_grant(conn, &grant)).unwrap();
+
+    s.engine
+        .set_full_access(chat, Some(FullAccess::LeftOutside));
+    let sent = message();
+    let card = s.pending_card().await;
+    assert!(matches!(
+        s.engine.approve(card.id, ApprovalScope::Project).await,
+        Err(DecisionError::OnceOnly)
+    ));
+    assert!(!connected());
+    s.engine
+        .approve(card.id, ApprovalScope::Pair)
+        .await
+        .unwrap();
+    assert!(matches!(
+        sent.await.unwrap().unwrap(),
+        CallResult::Succeeded(_)
+    ));
+    assert!(connected());
+
+    // Inside again it no longer asks.
+    s.engine.set_full_access(chat, None);
+    message().await.unwrap().unwrap();
+
+    s.engine
+        .set_full_access(chat, Some(FullAccess::LeftOutside));
+    let asks = message();
+    let card = s.pending_card().await;
+    s.engine.deny(card.id, None).await.unwrap();
+    assert!(matches!(
+        asks.await.unwrap().unwrap(),
+        CallResult::Denied { .. }
+    ));
 }

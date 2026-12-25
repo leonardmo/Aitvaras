@@ -68,7 +68,8 @@ impl From<DecisionError> for CoreError {
             },
             DecisionError::WrongScope
             | DecisionError::NoProjectForGrant
-            | DecisionError::NoGrantForBlock => CoreError::Invalid {
+            | DecisionError::NoGrantForBlock
+            | DecisionError::OnceOnly => CoreError::Invalid {
                 message: error.to_string(),
             },
             DecisionError::Store(error) => error.into(),

@@ -942,6 +942,7 @@ impl Mover {
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
+            chat_mode: false,
             mode: Mode::Auto,
         };
         let invocation = InvocationId::new(self.store.ids().as_ref());
@@ -1111,13 +1112,11 @@ impl Mover {
             glyph: frozen.glyph.clone(),
             archived: frozen.archived,
             title_pending: frozen.title_pending,
-            // A mode waiting for a turn's end counts. Full access doesn't
-            // travel: the chat arrives in the mode it would go back to
-            // here (Ask stays Ask).
-            mode: match (frozen.mode_next, frozen.mode) {
-                (Some(next), _) if next != Mode::FullAccess => next,
-                (_, Mode::FullAccess) => frozen.mode_after_full_access(),
-                (_, mode) => mode,
+            // Full access doesn't travel: the chat arrives in the mode it
+            // would go back to here (Ask stays Ask).
+            mode: match frozen.mode {
+                Mode::FullAccess => frozen.mode_after_full_access(),
+                mode => mode,
             }
             .into(),
             user_started: frozen.user_started,
@@ -1602,6 +1601,7 @@ impl Mover {
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
+            chat_mode: false,
             mode: Mode::Auto,
         };
         let invocation = InvocationId::new(self.store.ids().as_ref());

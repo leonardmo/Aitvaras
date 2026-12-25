@@ -127,6 +127,7 @@ impl ChatService {
             tool: name.into(),
             project: Some(record.project),
             input: json!({}),
+            chat_mode: false,
             mode: record.mode,
             provenance: Provenance {
                 chat: Some(chat),
