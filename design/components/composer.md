@@ -19,13 +19,14 @@ Carry-over: #35.
   model, effort), **Mode** chip (Ask, Auto, or Full access in the risk color
   with the minutes left), **How** chip (Plan; after the first build), spacer,
   context pill, usage capsule, Send (40 pt Dusk
-  capsule). While a turn runs: Stop (40 pt secondary), and Send beside it once
-  there is text, which queues it.
+  capsule). While a turn runs: Stop (40 pt secondary), and Send after it once
+  there is text, which queues it. Send's room is kept free before Stop until
+  then, so typing never changes the chips or the usage.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
   gone once the chat started.
 - A mode picked while a turn runs shows a clock: it starts with the next one.
-- **Width:** at most `chatRatio.composerWidth` em of the chat text (about
-  700 pt at 13 pt), centered under the 800 pt prose column.
+- **Width:** as wide as the prose column, `chatRatio.columnWidth` em of the
+  chat text (800 pt at 13 pt).
 
 ## Usage capsule
 
@@ -68,12 +69,18 @@ one: the two windows on top, the context fill below.
 
 ## When the row runs out of room
 
-Nothing in the row shrinks; only the spacer gives way. When the row doesn't fit,
-it steps down to the first layout that fits (measure and choose, not fixed
-breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
+First the spacer gives way. Then the device's and the model's name are
+shortened with an ellipsis, only as much as needed and never below
+`composer.nameMin` (64 pt); the tooltip has the full name. Nothing else in the
+row shrinks. When it still doesn't fit, it steps down to the first layout that
+fits (measure and choose, not fixed breakpoints; SwiftUI `ViewThatFits`, a
+measuring row on Android):
 
 1. the context pill and the usage capsule fold into the mini capsule;
 2. the chips drop their labels (icon only, with a tooltip).
+
+The layout depends on the row's width and what is in it, never on the layout
+before, so dragging an edge in one direction passes each step once.
 
 ## Editor height
 

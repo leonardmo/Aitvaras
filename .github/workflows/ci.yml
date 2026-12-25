@@ -182,6 +182,11 @@ jobs:
         if: env.CORE == 'true'
         working-directory: .
         run: scripts/ci-sandbox-profile.sh
+      # aitvaras-commands runs what counts as a read in the real shells.
+      - name: Install zsh
+        if: env.CORE == 'true'
+        working-directory: .
+        run: sudo apt-get update -q && sudo apt-get install -yq zsh
       - name: Select crates to test
         id: select
         if: env.CORE == 'true'
@@ -222,6 +227,11 @@ jobs:
       - name: Licenses, advisories, sources
         if: env.CORE == 'true'
         run: cargo deny --locked check
+      # A wrong hash, a wrong version or a link stops every build that ships Pi.
+      - name: Pi's download check
+        if: env.CORE == 'true'
+        working-directory: .
+        run: make test-pi-bundle
 
   # The design system (design/README.md): generated token code must match the
   # tokens (drift), contrast pairs, motion choreography, the composer sizing
@@ -416,7 +426,11 @@ jobs:
         run: make test-install-mac
       - name: App build
         if: env.MAC == 'true'
-        run: make app-mac -o bindings
+        run: |
+          # With the pinned Pi, signed as in a release: it starts like that.
+          make pi
+          make app-mac -o bindings
+          scripts/mac-pi-check.sh apps/macos/.build-xcode/Build/Products/Debug/Aitvaras.app
       - name: Upload build log
         if: failure() && env.MAC == 'true'
         uses: actions/upload-artifact@v7

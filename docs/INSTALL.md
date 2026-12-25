@@ -80,6 +80,10 @@ cd Aitvaras
 make install-mac
 ```
 
+The first build downloads Pi, which runs local models (about 50 MB), and
+checks it against the hash in this repository; later ones use the copy in
+`~/Library/Caches/aitvaras/pi`.
+
 `make install-mac` builds a Release, signs every piece of it with the
 certificate as a release is signed, checks it the way a release is
 checked, and only then quits the running app, replaces
@@ -151,7 +155,9 @@ server already runs Docker.
 
 On the server, as the user `aitvarasd` should run as (ideally a
 dedicated one), not root. It needs `git`, a C compiler (`gcc`), Rust
-1.92 or newer (`rustup`) and `dpkg-deb`, which Debian and Ubuntu have:
+1.92 or newer (`rustup`), `curl`, `jq` and `dpkg-deb`, which Debian and
+Ubuntu have. The packaging script downloads Pi, which runs local models,
+from its official release and checks it against the hash in this repository:
 
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git
@@ -196,6 +202,8 @@ docker run --rm -v "$PWD":/src -v aitvarasd-cargo:/usr/local/cargo/registry \
   cargo build --release --locked -p aitvarasd -p aitvaras-sandbox
 mkdir -p dist/image
 cp core/target/release/aitvarasd core/target/release/aitvaras-sandbox dist/image/
+pi="pi-$(scripts/pi-bundle.sh --version)"
+scripts/pi-bundle.sh "linux-$(docker info -f '{{.Architecture}}')" "dist/image/lib/aitvarasd/$pi"
 docker build -t aitvarasd:local -f deploy/docker/Dockerfile dist/image
 docker run -d --name aitvarasd --restart unless-stopped --network host \
   -v aitvarasd:/var/lib/aitvarasd aitvarasd:local

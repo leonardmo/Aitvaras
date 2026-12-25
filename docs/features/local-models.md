@@ -1,8 +1,11 @@
 # Local models
 
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
-only page reading is built. The comparison of harnesses, the measurements and
-the attacks tried are in
+page reading, the Pi adapter with its gate, shipping Pi, the list of model
+servers ("Model servers") and the address each launch reaches its model at
+("The launch's address") are built; no app offers Pi in a chat or shows the
+list yet. The comparison of harnesses, the measurements and the attacks tried
+are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.
 
@@ -30,7 +33,7 @@ Aitvaras's own agent interface sets the features, not a harness's protocol.
 | Ask / Auto / Full access | core | core | core | |
 | Auto reviewer (D33) | chat's own model | chat's own model | none: fixed rules and a list of allowed commands | core |
 | Command warnings and known reads (D30) | core | core | core; the gate gets the full command | |
-| Sandbox (D31) | yes | yes | runs in a simple one on the Mac; our real profile and Linux not tried | adapter |
+| Sandbox (D31) | yes | yes | yes on the Mac; Pi itself not tried on Linux yet | |
 | Plan mode | native | generic | generic | core (#133) |
 | Questions | native | as text | none; a gateway tool | gateway; Codex gains it too |
 | Step list | yes | yes | none | a gateway tool, later |
@@ -142,8 +145,10 @@ harnesses the user adds. Claude Code and Codex stay as they are.
   listed command asks after a `cd` or anything that sets a variable, and when a
   pipe or `<` gives it input: `sqlite3 app.db` does whatever the input says.
 - **A known read never sets or evaluates a variable.** The shell can evaluate what
-  its builtins `printf`, `test` and `[` are given, so they are no known reads,
-  whatever their arguments. A redirect that names a variable isn't one either.
+  its builtins `printf`, `test` and `[` are given, so only their plain forms are
+  known reads (`printf '%s\n' text`, `test -f file`): a known format or question,
+  with a plain number wherever the shell may calculate. A redirect that names a
+  variable isn't one either.
 - **Never matched:** substitutions, variables, globs, braces (`{a,b}`),
   assignments in front (`PATH=. npm test`), here-documents, here-strings,
   functions, loops, subshells, background commands (`&`), redirects to or from a
@@ -210,6 +215,14 @@ Pi has no approvals of its own and says so. Aitvaras adds them:
   runs in the same sandbox. What must hold against such a command
   is outside: the sandbox, the gateway and its policy in the core.
 - A tool the adapter doesn't know counts as a change.
+- **A call is judged by what Pi will do with it.** Pi ignores input it doesn't
+  know, so a `cwd` a model adds to a call moves nothing. It expands `~` and reads
+  `file:` addresses, so an edit to either asks, wherever it leads.
+- **A message is never one of Pi's commands.** Pi runs a message that starts with
+  `/mcp` itself, so the adapter puts a space before a leading `/`.
+- **Calls the model makes at once** ask one after the other, and none runs before
+  all are answered. Then Pi runs them side by side, so a read can come before the
+  write it was meant to follow.
 
 ### What Pi may load
 
@@ -231,6 +244,8 @@ run commands as well. So Aitvaras decides what each launch loads:
   settings or a `!command` in the model list would run without showing on a
   card. The folder itself stays writable, because Pi creates a lock in it and
   doesn't answer without one.
+- **Variables** that make Pi or its runtime load code (`PI_`, `BUN_`, `NODE_`
+  and `JITI_`) never reach it, whoever set them.
 - The user's own Pi (`~/.pi`) is never read or changed. `HOME` stays the
   user's, because commands need it for git.
 - **The gate file** is in Aitvaras's own files, where no agent can write. Pi
@@ -238,7 +253,13 @@ run commands as well. So Aitvaras decides what each launch loads:
   switches the gate off for the next launch that uses the same folder. So every
   launch gets a new temp folder, outside the sandbox too.
 - **In container mode** (D31) files can't be made read-only one by one. There
-  the new Pi folder and temp folder of each launch are what holds.
+  the new Pi folder and temp folder of each launch are what holds. Checked in
+  the image: no command can change the gate, and what one writes into Pi's
+  folder (a shell prefix, an extension, an MCP server, a `!command`) runs neither
+  in this launch nor in the next, because Pi reads those files only when it
+  starts. Two limits are left, as for every agent there (D31): a program
+  planted in the folder's `bin` comes first in the `PATH` of the launch's later
+  commands, and a command left running outlives the launch.
 - **Session files** are in a folder of their own per chat. Aitvaras names it at
   each launch, because Pi otherwise takes the one a project's settings give,
   even when it ignores the rest of them. Pi has to write there, so a command
@@ -247,6 +268,7 @@ run commands as well. So Aitvaras decides what each launch loads:
   - inside and outside the sandbox a chat has separate sessions. Switching
     uses the catch-up, and Pi never opens a session outside that a sandboxed
     turn could write;
+  - a deleted or moved chat takes its sessions here with it;
   - before Pi opens one, Aitvaras checks that it names the chat's folder.
     If not, the chat starts a new session with the catch-up;
   - the transcript is Aitvaras's own record, never this file.
@@ -277,7 +299,32 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **Pi ships inside Aitvaras,** in the Mac app and the server's archive, with
   its license notices. It is about 46 MB to download and 107 MB unpacked on the
   Mac. Nobody installs or updates it separately.
-- **It updates with Aitvaras** (D32). A scheduled job sees a new Pi release,
+- **One file pins it:** `core/crates/aitvaras-agents/pi/release.json` holds the
+  version and each platform's file name and SHA-256. `scripts/pi-bundle.sh` downloads
+  Pi's release file in the build, checks the hash and unpacks it; anything else
+  in the file (another version, a link, a second folder) stops the build. The
+  whole release goes in unchanged, only the Mac copy is signed again.
+- **Where it is:** in the app `Contents/Resources/pi`; on the server
+  `lib/aitvarasd/pi-<version>` next to `bin`. The core looks only there, never in
+  the `PATH` or the home folder, so a Pi of the user's is never started.
+- **Signed** like every nested piece of the app: hardened runtime, no
+  entitlement. `scripts/mac-pi-check.sh` checks that and that it starts.
+  Without the entitlement for a JIT its own JavaScript runs several times slower.
+  That is accepted: a turn mostly waits for the model, and the live tests
+  run in about the same time.
+- **Licenses:** `pi/NOTICES.txt` beside the pin has Pi's license and those of
+  everything compiled into it. `scripts/pi-notices.py` writes it again for a new
+  version; the build fails while it is for another one. It lies next to Pi,
+  and the Mac's Agents page shows it (Licenses…).
+- **A build without it** works, but local models can't run there: the build,
+  `aitvarasd probe` and the Agents page say so. `make pi` gets it. A Release
+  build of the app fails instead.
+- **It updates with Aitvaras** (D32). The server's updater puts the new Pi next
+  to the old one, which goes after the restart. A server that was updated by a
+  version from before Pi came along (0.2.0) gets it afterwards, from the signed
+  release of the version it runs, if "Update on its own" is on. Otherwise
+  it comes with the next update. If Pi can't be put in, the server still updates.
+- **New versions of Pi:** a scheduled job sees a new Pi release,
   pins version and hash, and opens a PR. The PR
   runs the gate, loading and offline tests against the new version. A
   security fix in Pi gets an Aitvaras patch release.
@@ -325,6 +372,69 @@ run commands as well. So Aitvaras decides what each launch loads:
 - **The context size is read, never assumed.** A model with less than 32k
   usable tokens isn't offered for coding chats.
 - **One queue per model.** The user's chats go first, then background jobs.
+
+### Model servers
+
+Built in the core (#508); the apps show them with #511.
+
+- **Each device has its own list** of servers the user already runs: Ollama,
+  LM Studio, llama.cpp, or any other with an OpenAI-compatible model list. It
+  isn't synced, because an address means something else on every device.
+- **The user adds a server by its address; an agent proposes it** (D16). The
+  card shows the address as it will be reached. An address with a login, a
+  key or a path of its own is refused, and one on the internet needs
+  `https://`. Servers that want a key aren't supported yet.
+- **What a server says is read again each time,** while the list shows. The
+  models of a server that is down or answers something else are gone from it.
+  A server that answers like two kinds at once counts as neither.
+- **Context:** the size the model runs with now, and separately the most it
+  could have. Ollama tells the first only while the model is loaded, so until
+  then the model shows as "known once it runs", never with its maximum.
+- **Requests go to the exact address that was checked,** without a proxy or a
+  redirect, so a name can't lead elsewhere in between.
+- **The user's word is for the server they saw:** its kind and its network,
+  as the list showed them when they confirmed. If another kind of server
+  answers there later, it counts as cloud until the user confirms that one.
+- **"Another network" is told by the hardware there.** The user's word for a
+  server is stored with the network it was given in: on a Mac the router's
+  network card, on Linux the server's own card (the router's for a server
+  behind it), in a VPN this device's own address there. Where none of these
+  can be read, the server can't be confirmed. Limits: on a Mac, another
+  machine that takes the server's address in the same network counts as the
+  server, because macOS hides the cards of other machines from self-signed
+  apps; routers that share one address in pairs (VRRP and the like) can't be told
+  apart, so a server there can't be confirmed; a VPN that gives this device the same address as another one looks the
+  same; and a network card's address can be copied.
+- **A name with any public address is public,** also when it leads home too.
+
+### The launch's address
+
+Built in the core (#509).
+
+- **Two paths answer:** `/v1/models` with the one model, and
+  `/v1/chat/completions`. Everything else on that port is still the proxy.
+- **What goes on to the server** is written anew: the launch's model, the known
+  fields of a chat request, and messages with text and images that they hold
+  themselves. Tools can only be functions, which the harness runs. So no server
+  fetches an address, reads a file or runs a tool for a launch.
+- **Before every request** the server is looked at again. If it is in another
+  network by now, no longer counts as local, lost the model or runs it with
+  less context, the request fails with the reason, and nothing is sent. Two
+  networks that can't be told from others ("Model servers") count as the same
+  here; a model there counts as cloud anyway.
+- **A model that isn't loaded is loaded before the launch,** because only then
+  its server says how much context it really has. One that was unloaded since is
+  loaded and measured again before the next request. Where the server has room
+  for one model only, another chat's can push it out at once, so it tries three
+  times. A context that can't be read fails the request.
+- **One request per model at a time,** across all chats. Stop, or the end of
+  the launch, ends the request at the server too and frees the model. A
+  launch can have four more requests waiting.
+- **The other ports stay closed.** The sandbox opens only the launch's own port
+  now. When D31's localhost is built, the ports of the listed servers have to be
+  left out; a test of the launch's sandbox holds that.
+- **A chat names its model** by the server in this device's list and the
+  model's name there, because two servers can have one of the same name.
 
 ### Engines
 

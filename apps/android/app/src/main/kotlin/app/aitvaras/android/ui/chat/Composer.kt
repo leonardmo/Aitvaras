@@ -83,6 +83,7 @@ val ChatAgent.title: String
     get() = when (this) {
         ChatAgent.CLAUDE_CODE -> "Claude Code"
         ChatAgent.CODEX -> "Codex"
+        ChatAgent.PI -> "Pi"
     }
 
 /** The composer's face of the dock (composer.md; android.md, "Composer"). */

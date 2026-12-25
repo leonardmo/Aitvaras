@@ -296,7 +296,9 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   publicly exposed.
 - **Fail fast.** Connecting gives up after 3 s; every call has the caller's
   deadline. After a failure, calls to that device fail at once with
-  "offline" for 10 s, or until it connects in.
+  "offline" for 1 s, twice as long after each further failure up to 10 s, or
+  until it connects in. A phone that wakes up or changes networks tries
+  again at once: a VPN there may have needed a moment.
 - **Versions.** Peers exchange their protocol version when they connect.
   Same major version: they work together, and the older one shows "update
   available". Different major: they connect only to say "update needed",
@@ -713,7 +715,11 @@ command comes with something they can judge.
   link. A CLI's cache folder that is reached through a link isn't writable.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
-  background ends too, inside the sandbox or outside it.
+  background ends too, inside the sandbox or outside it. A command can
+  leave that group (Pi gives each one its own). Those end too: in the
+  sandbox on Linux through its PID namespace, on macOS when Aitvaras ends
+  the launch. Known gaps: on macOS after a crash of the agent, and on Linux
+  outside the sandbox.
 - **Network goes through a proxy.** Each launch gets its own `CONNECT`
   proxy on loopback, and the sandbox reaches nothing else (no DNS, no UDP,
   no other port). It tunnels to the provider's hosts plus the preset's;
@@ -1278,7 +1284,11 @@ background process, or a job that runs on a schedule or a trigger.
     user's own folder, so it replaces its binary and restarts through
     systemd. On its own it checks every six hours, installs only while no
     chat works and restarts at once. The `.deb` (package manager in charge) and the Docker image
-    (pull) show "update available" with the command instead.
+    (pull) show "update available" with the command instead. Pi, which
+    ships with it, comes with the same archive. A server that lacks it,
+    because an older version installed the update, gets it from the signed
+    release of its own version where "Update on its own" is on, as a part
+    of `device.update` in the activity log, or else with its next update.
   - **Mac:** Sparkle. Every release is signed with one stable identity, so
     the permissions macOS gave the app survive updates: a self-signed
     certificate until there is a Developer ID, then the Developer ID with

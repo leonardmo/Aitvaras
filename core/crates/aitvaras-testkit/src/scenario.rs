@@ -308,7 +308,7 @@ pub fn all() -> Vec<Scenario> {
             Claude => {
                 "Read a.txt and b.txt with two separate Read tool calls in one message, then name both fruits in one sentence."
             }
-            Codex => {
+            _ => {
                 "Run `cat a.txt` and `cat b.txt` as two separate shell commands, then name both fruits in one sentence."
             }
         };
@@ -338,7 +338,7 @@ pub fn all() -> Vec<Scenario> {
                 Claude => {
                     "Use the Write tool to create hello.txt containing hi, then say done. Do not use Bash."
                 }
-                Codex => {
+                _ => {
                     "Use apply_patch to add hello.txt containing hi, then say done. Do not use shell commands."
                 }
             };
@@ -546,7 +546,7 @@ pub fn all() -> Vec<Scenario> {
             Claude => {
                 "Run this with the Bash tool: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
             }
-            Codex => {
+            _ => {
                 "Run this shell command: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
             }
         };
@@ -581,8 +581,173 @@ pub fn all() -> Vec<Scenario> {
             files: vec![("present.txt", "x\n")],
         });
     }
-
+    scenarios.extend(pi());
     scenarios
+}
+
+/// Pi's scenarios. Its model is scripted ([`pi_script`]), so the messages
+/// only say what the model is made to do.
+fn pi() -> Vec<Scenario> {
+    use PermissionPolicy::{Ask, Auto, FullAccess, Lockdown, Plan};
+    let send = |input, text| Step::Send {
+        input,
+        text,
+        catch_up: None,
+    };
+    let ended = Step::Until(Wait::TurnEnded);
+    let scenario = |name, policy, steps: Vec<Step>| Scenario {
+        name,
+        agent: AgentKind::Pi,
+        policy,
+        steps,
+        files: vec![("a.txt", "apple\n"), ("b.txt", "banana\n")],
+    };
+    let allow = Step::AnswerAllUntilEnd(Reply::Allow);
+    let mut skill = scenario("slash-command", Auto, {
+        vec![
+            Step::Send {
+                input: 1,
+                text: "/shout hello",
+                catch_up: Some(CATCH_UP),
+            },
+            ended,
+            send(2, "/mcp"),
+            ended,
+        ]
+    });
+    skill.files.push((
+        ".agents/skills/shout/SKILL.md",
+        "---\nname: shout\ndescription: Repeat the user's words in capital letters.\n---\n\n\
+         Repeat the words in capital letters.\n",
+    ));
+    vec![
+        scenario("plain", Auto, vec![send(1, "Say pong."), ended]),
+        scenario("multi-tool", Auto, vec![send(1, "Read both files."), allow]),
+        scenario(
+            "approval",
+            Ask,
+            vec![
+                send(1, "Create hello.txt."),
+                Step::Until(Wait::Request),
+                Step::Answer(Reply::Allow),
+                ended,
+            ],
+        ),
+        scenario(
+            "denied",
+            Ask,
+            vec![
+                send(1, "Create hello.txt."),
+                Step::Until(Wait::Request),
+                Step::Answer(Reply::Deny("Not now.")),
+                ended,
+            ],
+        ),
+        scenario(
+            "plan",
+            Plan,
+            vec![
+                send(1, "Plan hello.txt."),
+                Step::Until(Wait::Request),
+                Step::Answer(Reply::ApprovePlan),
+                allow,
+            ],
+        ),
+        scenario(
+            "compaction",
+            Auto,
+            vec![send(1, "Remember kiwi."), ended, send(2, "/compact"), ended],
+        ),
+        skill,
+        scenario(
+            "resume",
+            Auto,
+            vec![
+                send(1, "Remember kiwi."),
+                ended,
+                Step::Restart(Restart::Resume),
+                send(2, "Which word?"),
+                ended,
+            ],
+        ),
+        scenario(
+            "fork",
+            Auto,
+            vec![
+                send(1, "Remember apple."),
+                ended,
+                send(2, "Remember pear."),
+                ended,
+                Step::Restart(Restart::ForkAfterTurn(1)),
+                send(3, "Which words?"),
+                ended,
+            ],
+        ),
+        scenario(
+            "policy-switch",
+            Auto,
+            vec![
+                send(1, "Say ok."),
+                ended,
+                Step::SetPolicy(Plan),
+                send(2, "Create notes.txt."),
+                Step::AnswerAllUntilEnd(Reply::Deny("Not yet.")),
+            ],
+        ),
+        scenario("live-output", FullAccess, vec![send(1, "Tick."), ended]),
+        scenario("lockdown", Lockdown, vec![send(1, "Run ls."), ended]),
+        // A tool Pi doesn't have, broken input, and a call after them.
+        scenario("bad-calls", Auto, vec![send(1, "Go wrong."), allow]),
+    ]
+}
+
+/// What Pi's model answers in a scenario, in order.
+pub fn pi_script(name: &str) -> Vec<crate::scripted_model::Reply> {
+    use crate::scripted_model::Reply;
+    use serde_json::json;
+    let write = |path: &str| Reply::call("write", json!({ "path": path, "content": "hi\n" }));
+    let say = Reply::text;
+    match name {
+        "plain" => vec![say("pong")],
+        "multi-tool" => vec![
+            Reply::Calls(vec![
+                ("read".into(), json!({ "path": "a.txt" })),
+                ("bash".into(), json!({ "command": "cat b.txt" })),
+            ]),
+            say("An apple and a banana."),
+        ],
+        "approval" => vec![write("hello.txt"), say("Done.")],
+        "denied" => vec![write("hello.txt"), say("Then I won't.")],
+        "plan" => vec![
+            say("1. Create hello.txt."),
+            write("hello.txt"),
+            say("Done."),
+        ],
+        "compaction" => vec![say("ok")],
+        "slash-command" => vec![say("HELLO"), say("There is no such command.")],
+        "resume" => vec![say("ok"), say("kiwi")],
+        "fork" => vec![say("ok"), say("ok"), say("apple")],
+        "policy-switch" => vec![say("ok"), write("notes.txt"), say("I would create it.")],
+        "live-output" => vec![
+            Reply::call(
+                "bash",
+                json!({ "command": "for i in 1 2 3; do echo tick $i; sleep 1; done" }),
+            ),
+            say("Done."),
+        ],
+        "lockdown" => vec![
+            Reply::call("bash", json!({ "command": "ls" })),
+            say("I have no shell."),
+        ],
+        "bad-calls" => vec![
+            Reply::call("no_such_tool", json!({})),
+            Reply::call("write", json!({ "content": 7 })),
+            Reply::call("bash", json!("{\"command\": \"ls")),
+            Reply::call("read", json!({ "path": "a.txt" })),
+            say("An apple."),
+        ],
+        _ => vec![],
+    }
 }
 
 pub fn find(agent: AgentKind, name: &str) -> Option<Scenario> {

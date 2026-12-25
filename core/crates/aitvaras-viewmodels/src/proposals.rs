@@ -56,7 +56,7 @@ impl AitvarasTool for ConfigurationTool {
             (
                 CONFIGURATION_PROPOSAL_TOOL,
                 "Draft a configuration proposal",
-                "Change Aitvaras's settings, projects, permissions and MCP servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. The user signs in to a hosted server in the browser: its card has Connect and then Sign In, and once it is connected you are told and can use its tools. The card asks for a key only if the server has no browser sign-in, so don't ask the user for one; if you know which header or environment fields its key goes into, supply their names. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
+                "Change Aitvaras's settings, projects, permissions, MCP servers and model servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. The user signs in to a hosted server in the browser: its card has Connect and then Sign In, and once it is connected you are told and can use its tools. The card asks for a key only if the server has no browser sign-in, so don't ask the user for one; if you know which header or environment fields its key goes into, supply their names. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
                 Risk::ReversibleWrite,
                 proposal_schema(),
             )
@@ -110,6 +110,31 @@ fn proposal_schema() -> Value {
     let start_chat = json!({"type": "object", "required": ["kind", "project", "message"], "additionalProperties": false,
                  "description": "Propose to continue in a new chat of another project. The user reads the whole message first, so make it complete on its own.",
                  "properties": {"kind": {"const": "start_chat"}, "project": {"type": "string"}, "message": {"type": "string", "maxLength": 8192}}});
+    let remove_model_server = json!({"type": "object", "required": ["kind", "server"], "additionalProperties": false,
+                 "properties": {"kind": {"const": "remove_model_server"}, "server": {"type": "string"}}});
+    let add_model_server = json!({"type": "object", "required": ["kind", "address"], "additionalProperties": false,
+                 "description": "Add a server on this device or its network that runs local models, such as Ollama (http://localhost:11434), LM Studio or llama.cpp. Only the user can say that a server is their own machine.",
+                 "properties": {"kind": {"const": "add_model_server"}, "name": {"type": "string"}, "address": {"type": "string"}}});
+    let add_mcp_server = json!({"type": "object", "required": ["kind", "name", "transport", "scope"], "additionalProperties": false,
+    "properties": {"kind": {"const": "add_mcp_server"},
+       "name": {"type": "string", "description": "1 to 24 lowercase letters, digits, hyphens or single underscores."},
+       "transport": {"oneOf": [
+           {"type": "object", "required": ["type", "url", "headers"], "additionalProperties": false,
+            "properties": {"type": {"const": "http"}, "url": {"type": "string"}, "headers": fields}},
+           {"type": "object", "required": ["type", "command", "args", "environment"], "additionalProperties": false,
+            "properties": {"type": {"const": "stdio"}, "command": {"type": "string"},
+                           "args": {"type": "array", "items": {"type": "string"}}, "environment": fields}}
+       ]},
+       "runs_on": {"enum": ["this_device", "every_device"], "description": "Defaults to the chat's owning device."},
+       "tool_marks": {"type": "object", "description": "Optional permissions by tool name.",
+                      "additionalProperties": {"enum": ["read", "reversibleWrite", "confirmable"]}},
+       "scope": {"oneOf": [
+           {"type": "object", "required": ["kind"], "additionalProperties": false,
+            "properties": {"kind": {"const": "all_projects"}}},
+           {"type": "object", "required": ["kind", "projects"], "additionalProperties": false,
+            "properties": {"kind": {"const": "projects"}, "projects": {"type": "array", "items": {"type": "string"}}}}
+       ]}
+    }});
     json!({
         "type": "object",
         "required": ["changes"],
@@ -125,6 +150,8 @@ fn proposal_schema() -> Value {
                  "properties": {"kind": {"const": "rename_project"}, "project": {"type": "string"}, "name": {"type": "string"}}},
                 link_project,
                 start_chat,
+                add_model_server,
+                remove_model_server,
                 {"type": "object", "required": ["kind", "server"], "additionalProperties": false,
                  "properties": {"kind": {"const": "remove_mcp_server"}, "server": {"type": "string"}}},
                 {"type": "object", "required": ["kind", "server", "project", "enabled"], "additionalProperties": false,
@@ -133,26 +160,7 @@ fn proposal_schema() -> Value {
                 {"type": "object", "required": ["kind", "server", "tool", "risk"], "additionalProperties": false,
                  "properties": {"kind": {"const": "set_mcp_tool_mark"}, "server": {"type": "string"}, "tool": {"type": "string"},
                                 "risk": {"enum": ["read", "reversibleWrite", "confirmable"]}}},
-                {"type": "object", "required": ["kind", "name", "transport", "scope"], "additionalProperties": false,
-                 "properties": {"kind": {"const": "add_mcp_server"},
-                    "name": {"type": "string", "description": "1 to 24 lowercase letters, digits, hyphens or single underscores."},
-                    "transport": {"oneOf": [
-                        {"type": "object", "required": ["type", "url", "headers"], "additionalProperties": false,
-                         "properties": {"type": {"const": "http"}, "url": {"type": "string"}, "headers": fields}},
-                        {"type": "object", "required": ["type", "command", "args", "environment"], "additionalProperties": false,
-                         "properties": {"type": {"const": "stdio"}, "command": {"type": "string"},
-                                        "args": {"type": "array", "items": {"type": "string"}}, "environment": fields}}
-                    ]},
-                    "runs_on": {"enum": ["this_device", "every_device"], "description": "Defaults to the chat's owning device."},
-                    "tool_marks": {"type": "object", "description": "Optional permissions by tool name.",
-                                   "additionalProperties": {"enum": ["read", "reversibleWrite", "confirmable"]}},
-                    "scope": {"oneOf": [
-                        {"type": "object", "required": ["kind"], "additionalProperties": false,
-                         "properties": {"kind": {"const": "all_projects"}}},
-                        {"type": "object", "required": ["kind", "projects"], "additionalProperties": false,
-                         "properties": {"kind": {"const": "projects"}, "projects": {"type": "array", "items": {"type": "string"}}}}
-                    ]}
-                 }}
+                add_mcp_server
             ]}}
         }
     })
@@ -256,7 +264,9 @@ impl Tool for ConfigurationCall {
                             }).collect();
                         json!({"id": server.id, "name": server.definition.name, "credentials": credentials})
                     }).collect();
-                    Ok(json!({"settings": entries, "projects": ops::list_projects(conn)?, "mcpServers": servers}).to_string())
+                    let models: Vec<_> = aitvaras_store::model_servers::list(conn)?.iter()
+                        .map(|server| json!({"id": server.id, "name": server.name})).collect();
+                    Ok(json!({"settings": entries, "projects": ops::list_projects(conn)?, "mcpServers": servers, "modelServers": models}).to_string())
                 })
             })
             .await

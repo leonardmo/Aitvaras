@@ -4,15 +4,12 @@
 
 mod common;
 
-use aitvaras_agents::AgentKind::{self, Claude, Codex};
+use aitvaras_agents::AgentKind::{self, Claude, Codex, Pi};
 use common::{replay_scenario, snapshot};
 
 async fn check(kind: AgentKind, name: &str) {
     let run = replay_scenario(kind, name).await;
-    let agent = match kind {
-        Claude => "claude",
-        Codex => "codex",
-    };
+    let agent = aitvaras_testkit::record::meta_name(kind);
     insta::assert_json_snapshot!(format!("{agent}-{name}"), snapshot(&run));
 }
 
@@ -52,4 +49,17 @@ fixtures! {
     codex_policy_switch: Codex, "policy-switch";
     codex_live_output: Codex, "live-output";
     codex_lockdown: Codex, "lockdown";
+    pi_plain: Pi, "plain";
+    pi_multi_tool: Pi, "multi-tool";
+    pi_approval: Pi, "approval";
+    pi_denied: Pi, "denied";
+    pi_plan: Pi, "plan";
+    pi_compaction: Pi, "compaction";
+    pi_slash_command: Pi, "slash-command";
+    pi_resume: Pi, "resume";
+    pi_fork: Pi, "fork";
+    pi_policy_switch: Pi, "policy-switch";
+    pi_live_output: Pi, "live-output";
+    pi_lockdown: Pi, "lockdown";
+    pi_bad_calls: Pi, "bad-calls";
 }

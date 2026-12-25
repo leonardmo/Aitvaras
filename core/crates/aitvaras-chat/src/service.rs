@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
-    AgentApproval, ApprovalGate, Backend, Judged, agent_name, agent_title, command_warnings,
+    AgentApproval, ApprovalGate, Backend, Judged, Moved, agent_name, agent_title, command_warnings,
     definition, is_command, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
@@ -339,12 +339,14 @@ impl Drop for Tools {
     }
 }
 
-/// Whether the agent's shell left the project folder, for the warnings.
+/// Whether the agent's shell left the project folder.
 #[derive(Debug, Default)]
 struct Shell {
-    moved: bool,
+    moved: Moved,
     /// Where each running call leaves it.
-    calls: HashMap<String, bool>,
+    calls: HashMap<String, Moved>,
+    /// Several calls ran at once, so where one started isn't known.
+    overlap: bool,
 }
 
 #[derive(Debug, Default)]
@@ -355,6 +357,16 @@ struct PendingApprovals {
 
 /// How many calls that ran in Full access one chat reviews at once (D33).
 const FLAG_REVIEWS: usize = 2;
+
+/// The folder as the sandbox knows it.
+async fn real_folder(folder: &std::path::Path) -> Result<PathBuf, String> {
+    let path = folder.to_owned();
+    tokio::task::spawn_blocking(move || aitvaras_sandbox::real_path(&path))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| format!("{} can't be opened.", folder.display()))
+}
 
 /// The activity entry's mark for a call the reviewer would have stopped.
 pub const FLAGGED: &str = "The reviewer would have stopped this";
@@ -490,14 +502,17 @@ impl Session {
     /// The warnings for a tool call of this chat's agent (D30).
     fn warnings(&self, tool: &str, input: &serde_json::Value) -> Vec<CommandWarning> {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved;
+        let moved = lock(&self.shell).moved.seen;
         command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
     /// What one request of this chat's agent is, for the policy (D14).
     fn judge(&self, tool: &str, input: &serde_json::Value) -> Judged {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved;
+        let shell = lock(&self.shell);
+        // A call still running may move it before this one starts.
+        let moved = shell.moved.maybe || shell.calls.values().any(|moved| moved.maybe);
+        drop(shell);
         crate::bridge::judge(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
@@ -505,20 +520,35 @@ impl Session {
         let cwd = lock(&self.cwd).clone();
         let mut shell = lock(&self.shell);
         if let Some(moved) = moves_shell(self.kind, tool, input, cwd.as_deref(), shell.moved) {
+            shell.overlap |= !shell.calls.is_empty();
             shell.calls.insert(call.to_owned(), moved);
         }
     }
 
-    fn shell_finished(&self, call: &str, status: &ToolStatus) {
+    fn shell_finished(&self, call: &str, status: &ToolStatus, output: &serde_json::Value) {
         let mut shell = lock(&self.shell);
         if let Some(moved) = shell.calls.remove(call) {
             // A `cd` back counts only if it ran.
-            shell.moved = moved || (shell.moved && *status != ToolStatus::Succeeded);
+            let ran = *status == ToolStatus::Succeeded;
+            // The CLI moves a call that takes long to the background, says so,
+            // and keeps the folder from before.
+            let here = ran && !output.to_string().to_lowercase().contains("background");
+            shell.moved = Moved {
+                seen: moved.seen || (shell.moved.seen && !ran),
+                maybe: moved.maybe || (shell.moved.maybe && (!here || shell.overlap)),
+            };
+            shell.overlap &= !shell.calls.is_empty();
         }
     }
 
     /// A turn starts: tool calls run, and count as this turn's.
     fn allow_tool_calls(&self, turn: &str) {
+        // Calls that never reported their end may have moved the shell.
+        let mut shell = lock(&self.shell);
+        let lost = shell.calls.drain().any(|(_, moved)| moved.maybe);
+        shell.moved.maybe |= lost;
+        shell.overlap = false;
+        drop(shell);
         if let Some(tools) = lock(&self.tools).as_ref() {
             tools
                 .state
@@ -824,6 +854,21 @@ impl ChatService {
         })
         .await
         .map_err(|_| ChatError::Invalid("the attachment cleanup was cancelled".into()))?;
+        for chat in self.launcher.kept_chats().await {
+            // Only what this database knows was deleted: another state
+            // folder's chats keep theirs in the same place.
+            let deleted = self
+                .read(move |store| {
+                    store.read(|conn| {
+                        use aitvaras_store::mirrors::{is_deleted, owns};
+                        Ok(is_deleted(conn, chat)? && !owns(conn, chat)?)
+                    })
+                })
+                .await;
+            if matches!(deleted, Ok(true)) {
+                self.launcher.forget_chat(chat).await;
+            }
+        }
         let marker = serde_json::to_string(&Row::Marker(Marker::Notice(
             "Stopped: Aitvaras quit during this turn.".into(),
         )))
@@ -1864,10 +1909,10 @@ impl ChatService {
 
     /// The user chose a mode for the chat (Ask / Auto / Full access). It
     /// applies from the next turn; a running turn keeps its mode. New chats
-    /// in the project start in it. Into or out of Full access moves the
-    /// sandbox: while a turn runs the choice waits for its end
-    /// (`apply_next_mode`); in an idle chat, leaving ends the agent outside
-    /// the sandbox at once.
+    /// in the project start in it. While a turn runs, a choice into or out
+    /// of Full access waits for its end (`apply_next_mode`), whether or not
+    /// the agent leaves the sandbox in it; in an idle chat, leaving ends an
+    /// agent outside the sandbox at once.
     pub async fn set_mode(&self, chat: ChatId, mode: Mode) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
@@ -1878,16 +1923,13 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        let wanted = LaunchMode {
-            mode,
-            user_started: record.user_started,
-            ..LaunchMode::default()
-        };
+        let sandboxed_then = record.sandboxed_in(mode);
+        let full = (record.mode == Mode::FullAccess, mode == Mode::FullAccess);
         // A message held by the handover card was sent in the old mode and
         // runs in it: not at the card, not while its summary is written
         // and not after that failed does Full access start. Nothing is
         // stored, so no composer promises it.
-        if record.sandboxed() && !wanted.sandboxed() && self.held_for_handover(&record).await? {
+        if full == (false, true) && self.held_for_handover(&record).await? {
             return Err(ChatError::Invalid(
                 "Answer the card first. Full access can start once the waiting message has been sent."
                     .into(),
@@ -1896,17 +1938,16 @@ impl ChatService {
         // At its handover card the chat waits with no turn running: leaving
         // Full access applies at once there, as in an idle chat.
         let turn_runs = record.status.is_active() && !self.waits_at_card(&session, &record).await;
-        if turn_runs && record.sandboxed() != wanted.sandboxed() {
-            // Into or out of Full access moves the sandbox, which the
-            // running turn can't: the choice is kept and applies when the
-            // turn has ended (`apply_next_mode`), whatever the app does
-            // meanwhile.
+        if turn_runs && (full.0 != full.1 || record.sandboxed() != sandboxed_then) {
+            // The running turn keeps its mode and can't move the sandbox:
+            // the choice is kept and applies when the turn has ended
+            // (`apply_next_mode`), whatever the app does meanwhile.
             self.store
                 .write(move |ctx| chats::set_mode_next(ctx, chat, Some(mode)))
                 .await?;
             return Ok(());
         }
-        if !record.sandboxed() && wanted.sandboxed() {
+        if !record.sandboxed() && sandboxed_then {
             // End the idle process before the stored mode removes the
             // outside-sandbox badge.
             let _launching = session.launching.lock().await;
@@ -1919,6 +1960,32 @@ impl ChatService {
         if !turn_runs {
             session.set_tool_mode(mode);
         }
+        Ok(())
+    }
+
+    /// The user lets Pi leave the sandbox in a chat's Full access, or takes
+    /// that back (local-models.md, "Full access"). Only between turns: the
+    /// running agent can't move.
+    pub async fn set_leaves_sandbox(&self, chat: ChatId, leaves: bool) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        let _sending = session.sending.lock().await;
+        let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
+        if record.status.is_active() {
+            return Err(ChatError::Busy);
+        }
+        if record.leaves_sandbox() == leaves {
+            return Ok(());
+        }
+        // The idle process ends before the chat says where the next runs.
+        let _launching = session.launching.lock().await;
+        self.detach(&session).await;
+        self.store
+            .write(move |ctx| chats::set_leaves_sandbox(ctx, chat, leaves))
+            .await?;
         Ok(())
     }
 
@@ -1944,12 +2011,7 @@ impl ChatService {
                 .await?;
             return self.record(chat).await;
         }
-        let wanted = LaunchMode {
-            mode,
-            user_started: record.user_started,
-            ..LaunchMode::default()
-        };
-        if !record.sandboxed() && wanted.sandboxed() {
+        if !record.sandboxed() && record.sandboxed_in(mode) {
             let _launching = session.launching.lock().await;
             self.detach(session).await;
         }
@@ -2110,6 +2172,7 @@ impl ChatService {
             self.release_moved_worktree(chat).await;
             let attachments = self.attachments().clone();
             let _ = blocking(move || attachments.remove_chat(chat)).await;
+            self.launcher.forget_chat(chat).await;
         }
         Ok(committed)
     }
@@ -2155,6 +2218,7 @@ impl ChatService {
         // removed at the next start (`recover`).
         let attachments = self.attachments().clone();
         let _ = tokio::task::spawn_blocking(move || attachments.remove_chat(chat)).await;
+        self.launcher.forget_chat(chat).await;
         self.discard_attachments(drafted).await;
         Ok(())
     }
@@ -2207,7 +2271,7 @@ impl ChatService {
     async fn run_turn(
         self: Arc<Self>,
         session: Arc<Session>,
-        record: ChatRecord,
+        mut record: ChatRecord,
         mut turn_input: TurnInput,
         turn: u64,
     ) {
@@ -2218,11 +2282,7 @@ impl ChatService {
             if !session.is_current(turn) {
                 return;
             }
-            let wanted = LaunchMode {
-                mode: record.mode,
-                user_started: record.user_started,
-                web: self.web_access().await,
-            };
+            let wanted = LaunchMode::of(&record, self.web_access().await);
             // The grant belongs to one input and one launch, even though
             // the gateway's ordinary tools can carry over to another turn.
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
@@ -2241,6 +2301,18 @@ impl ChatService {
                     || new_title_grant)
             {
                 self.detach(&session).await;
+            }
+            if session.agent().is_none()
+                && let Err(error) = self
+                    .renew_session(&session, &mut record, wanted, turn_input.id)
+                    .await
+            {
+                if session.is_current(turn) {
+                    let notice = Marker::Notice(error.to_string());
+                    self.end_turn(&session, Some(notice), ChatStatus::Failed)
+                        .await;
+                }
+                return;
             }
             match session.agent() {
                 Some(agent) => agent,
@@ -2482,11 +2554,7 @@ impl ChatService {
             },
             None => SessionStart::New,
         };
-        let mode = LaunchMode {
-            mode: record.mode,
-            user_started: record.user_started,
-            web: self.web_access().await,
-        };
+        let mode = LaunchMode::of(record, self.web_access().await);
         let turn = session
             .state
             .lock()
@@ -2515,12 +2583,7 @@ impl ChatService {
         };
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
-        let folder = cwd.clone();
-        let launch_cwd = tokio::task::spawn_blocking(move || aitvaras_sandbox::real_path(&folder))
-            .await
-            .ok()
-            .flatten()
-            .ok_or_else(|| format!("{} can't be opened.", cwd.display()))?;
+        let launch_cwd = real_folder(&cwd).await?;
         if !self.launch_folders.read().await.contains(&launch_cwd) {
             self.launch_folders.write().await.insert(launch_cwd.clone());
         }
@@ -3226,8 +3289,12 @@ impl ChatService {
                 state.transcript.warn(&event, &warnings);
                 return true;
             }
-            AgentEvent::ToolFinished { call, status, .. } => {
-                session.shell_finished(call, status);
+            AgentEvent::ToolFinished {
+                call,
+                status,
+                output,
+            } => {
+                session.shell_finished(call, status, output);
                 // A wake-up counts once the CLI accepted it: one the user or
                 // the policy denied, or that failed, never fires.
                 let input = lock(&session.wakeup_calls).remove(call);

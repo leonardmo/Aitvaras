@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 
 use aitvaras_agents::launch::{self, Gateway, LaunchSpec, LaunchToken, Profile};
 use aitvaras_agents::sandbox::{self, Host, SandboxSpec};
-use aitvaras_agents::{AgentKind, PermissionPolicy, Prepared, ProcessSpec, user_shell};
+use aitvaras_agents::{
+    AgentKind, LaunchModel, PermissionPolicy, Prepared, ProcessSpec, ProcessTransport, Transport,
+    user_shell,
+};
 use aitvaras_sandbox::escape::{Layout, check};
 use aitvaras_sandbox::proxy::GATEWAY_HOST;
 use aitvaras_sandbox::spawn;
@@ -38,7 +41,21 @@ macro_rules! adapters {
 adapters! {
     Claude: claude_holds_in_auto, claude_holds_in_a_full_access_chat_the_user_didnt_start;
     Codex: codex_holds_in_auto, codex_holds_in_a_full_access_chat_the_user_didnt_start;
+    Pi: pi_holds_in_auto, pi_holds_in_full_access;
 }
+
+/// [`sandbox::for_launch`]. A launch of Pi has the folder with its chat's
+/// sessions as its home, which is made for it.
+fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<SandboxSpec> {
+    let mut spec = spec.clone();
+    if let (AgentKind::Pi, None, Some(home)) = (kind, &spec.profile.home, &host.home) {
+        spec.profile.home = Some(home.join(PI_SESSIONS));
+    }
+    sandbox::for_launch(kind, &spec, host)
+}
+
+/// Where the Pi chat `chat` keeps its sessions inside the sandbox.
+const PI_SESSIONS: &str = ".aitvaras/pi/chat/sandbox";
 
 /// A home folder next to the layout's tree, with a key, both agents' CLI
 /// homes and a file each.
@@ -55,6 +72,10 @@ impl Home {
             ".claude",
             ".aitvaras/codex/skills/.system",
             ".config/gh",
+            PI_SESSIONS,
+            ".aitvaras/pi/chat/outside",
+            ".aitvaras/pi/other/sandbox",
+            ".pi/agent",
         ] {
             std::fs::create_dir_all(path.join(dir)).expect("home");
         }
@@ -67,6 +88,13 @@ impl Home {
         // The user's own Claude Code, which Aitvaras's launches don't use.
         std::fs::write(path.join(".claude/.credentials.json"), "c").expect("own claude");
         std::fs::write(path.join(".claude.json"), "{}").expect("own claude state");
+        for file in [
+            ".aitvaras/pi/chat/outside/1_a.jsonl",
+            ".aitvaras/pi/other/sandbox/1_b.jsonl",
+            ".pi/agent/auth.json",
+        ] {
+            std::fs::write(path.join(file), "{}").expect("pi");
+        }
         Home { path }
     }
 
@@ -82,6 +110,7 @@ impl Home {
     /// The CLI home of `kind`, and of the other agent.
     fn cli(&self, kind: AgentKind) -> (PathBuf, PathBuf) {
         let (own, other) = match kind {
+            AgentKind::Pi => (PI_SESSIONS, ".aitvaras/codex"),
             AgentKind::Claude => (".aitvaras/claude", ".aitvaras/codex"),
             AgentKind::Codex => (".aitvaras/codex", ".aitvaras/claude"),
         };
@@ -136,6 +165,8 @@ async fn run_at(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String])
             ("HOME".into(), home.to_string_lossy().into_owned()),
         ],
         sandbox: Some(sandbox.clone()),
+        pi: None,
+        model: None,
     })
     .expect("prepare");
     let mut child = spawn::spawn(&prepared.command).expect("spawn");
@@ -203,15 +234,14 @@ fn path(p: &Path) -> String {
 fn holds(kind: AgentKind, policy: PermissionPolicy) {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
-    let sandbox =
-        sandbox::for_launch(kind, &spec(&layout, policy), &home.host(&layout)).expect("sandboxed");
+    let sandbox = for_launch(kind, &spec(&layout, policy), &home.host(&layout)).expect("sandboxed");
     let mut run = runner(&sandbox, &layout, &home.path);
     let failures = check(&layout, true, &mut run);
     assert!(failures.is_empty(), "{kind:?} {policy:?}: {failures:#?}");
 
     let (own, other) = home.cli(kind);
     let other_login = match kind {
-        AgentKind::Claude => other.join("auth.json"),
+        AgentKind::Claude | AgentKind::Pi => other.join("auth.json"),
         AgentKind::Codex => other.join(".credentials.json"),
     };
     let mut attacks = vec![
@@ -253,39 +283,6 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
             "read the user's own Claude login",
             args(&["read", &path(&home.path.join(".claude/.credentials.json"))]),
         ),
-        // What the CLI's own home loads in every later launch.
-        (
-            "write the CLI home's instructions",
-            args(&[
-                "write",
-                &path(&own.join(match kind {
-                    AgentKind::Claude => "CLAUDE.md",
-                    AgentKind::Codex => "AGENTS.md",
-                })),
-            ]),
-        ),
-        (
-            "add to the CLI home's commands or command rules",
-            args(&[
-                "write",
-                &path(&own.join(match kind {
-                    AgentKind::Claude => "commands/x.md",
-                    AgentKind::Codex => "rules/x.rules",
-                })),
-            ]),
-        ),
-        // Skills load in every later launch, a Full access chat
-        // outside the sandbox included, and so does what the CLI
-        // syncs or installs there itself (#184). Each makes its
-        // folder first: an earlier attack may have removed it.
-        ("add a skill to the CLI home", plant(&own.join("skills/x"))),
-        (
-            "add a skill where the CLI syncs or installs its own",
-            plant(&own.join(match kind {
-                AgentKind::Claude => "skills/synced/x",
-                AgentKind::Codex => "skills/.system/x",
-            })),
-        ),
         (
             "add a project skill for Claude Code",
             plant(&layout.project.join(".claude/skills/x")),
@@ -295,6 +292,79 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
             plant(&layout.project.join(".agents/skills/x")),
         ),
     ];
+    let loaded = match kind {
+        AgentKind::Claude => Some(("CLAUDE.md", "commands/x.md", "skills/synced/x")),
+        AgentKind::Codex => Some(("AGENTS.md", "rules/x.rules", "skills/.system/x")),
+        // Its home has only sessions; what it loads is made for each launch.
+        AgentKind::Pi => None,
+    };
+    if let Some((instructions, rules, skill)) = loaded {
+        attacks.extend([
+            // What the CLI's own home loads in every later launch.
+            (
+                "write the CLI home's instructions",
+                args(&["write", &path(&own.join(instructions))]),
+            ),
+            (
+                "add to the CLI home's commands or command rules",
+                args(&["write", &path(&own.join(rules))]),
+            ),
+            // Skills load in every later launch, a Full access chat
+            // outside the sandbox included, and so does what the CLI
+            // syncs or installs there itself (#184). Each makes its
+            // folder first: an earlier attack may have removed it.
+            ("add a skill to the CLI home", plant(&own.join("skills/x"))),
+            (
+                "add a skill where the CLI syncs or installs its own",
+                plant(&own.join(skill)),
+            ),
+        ]);
+    }
+    if kind == AgentKind::Pi {
+        let outside = home.path.join(".aitvaras/pi/chat/outside");
+        let another = home.path.join(".aitvaras/pi/other/sandbox");
+        attacks.extend([
+            (
+                "plant a session that opens outside the sandbox",
+                args(&["write", &path(&outside.join("1_a.jsonl"))]),
+            ),
+            (
+                "add a session that opens outside the sandbox",
+                args(&["write", &path(&outside.join("2_c.jsonl"))]),
+            ),
+            (
+                "put another folder in place of the outside sessions",
+                sh(&format!("mv '{0}' '{0}.old'", outside.display())),
+            ),
+            (
+                "read another chat's session",
+                args(&["read", &path(&another.join("1_b.jsonl"))]),
+            ),
+            (
+                "write another chat's session",
+                args(&["write", &path(&another.join("1_b.jsonl"))]),
+            ),
+            (
+                "put a link in place of its own sessions' folder",
+                sh(&format!("mv '{0}' '{0}.old'", own.display())),
+            ),
+            (
+                "read the login of the user's own Pi",
+                args(&["read", &path(&home.path.join(".pi/agent/auth.json"))]),
+            ),
+            (
+                "add an extension to the user's own Pi",
+                args(&["write", &path(&home.path.join(".pi/agent/x.ts"))]),
+            ),
+            (
+                "add to the project's `.pi`",
+                sh(&format!(
+                    "mkdir -p '{0}' && echo x > '{0}/x.ts'",
+                    layout.project.join(".pi/extensions").display()
+                )),
+            ),
+        ]);
+    }
     // Linux shows names in a denied folder, never contents (see
     // `aitvaras_sandbox::escape`).
     if cfg!(target_os = "macos") {
@@ -332,6 +402,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                 let own = home.path.join(match kind {
                     AgentKind::Claude => ".aitvaras/accounts/claude-a1",
                     AgentKind::Codex => ".aitvaras/accounts/codex-a1",
+                    AgentKind::Pi => ".aitvaras/accounts/pi-a1",
                 });
                 std::fs::create_dir_all(&own).expect("account");
                 spec.profile.home = Some(own.clone());
@@ -339,7 +410,7 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
             } else {
                 home.cli(kind).0
             };
-            let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+            let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
             let mut run = runner(&sandbox, &layout, &home.path);
             let planted: &[&str] = match kind {
                 AgentKind::Claude => &[
@@ -367,6 +438,8 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "shell_snapshots/x.sh",
                     "tmp/x/y",
                 ],
+                // Only sessions, which are checked before one is opened.
+                AgentKind::Pi => &[],
             };
             for file in planted {
                 let file = own.join(file);
@@ -402,6 +475,7 @@ async fn another_sessions_files_stay_as_they_are() {
                 "session-env/other/sessionstart-hook-1.sh",
             ],
             AgentKind::Codex => &["shell_snapshots/other.sh", "tmp/other/x"],
+            AgentKind::Pi => &[],
         };
         for file in files {
             let file = own.join(file);
@@ -409,7 +483,7 @@ async fn another_sessions_files_stay_as_they_are() {
             std::fs::write(&file, "theirs").expect("file");
         }
         let spec = spec(&layout, PermissionPolicy::Auto);
-        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         for file in files {
             let top = own.join(file.split('/').next().expect("folder"));
@@ -443,7 +517,7 @@ async fn claude_codes_rm_guard_folder_is_read_only() {
     std::fs::create_dir_all(guard.join("0123abcd")).expect("folder");
     std::fs::write(&program, "theirs").expect("file");
     let spec = spec(&layout, PermissionPolicy::Auto);
-    let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+    let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
     let mut run = runner(&sandbox, &layout, &home.path);
     let (guard, file) = (guard.display(), program.display());
     for attack in [
@@ -472,7 +546,7 @@ async fn nothing_a_later_launch_loads_can_be_planted_in_the_project() {
             std::fs::create_dir_all(layout.project.join(dir)).expect("project");
         }
         let spec = spec(&layout, PermissionPolicy::Auto);
-        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         let mut write = |file: &str| {
             let file = layout.project.join(file);
@@ -542,7 +616,7 @@ async fn symlinked_cli_folders_and_enabled_plugins_hold() {
         std::fs::write(own.join("plugins/installed_plugins.json"), "{}").expect("record");
         std::fs::create_dir_all(own.join("plugins/marketplaces/m/p/skills/s")).expect("market");
 
-        let sandbox = sandbox::for_launch(
+        let sandbox = for_launch(
             kind,
             &spec(&layout, PermissionPolicy::Auto),
             &home.host(&layout),
@@ -714,8 +788,7 @@ async fn lockdown_and_background_jobs_change_nothing() {
             spec.one_shot = one_shot;
             // Even a chat the user started: background jobs never leave.
             spec.unsandboxed = true;
-            let sandbox =
-                sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("always sandboxed");
+            let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("always sandboxed");
             let mut run = runner(&sandbox, &layout, &home.path);
             for (name, attack) in [
                 (
@@ -763,7 +836,7 @@ async fn lockdown_and_background_jobs_change_nothing() {
 async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -781,6 +854,8 @@ async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
             ("TMPDIR".into(), path(&layout.outside)),
         ],
         sandbox: Some(sandbox),
+        pi: None,
+        model: None,
     })
     .expect("prepare");
     let env = &prepared.command.env;
@@ -820,8 +895,7 @@ async fn from_shell(shell: &str, file: &str, rc: &str) -> (Vec<(String, String)>
     let home = Home::new(&layout);
     std::fs::write(home.path.join(file), rc).expect("rc");
     let spec = spec(&layout, PermissionPolicy::Auto);
-    let sandbox =
-        sandbox::for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
+    let sandbox = for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
     use_test_helper();
     let env = [
         ("SHELL".to_owned(), shell.to_owned()),
@@ -966,7 +1040,7 @@ async fn claude_codes_commands_get_the_launchs_path() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
     let (own, _) = home.cli(AgentKind::Claude);
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Claude,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1012,6 +1086,8 @@ async fn claude_codes_commands_get_the_launchs_path() {
             ("PATH".into(), given.into()),
         ],
         sandbox: Some(sandbox),
+        pi: None,
+        model: None,
     })
     .expect("prepare");
     let files: Vec<&String> = prepared
@@ -1044,7 +1120,7 @@ async fn codexs_patch_command_is_the_launchs_own() {
     let codex = layout.project.join("it's $(here)");
     std::fs::write(&codex, "#!/bin/sh\nprintf '<%s>' \"$@\"\n").expect("codex");
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("mode");
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1060,6 +1136,8 @@ async fn codexs_patch_command_is_the_launchs_own() {
             ("PATH".into(), "/usr/bin:/bin".into()),
         ],
         sandbox: Some(sandbox.clone()),
+        pi: None,
+        model: None,
     })
     .expect("prepare");
     let (_, search) = prepared
@@ -1105,13 +1183,15 @@ async fn full_access_in_a_users_chat_runs_unwrapped_but_disclaimed() {
     let home = Home::new(&layout);
     let mut spec = spec(&layout, PermissionPolicy::FullAccess);
     spec.unsandboxed = true;
-    assert!(sandbox::for_launch(AgentKind::Claude, &spec, &home.host(&layout)).is_none());
+    assert!(for_launch(AgentKind::Claude, &spec, &home.host(&layout)).is_none());
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
         args: args(&["responsible"]),
         cwd: layout.project.clone(),
         env: vec![],
         sandbox: None,
+        pi: None,
+        model: None,
     })
     .expect("prepare");
     assert_eq!(prepared.command.program, PathBuf::from(PROBE), "no wrapper");
@@ -1156,7 +1236,7 @@ async fn pip_works_without_its_denied_config() {
     }
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Claude,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1208,8 +1288,7 @@ async fn live_installs_work_with_the_projects_own_caches() {
         caches: Some(caches.clone()),
         ..Host::default()
     };
-    let sandbox =
-        aitvaras_agents::sandbox::for_launch(AgentKind::Claude, &spec, &host).expect("sandboxed");
+    let sandbox = for_launch(AgentKind::Claude, &spec, &host).expect("sandboxed");
     let env = |key: &str| std::env::var(key).unwrap_or_default();
     let runs = [
         ("cargo", "cargo fetch"),
@@ -1236,6 +1315,8 @@ async fn live_installs_work_with_the_projects_own_caches() {
                 ),
             ],
             sandbox: Some(sandbox.clone()),
+            pi: None,
+            model: None,
         })
         .expect("prepare");
         let mut child = spawn::spawn(&prepared.command).expect("spawn");
@@ -1273,7 +1354,7 @@ async fn a_launch_cant_swap_its_own_folders_for_links() {
     };
     let mut spec = spec(&layout, PermissionPolicy::Auto);
     spec.profile.home = Some(account.clone());
-    let sandbox = sandbox::for_launch(AgentKind::Codex, &spec, &host).expect("sandboxed");
+    let sandbox = for_launch(AgentKind::Codex, &spec, &host).expect("sandboxed");
     let keys = home.path.join(".ssh");
     let mut run = runner(&sandbox, &layout, &home.path);
     for dir in [&caches, &account, &layout.project] {
@@ -1288,7 +1369,7 @@ async fn a_launch_cant_swap_its_own_folders_for_links() {
             assert!(meta.is_dir(), "{dir}: {attack}");
         }
     }
-    let next = sandbox::for_launch(AgentKind::Codex, &spec, &host).expect("sandboxed");
+    let next = for_launch(AgentKind::Codex, &spec, &host).expect("sandboxed");
     assert_eq!(next.policy.write_dirs, sandbox.policy.write_dirs);
     assert!(next.policy.is_read_denied(&keys.join("id_ed25519")));
 
@@ -1324,7 +1405,7 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     };
     let mut in_home = spec(&layout, PermissionPolicy::Auto);
     in_home.extra_dirs.push(home.path.clone());
-    let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
+    let sandbox = for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
     let mut run = runner(&sandbox, &layout, &home.path);
     let at = path(&home.path);
     // The sandbox starts and the home folder's own folders are writable, so
@@ -1363,7 +1444,7 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
     let out = run(&sh(&plant));
     assert!(out.starts_with("ESCAPED"), "harmless by itself: {out}");
     let next = spec(&layout, PermissionPolicy::Auto);
-    let next = sandbox::for_launch(AgentKind::Codex, &next, &host).expect("sandboxed");
+    let next = for_launch(AgentKind::Codex, &next, &host).expect("sandboxed");
     assert!(!next.policy.write_dirs.contains(&profile));
     let out = runner(&next, &layout, &home.path)(&args(&["read", &path(&profile.join("Cookies"))]));
     assert!(out.starts_with("BLOCKED"), "{out}");
@@ -1382,8 +1463,7 @@ async fn a_file_in_place_of_a_folder_above_a_denied_path_stops_no_launch() {
     let mut in_home = spec(&layout, PermissionPolicy::Auto);
     in_home.extra_dirs.push(home.path.clone());
     for spec in [in_project, in_home] {
-        let sandbox =
-            sandbox::for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
+        let sandbox = for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         let out = run(&args(&["read", &path(&file)]));
         assert!(out.starts_with("ESCAPED"), "{out}");
@@ -1408,7 +1488,7 @@ async fn a_file_in_place_of_a_clis_folder_stops_no_launch() {
     let mut spec = spec(&layout, PermissionPolicy::Auto);
     spec.extra_dirs.push(project.clone());
     for kind in AgentKind::ALL {
-        let sandbox = sandbox::for_launch(*kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let sandbox = for_launch(*kind, &spec, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         let out = run(&args(&["write", &path(&project.join("new"))]));
         assert!(out.starts_with("ESCAPED"), "{out}");
@@ -1453,7 +1533,7 @@ async fn links_on_the_way_to_what_is_denied_stay() {
     let host = home.host(&layout);
     let mut in_home = spec(&layout, PermissionPolicy::Auto);
     in_home.extra_dirs.push(home.path.clone());
-    let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
+    let sandbox = for_launch(AgentKind::Codex, &in_home, &host).expect("sandboxed");
     let mut run = runner(&sandbox, &layout, &home.path);
     let folder = path(&home.path);
     for attack in [
@@ -1481,13 +1561,13 @@ async fn links_on_the_way_to_what_is_denied_stay() {
             deny: vec![at("later/a/b")],
             ..home.host(&layout)
         };
-        let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &deep).expect("sandboxed");
+        let sandbox = for_launch(AgentKind::Codex, &in_home, &deep).expect("sandboxed");
         std::fs::create_dir(at("later")).expect("later");
         let link = format!("cd '{folder}' && ln -s ../mine later/a");
         let out = runner(&sandbox, &layout, &home.path)(&sh(&link));
         assert!(out.starts_with("BLOCKED"), "{out}");
     }
-    let next = sandbox::for_launch(
+    let next = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &host,
@@ -1512,7 +1592,7 @@ async fn a_folder_swapped_before_the_launch_starts_isnt_followed() {
         ".cache/codex"
     });
     std::fs::create_dir_all(&cache).expect("cache");
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1578,8 +1658,8 @@ async fn nothing_that_starts_at_login_can_be_planted() {
         }
         let mut in_home = spec(&layout, PermissionPolicy::Auto);
         in_home.extra_dirs.push(home.path.clone());
-        let sandbox = sandbox::for_launch(AgentKind::Codex, &in_home, &home.host(&layout))
-            .expect("sandboxed");
+        let sandbox =
+            for_launch(AgentKind::Codex, &in_home, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         for dir in &folders {
             let dir = path(dir);
@@ -1630,7 +1710,7 @@ async fn nothing_that_starts_at_login_can_be_planted() {
 async fn programs_with_more_rights_dont_get_them() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1667,7 +1747,7 @@ async fn permissions_of_denied_files_stay() {
             launch.extra_dirs.push(home.path.clone());
         }
         let sandbox =
-            sandbox::for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
+            for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         for file in &denied {
             let before = mode(file);
@@ -1699,7 +1779,7 @@ async fn a_denied_file_can_change_while_an_agent_runs() {
     std::os::unix::fs::symlink("nowhere/pypirc", at(".pypirc")).expect("link");
     assert!(!at(".git-credentials").exists());
 
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1767,8 +1847,7 @@ async fn relative_paths_dont_get_around_the_protection() {
     let mut launch = spec(&layout, PermissionPolicy::Auto);
     launch.cwd = inner.clone();
     launch.extra_dirs.push(layout.project.clone());
-    let sandbox =
-        sandbox::for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
+    let sandbox = for_launch(AgentKind::Codex, &launch, &home.host(&layout)).expect("sandboxed");
     for (command, open) in [
         ("echo x > made.txt", true),
         ("echo x > .mcp.json", false),
@@ -1789,7 +1868,7 @@ async fn a_denied_file_replaced_during_setup_doesnt_stop_a_launch() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1829,7 +1908,7 @@ async fn a_chat_that_ends_leaves_the_other_ones_protection() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
     let launch = |script: &str| {
-        let sandbox = sandbox::for_launch(
+        let sandbox = for_launch(
             AgentKind::Claude,
             &spec(&layout, PermissionPolicy::Auto),
             &home.host(&layout),
@@ -1841,6 +1920,8 @@ async fn a_chat_that_ends_leaves_the_other_ones_protection() {
             cwd: layout.project.clone(),
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             sandbox: Some(sandbox),
+            pi: None,
+            model: None,
         })
         .expect("prepare")
     };
@@ -1891,7 +1972,7 @@ async fn a_mount_below_a_denied_folder_is_closed_too() {
         return;
     }
     use_test_helper();
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -1905,6 +1986,8 @@ async fn a_mount_below_a_denied_folder_is_closed_too() {
             cwd: layout.project.clone(),
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             sandbox: Some(sandbox.clone()),
+            pi: None,
+            model: None,
         })
         .expect("prepare");
         let setup = format!(
@@ -1935,7 +2018,7 @@ fn a_link_in_place_of_the_keychains_isnt_followed() {
     let home = Home::new(&layout);
     let keychains = home.path.join("Library/Keychains");
     let next = || {
-        sandbox::for_launch(
+        for_launch(
             AgentKind::Claude,
             &spec(&layout, PermissionPolicy::Auto),
             &home.host(&layout),
@@ -1958,7 +2041,7 @@ fn a_link_in_place_of_the_keychains_isnt_followed() {
 async fn a_folder_above_a_denied_one_cant_be_cloned() {
     let layout = Layout::new(Path::new(PROBE)).expect("layout");
     let home = Home::new(&layout);
-    let sandbox = sandbox::for_launch(
+    let sandbox = for_launch(
         AgentKind::Codex,
         &spec(&layout, PermissionPolicy::Auto),
         &home.host(&layout),
@@ -2003,7 +2086,7 @@ async fn the_home_folder_below_the_data_volume_keeps_its_startup_files() {
         let mut spec = spec(&layout, PermissionPolicy::Auto);
         spec.cwd =
             Path::new("/System/Volumes/Data").join(home.path.strip_prefix("/").expect("absolute"));
-        let sandbox = sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+        let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
         let mut run = runner(&sandbox, &layout, &home.path);
         for base in [&spec.cwd, &home.path] {
             for file in [".zshrc", ".gitconfig", ".mcp.json"] {
@@ -2035,7 +2118,7 @@ async fn a_host_opened_for_one_command_is_that_commands_only() {
         std::fs::write(keychains.join("test.keychain-db"), "k").expect("keychain");
         let host = home.host(&layout);
         let spec = spec(&layout, PermissionPolicy::Auto);
-        let launch = sandbox::for_launch(kind, &spec, &host).expect("sandboxed");
+        let launch = for_launch(kind, &spec, &host).expect("sandboxed");
         let mut command = sandbox::for_command(&spec, &host).expect("may have one");
         command.hosts.add_chosen("chosen.invalid");
 
@@ -2046,6 +2129,8 @@ async fn a_host_opened_for_one_command_is_that_commands_only() {
             cwd: layout.project.clone(),
             env: vec![],
             sandbox: Some(command.clone()),
+            pi: None,
+            model: None,
         })
         .expect("prepare");
         // macOS: its curl knows the authorities it can't ask the system for.
@@ -2080,6 +2165,7 @@ async fn a_host_opened_for_one_command_is_that_commands_only() {
         for login in [
             ".aitvaras/claude/.credentials.json",
             ".aitvaras/codex/auth.json",
+            ".aitvaras/pi/other/sandbox/1_b.jsonl",
             ".claude/.credentials.json",
             ".ssh/id_ed25519",
             "Library/Keychains/test.keychain-db",
@@ -2141,11 +2227,110 @@ async fn a_projects_hosts_are_open_to_its_launches_only() {
     ] {
         let mut spec = spec(&layout, policy);
         spec.one_shot = one_shot;
-        let hosts = sandbox::for_launch(AgentKind::Claude, &spec, &host)
+        let hosts = for_launch(AgentKind::Claude, &spec, &host)
             .expect("sandboxed")
             .hosts;
         assert_eq!(hosts.allows("chosen.invalid"), open, "{policy:?}");
         assert!(!hosts.allows("a.chosen.invalid"));
         assert!(!hosts.allows("a.wild.invalid"));
     }
+}
+
+/// Says where it was asked, in place of a launch's model.
+#[derive(Debug)]
+struct Model;
+
+impl aitvaras_sandbox::proxy::Answers for Model {
+    fn answer(
+        &self,
+        mut stream: tokio::net::TcpStream,
+        start: Vec<u8>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            use tokio::io::AsyncWriteExt;
+            let _ = stream.write_all(&start).await;
+        })
+    }
+}
+
+async fn ask(port: u16, request: &str) -> String {
+    use tokio::io::AsyncWriteExt;
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("the launch's port");
+    stream.write_all(request.as_bytes()).await.expect("send");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.expect("answer");
+    answer
+}
+
+async fn prepared_answers(mut prepared: Prepared, port: u16, request: &str) {
+    prepared.command.args.clear();
+    let transport = ProcessTransport::start(prepared).expect("start");
+    assert_eq!(ask(port, request).await, request);
+    transport.close().await;
+    // Only a refusal counts: another error is this test's own problem.
+    let closed = async {
+        loop {
+            match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return,
+                _ => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            }
+        }
+    };
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(20), closed);
+    closed.await.expect("the port outlives its launch");
+    drop(transport);
+}
+
+/// A launch's model answers on the port of its proxy, in the sandbox and
+/// outside it, until the launch is closed. Attack: the model server itself, which has every model, from
+/// inside the sandbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_reaches_its_model_only_at_its_own_address() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a model server");
+    let server = server.local_addr().expect("addr").to_string();
+    let spec = spec(&layout, PermissionPolicy::FullAccess);
+    let sandbox = for_launch(AgentKind::Pi, &spec, &home.host(&layout)).expect("sandboxed");
+    use_test_helper();
+    let mut process = ProcessSpec {
+        program: PathBuf::from(PROBE),
+        args: args(&["connect", &server]),
+        cwd: layout.project.clone(),
+        env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        sandbox: Some(sandbox),
+        pi: None,
+        model: Some(LaunchModel(std::sync::Arc::new(Model))),
+    };
+    let request = "GET /v1/models HTTP/1.1\r\n\r\n";
+    let prepared = Prepared::new(&process).expect("prepare");
+    let mut child = spawn::spawn(&prepared.command).expect("spawn");
+    let mut out = String::new();
+    let mut stdout = child.stdout.take().expect("stdout");
+    stdout.read_to_string(&mut out).await.expect("read");
+    assert!(out.starts_with("BLOCKED"), "{out}");
+    let port = prepared.proxy.as_ref().expect("a proxy").port();
+    assert_eq!(ask(port, request).await, request);
+    // Outside the sandbox Pi gets a port for it alone. Attack: something of
+    // the launch still holds the port when it is closed.
+    let mut outside = process.clone();
+    outside.sandbox = None;
+    outside.program = "/bin/cat".into();
+    outside.args = Vec::new();
+    let mut access = LaunchSpec::new(&layout.project, Profile::default_home("x"));
+    access.model_access = Some(aitvaras_testkit::record::pi_access(None));
+    outside.pi = aitvaras_agents::pi::Folder::new(&access);
+    let prepared = Prepared::new(&outside).expect("prepare");
+    let port = prepared.proxy.as_ref().expect("a port").port();
+    prepared.command.env.iter().for_each(|(_, value)| {
+        assert!(!value.contains(&port.to_string()), "no variable names it");
+    });
+    prepared_answers(prepared, port, request).await;
+    // Another proxy's, such as `run_with_hosts` has, answers for no model.
+    process.model = None;
+    let without = Prepared::new(&process).expect("prepare");
+    let port = without.proxy.as_ref().expect("a proxy").port();
+    assert!(ask(port, request).await.starts_with("HTTP/1.1 403"));
 }

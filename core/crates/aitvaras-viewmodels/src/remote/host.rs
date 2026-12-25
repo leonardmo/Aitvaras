@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::accounts::AgentPick;
+use crate::accounts::{AgentPick, BundledPi};
 use crate::approvals::{ApprovalsListener, ApprovalsPatch};
 use crate::chats::{ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 use crate::core::Core;
@@ -966,7 +966,7 @@ async fn device_screen(
     }));
     let mut last: Option<DeviceDetails> = None;
     loop {
-        let (report, usage, accounts, may_use, access) = {
+        let (mut report, usage, accounts, may_use, access) = {
             let (info, store, logins) = (info.clone(), store.clone(), logins.clone());
             let (me, viewer) = (me.clone(), viewer.clone());
             tokio::task::spawn_blocking(move || {
@@ -996,9 +996,11 @@ async fn device_screen(
                 accounts,
             )
         } else {
+            report.tools.clear();
             DeviceDetails::new(&report, Vec::new(), Vec::new(), Vec::new(), Vec::new())
         };
         details.may_use = may_use;
+        details.pi = may_use.then(BundledPi::here);
         details.access = access;
         if may_use && let Some(core) = here.upgrade() {
             details.network = core.network().await.unwrap_or_default();

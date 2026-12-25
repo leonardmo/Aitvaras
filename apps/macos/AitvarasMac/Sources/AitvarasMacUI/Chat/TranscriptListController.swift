@@ -63,6 +63,8 @@ public final class TranscriptListController: NSObject {
     private var lastViewportSize: NSSize = .zero
     /// Heights at `measuredWidth`, by row `seq`.
     private var heights: [UInt64: CGFloat] = [:]
+    /// The line a resize keeps where it is.
+    private var reading: Reading?
     private var measuredWidth: CGFloat = 0
     /// How streaming text appears (chat.md, "Streaming answers").
     let motion: TranscriptMotion
@@ -92,7 +94,8 @@ public final class TranscriptListController: NSObject {
     private(set) var panels: [UInt64: TurnPanelModel] = [:]
     /// Their views: a panel moves down as the work goes on, and must not
     /// start over in each row.
-    private var panelViews: [UInt64: NSHostingView<TurnPanel>] = [:]
+    private var panelViews: [UInt64: PanelHost] = [:]
+    private let panelMemory: PanelMemory
     /// Turns whose details the user opened.
     private var openDetails: Set<UInt64> = []
     /// What a row shows besides its own item, by `seq`.
@@ -105,8 +108,13 @@ public final class TranscriptListController: NSObject {
     private var footer: NSHostingView<AnyView>?
     private(set) var footerHeight: CGFloat = 0
 
-    public init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
+    public convenience init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
+        self.init(request: request, motion: motion, panels: PanelMemory())
+    }
+
+    init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion, panels: PanelMemory) {
         self.request = request
+        panelMemory = panels
         self.motion = motion
         lastRequest = .tail(rows: Self.tailRows)
 
@@ -225,6 +233,14 @@ public final class TranscriptListController: NSObject {
         // loses the panel keeps what the user typed into it.
         var moved: (redraw: Set<UInt64>, resize: Set<UInt64>) = ([], [])
         adjust { moved = updatePlacements() }
+        // What is at the top now is what the user reads, once its row is
+        // another or the list goes on where it ended.
+        if let kept = reading, change.reset || kept.stopped || redraw.contains(kept.seq)
+            || moved.redraw.contains(kept.seq) || moved.resize.contains(kept.seq)
+            // The streaming text was stored, maybe inside a panel.
+            || window.rows.suffix(change.appended).contains(where: { $0.seq == kept.seq }) {
+            reading = nil
+        }
         if heights.count > 3 * max(window.rows.count, 50) {
             let first = window.rows.first?.seq ?? 0
             let last = window.rows.last?.seq ?? 0
@@ -379,7 +395,7 @@ public final class TranscriptListController: NSObject {
             if panel.activity != activity { panel.update(activity) }
             return
         }
-        let panel = TurnPanelModel(activity)
+        let panel = TurnPanelModel(activity, memory: panelMemory)
         panel.detailsOpen = openDetails.contains(key)
         panel.resized = { [weak self] in self?.panelResized(key) }
         panel.toggleDetails = { [weak self] in self?.toggleDetails(key) }
@@ -389,8 +405,8 @@ public final class TranscriptListController: NSObject {
 
     private func panelView(_ key: UInt64) -> NSView? {
         guard let panel = panels[key] else { return nil }
-        if let view = panelViews[key] { return view }
-        let view = NSHostingView(rootView: TurnPanel(model: panel))
+        if let view = panelViews[key], !view.wasAway { return view }
+        let view = PanelHost(rootView: TurnPanel(model: panel))
         view.sizingOptions = []
         panelViews[key] = view
         return view
@@ -413,6 +429,7 @@ public final class TranscriptListController: NSObject {
 
     private func rowResized(_ index: Int) {
         heights[window.rows[index].seq] = nil
+        if reading?.seq == window.rows[index].seq { reading = nil }
         let anchor = state.isFollowing ? nil : captureAnchorForReveal()
         adjust {
             NSAnimationContext.runAnimationGroup { context in
@@ -428,6 +445,7 @@ public final class TranscriptListController: NSObject {
     /// Shows or hides a turn's rows above its panel. The panel stays where
     /// it is on screen, so the button does too.
     func toggleDetails(_ key: UInt64) {
+        reading = nil
         openDetails.formSymmetricDifference([key])
         panels[key]?.detailsOpen = openDetails.contains(key)
         let top = scrollView.contentView.bounds.minY
@@ -646,6 +664,7 @@ public final class TranscriptListController: NSObject {
 
     private func setMatch(_ seq: UInt64?, preview: String) {
         guard seq != findSeq || preview != findPreview else { return }
+        reading = nil
         let anchor = state.isFollowing ? nil : captureAnchorForReveal()
         let changed = IndexSet([findSeq, seq].compactMap { $0 }.compactMap { window.index(of: $0) })
         if let old = findSeq { heights[old] = nil }
@@ -677,8 +696,10 @@ public final class TranscriptListController: NSObject {
     @objc private func resized(_ note: Notification) {
         let size = scrollView.contentView.bounds.size
         let widthChanged = size.width != lastViewportSize.width
-        // Heights are still those of the old width here.
-        let anchor = state.isFollowing ? nil : captureAnchor()
+        // Heights are still those of the old width here. Only another width
+        // wraps the text anew; another height leaves the top where it is.
+        let reading = state.isFollowing || !widthChanged ? nil : captureReading()
+        let anchor = state.isFollowing || widthChanged ? nil : captureAnchor()
         lastViewportSize = size
         adjust {
             if widthChanged, tableRowCount > 0 {
@@ -686,10 +707,48 @@ public final class TranscriptListController: NSObject {
             }
             if state.isFollowing {
                 scrollToBottom()
+            } else if let reading {
+                restore(reading)
             } else if let anchor, let index = window.index(of: anchor.seq) {
                 setTop(tableView.rect(ofRow: index).minY + anchor.offset)
             }
         }
+    }
+
+    /// The line at the viewport's top, and where a resize left the viewport
+    /// for it.
+    private struct Reading {
+        let seq: UInt64
+        let place: ReadingPlace
+        /// From the row's top to the viewport's.
+        var offset: CGFloat
+        /// The list ended before the line got to the top.
+        var stopped = false
+    }
+
+    private func captureReading() -> Reading? {
+        let top = scrollView.contentView.bounds.minY
+        // The same character through a whole drag: the line it is on starts
+        // elsewhere in each width, so a new one each time would wander off.
+        if let reading, let row = row(ofSeq: reading.seq),
+           abs(top - tableView.rect(ofRow: row).minY - reading.offset) < 0.5 {
+            return reading
+        }
+        let row = tableView.row(at: NSPoint(x: 0, y: top))
+        guard let seq = seq(ofRow: row) else { return nil }
+        let offset = top - tableView.rect(ofRow: row).minY
+        return Reading(seq: seq, place: layout(ofRow: row).place(at: offset, width: measuredWidth), offset: offset)
+    }
+
+    private func restore(_ kept: Reading) {
+        guard let row = row(ofSeq: kept.seq) else { return }
+        let start = tableView.rect(ofRow: row).minY
+        let wanted = start + layout(ofRow: row).top(of: kept.place, width: width)
+        setTop(wanted)
+        // Near the end it may not get there; until something else changes
+        // the place is still that one.
+        let top = scrollView.contentView.bounds.minY
+        reading = Reading(seq: kept.seq, place: kept.place, offset: top - start, stopped: abs(top - wanted) > 0.5)
     }
 
     /// ⌘+ / ⌘− / ⌘0: every row in the window is measured again in the new
@@ -697,6 +756,7 @@ public final class TranscriptListController: NSObject {
     /// view while following), like a resize.
     @objc func chatSizeChanged(_ note: Notification?) {
         let anchor = state.isFollowing ? nil : captureAnchor()
+        reading = nil
         heights.removeAll()
         shownHeights.removeAll()
         answer?.rebuildInCurrentSize()
@@ -864,9 +924,15 @@ public final class TranscriptListController: NSObject {
         scrollView.reflectScrolledClipView(clip)
     }
 
+    /// Changes the rows in one step. A table animates new row heights unless
+    /// told otherwise, and rows it was still moving stayed where they were
+    /// when the next change came.
     private func adjust(_ body: () -> Void) {
         adjusting += 1
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
         body()
+        NSAnimationContext.endGrouping()
         adjusting -= 1
     }
 
@@ -978,4 +1044,18 @@ extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
         view.show(layout)
         return view
     }
+}
+
+/// A panel's view. It moves from row to row as the work goes on; one that
+/// was off screen in between would play what it missed when it comes back.
+private final class PanelHost: NSHostingView<TurnPanel> {
+    private var left: TimeInterval?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        left = window == nil ? ProcessInfo.processInfo.systemUptime : nil
+    }
+
+    /// Longer than a move to another row takes.
+    var wasAway: Bool { left.map { ProcessInfo.processInfo.systemUptime - $0 > 0.1 } ?? false }
 }

@@ -27,6 +27,7 @@ pub fn agent_name(kind: AgentKind) -> &'static str {
     match kind {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
+        AgentKind::Pi => "pi",
     }
 }
 
@@ -35,6 +36,7 @@ pub fn agent_title(kind: AgentKind) -> &'static str {
     match kind {
         AgentKind::Claude => "Claude Code",
         AgentKind::Codex => "Codex",
+        AgentKind::Pi => "Pi",
     }
 }
 
@@ -121,6 +123,7 @@ pub(crate) fn is_edit(kind: AgentKind, tool: &str) -> bool {
             AgentKind::Claude,
             "Write" | "Edit" | "MultiEdit" | "NotebookEdit"
         ) | (AgentKind::Codex, "edit")
+            | (AgentKind::Pi, "write" | "edit")
     )
 }
 
@@ -133,6 +136,7 @@ fn edit_paths_readable(kind: AgentKind, tool: &str, input: &Value) -> bool {
         (AgentKind::Codex, _) => input["changes"]
             .as_array()
             .is_some_and(|changes| changes.iter().all(|change| change["path"].is_string())),
+        (AgentKind::Pi, _) => input["path"].is_string(),
     }
 }
 
@@ -152,6 +156,7 @@ pub(crate) fn edited_paths<'a>(kind: AgentKind, tool: &str, input: &'a Value) ->
             .flatten()
             .filter_map(|change| change["path"].as_str())
             .collect(),
+        (AgentKind::Pi, "write" | "edit") => input["path"].as_str().into_iter().collect(),
         _ => Vec::new(),
     }
 }
@@ -167,8 +172,28 @@ pub(crate) fn runs_outside(tool: &str) -> bool {
 pub(crate) fn is_command(kind: AgentKind, tool: &str) -> bool {
     matches!(
         (kind, tool),
-        (AgentKind::Claude, "Bash" | "Monitor") | (AgentKind::Codex, "shell")
+        (AgentKind::Claude, "Bash" | "Monitor")
+            | (AgentKind::Codex, "shell")
+            | (AgentKind::Pi, "bash")
     ) || runs_outside(tool)
+}
+
+/// The folder a call names for itself. Pi's tools have no such input: Pi
+/// drops the key and works in the chat's folder, so a model that adds one
+/// must not be believed.
+fn command_folder(kind: AgentKind, input: &Value) -> Option<PathBuf> {
+    match kind {
+        AgentKind::Claude | AgentKind::Codex => input["cwd"].as_str().map(PathBuf::from),
+        AgentKind::Pi => None,
+    }
+}
+
+/// Whether Pi takes `path` as it is written. It expands `~` and reads
+/// `file:` addresses, with their `%2e`, so only a path that can be neither
+/// is judged by its text.
+fn is_plain_path(path: &str) -> bool {
+    let first = path.split('/').next().unwrap_or_default();
+    path.starts_with('/') || (!first.starts_with('~') && !first.contains(':'))
 }
 
 /// The warnings for an agent's tool call (D30) in a chat that works in
@@ -183,7 +208,7 @@ pub(crate) fn command_warnings(
     if !is_command(kind, tool) {
         return Vec::new();
     }
-    let cwd = input["cwd"].as_str().map(PathBuf::from);
+    let cwd = command_folder(kind, input);
     let place = Place {
         // Outside the sandbox, every command gets a new shell.
         moved: moved && cwd.is_none() && !runs_outside(tool),
@@ -262,7 +287,7 @@ pub(crate) fn judge(
         return Judged::Critical;
     }
     if is_command(kind, tool) {
-        let cwd = input["cwd"].as_str().map(PathBuf::from);
+        let cwd = command_folder(kind, input);
         let place = Place {
             moved: moved && cwd.is_none(),
             cwd,
@@ -286,7 +311,11 @@ pub(crate) fn judge(
         };
         return if read {
             Judged::Read
-        } else if fixed {
+        } else if fixed || kind == AgentKind::Pi {
+            // Pi has no reviewer, and D30's warnings miss what nobody
+            // listed. "Always allow" for its shell would cover every
+            // command, so each is allowed once (local-models.md, "Ask and
+            // Auto").
             Judged::Critical
         } else {
             Judged::Change
@@ -302,6 +331,9 @@ pub(crate) fn judge(
                 Some(_) => Judged::Change,
                 None => Judged::Critical,
             },
+            (AgentKind::Pi, "read") => Judged::Read,
+            // Another shell, whose commands nothing here reads.
+            (AgentKind::Pi, "powershell") => Judged::Critical,
             _ => Judged::Asks,
         };
     }
@@ -330,12 +362,16 @@ pub(crate) fn judge(
     }
     // Claude Code resolves a relative path against its shell's folder,
     // which isn't known once the shell moved.
-    let base = match input["cwd"].as_str() {
-        Some(cwd) => Some(Path::new(cwd)),
+    let named = command_folder(kind, input);
+    let base = match &named {
+        Some(cwd) => Some(cwd.as_path()),
         None if moved => None,
         None => folder,
     };
     let inside = |path: &&str| {
+        if kind == AgentKind::Pi && !is_plain_path(path) {
+            return false;
+        }
         let path = Path::new(path);
         let Some(folder) = folder else {
             return false;
@@ -360,25 +396,43 @@ pub(crate) fn judge(
     }
 }
 
-/// Whether the agent's shell is elsewhere than `folder` after this call;
-/// `None` if the call doesn't move it. Claude Code's Bash keeps its folder
-/// from call to call; Codex says where each command runs.
+/// Whether the agent's shell is in the project's folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Moved {
+    /// It went elsewhere, as far as the warnings can tell (D30).
+    pub(crate) seen: bool,
+    /// It isn't certainly there, so git's repository and relative paths
+    /// aren't known ([`judge`]). Kept apart from `seen`: a warning about
+    /// `../x` shouldn't go away because a command was hard to follow.
+    pub(crate) maybe: bool,
+}
+
+/// Where the agent's shell is after this call; `None` if the call doesn't
+/// move it. Claude Code's Bash keeps its folder from call to call; Codex says
+/// where each command runs.
 pub(crate) fn moves_shell(
     kind: AgentKind,
     tool: &str,
     input: &Value,
     folder: Option<&Path>,
-    moved: bool,
-) -> Option<bool> {
+    before: Moved,
+) -> Option<Moved> {
     if (kind, tool) != (AgentKind::Claude, "Bash") {
         return None;
     }
-    let place = Place {
-        moved,
-        ..Place::new(folder?)
-    };
+    let mut place = Place::new(folder?);
     let command = input["command"].as_str()?;
-    Some(!aitvaras_commands::ends_in_project(command, &place))
+    place.moved = before.seen;
+    let seen = !aitvaras_commands::ends_in_project(command, &place);
+    place.moved = before.maybe;
+    let maybe = !aitvaras_commands::certainly_in_project(command, &place)
+        // In the background, where it may go when its time is up, a `cd` back
+        // moves only a copy.
+        || (before.maybe
+            && ["run_in_background", "timeout"]
+                .iter()
+                .any(|key| input[key] != Value::Null));
+    Some(Moved { seen, maybe })
 }
 
 /// One line for the card and the activity entry: the command or path when
@@ -864,6 +918,81 @@ mod tests {
             Change,
             "no folder, nothing is inside"
         );
+    }
+
+    /// Pi has no reviewer: every command that isn't a known read asks, each
+    /// time, also in Auto. What a model writes into the input can't move
+    /// where the call is judged.
+    #[test]
+    fn pis_calls_are_judged_without_a_reviewer() {
+        use Judged::*;
+        let folder = Some(Path::new("/work/project"));
+        let pi = |tool: &str, input: Value| judge(AgentKind::Pi, tool, &input, folder, false);
+        assert_eq!(pi("read", json!({"path": "/etc/hosts"})), Read);
+        assert_eq!(pi("bash", json!({"command": "git status"})), Read);
+        for command in [
+            "npm test",
+            "touch a",
+            "git push --force",
+            "curl https://example.invalid",
+            "ls; rm a",
+        ] {
+            assert_eq!(
+                pi("bash", json!({ "command": command })),
+                Critical,
+                "{command}"
+            );
+        }
+        for input in [
+            json!({}),
+            json!({"command": 3}),
+            json!({"command": ["ls", 1]}),
+        ] {
+            assert_eq!(pi("bash", input.clone()), Critical, "{input}");
+        }
+        assert_eq!(pi("powershell", json!({"command": "ls"})), Critical);
+        for path in ["src/a.rs", "/work/project/a", "./a b", "@a", "$HOME/a"] {
+            assert_eq!(pi("write", json!({ "path": path })), InFolder, "{path}");
+            assert_eq!(pi("edit", json!({ "path": path })), InFolder, "{path}");
+        }
+        for path in [
+            "/etc/hosts",
+            "../a",
+            "/work/project/../a",
+            "~/a",
+            "~",
+            "~other/a",
+            "file:///etc/hosts",
+            "file:/etc/hosts",
+            "FILE:///etc/hosts",
+            "file:///work/project/%2e%2e/a",
+        ] {
+            assert_eq!(pi("write", json!({ "path": path })), Change, "{path}");
+        }
+        assert_eq!(pi("write", json!({"content": "x"})), Critical);
+        // Pi drops a `cwd`; it works in the chat's folder.
+        let elsewhere = json!({"path": "a", "cwd": "/etc"});
+        assert_eq!(pi("write", elsewhere), InFolder);
+        let moved = json!({"command": "git status", "cwd": "/work/project/libs/inner"});
+        assert_eq!(pi("bash", moved), Read, "where Pi runs it");
+        let warned = json!({"command": "rm a", "cwd": "/elsewhere"});
+        assert_eq!(
+            command_warnings(AgentKind::Pi, "bash", &warned, folder, false),
+            [CommandWarning::DeletesFiles]
+        );
+        for tool in ["grep", "find", "ls", "something_new", "mcp__aitvaras__x"] {
+            assert_eq!(pi(tool, json!({})), Asks, "{tool}");
+        }
+        assert_eq!(
+            pi(
+                "mcp__aitvaras__run_outside_sandbox",
+                json!({"command": "ls"})
+            ),
+            Critical
+        );
+        // Without a reviewer an edit elsewhere asks, never runs by the
+        // rules for commands.
+        assert_eq!(Change.without_reviewer(false, &[]), Asks);
     }
 
     #[test]

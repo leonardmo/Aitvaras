@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use aitvaras_model::{
-    DefinitionHash, Grant, InvocationId, ProjectId, Provenance, StoredMark, Tool, ToolDefinition,
-    Trigger,
+    DefinitionHash, Grant, InvocationId, ProjectId, Provenance, Risk, StoredMark, Tool,
+    ToolDefinition, Trigger,
 };
 use aitvaras_policy::{CallResult, CallReview, Engine, ReviewVerdict, ToolCall};
 use aitvaras_store::mcp::{self, McpServerRecord};
@@ -655,8 +655,13 @@ impl Inner {
             Ok(entry) => entry,
             Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
         };
+        let mut definition = entry.definition.clone();
+        if launch.context.server_changes_ask && definition.risk == Risk::ReversibleWrite {
+            // The hash doesn't cover the level, so grants still fit.
+            definition.risk = Risk::Confirmable;
+        }
         let tool = Arc::new(UpstreamTool::new(
-            entry.definition.clone(),
+            definition,
             entry.upstream_name.clone(),
             entry.upstream.clone(),
         ));

@@ -17,6 +17,7 @@ mod place;
 mod reads;
 mod rules;
 mod scan;
+mod split;
 mod words;
 
 use aitvaras_model::CommandWarning;
@@ -56,10 +57,18 @@ pub fn always_asks_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
     always_asks(&quote(args), place)
 }
 
-/// Whether a shell that ran `command` is certainly in the project folder
-/// afterwards. For shells that keep their folder between commands.
+/// Whether a shell that ran `command` is in the project folder afterwards,
+/// as far as the warnings can tell: assuming every `cd` runs and works. For
+/// shells that keep their folder between commands.
 pub fn ends_in_project(command: &str, place: &Place) -> bool {
     run(command, place).cwd == place.folder.as_deref().map(place::normal)
+}
+
+/// Whether it is certainly there, whichever parts of `command` run and
+/// succeed. Only a plain list of programs can be certain. Decides whether a
+/// later git command may count as a read ([`Place::moved`]).
+pub fn certainly_in_project(command: &str, place: &Place) -> bool {
+    reads::certainly_in_project(command, place)
 }
 
 fn run(command: &str, place: &Place) -> scan::Found {

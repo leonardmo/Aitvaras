@@ -80,6 +80,8 @@ object AitvarasTokens {
             val n925 = ComposeColor(0xFF161618)
             val n950 = ComposeColor(0xFF141415)
             val n975 = ComposeColor(0xFF0E0E0F)
+            /** Text on a dark terminal. */
+            val terminal = ComposeColor(0xFFE6E6E9)
             val ink = ComposeColor(0xFF1D1D1F)
             val paper = ComposeColor(0xFFF5F5F7)
             val inkDim = ComposeColor(0xFFA8A8AD)
@@ -234,6 +236,8 @@ object AitvarasTokens {
         val editorMin = 38.dp
         /** Send and Stop. */
         val sendSize = 40.dp
+        /** How far a long device or model name in the row is shortened before the usage folds. */
+        val nameMin = 64.dp
         /** The compact usage figure (mini capsule). */
         val usageMiniWidth = 64.dp
         /** Lower bound of the auto-grow limit (small windows). */
@@ -288,12 +292,10 @@ object AitvarasTokens {
         val paragraphSpacing = 0.8f
         /** em above a heading */
         val headingSpacing = 1.2f
-        /** Prose column width in em of the chat text (61.5 em = 800 pt at 13 pt). */
+        /** Prose column and composer width in em of the chat text (61.5 em = 800 pt at 13 pt). */
         val columnWidth = 61.5f
         /** Code relative to the chat text. */
         val codeSize = 0.92f
-        /** Composer maximum width in em of the chat text (54 em = 702 pt at 13 pt); narrower than the column. */
-        val composerWidth = 54f
     }
     object Duration {
         val fast = 120
@@ -377,8 +379,8 @@ object AitvarasTokens {
             val card = Adaptive(ComposeColor(0xFFF7F7F8), ComposeColor(0xFF2A2A2D))
             val userBubble = Adaptive(ComposeColor(0xFFEFEFF1), ComposeColor(0xFF303034))
             val code = Adaptive(ComposeColor(0xFFF7F7F8), ComposeColor(0xFF1F1F22))
-            /** Inline terminal stays dark in both appearances. */
-            val terminal = Adaptive(ComposeColor(0xFF1C1C1E), ComposeColor(0xFF0E0E0F))
+            /** Terminals stay dark in both appearances: a soft dark gray beside a white page, nearly black in dark mode. */
+            val terminal = Adaptive(ComposeColor(0xFF3A3A3E), ComposeColor(0xFF0E0E0F))
             /** Selected sidebar row and list selection (Dusk tint). */
             val selection = Adaptive(ComposeColor(0x1F3B7FE0), ComposeColor(0x2182AAFF))
             /** Shade on the far (bottom) edge of glass. */
@@ -396,6 +398,10 @@ object AitvarasTokens {
             val onAccent = Adaptive(ComposeColor(0xFFFFFFFF), ComposeColor(0xFFFFFFFF))
             val link = Adaptive(ComposeColor(0xFF2D66D2), ComposeColor(0xFF82AAFF))
             val terminal = Adaptive(ComposeColor(0xFFE6E6E9), ComposeColor(0xFFE6E6E9))
+            /** The command itself in a terminal; its output is text.terminal. */
+            val terminalCommand = Adaptive(ComposeColor(0xFFE6E6E9), ComposeColor(0xFFFFFFFF))
+            /** Failed, inside a terminal. */
+            val terminalFailed = Adaptive(ComposeColor(0xFFFF8A8D), ComposeColor(0xFFFF6B6F))
             val onNeedsYou = Adaptive(ComposeColor(0xFF1D1D1F), ComposeColor(0xFFF5F5F7))
         }
         object Line {

@@ -223,6 +223,8 @@ jobs:
           scripts/core-bindings.sh
           git diff --exit-code -- apps/macos/AitvarasMac/Sources \
             || { echo "::error::the Swift bindings don't match the core"; exit 1; }
+          # The pinned Pi, checked against its hash.
+          make pi
           cd apps/macos
           xcodegen generate --quiet
           # Hardened runtime. With Developer ID, library validation stays
@@ -275,6 +277,8 @@ jobs:
             # Against the pinned certificate, not the one the .p12 holds.
             scripts/mac-sign-check.sh "$app" --self-signed "$PINNED" apps/macos/App/SelfSigned.entitlements
           fi
+          # Pi is the pinned version and starts, signed like this.
+          scripts/mac-pi-check.sh "$app"
           plist="$app/Contents/Info.plist"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION" ]
           [ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")" = "$AITVARAS_UPDATE_PUBLIC_KEY" ]

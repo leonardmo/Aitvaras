@@ -1586,6 +1586,98 @@ async fn silent_and_foreign_addresses_first_still_reach_the_device() {
     lonely.close().await;
 }
 
+/// A VPN on a phone that just woke up takes a few seconds to pass packets.
+/// The first dial falls into that gap; the device counts as offline only
+/// for a moment more, not for the whole back-off of one that stays away.
+#[tokio::test]
+async fn a_path_that_opens_late_is_used_soon() {
+    let (server, rx_s) = listener().await;
+    let (phone, _rx_p) = phone().await;
+    let _seen = echo(rx_s);
+    phone.trust().pin(server.local_id());
+    server.trust().pin(phone.local_id());
+    let (tunnel, open) = switched_relay(server.local_addr().expect("addr"), Duration::ZERO).await;
+    open.store(false, Ordering::SeqCst);
+    phone.set_peer_addrs(server.local_id(), vec![tunnel]);
+
+    let ask = || phone.request(server.local_id(), b"hi".to_vec(), DEADLINE);
+    assert!(ask().await.is_err());
+    open.store(true, Ordering::SeqCst);
+    let opened = std::time::Instant::now();
+    while ask().await.is_err() {
+        // Well within the 10 s of a device that stays away, with room for a
+        // busy machine, where one more dial can fail.
+        assert!(
+            opened.elapsed() < Duration::from_secs(8),
+            "still offline {:?} after the path opened",
+            opened.elapsed()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    server.close().await;
+    phone.close().await;
+}
+
+/// The phone changes networks while a dial over the old one still runs. That
+/// dial fails, but it says nothing about the new network.
+#[tokio::test]
+async fn a_dial_from_before_looking_again_doesnt_count() {
+    let (server, rx_s) = listener().await;
+    let (phone, _rx_p) = phone().await;
+    let _seen = echo(rx_s);
+    phone.trust().pin(server.local_id());
+    server.trust().pin(phone.local_id());
+    let silent = UdpSocket::bind(loopback()).await.expect("bind");
+    phone.set_peer_addrs(server.local_id(), vec![silent.local_addr().expect("addr")]);
+    let early = tokio::spawn({
+        let (phone, to) = (phone.clone(), server.local_id());
+        async move { phone.request(to, b"hi".to_vec(), DEADLINE).await }
+    });
+    while phone.stats().connect_attempts == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    phone.set_peer_addrs(server.local_id(), vec![server.local_addr().expect("addr")]);
+    phone.check_connections().await;
+    // Waits for the old dial, then dials itself.
+    let _ = phone
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE * 2)
+        .await;
+    assert!(early.await.expect("task").is_err());
+    assert_eq!(phone.stats().connect_attempts, 2, "it dialed again");
+
+    server.close().await;
+    phone.close().await;
+}
+
+/// Waking up or changing the
+/// network ends the back-off: what failed before says nothing about now.
+#[tokio::test]
+async fn looking_again_forgets_that_a_device_was_offline() {
+    let (server, rx_s) = listener().await;
+    let (phone, _rx_p) = phone().await;
+    let _seen = echo(rx_s);
+    phone.trust().pin(server.local_id());
+    server.trust().pin(phone.local_id());
+    let (tunnel, open) = switched_relay(server.local_addr().expect("addr"), Duration::ZERO).await;
+    open.store(false, Ordering::SeqCst);
+    phone.set_peer_addrs(server.local_id(), vec![tunnel]);
+
+    let ask = || phone.request(server.local_id(), b"hi".to_vec(), DEADLINE);
+    assert!(ask().await.is_err());
+    open.store(true, Ordering::SeqCst);
+    let dials = phone.stats().connect_attempts;
+    assert!(ask().await.is_err());
+    assert_eq!(phone.stats().connect_attempts, dials, "the back-off holds");
+    phone.check_connections().await;
+    let _ = ask().await;
+    assert!(phone.stats().connect_attempts > dials, "dialed at once");
+
+    server.close().await;
+    phone.close().await;
+}
+
 /// A device that connects in while this one still dials it (it was just
 /// starting up) is online: the dial that fails afterwards neither fails
 /// the call nor marks it offline (#159: a server back from a restart).

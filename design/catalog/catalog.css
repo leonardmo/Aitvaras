@@ -176,7 +176,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 }
 .chat-row .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; position: relative; }
 .chat-row .meta { font-size: var(--text-caption); color: var(--color-text-secondary); position: relative; }
-.chat-row .glyph { --badge-ring: transparent; }
+.chat-row .glyph, .folder-head .glyph { --badge-ring: transparent; }
 .chat-row.selected { background: var(--color-surface-selection); }
 .chat-row:hover:not(.selected) { background: var(--color-fill-hover); }
 .show-more { padding: 4px 8px 4px 36px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
@@ -254,7 +254,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* ---------- composer ---------- */
 .composer {
   position: absolute; z-index: 5; left: 16px; right: 16px; bottom: 14px; margin: 0 auto;
-  max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px);
+  max-width: round(calc(var(--chat-size) * var(--chat-ratio-column-width)), 1px);
   border-radius: var(--radius-lg); padding: 10px 8px 8px 14px;
 }
 /* Focus has no ring on the composer: the caret shows where you type. */
@@ -263,8 +263,12 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .composer .editor { min-height: var(--composer-editor-min); font-size: var(--chat-size); line-height: round(calc(var(--chat-size) * var(--chat-ratio-line-height)), 1px); padding: 2px 0 6px; }
 .composer .editor .placeholder { color: var(--color-text-tertiary); }
 .composer .controls-row { display: flex; align-items: center; gap: 6px; }
-/* Nothing in the row shrinks; only the spacer gives way. See fitComposer. */
+/* Only the spacer gives way, then long names. See fitComposer. */
 .composer .controls-row > * { flex: none; }
+.composer .controls-row > .chip:has(> .chip-name) { flex: 0 1 auto; }
+.composer .chip-name { flex: 0 1 auto; min-width: 0; overflow-x: clip; overflow-y: visible; text-overflow: ellipsis; }
+/* Room for Send while a turn runs, so typing changes nothing but Stop's place. */
+.composer .send-room { width: var(--composer-send-size); }
 .composer .controls-row > .grow { flex: 1 1 0; min-width: 0; }
 .composer .usage-mini { display: none; }
 .composer.compact-usage .usage, .composer.compact-usage .context-pill:has(~ .usage-mini) { display: none; }
@@ -361,11 +365,11 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .steps .pending { color: var(--color-text-secondary); }
 .terminal { margin: 0 12px 12px; color: var(--color-text-terminal); border-radius: var(--radius-sm); font: var(--text-footnote)/1.5 var(--font-mono); padding: 10px 12px;
   background: linear-gradient(160deg, color-mix(in srgb, var(--palette-dusk-deep-indigo) 22%, var(--color-surface-terminal)), var(--color-surface-terminal) 70%); }
-.terminal .cmd { color: #fff; font-weight: var(--font-weight-semibold); }
+.terminal .cmd { color: var(--color-text-terminal-command); font-weight: var(--font-weight-semibold); }
 .terminal .cmd .prompt { color: var(--palette-dusk-light); }
 .terminal .ok { color: var(--palette-green-light); }
-.terminal .bad { color: var(--palette-red-light); }
-.terminal .dim { color: #9a9aa0; }
+.terminal .bad { color: var(--color-text-terminal-failed); }
+.terminal .dim { color: color-mix(in srgb, var(--color-text-terminal) 70%, var(--color-surface-terminal)); }
 .files { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 12px; }
 .files .chip { height: 22px; font-family: var(--font-mono); font-weight: var(--font-weight-regular); font-size: var(--text-caption); }
 .files .chip .add { color: var(--color-state-finished); font-weight: var(--font-weight-semibold); }
@@ -467,7 +471,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .act-frame .transcript { position: absolute; inset: 0; }
 .act-frame .scroller { padding-bottom: 130px; }
 .act-frame .after-panel:empty { display: none; }
-.dock { position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto; max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px); display: flex; flex-direction: column; gap: 8px; }
+.dock { position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto; max-width: round(calc(var(--chat-size) * var(--chat-ratio-column-width)), 1px); display: flex; flex-direction: column; gap: 8px; }
 .dock .composer { position: relative; left: auto; right: auto; bottom: auto; max-width: none; margin: 0; width: 100%; }
 .live-panel { position: relative; isolation: isolate; height: 404px; display: flex; flex-direction: column; border-radius: var(--radius-lg); overflow: hidden; contain: layout paint; }
 .live-panel::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--color-state-finished-tint); opacity: 0; transition: opacity var(--duration-slow) var(--easing-standard); }
@@ -491,8 +495,10 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .toolbar .slots { display: flex; align-items: center; gap: 6px; }
 .toolbar .slot { flex: none; display: inline-flex; }
 .toolbar .bubble { position: relative; width: var(--control-height-md); height: var(--control-height-md); border-radius: var(--radius-full); display: grid; place-items: center; color: var(--color-text-primary); will-change: transform, opacity;
-  background: linear-gradient(180deg, var(--color-surface-gloss), transparent 60%), var(--color-surface-card);
-  box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 0 0 .5px var(--color-line-border), var(--shadow-card); }
+  background: linear-gradient(var(--color-surface-code), var(--color-surface-code)), var(--color-surface-content);
+  box-shadow: inset 0 0 0 .5px var(--color-line-border); }
+/* A bubble keeps the ground its live view had. */
+.toolbar .bubble.dark { color: var(--color-text-terminal); background: var(--color-surface-terminal); }
 .toolbar .bubble > svg { grid-area: 1 / 1; }
 .toolbar .bubble .count { position: absolute; right: -4px; top: -3px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--radius-full); display: grid; place-items: center; font: var(--font-weight-semibold) 9px/14px var(--font-ui); font-variant-numeric: tabular-nums; color: var(--color-text-on-accent); background: linear-gradient(135deg, var(--gradient-dusk)); }
 .toolbar .toolbar-empty { padding-left: 6px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
@@ -509,9 +515,9 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .terminal-live { color: var(--color-text-terminal); background: linear-gradient(160deg, color-mix(in srgb, var(--palette-dusk-deep-indigo) 22%, var(--color-surface-terminal)), var(--color-surface-terminal) 70%); }
 .terminal-live .term-window { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
 .terminal-live .term-lines { font: var(--text-footnote)/18px var(--font-mono); will-change: transform; }
-.terminal-live .cmd { color: #fff; font-weight: var(--font-weight-semibold); }
+.terminal-live .cmd { color: var(--color-text-terminal-command); font-weight: var(--font-weight-semibold); }
 .terminal-live .ok { color: var(--palette-green-light); }
-.terminal-live .dim, .terminal-live .live-title .dim { color: #9a9aa0; }
+.terminal-live .dim, .terminal-live .live-title .dim { color: color-mix(in srgb, var(--color-text-terminal) 70%, var(--color-surface-terminal)); }
 .file-live { background: var(--color-surface-code); box-shadow: inset 0 0 0 .5px var(--color-line-separator); }
 .file-live .live-title .dim { color: var(--color-text-secondary); }
 .file-live pre { margin: 0; font: var(--text-footnote)/18px var(--font-mono); white-space: pre-wrap; }
@@ -592,7 +598,6 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .idle-head .idle-time { color: var(--color-text-secondary); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 .idle-text { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-footnote); color: var(--color-text-primary); }
 .idle-text p { margin: 0; will-change: transform, opacity; }
-.ghost-tint { position: absolute; inset: 0; opacity: 0; background: linear-gradient(180deg, var(--color-surface-gloss), transparent 60%), var(--color-surface-card); }
 .ghost .live-content { will-change: opacity; }
 .after-panel { will-change: transform, opacity; }
 

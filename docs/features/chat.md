@@ -124,6 +124,9 @@ issues from that app that are still wanted.
   pixel, and new content only raises a "Jump to latest (N new)" count. Only
   the user leaves or rejoins the bottom (trackpad, wheel, scroller,
   keyboard, or Jump to latest); a resize or an app-made scroll never does.
+  When the width changes (the window, the sidebar, a side panel) the text
+  wraps anew; the line at the top of the view then stays where it is, not
+  only its row, and the same line through a whole drag.
   Reaching the end by scrolling moves nothing either: the chat stops there
   without bouncing. Every step of the wheel moves the text by the same
   distance, and a trackpad by exactly what it reports. Rows load ahead of
@@ -165,6 +168,7 @@ issues from that app that are still wanted.
   | State | Look |
   |---|---|
   | running | dot with the flowing running gradient |
+  | not responding | orange dot with three dots in it, nothing moves |
   | needs you | amber dot, and the row's background in amber |
   | finished, unseen | green dot |
   | failed | red dot with an exclamation mark |
@@ -174,7 +178,9 @@ issues from that app that are still wanted.
   Titles look the same in every state
   ([shell-and-sidebar.md](../../design/components/shell-and-sidebar.md)).
 
-  A collapsed project shows its most urgent hidden state. The Chat tab gets a
+  A collapsed project shows its chats' most urgent state as one circle at its
+  icon: needs you, failed, not responding, running, finished but not seen. The
+  core decides the order (Android follows with #555). The Chat tab gets a
   badge when any chat needs the user.
 - **Archive** moves a chat into a collapsed "Archived (n)" row at the end of
   its project. Archive is available between turns, and the open chat stays
@@ -248,8 +254,8 @@ issues from that app that are still wanted.
     in a running chat carries a catch-up handover (Transcript, above).
     Not built yet: accounts and local models.
   - For a chat on another device, the chip offers that device's lists:
-    the status report of a device that runs chats for others (the server)
-    carries the models of the CLIs it found, and
+    the status report of a device that runs chats for others (a server, or
+    a Mac that others may use) carries the models of the CLIs it found, and
     this device checks them on receipt (only values a chat could pass on,
     at most 64 models and 12 efforts each, names shortened). The device
     that runs the chat checks every choice against its own list again.
@@ -257,9 +263,9 @@ issues from that app that are still wanted.
     choice (its project's model, or the last one picked there): the chip
     says "Device's choice", and its menu has that row to go back to. While
     the device is offline its chats' models can't be changed, and a model
-    that is gone doesn't hold Send. A device on an older version, or a Mac
-    (whose report lists no CLIs yet), reports no lists; there the chip
-    offers only "Device's choice", and a running chat's chip stays hidden.
+    that is gone doesn't hold Send. A device on an older version reports
+    no lists; there the chip offers only "Device's choice", and a running
+    chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is
@@ -337,8 +343,10 @@ issues from that app that are still wanted.
     the time so far.
   - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
-    writing options, no substitutions or redirects except to `/dev/null`,
-    git only in the project's own repository) is a read: it runs without a
+    writing options, `printf`, `test` and `[` only in forms that can't set or
+    evaluate a variable, no substitutions or redirects except to `/dev/null`,
+    git only in the project's own repository; text that bash and zsh could
+    split differently never counts) is a read: it runs without a
     card in every mode and isn't logged as an effect. A native edit whose
     files all lie in the chat's folder is an edit in the project. Claude Code's
     web search, and a visit to an ordinary public address

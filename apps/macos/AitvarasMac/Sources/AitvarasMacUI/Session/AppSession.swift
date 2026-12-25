@@ -44,6 +44,8 @@ public final class AppSession {
     public private(set) var openChat: OpenChat? {
         didSet { tellNotifier() }
     }
+    /// How each chat's running turn shows its panel (activity-panel.md).
+    @ObservationIgnored private var panelMemories: [SidebarSelection: PanelMemory] = [:]
     /// The unsent message of every chat (chat.md, "Drafts").
     let drafts: Drafts
     /// The folder being picked on a paired device.
@@ -524,7 +526,8 @@ public final class AppSession {
                 let owner = mirror(id)?.owner
                 openChat = try OpenChat(
                     id: id, place: owner.map { .device($0) } ?? .mac, target: .mac(core),
-                    actions: mirrorTranscriptActions(owner: owner.map { name(of: .device($0)) }), mirror: true)
+                    actions: mirrorTranscriptActions(owner: owner.map { name(of: .device($0)) }),
+                    panels: panelMemory(selection), mirror: true)
             } catch {
                 lastError = Self.describe(error)
             }
@@ -533,11 +536,19 @@ public final class AppSession {
         guard case .chat(let id, let place) = selection else { return }
         do {
             guard let target = target(place) else { throw CoreError.NotFound(message: "That device isn't paired anymore.") }
-            openChat = try OpenChat(id: id, place: place, target: target, actions: transcriptActions(target))
+            openChat = try OpenChat(
+                id: id, place: place, target: target, actions: transcriptActions(target), panels: panelMemory(selection))
         } catch {
             lastError = Self.describe(error)
         }
         markOpenChatSeen()
+    }
+
+    func panelMemory(_ chat: SidebarSelection) -> PanelMemory {
+        if let kept = panelMemories[chat] { return kept }
+        let new = PanelMemory()
+        panelMemories[chat] = new
+        return new
     }
 
     func target(_ place: Place) -> ChatTarget? {

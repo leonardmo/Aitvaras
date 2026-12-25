@@ -438,6 +438,7 @@ extension ChatAgent {
         switch self {
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .pi: "Pi"
         }
     }
 }

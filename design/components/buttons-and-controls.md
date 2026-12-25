@@ -27,7 +27,8 @@ disabled (`fill.secondary`, tertiary text).
 
 Capsules at the control height. Neutral (`fill.secondary`) unless they carry a
 state or risk: the access chip uses `risk.fill` / `risk.text` for full access.
-Chips never shrink; rows fold instead (see `composer.md`).
+Chips never shrink; rows fold instead. Only a long device or model name in the
+composer's row is shortened first (see `composer.md`).
 
 ## Toggles and segmented controls
 

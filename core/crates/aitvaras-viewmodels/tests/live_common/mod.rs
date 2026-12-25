@@ -48,6 +48,8 @@ impl Launcher for Live {
         spec.model = Some(match kind {
             AgentKind::Claude => CLAUDE_MODEL.into(),
             AgentKind::Codex => CODEX_MODEL.into(),
+            // Its model isn't an account's.
+            AgentKind::Pi => return Err(LaunchError::NotInstalled(kind)),
         });
         if kind == AgentKind::Codex {
             spec.effort = Some("low".into());
@@ -62,6 +64,7 @@ impl Launcher for Live {
         let args = match kind {
             AgentKind::Claude => claude::arguments(&spec, &start),
             AgentKind::Codex => codex::arguments(&spec),
+            AgentKind::Pi => return Err(LaunchError::NotInstalled(kind)),
         };
         let host = aitvaras_agents::sandbox::Host {
             home: user_home,
@@ -75,6 +78,8 @@ impl Launcher for Live {
             cwd: cwd.to_path_buf(),
             env: launch::child_env(kind, &parent, &spec),
             sandbox: aitvaras_agents::sandbox::for_launch(kind, &spec, &host),
+            pi: None,
+            model: None,
         })
         .map_err(|e| failed(e.to_string()))?;
         let transport = Arc::new(transport);
@@ -85,6 +90,7 @@ impl Launcher for Live {
                     .with_mcp_reach(spec.mcp_reach()),
             ),
             AgentKind::Codex => Arc::new(codex::CodexAdapter::new(transport, spec)),
+            AgentKind::Pi => return Err(LaunchError::NotInstalled(kind)),
         };
         agent
             .start(start)

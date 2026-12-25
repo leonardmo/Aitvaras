@@ -104,6 +104,8 @@ The one entry for everything the user wants done.
   dot. The chats' glyphs start where the project's name does; then "Show more".
   Copies don't count: what they say may have passed since. **New project** and
   the notice line are on the same ground.
+  Until #555 it doesn't ask the core's `project_status`: the dot is at the
+  row's end, not at the icon, and the app has its own order.
 - **Rows** are `layout.rowHeightTouch` (56 dp): glyph with its state dot,
   title, below it one line, and the age. The line says what the chat is doing
   or wants ("Running the sync test 20 times", "Wants to run a command"); a

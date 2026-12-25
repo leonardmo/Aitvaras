@@ -213,12 +213,57 @@ final class ShellTests: XCTestCase {
 
     // MARK: Sidebar
 
-    func testACollapsedFolderShowsItsLoudestState() {
+    func testAFoldedProjectShowsItsMostUrgentStatus() {
         let folders = GallerySample.sidebar.projects
-        XCTAssertEqual(folders.map(\.loudest), [.needsYou, .failed, .needsYou, .seen])
-        XCTAssertEqual(folders.map(\.running), [1, 0, 0, 0])
-        XCTAssertEqual(folders.map(\.waiting), [1, 0, 1, 0])
+        XCTAssertEqual(folders.map(\.status?.kind), [.needsYou, .failed, .needsYou, .running, nil])
+        XCTAssertEqual(
+            folders.map(\.status?.text),
+            ["1 chat needs you", "1 chat failed", "1 chat needs you", "2 chats are running", nil])
+        XCTAssertEqual(folders.map(\.running), [1, 0, 0, 2, 0])
+        XCTAssertEqual(folders.map(\.waiting), [1, 0, 1, 0, 0])
         XCTAssertEqual(ActiveCount(running: 2, waiting: 1).words, "1 waiting, 2 running")
+    }
+
+    func testAProjectsCircleLooksLikeItsChatsMarks() {
+        let project = { (chat: ChatSummary) in
+            SidebarModel.Project(row: GallerySample.sidebar.projects[0].row, chats: [PlacedChat(place: .mac, chat: chat)])
+        }
+        let some = GallerySample.sidebar.projects[0].chats[0].chat
+        for state in [ChatState.running, .needsYou, .finished, .failed, .moving, .seen] {
+            var chat = some
+            chat.state = state
+            XCTAssertEqual(DotState(project(chat).status?.kind), chat.dot, "\(state)")
+        }
+        var chat = some
+        chat.state = .running
+        chat.stuck = .network
+        XCTAssertEqual(DotState(project(chat).status?.kind), .stuck)
+        chat.proposalWaits = true
+        XCTAssertEqual(DotState(project(chat).status?.kind), .needsYou)
+        // Quiet, though the chat itself has a gray dot.
+        chat = some
+        chat.state = .stopped
+        XCTAssertNil(project(chat).status)
+    }
+
+    func testArchivedChatsAndThoseOutOfReachCountForNothing() {
+        var archived = GallerySample.sidebar.projects[0].chats[1].chat
+        archived.archived = true
+        let running = GallerySample.sidebar.projects[0].chats[0].chat
+        let here = PlacedChat(place: .mac, chat: archived)
+        let far = PlacedChat(place: .device("server"), chat: running)
+        let copy = PlacedChat(
+            place: .device("server"), chat: running,
+            mirror: MirroredChat(chat: running, owner: "server", ownerName: "Server", branch: nil))
+        let row = GallerySample.sidebar.projects[0].row
+        XCTAssertEqual(SidebarModel.Project(row: row, chats: [here, far]).running, 1)
+        for project in [
+            SidebarModel.Project(row: row, chats: [here, far], away: [far.id]),
+            SidebarModel.Project(row: row, chats: [here, copy]),
+        ] {
+            XCTAssertNil(project.status)
+            XCTAssertEqual([project.running, project.waiting], [0, 0])
+        }
     }
 
     func testAProjectWithoutAKnownIconShowsAFolder() {

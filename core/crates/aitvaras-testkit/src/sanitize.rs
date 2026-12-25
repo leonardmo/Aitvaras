@@ -77,6 +77,22 @@ impl Sanitizer {
         }
     }
 
+    /// Hides where the CLI itself is: one that was unpacked for a recording
+    /// names its folder.
+    #[must_use]
+    pub fn with_program(mut self, program: &std::path::Path) -> Self {
+        let real = std::fs::canonicalize(program);
+        for path in [Some(program), real.as_deref().ok()].into_iter().flatten() {
+            if let Some(folder) = path.parent().filter(|f| f.as_os_str().len() > 1) {
+                self.literals
+                    .push((folder.display().to_string(), "/opt/agent".to_owned()));
+            }
+        }
+        self.literals
+            .sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+        self
+    }
+
     pub fn value(&mut self, value: &Value) -> Value {
         match value {
             Value::String(text) => Value::String(self.text(text)),
@@ -132,6 +148,9 @@ impl Sanitizer {
         for (from, to) in &self.literals {
             out = out.replace(from.as_str(), to);
         }
+        out = replace_temp_folders(&out);
+        out = replace_launch_folders(&out);
+        out = replace_ports(&out);
         out = replace_emails(&out);
         out = replace_trailer(&out);
         out = replace_cookies(&out);
@@ -388,6 +407,70 @@ fn replace_trailer(text: &str) -> String {
     out
 }
 
+/// macOS gives each account its own temp folder
+/// (`/var/folders/<xx>/<id>/T`), whose name identifies the account.
+fn replace_temp_folders(text: &str) -> String {
+    const START: &str = "/var/folders/";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(START) {
+        let before = &rest[..at];
+        out.push_str(before.strip_suffix("/private").unwrap_or(before));
+        out.push_str("/tmp");
+        rest = &rest[at + START.len()..];
+        // `<xx>/<id>/T`, as far as it is there.
+        for part in 0..3 {
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || "_-+.".contains(c)))
+                .unwrap_or(rest.len());
+            rest = &rest[end..];
+            match rest.strip_prefix('/') {
+                Some(after) if part < 2 => rest = after,
+                _ => break,
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The random or numbered end of a folder made for one recording or launch.
+fn replace_launch_folders(text: &str) -> String {
+    let mut out = text.to_owned();
+    for name in ["aitvaras-rec", "aitvaras-agent"] {
+        let start = format!("/{name}-");
+        let mut parts = out.split(start.as_str());
+        let mut clean = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            clean.push('/');
+            clean.push_str(name);
+            clean.push_str(
+                part.trim_start_matches(|c: char| {
+                    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+                }),
+            );
+        }
+        out = clean;
+    }
+    out
+}
+
+/// The port a local server had during the recording.
+fn replace_ports(text: &str) -> String {
+    const START: &str = "127.0.0.1:";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(START) {
+        let (before, after) = rest.split_at(at + START.len());
+        out.push_str(before);
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        out.push_str(if digits > 0 { "8080" } else { "" });
+        rest = &after[digits..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn replace_emails(text: &str) -> String {
     if !text.contains('@') {
         return text.to_owned();
@@ -553,6 +636,58 @@ mod tests {
         }
         assert!(all.contains("see /home/user"), "{all}");
         assert_eq!(parts.len(), 6, "as many chunks as before");
+    }
+
+    #[test]
+    fn temp_folders_ports_and_the_programs_folder_are_hidden() {
+        let mut s = Sanitizer::new("/var/folders/ab/xyz_1/T/rec", "", "", "")
+            .with_program(std::path::Path::new("/srv/unpacked/pi/pi"));
+        assert_eq!(
+            s.text("in /private/var/folders/ab/xyz_1/T/rec/a"),
+            "in /tmp/project/a"
+        );
+        assert_eq!(
+            s.text("a /private/var/folders/ab/xyz_1/T/agent-1/x, /var/folders/ab/xyz_1/T"),
+            "a /tmp/agent-1/x, /tmp"
+        );
+        assert_eq!(s.text("/var/folders/ab"), "/tmp");
+        assert_eq!(
+            s.text("/tmp/aitvaras-rec-4711/a /var/folders/ab/c/T/aitvaras-agent-Xy_9z/pi"),
+            "/tmp/aitvaras-rec/a /tmp/aitvaras-agent/pi"
+        );
+        assert_eq!(
+            s.text("http://127.0.0.1:50813/v1"),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(s.text("read /srv/unpacked/pi/docs"), "read /opt/agent/docs");
+    }
+
+    /// Every fixture in the repository, whoever recorded it.
+    #[test]
+    fn no_fixture_names_a_folder_of_the_machine_it_was_recorded_on() {
+        let mut folders = vec![crate::fixture::fixtures_dir()];
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for folder in [
+                    "/var/folders/",
+                    "/private/tmp/",
+                    "scratchpad",
+                    "aitvaras-rec-",
+                    "aitvaras-agent-",
+                ] {
+                    assert!(!text.contains(folder), "{folder} in {}", path.display());
+                }
+                seen += 1;
+            }
+        }
+        assert!(seen > 20, "{seen} fixtures");
     }
 
     #[test]

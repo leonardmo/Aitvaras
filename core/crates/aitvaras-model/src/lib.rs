@@ -14,6 +14,7 @@
 //! - [`usage`]: subscription usage limits.
 //! - [`warning`]: fixed warnings about commands agents run (D30).
 //! - [`mcp`]: MCP server definitions the user set up (#123).
+//! - [`model_server`]: addresses of the model servers the user runs.
 //! - [`settings`]: the settings registry, one list of every setting (D16).
 
 pub mod attachment;
@@ -22,6 +23,7 @@ pub mod conversation;
 pub mod id;
 pub mod mcp;
 pub mod mode;
+pub mod model_server;
 pub mod provenance;
 pub mod record;
 pub mod risk;

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
+import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Attachments
@@ -217,6 +218,7 @@ class SharedSamplesTest {
     // The cards, drawn from the transcript rows they come in.
 
     private object NoActions : RowActions {
+        override val panels = PanelMemory()
         override fun approve(card: String, forProject: Boolean) = Unit
         override fun deny(card: String) = Unit
         override fun answerPlan(request: String, approve: Boolean) = Unit

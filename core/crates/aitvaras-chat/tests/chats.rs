@@ -639,6 +639,7 @@ async fn approval_allowed(kind: AgentKind) {
 async fn ask_mode_approvals_go_through_the_policy() {
     approval_allowed(CLAUDE).await;
     approval_allowed(CODEX).await;
+    approval_allowed(AgentKind::Pi).await;
 }
 
 async fn approval_denied(kind: AgentKind) {
@@ -658,7 +659,12 @@ async fn approval_denied(kind: AgentKind) {
     s.engine
         .deny(
             card.id,
-            Some("Not now, the user wants to review first.".into()),
+            // Pi's own words come back in its recording.
+            Some(if kind == AgentKind::Pi {
+                "Not now.".into()
+            } else {
+                "Not now, the user wants to review first.".into()
+            }),
         )
         .await
         .unwrap();
@@ -673,6 +679,7 @@ async fn approval_denied(kind: AgentKind) {
 async fn ask_mode_denials_reach_the_agent_and_the_turn_goes_on() {
     approval_denied(CLAUDE).await;
     approval_denied(CODEX).await;
+    approval_denied(AgentKind::Pi).await;
 }
 
 /// The open request of a kind, from the stored transcript.
@@ -1448,6 +1455,7 @@ async fn successful_native_edits_are_logged_once_per_turn() {
             let input = match kind {
                 CLAUDE => json!({ "file_path": path }),
                 CODEX => json!({ "changes": [{ "path": path }] }),
+                AgentKind::Pi => json!({ "path": path }),
             };
             agent.emit(AgentEvent::ToolStarted {
                 call: call.clone(),
@@ -1724,6 +1732,7 @@ async fn a_new_mode_applies_at_the_next_turn() {
         LaunchMode {
             mode: Mode::Auto,
             user_started: true,
+            leaves_sandbox: false,
             web: true,
         },
         "a project without a choice starts in Auto"
@@ -1745,6 +1754,7 @@ async fn a_new_mode_applies_at_the_next_turn() {
         LaunchMode {
             mode: Mode::FullAccess,
             user_started: true,
+            leaves_sandbox: true,
             web: true,
         }
     );
@@ -2006,13 +2016,16 @@ async fn moves_a_shell(stored: impl Fn(&Path) -> PathBuf) {
     let back = format!("cd {}", root.display());
     // Out of the temporary folder the test runs in, which is free to use.
     let up = "cat ../../../../../../../../../../../../../../../../../../../../etc/x";
-    let table: [(&str, &[CommandWarning]); 7] = [
+    let table: [(&str, &[CommandWarning]); 9] = [
         (up, &[OutsideProject]),
         ("cd src && ls", &[]),
         (up, &[]),
         ("ls", &[]),
         ("cat /etc/hosts", &[OutsideProject]),
         (&back, &[]),
+        (up, &[OutsideProject]),
+        // Hard to follow, but no reason to drop the next warning.
+        ("echo $X", &[]),
         (up, &[OutsideProject]),
     ];
     for (i, (command, _)) in table.iter().enumerate() {
@@ -2445,6 +2458,141 @@ async fn a_known_read_runs_without_a_card_in_ask() {
     let card = s.pending_card().await;
     assert!(card.summary.contains("rm -rf src"), "{}", card.summary);
     assert!(!agent.answers().iter().any(|(id, _)| id == "change"));
+}
+
+/// Commands that run at the same time, and whether each worked; `None` if its
+/// end was never reported. An empty step is a new turn.
+type Step<'a> = &'a [(&'a str, Option<bool>)];
+
+/// Git reads only in the project's own repository. After a command that may
+/// have left it, though it looks as if it came back, git asks; once the
+/// shell is certainly back, it doesn't.
+#[tokio::test(flavor = "multi_thread")]
+async fn git_asks_where_the_shell_may_be_elsewhere() {
+    let left = ("cd inner || cd ..", Some(true));
+    let back = ("cd @", Some(true));
+    let ls = ("ls", Some(true));
+    let background = ("& cd @", Some(true));
+    let table: [(&[Step], bool); 14] = [
+        (&[], true),
+        (&[&[ls]], true),
+        (&[&[left]], false),
+        (&[&[left], &[back]], true),
+        // Back only if it ran, in this shell.
+        (&[&[left], &[("cd @", Some(false))], &[ls]], false),
+        (&[&[left], &[background]], false),
+        // `ls` started before the shell moved, but ends after.
+        (&[&[left, ls]], false),
+        (&[&[left, ls], &[back]], true),
+        // The CLI calls it a success, but kept the old folder.
+        (
+            &[&[left], &[("cd @ && grep nomatch file", Some(true))]],
+            false,
+        ),
+        // Its time was up, so it went on in the background.
+        (&[&[left], &[("timeout: cd @", Some(true))]], false),
+        (&[&[left], &[("slow: cd @", Some(true))]], false),
+        // It hasn't ended, or nobody said how.
+        (&[&[("cd inner", None)]], false),
+        (&[&[("cd inner", None)], &[]], false),
+        (&[&[("cd inner", None), ("ls", None)], &[], &[back]], true),
+    ];
+    for (steps, reads) in table {
+        assert_eq!(git_reads_after(steps).await, reads, "{steps:?}");
+    }
+}
+
+/// Whether `git status` runs without a card after `steps`.
+async fn git_reads_after(steps: &[Step<'_>]) -> bool {
+    use aitvaras_agents::{Answer, RequestId, RequestKind, ToolStatus, TurnOrigin, WakeReason};
+    use serde_json::json;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let root = s.dir.path().canonicalize().unwrap().join("site");
+    std::fs::create_dir(&root).unwrap();
+    let folder = root.to_string_lossy().into_owned();
+    let project = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Site")?;
+            aitvaras_store::chats::set_folder(ctx, project.id, Some(&folder))?;
+            Ok(project.id)
+        })
+        .await
+        .unwrap();
+    s.service
+        .start_chat_in_mode(project, CLAUDE, "go", Some(aitvaras_model::Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    for (step, calls) in steps.iter().enumerate() {
+        if calls.is_empty() {
+            agent.end_turn();
+            agent.emit(AgentEvent::TurnStarted {
+                origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+            });
+        }
+        for (at, (command, _)) in calls.iter().enumerate() {
+            let mut input = json!({ "command": command.replace('@', &root.to_string_lossy()) });
+            for (prefix, key, value) in [
+                ("& ", "run_in_background", json!(true)),
+                ("timeout: ", "timeout", json!(1)),
+                ("slow: ", "description", json!("Goes back")),
+            ] {
+                if let Some(command) = command.strip_prefix(prefix) {
+                    input = json!({ "command": command.replace('@', &root.to_string_lossy()) });
+                    input[key] = value;
+                }
+            }
+            agent.emit(AgentEvent::ToolStarted {
+                call: format!("{step}-{at}"),
+                name: "Bash".into(),
+                input,
+            });
+        }
+        for (at, (command, worked)) in calls.iter().enumerate() {
+            let Some(worked) = worked else { continue };
+            agent.emit(AgentEvent::ToolFinished {
+                call: format!("{step}-{at}"),
+                status: if *worked {
+                    ToolStatus::Succeeded
+                } else {
+                    ToolStatus::Failed
+                },
+                output: json!(if command.starts_with("slow: ") {
+                    "Command exceeded its 120s timeout and was moved to the background (ID: b1)."
+                } else {
+                    ""
+                }),
+            });
+        }
+    }
+    agent.emit(AgentEvent::Request {
+        id: RequestId("git".into()),
+        call: None,
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: json!({ "command": "git status" }),
+        },
+    });
+    s.wait_until("an answer or a card", |s| {
+        let allowed = agent
+            .answers()
+            .iter()
+            .any(|(id, answer)| id == "git" && matches!(answer, Answer::Allow { .. }));
+        if allowed {
+            return Some(true);
+        }
+        s.store
+            .read(aitvaras_store::approvals::pending)
+            .unwrap()
+            .pop()
+            .map(|_| false)
+    })
+    .await
 }
 
 #[tokio::test]

@@ -10,26 +10,26 @@ A test keeps this file in sync with the code. After changing a table, run
 `UPDATE_DOCS=1 cargo nextest run -p aitvaras-agents docs_table` in `core/`.
 
 <!-- capability-table:start -->
-| Feature | Claude Code | Codex | Generic version |
-|---|---|---|---|
-| Attachments | native: image and PDF content blocks | native: image input items | files are saved to the project's attachment folder and referenced by path |
-| Resume | native: --resume | native: thread/resume | a fresh session with a catch-up of the messages it hasn't seen |
-| Fork (edit a sent message) | native: --resume with --fork-session | native: thread/fork with lastTurnId | a fresh session caught up from the kept messages |
-| Compaction | native: /compact, compact_boundary events | native: thread/compact/start | Aitvaras summarizes the older part and continues in a fresh session |
-| Plan mode | native: plan permission mode; ExitPlanMode is the plan card | generic | a read-only turn that asks for a plan, shown as a plan card |
-| Questions | native: AskUserQuestion through can_use_tool | generic | questions arrive as assistant text; the user answers with the next message |
-| Approvals | native: --permission-prompt-tool stdio (can_use_tool) | native: command, file change, permission and MCP approval requests | the MCP gateway's approval cards in front of Aitvaras tools |
-| Usage and context | native: last assistant input, cache and output counts; matching result model window; no context breakdown; rate_limit_event | native: thread/tokenUsage/updated last total and model context window; no context breakdown; account/rateLimits/updated | the gauge stays empty |
-| Wake-ups | native: wake-ups, cron, Monitor and background tasks start turns | generic | Aitvaras's trigger system starts the turn and marks it autonomous |
-| Live command output | generic | native: item/commandExecution/outputDelta | output shown when the command finishes |
-| Effort | native: --effort | native: turn/start effort | the control stays empty |
-| MCP servers | native: --mcp-config with --strict-mcp-config; plugin servers off through mcp_toggle | native: -c mcp_servers.aitvaras; the home's servers and plugins off per thread | Aitvaras tools through the MCP gateway |
-| Interrupt | native: interrupt control request | native: turn/interrupt | stop the CLI process; the next Send resumes the session |
-| Slash commands | native: commands and skills from init, sent as typed | native: /compact; skills from skills/list | the command's file is resolved and its instructions sent as text |
-| In-text commands and mentions | generic | native: $skill and @file as skill and mention input items | mentions are replaced by the full path of the file or skill |
-| Message into a running turn | native: user frames during a turn join the session queue | native: turn/steer | queued and sent as the next turn |
-| Concurrent file edits | native: PreToolUse callback with advisory context for native edits | generic | transcript marker and a reminder on the next turn |
-| Tool lockdown | native: --tools WebSearch, --restricted, --strict-mcp-config | native: shell tools off, read-only sandbox, edits and permissions declined by the adapter | the dispatcher runs on the built-in agent |
+| Feature | Claude Code | Codex | Pi | Generic version |
+|---|---|---|---|---|
+| Attachments | native: image and PDF content blocks | native: image input items | native: images inline where the model takes them | files are saved to the project's attachment folder and referenced by path |
+| Resume | native: --resume | native: thread/resume | native: --session, once the file names the chat's folder | a fresh session with a catch-up of the messages it hasn't seen |
+| Fork (edit a sent message) | native: --resume with --fork-session | native: thread/fork with lastTurnId | native: --fork, then fork before a message | a fresh session caught up from the kept messages |
+| Compaction | native: /compact, compact_boundary events | native: thread/compact/start | native: compact, and by itself near the limit | Aitvaras summarizes the older part and continues in a fresh session |
+| Plan mode | native: plan permission mode; ExitPlanMode is the plan card | generic | generic | a read-only turn that asks for a plan, shown as a plan card |
+| Questions | native: AskUserQuestion through can_use_tool | generic | generic | questions arrive as assistant text; the user answers with the next message |
+| Approvals | native: --permission-prompt-tool stdio (can_use_tool) | native: command, file change, permission and MCP approval requests | native: Aitvaras's gate extension, before every tool call | the MCP gateway's approval cards in front of Aitvaras tools |
+| Usage and context | native: last assistant input, cache and output counts; matching result model window; no context breakdown; rate_limit_event | native: thread/tokenUsage/updated last total and model context window; no context breakdown; account/rateLimits/updated | native: each answer's usage; the launch's context size | the gauge stays empty |
+| Wake-ups | native: wake-ups, cron, Monitor and background tasks start turns | generic | generic | Aitvaras's trigger system starts the turn and marks it autonomous |
+| Live command output | generic | native: item/commandExecution/outputDelta | native: tool_execution_update | output shown when the command finishes |
+| Effort | native: --effort | native: turn/start effort | — | the control stays empty |
+| MCP servers | native: --mcp-config with --strict-mcp-config; plugin servers off through mcp_toggle | native: -c mcp_servers.aitvaras; the home's servers and plugins off per thread | native: mcp.json with only the gateway, through builtin:mcp | Aitvaras tools through the MCP gateway |
+| Interrupt | native: interrupt control request | native: turn/interrupt | native: clear_queue and abort | stop the CLI process; the next Send resumes the session |
+| Slash commands | native: commands and skills from init, sent as typed | native: /compact; skills from skills/list | native: /compact; skills from the project's .agents/skills | the command's file is resolved and its instructions sent as text |
+| In-text commands and mentions | generic | native: $skill and @file as skill and mention input items | generic | mentions are replaced by the full path of the file or skill |
+| Message into a running turn | native: user frames during a turn join the session queue | native: turn/steer | native: prompt with streamingBehavior steer | queued and sent as the next turn |
+| Concurrent file edits | native: PreToolUse callback with advisory context for native edits | generic | generic | transcript marker and a reminder on the next turn |
+| Tool lockdown | native: --tools WebSearch, --restricted, --strict-mcp-config | native: shell tools off, read-only sandbox, edits and permissions declined by the adapter | native: --no-builtin-tools: only the gateway's tools, and the gate declines any other | the dispatcher runs on the built-in agent |
 <!-- capability-table:end -->
 
 ## Models
@@ -54,8 +54,8 @@ Values that start with `-` or contain anything but letters, digits and
 A read that fails, even on a later page, keeps the last list.
 
 A device's status report carries the lists of the CLIs its probe found
-(peer protocol 1.7; the server probes, the Mac app doesn't yet), so
-another device can offer them. That device drops any value that fails the
+(peer protocol 1.7), so another device can offer them. One that may not
+use the device (D35) hears of no CLIs. That device drops any value that fails the
 same check, and the device that runs the chat checks the choice against
 its own list.
 

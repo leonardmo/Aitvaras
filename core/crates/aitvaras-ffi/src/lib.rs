@@ -1066,6 +1066,48 @@ impl AitvarasCore {
             .await
     }
 
+    /// The model servers the user runs, on this device, with their models.
+    pub fn subscribe_model_servers(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::ModelServersListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.core.subscribe_model_servers(listener), &self.runtime)
+    }
+
+    /// Adds a model server by its address; its host and port stand in for an
+    /// empty name.
+    pub async fn add_model_server(&self, name: String, address: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_model_server(&name, &address).await })
+            .await
+    }
+
+    pub async fn remove_model_server(&self, server_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_model_server(&server_id).await })
+            .await
+    }
+
+    /// The user says that this server is their own machine and passes
+    /// nothing on, so its models count as local. Only for the user's own
+    /// tap, with the row's `confirmable` as it was shown.
+    pub async fn confirm_model_server(
+        &self,
+        server_id: String,
+        shown: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.confirm_model_server(&server_id, &shown).await })
+            .await
+    }
+
+    /// Takes the user's word for a server back.
+    pub async fn unconfirm_model_server(&self, server_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.unconfirm_model_server(&server_id).await })
+            .await
+    }
+
     /// The browser sign-ins to MCP servers on this device.
     pub fn subscribe_mcp_sign_ins(
         &self,
@@ -2173,6 +2215,15 @@ impl WindowScreenSubscription {
 #[uniffi::export]
 pub fn parse_markdown(text: String) -> aitvaras_viewmodels::markdown::Markdown {
     aitvaras_viewmodels::markdown::Markdown::parse(&text)
+}
+
+/// What a folded project shows at its icon: the most urgent status of its
+/// chats, or nothing (shell-and-sidebar.md, "Sidebar, top to bottom").
+#[uniffi::export]
+pub fn project_status(
+    chats: Vec<aitvaras_viewmodels::ChatSignal>,
+) -> Option<aitvaras_viewmodels::ProjectStatus> {
+    aitvaras_viewmodels::project_status::project_status(&chats)
 }
 
 /// The streaming patches a transcript sends for a growing text (chat.md,

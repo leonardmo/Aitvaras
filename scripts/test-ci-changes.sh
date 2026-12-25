@@ -30,6 +30,8 @@ expect "core mac android" core/crates/aitvaras-viewmodels/src/chats.rs
 expect "core" docs/features/agent-capabilities.md
 expect "code core" scripts/ci-core-select.py
 expect "mac" scripts/mac-sign.sh
+expect "mac" scripts/mac-pi-check.sh
+expect "core mac" scripts/pi-bundle.sh
 expect "android" scripts/core-android.sh
 expect "code mac android" Makefile
 expect "code" Sources/AitvarasStore/Database.swift

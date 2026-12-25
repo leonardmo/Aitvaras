@@ -56,6 +56,8 @@ impl ChatState {
 pub enum ChatAgent {
     ClaudeCode,
     Codex,
+    /// Local models. No app offers it yet (#511).
+    Pi,
 }
 
 impl ChatAgent {
@@ -63,6 +65,7 @@ impl ChatAgent {
         match kind {
             aitvaras_agents::AgentKind::Claude => ChatAgent::ClaudeCode,
             aitvaras_agents::AgentKind::Codex => ChatAgent::Codex,
+            aitvaras_agents::AgentKind::Pi => ChatAgent::Pi,
         }
     }
 
@@ -70,6 +73,7 @@ impl ChatAgent {
         match self {
             ChatAgent::ClaudeCode => aitvaras_agents::AgentKind::Claude,
             ChatAgent::Codex => aitvaras_agents::AgentKind::Codex,
+            ChatAgent::Pi => aitvaras_agents::AgentKind::Pi,
         }
     }
 }

@@ -316,6 +316,8 @@ private fun FillsScreen(list: LazyListState, transcript: Transcript, follows: Bo
 }
 
 private class Actions(private val session: Session, private val chat: OpenChat) : RowActions {
+    override val panels = session.panelMemory(chat.id)
+
     /** Nothing in a copy can be answered. */
     private fun ask(work: suspend (RemoteCore) -> Unit) {
         val core = chat.device?.core ?: return

@@ -442,7 +442,7 @@ extension View {
     }
 
     fileprivate func composerPlace() -> some View {
-        frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * Appearance.shared.chatSize)
+        frame(maxWidth: RowLayout.columnMax)
             .padding(.horizontal, AitvarasTokens.Space.lg)
             .padding(.bottom, AitvarasTokens.Space.lg)
             .padding(.top, AitvarasTokens.Space.sm)
@@ -775,6 +775,11 @@ struct Composer: View {
                     }
                 }
                 if isWorking {
+                    // Send's place until there is text, so typing takes no
+                    // room from the row.
+                    if !canSend {
+                        Color.clear.frame(width: AitvarasTokens.Composer.sendSize).accessibilityHidden(true)
+                    }
                     Button {
                         session.stopOpenChat()
                     } label: {
@@ -949,7 +954,7 @@ struct Composer: View {
     private var newChatChips: some View {
         // Always shown, "This Mac" too (DS26).
         ChipPicker(chip: Chip(
-            text: session.name(of: runOn), symbol: deviceSymbol(runOn), opensMenu: true)
+            text: session.name(of: runOn), symbol: deviceSymbol(runOn), opensMenu: true, shortens: true)
         ) { close in
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: places.map { choice in
@@ -1229,7 +1234,7 @@ struct Composer: View {
         let targets = session.moveTargets(from: chat.place)
         let offline = session.devices.filter { !$0.isOnline }.map { Place.device($0.id) }.filter { $0 != chat.place }
         return ChipPicker(chip: Chip(
-            text: session.name(of: chat.place), symbol: deviceSymbol(chat.place), opensMenu: true)
+            text: session.name(of: chat.place), symbol: deviceSymbol(chat.place), opensMenu: true, shortens: true)
         ) { close in
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: [chat.place].map { deviceOption($0, selected: true, action: close) }
@@ -1243,7 +1248,7 @@ struct Composer: View {
             }
         }
         .disabled((targets.isEmpty && session.blockedDevices.isEmpty) || isMoving || draft.sending)
-        .help(targets.isEmpty ? "Runs on \(session.name(of: chat.place))" : "Move to another device")
+        .help("Runs on \(session.name(of: chat.place))" + (targets.isEmpty ? "" : ". Move to another device"))
     }
 
     private func send() {

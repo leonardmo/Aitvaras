@@ -39,10 +39,12 @@ pub mod mcp_sign_in;
 pub mod memory;
 pub mod metrics;
 pub mod mirrors;
+pub mod model_servers;
 pub mod moves;
 mod network;
 mod notify;
 pub mod permissions;
+pub mod project_status;
 pub mod projects;
 pub mod proposals;
 pub mod remote;
@@ -67,7 +69,9 @@ pub use crate::core::{
     QuestionAnswer, RemoteDevice, UpdateWishes,
 };
 pub use access::{ACCESS_TOOL, AccessRow};
-pub use accounts::{ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView};
+pub use accounts::{
+    ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView, BundledPi, pi_notices,
+};
 pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
     WindowRequest,
@@ -104,8 +108,13 @@ pub use memory::{
 };
 pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;
+pub use model_servers::{
+    MODEL_SERVERS_TOOL, ModelFit, ModelServerKind, ModelServerRow, ModelServerTrust,
+    ModelServersListener, ServerModel,
+};
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
 pub use network::{AddressLabel, AddressRow, NetworkView};
+pub use project_status::{ChatSignal, ProjectStatus, ProjectStatusKind};
 pub use projects::{
     NewChatsRunOn, NewProject, NewProjectFolder, ProjectMirrors, ProjectRow, ProjectStorage,
     ProjectsListener, ProjectsPatch,

@@ -89,16 +89,7 @@ impl ChatGateway {
         if !is_executable(&self.helper.program) {
             return Err("the aitvaras-mcp helper isn't installed".into());
         }
-        let context = LaunchContext::new(
-            spec,
-            agent_name(kind),
-            Some(launch.chat),
-            Some(launch.project),
-            launch.state.clone(),
-        )
-        .with_commands(commands)
-        .with_title_input(launch.title_input.clone())
-        .with_reviewer(launch.reviewer.clone());
+        let context = context(spec, kind, launch).with_commands(commands);
         let connection = self
             .gateway
             .open_launch(&self.dir, context)
@@ -115,6 +106,21 @@ impl ChatGateway {
     }
 }
 
+/// What a chat's launch may do at the gateway.
+fn context(spec: &LaunchSpec, kind: AgentKind, launch: &ChatLaunch) -> LaunchContext {
+    LaunchContext::new(
+        spec,
+        agent_name(kind),
+        Some(launch.chat),
+        Some(launch.project),
+        launch.state.clone(),
+    )
+    .with_title_input(launch.title_input.clone())
+    .with_reviewer(launch.reviewer.clone())
+    // Pi has no reviewer, and D30's fallback knows only commands.
+    .with_server_changes_asking(kind == AgentKind::Pi)
+}
+
 /// What the chat says when a launch runs without Aitvaras's tools.
 pub(crate) fn missing_notice(reason: &str) -> String {
     format!("Aitvaras's tools aren't available in this chat: {reason}.")
@@ -127,4 +133,39 @@ pub(crate) fn failed_to_connect(servers: &[McpServerInfo]) -> bool {
             && server.origin == McpOrigin::Aitvaras
             && server.status.eq_ignore_ascii_case("failed")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `aitvaras-tools/tests/gateway.rs` shows what it changes.
+    #[test]
+    fn only_on_pi_do_a_servers_changes_ask_in_auto() {
+        let (_sender, state) = tokio::sync::watch::channel(aitvaras_tools::CallState {
+            mode: aitvaras_model::Mode::Auto,
+            turn: None,
+        });
+        let launch = ChatLaunch {
+            instructions: String::new(),
+            account: None,
+            chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
+            project: aitvaras_model::ProjectId(uuid::Uuid::from_u128(2)),
+            state,
+            title_input: None,
+            hosts: Vec::new(),
+            reviewer: None,
+            model: String::new(),
+            effort: String::new(),
+            edit_hook: None,
+        };
+        let spec = LaunchSpec::new("/", launch::Profile::default_home("default"));
+        for (kind, asks) in [
+            (AgentKind::Pi, true),
+            (AgentKind::Claude, false),
+            (AgentKind::Codex, false),
+        ] {
+            assert_eq!(context(&spec, kind, &launch).server_changes_ask(), asks);
+        }
+    }
 }

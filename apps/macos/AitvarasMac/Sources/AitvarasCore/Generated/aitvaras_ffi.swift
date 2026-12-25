@@ -868,6 +868,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func addMemory(input: NewMemoryInput) async throws  -> String
     
     /**
+     * Adds a model server by its address; its host and port stand in for an
+     * empty name.
+     */
+    func addModelServer(name: String, address: String) async throws 
+    
+    /**
      * The models an agent offers on this device, as last read.
      */
     func agentModels(agent: ChatAgent) async throws  -> [ChatModel]
@@ -936,6 +942,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Commits (all changes when `paths` is empty). Returns the commit.
      */
     func commitChanges(chatId: String, message: String, paths: [String]) async throws  -> String
+    
+    /**
+     * The user says that this server is their own machine and passes
+     * nothing on, so its models count as local. Only for the user's own
+     * tap, with the row's `confirmable` as it was shown.
+     */
+    func confirmModelServer(serverId: String, shown: String) async throws 
     
     /**
      * Connects to paired devices: the device key from the app's secret
@@ -1144,6 +1157,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Removes one "Always allow" (a row's id); the tool asks again.
      */
     func removeGrant(grantId: String) async throws 
+    
+    func removeModelServer(serverId: String) async throws 
     
     func renameAgent(account: String, name: String) async throws 
     
@@ -1393,6 +1408,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func subscribeMirrors(listener: MirrorsListener)  -> ScreenSubscription
     
     /**
+     * The model servers the user runs, on this device, with their models.
+     */
+    func subscribeModelServers(listener: ModelServersListener)  -> ScreenSubscription
+    
+    /**
      * Settings → Permissions: every "Always allow", per project.
      */
     func subscribePermissions(listener: PermissionsListener)  -> ScreenSubscription
@@ -1426,6 +1446,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
     func turnAction(chatId: String, action: TurnAction) async throws 
+    
+    /**
+     * Takes the user's word for a server back.
+     */
+    func unconfirmModelServer(serverId: String) async throws 
     
     /**
      * Takes back a change while it is the memory's latest.
@@ -1613,6 +1638,26 @@ open func addMemory(input: NewMemoryInput)async throws  -> String  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Adds a model server by its address; its host and port stand in for an
+     * empty name.
+     */
+open func addModelServer(name: String, address: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_add_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterString.lower(address)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -1920,6 +1965,27 @@ open func commitChanges(chatId: String, message: String, paths: [String])async t
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The user says that this server is their own machine and passes
+     * nothing on, so its models count as local. Only for the user's own
+     * tap, with the row's `confirmable` as it was shown.
+     */
+open func confirmModelServer(serverId: String, shown: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_confirm_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(shown)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2746,6 +2812,22 @@ open func removeGrant(grantId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_grant(
                         self.uniffiCloneHandle(),FfiConverterString.lower(grantId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func removeModelServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3687,6 +3769,19 @@ open func subscribeMirrors(listener: MirrorsListener) -> ScreenSubscription  {
 }
     
     /**
+     * The model servers the user runs, on this device, with their models.
+     */
+open func subscribeModelServers(listener: ModelServersListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_model_servers(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeModelServersListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Settings → Permissions: every "Always allow", per project.
      */
 open func subscribePermissions(listener: PermissionsListener) -> ScreenSubscription  {
@@ -3796,6 +3891,25 @@ open func turnAction(chatId: String, action: TurnAction)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_turn_action(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeTurnAction_lower(action)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Takes the user's word for a server back.
+     */
+open func unconfirmModelServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_unconfirm_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6777,6 +6891,30 @@ fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeProjectStatus: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectStatus?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProjectStatus.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProjectStatus.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeReturnedMessage: FfiConverterRustBuffer {
     typealias SwiftType = ReturnedMessage?
 
@@ -6990,6 +7128,31 @@ fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeChatModel.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChatSignal: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatSignal]
+
+    public static func write(_ value: [ChatSignal], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatSignal.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatSignal] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatSignal]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatSignal.read(from: &buf))
         }
         return seq
     }
@@ -7216,6 +7379,18 @@ public func parseMarkdown(text: String) -> Markdown  {
     )
 })
 }
+/**
+ * What a folded project shows at its icon: the most urgent status of its
+ * chats, or nothing (shell-and-sidebar.md, "Sidebar, top to bottom").
+ */
+public func projectStatus(chats: [ChatSignal]) -> ProjectStatus?  {
+    return try!  FfiConverterOptionTypeProjectStatus.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_func_project_status(
+        FfiConverterSequenceTypeChatSignal.lower(chats),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -7238,6 +7413,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_func_parse_markdown() != 64040) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_func_project_status() != 49411) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_activityclearlistener_confirm() != 38570) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7254,6 +7432,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory() != 9859) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() != 15313) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() != 9462) {
@@ -7308,6 +7489,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_commit_changes() != 23873) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_confirm_model_server() != 35220) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() != 49384) {
@@ -7446,6 +7630,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_grant() != 4548) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server() != 39982) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent() != 47241) {
@@ -7613,6 +7800,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mirrors() != 24343) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_model_servers() != 33846) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_permissions() != 36726) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7635,6 +7825,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() != 14843) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server() != 22586) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_undo_memory_change() != 42412) {

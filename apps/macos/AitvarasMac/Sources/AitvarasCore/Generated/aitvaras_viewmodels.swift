@@ -3324,6 +3324,212 @@ public func FfiConverterTypeMirrorsListener_lift(_ handle: UInt64) throws -> Mir
 
 
 
+public protocol ModelServersListener: AnyObject, Sendable {
+    
+    /**
+     * The whole list: it is short and changes rarely.
+     */
+    func onModelServers(servers: [ModelServerRow]) 
+    
+}
+open class ModelServersListenerImpl: ModelServersListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_modelserverslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_modelserverslistener(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The whole list: it is short and changes rarely.
+     */
+open func onModelServers(servers: [ModelServerRow])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_modelserverslistener_on_model_servers(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeModelServerRow.lower(servers),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceModelServersListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceModelServersListener = UniffiVTableCallbackInterfaceModelServersListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeModelServersListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface ModelServersListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeModelServersListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface ModelServersListener: handle missing in uniffiClone")
+            }
+        },
+        onModelServers: { (
+            uniffiHandle: UInt64,
+            servers: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let servers = servers
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeModelServersListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onModelServers(
+                     servers: try FfiConverterSequenceTypeModelServerRow.lift(servers)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceModelServersListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceModelServersListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitModelServersListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_modelserverslistener(UniffiCallbackInterfaceModelServersListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModelServersListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<ModelServersListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = ModelServersListener
+
+    public static func lift(_ handle: UInt64) throws -> ModelServersListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return ModelServersListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: ModelServersListener) -> UInt64 {
+         if let rustImpl = value as? ModelServersListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ModelServersListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ModelServersListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModelServersListener_lift(_ handle: UInt64) throws -> ModelServersListener {
+    return try FfiConverterTypeModelServersListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeModelServersListener_lower(_ value: ModelServersListener) -> UInt64 {
+    return FfiConverterTypeModelServersListener.lower(value)
+}
+
+
+
+
+
+
 public protocol PermissionsListener: AnyObject, Sendable {
     
     func onPatches(patches: [PermissionsPatch]) 
@@ -5109,6 +5315,10 @@ public struct AgentsView: Equatable, Hashable {
      * Sign-ins in progress, and how each account's last one ended.
      */
     public var logins: [LoginRow]
+    /**
+     * What runs local models here.
+     */
+    public var pi: BundledPi?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5118,10 +5328,14 @@ public struct AgentsView: Equatable, Hashable {
          */clis: [CliRow], 
         /**
          * Sign-ins in progress, and how each account's last one ended.
-         */logins: [LoginRow]) {
+         */logins: [LoginRow], 
+        /**
+         * What runs local models here.
+         */pi: BundledPi?) {
         self.accounts = accounts
         self.clis = clis
         self.logins = logins
+        self.pi = pi
     }
 
     
@@ -5142,7 +5356,8 @@ public struct FfiConverterTypeAgentsView: FfiConverterRustBuffer {
             try AgentsView(
                 accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf), 
                 clis: FfiConverterSequenceTypeCliRow.read(from: &buf), 
-                logins: FfiConverterSequenceTypeLoginRow.read(from: &buf)
+                logins: FfiConverterSequenceTypeLoginRow.read(from: &buf), 
+                pi: FfiConverterOptionTypeBundledPi.read(from: &buf)
         )
     }
 
@@ -5150,6 +5365,7 @@ public struct FfiConverterTypeAgentsView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeAgentAccount.write(value.accounts, into: &buf)
         FfiConverterSequenceTypeCliRow.write(value.clis, into: &buf)
         FfiConverterSequenceTypeLoginRow.write(value.logins, into: &buf)
+        FfiConverterOptionTypeBundledPi.write(value.pi, into: &buf)
     }
 }
 
@@ -5506,6 +5722,70 @@ public func FfiConverterTypeBackendSessionView_lift(_ buf: RustBuffer) throws ->
 #endif
 @Sendable public func FfiConverterTypeBackendSessionView_lower(_ value: BackendSessionView) -> RustBuffer {
     return FfiConverterTypeBackendSessionView.lower(value)
+}
+
+
+/**
+ * The Pi that came with a device's Aitvaras, for local models. It has no
+ * account and updates only with Aitvaras (D32).
+ */
+public struct BundledPi: Equatable, Hashable {
+    public var version: String
+    /**
+     * Whether it is there: a build can be made without it.
+     */
+    public var found: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(version: String, 
+        /**
+         * Whether it is there: a build can be made without it.
+         */found: Bool) {
+        self.version = version
+        self.found = found
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BundledPi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBundledPi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BundledPi {
+        return
+            try BundledPi(
+                version: FfiConverterString.read(from: &buf), 
+                found: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BundledPi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.version, into: &buf)
+        FfiConverterBool.write(value.found, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBundledPi_lift(_ buf: RustBuffer) throws -> BundledPi {
+    return try FfiConverterTypeBundledPi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeBundledPi_lower(_ value: BundledPi) -> RustBuffer {
+    return FfiConverterTypeBundledPi.lower(value)
 }
 
 
@@ -6093,6 +6373,79 @@ public func FfiConverterTypeChatSearch_lift(_ buf: RustBuffer) throws -> ChatSea
 }
 
 
+/**
+ * What one chat's mark depends on.
+ */
+public struct ChatSignal: Equatable, Hashable {
+    public var state: ChatState
+    /**
+     * `ChatSummary::proposal_waits`.
+     */
+    public var proposalWaits: Bool
+    /**
+     * `ChatSummary::stuck` is set.
+     */
+    public var stuck: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(state: ChatState, 
+        /**
+         * `ChatSummary::proposal_waits`.
+         */proposalWaits: Bool, 
+        /**
+         * `ChatSummary::stuck` is set.
+         */stuck: Bool) {
+        self.state = state
+        self.proposalWaits = proposalWaits
+        self.stuck = stuck
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatSignal: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatSignal: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatSignal {
+        return
+            try ChatSignal(
+                state: FfiConverterTypeChatState.read(from: &buf), 
+                proposalWaits: FfiConverterBool.read(from: &buf), 
+                stuck: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatSignal, into buf: inout [UInt8]) {
+        FfiConverterTypeChatState.write(value.state, into: &buf)
+        FfiConverterBool.write(value.proposalWaits, into: &buf)
+        FfiConverterBool.write(value.stuck, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatSignal_lift(_ buf: RustBuffer) throws -> ChatSignal {
+    return try FfiConverterTypeChatSignal.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatSignal_lower(_ value: ChatSignal) -> RustBuffer {
+    return FfiConverterTypeChatSignal.lower(value)
+}
+
+
 public struct ChatSummary: Equatable, Hashable {
     public var id: String
     public var projectId: String
@@ -6645,6 +6998,10 @@ public struct DeviceDetails: Equatable, Hashable {
      * How it can be reached. An older peer says nothing.
      */
     public var network: NetworkView?
+    /**
+     * The Pi that came with its Aitvaras. An older peer has none.
+     */
+    public var pi: BundledPi?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6671,7 +7028,10 @@ public struct DeviceDetails: Equatable, Hashable {
          */access: [AccessRow] = [], 
         /**
          * How it can be reached. An older peer says nothing.
-         */network: NetworkView? = nil) {
+         */network: NetworkView? = nil, 
+        /**
+         * The Pi that came with its Aitvaras. An older peer has none.
+         */pi: BundledPi? = nil) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
@@ -6683,6 +7043,7 @@ public struct DeviceDetails: Equatable, Hashable {
         self.mayUse = mayUse
         self.access = access
         self.network = network
+        self.pi = pi
     }
 
     
@@ -6711,7 +7072,8 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf), 
                 mayUse: FfiConverterBool.read(from: &buf), 
                 access: FfiConverterSequenceTypeAccessRow.read(from: &buf), 
-                network: FfiConverterOptionTypeNetworkView.read(from: &buf)
+                network: FfiConverterOptionTypeNetworkView.read(from: &buf), 
+                pi: FfiConverterOptionTypeBundledPi.read(from: &buf)
         )
     }
 
@@ -6727,6 +7089,7 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterBool.write(value.mayUse, into: &buf)
         FfiConverterSequenceTypeAccessRow.write(value.access, into: &buf)
         FfiConverterOptionTypeNetworkView.write(value.network, into: &buf)
+        FfiConverterOptionTypeBundledPi.write(value.pi, into: &buf)
     }
 }
 
@@ -9366,6 +9729,120 @@ public func FfiConverterTypeMirroredChat_lift(_ buf: RustBuffer) throws -> Mirro
 }
 
 
+public struct ModelServerRow: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var address: String
+    /**
+     * It is being asked for the first time.
+     */
+    public var checking: Bool
+    /**
+     * Why it has no models now, in words.
+     */
+    public var problem: String?
+    /**
+     * What it answered as; `None` while it doesn't.
+     */
+    public var kind: ModelServerKind?
+    /**
+     * `None` while it doesn't answer.
+     */
+    public var trust: ModelServerTrust?
+    /**
+     * Set where the user can say that it is their own machine: what goes
+     * back with that, so that it holds only for what this row shows.
+     */
+    public var confirmable: String?
+    public var models: [ServerModel]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, address: String, 
+        /**
+         * It is being asked for the first time.
+         */checking: Bool, 
+        /**
+         * Why it has no models now, in words.
+         */problem: String?, 
+        /**
+         * What it answered as; `None` while it doesn't.
+         */kind: ModelServerKind?, 
+        /**
+         * `None` while it doesn't answer.
+         */trust: ModelServerTrust?, 
+        /**
+         * Set where the user can say that it is their own machine: what goes
+         * back with that, so that it holds only for what this row shows.
+         */confirmable: String?, models: [ServerModel]) {
+        self.id = id
+        self.name = name
+        self.address = address
+        self.checking = checking
+        self.problem = problem
+        self.kind = kind
+        self.trust = trust
+        self.confirmable = confirmable
+        self.models = models
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ModelServerRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModelServerRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ModelServerRow {
+        return
+            try ModelServerRow(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                address: FfiConverterString.read(from: &buf), 
+                checking: FfiConverterBool.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf), 
+                kind: FfiConverterOptionTypeModelServerKind.read(from: &buf), 
+                trust: FfiConverterOptionTypeModelServerTrust.read(from: &buf), 
+                confirmable: FfiConverterOptionString.read(from: &buf), 
+                models: FfiConverterSequenceTypeServerModel.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ModelServerRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.address, into: &buf)
+        FfiConverterBool.write(value.checking, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
+        FfiConverterOptionTypeModelServerKind.write(value.kind, into: &buf)
+        FfiConverterOptionTypeModelServerTrust.write(value.trust, into: &buf)
+        FfiConverterOptionString.write(value.confirmable, into: &buf)
+        FfiConverterSequenceTypeServerModel.write(value.models, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModelServerRow_lift(_ buf: RustBuffer) throws -> ModelServerRow {
+    return try FfiConverterTypeModelServerRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeModelServerRow_lower(_ value: ModelServerRow) -> RustBuffer {
+    return FfiConverterTypeModelServerRow.lower(value)
+}
+
+
 /**
  * What the user chose for a Move.
  */
@@ -10152,6 +10629,66 @@ public func FfiConverterTypeProjectRow_lift(_ buf: RustBuffer) throws -> Project
 #endif
 @Sendable public func FfiConverterTypeProjectRow_lower(_ value: ProjectRow) -> RustBuffer {
     return FfiConverterTypeProjectRow.lower(value)
+}
+
+
+public struct ProjectStatus: Equatable, Hashable {
+    public var kind: ProjectStatusKind
+    /**
+     * The hover text, such as "1 chat needs you".
+     */
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: ProjectStatusKind, 
+        /**
+         * The hover text, such as "1 chat needs you".
+         */text: String) {
+        self.kind = kind
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProjectStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectStatus: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectStatus {
+        return
+            try ProjectStatus(
+                kind: FfiConverterTypeProjectStatusKind.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProjectStatus, into buf: inout [UInt8]) {
+        FfiConverterTypeProjectStatusKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectStatus_lift(_ buf: RustBuffer) throws -> ProjectStatus {
+    return try FfiConverterTypeProjectStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectStatus_lower(_ value: ProjectStatus) -> RustBuffer {
+    return FfiConverterTypeProjectStatus.lower(value)
 }
 
 
@@ -11179,6 +11716,110 @@ public func FfiConverterTypeReviewingView_lift(_ buf: RustBuffer) throws -> Revi
 #endif
 @Sendable public func FfiConverterTypeReviewingView_lower(_ value: ReviewingView) -> RustBuffer {
     return FfiConverterTypeReviewingView.lower(value)
+}
+
+
+public struct ServerModel: Equatable, Hashable {
+    public var id: String
+    /**
+     * The context it runs with now, in tokens; `None` when the server
+     * doesn't say, as while it isn't running.
+     */
+    public var contextTokens: UInt64?
+    /**
+     * The most it could have. The server may run it with much less.
+     */
+    public var maxContextTokens: UInt64?
+    /**
+     * `None` where the server doesn't say.
+     */
+    public var images: Bool?
+    public var tools: Bool?
+    public var running: Bool?
+    /**
+     * Counts as local (D4, D20). Everything else counts as cloud.
+     */
+    public var local: Bool
+    public var coding: ModelFit
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * The context it runs with now, in tokens; `None` when the server
+         * doesn't say, as while it isn't running.
+         */contextTokens: UInt64?, 
+        /**
+         * The most it could have. The server may run it with much less.
+         */maxContextTokens: UInt64?, 
+        /**
+         * `None` where the server doesn't say.
+         */images: Bool?, tools: Bool?, running: Bool?, 
+        /**
+         * Counts as local (D4, D20). Everything else counts as cloud.
+         */local: Bool, coding: ModelFit) {
+        self.id = id
+        self.contextTokens = contextTokens
+        self.maxContextTokens = maxContextTokens
+        self.images = images
+        self.tools = tools
+        self.running = running
+        self.local = local
+        self.coding = coding
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServerModel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServerModel: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServerModel {
+        return
+            try ServerModel(
+                id: FfiConverterString.read(from: &buf), 
+                contextTokens: FfiConverterOptionUInt64.read(from: &buf), 
+                maxContextTokens: FfiConverterOptionUInt64.read(from: &buf), 
+                images: FfiConverterOptionBool.read(from: &buf), 
+                tools: FfiConverterOptionBool.read(from: &buf), 
+                running: FfiConverterOptionBool.read(from: &buf), 
+                local: FfiConverterBool.read(from: &buf), 
+                coding: FfiConverterTypeModelFit.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServerModel, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionUInt64.write(value.contextTokens, into: &buf)
+        FfiConverterOptionUInt64.write(value.maxContextTokens, into: &buf)
+        FfiConverterOptionBool.write(value.images, into: &buf)
+        FfiConverterOptionBool.write(value.tools, into: &buf)
+        FfiConverterOptionBool.write(value.running, into: &buf)
+        FfiConverterBool.write(value.local, into: &buf)
+        FfiConverterTypeModelFit.write(value.coding, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServerModel_lift(_ buf: RustBuffer) throws -> ServerModel {
+    return try FfiConverterTypeServerModel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServerModel_lower(_ value: ServerModel) -> RustBuffer {
+    return FfiConverterTypeServerModel.lower(value)
 }
 
 
@@ -13457,6 +14098,10 @@ public enum ChatAgent: Equatable, Hashable {
     
     case claudeCode
     case codex
+    /**
+     * Local models. No app offers it yet (#511).
+     */
+    case pi
 
 
 
@@ -13482,6 +14127,8 @@ public struct FfiConverterTypeChatAgent: FfiConverterRustBuffer {
         
         case 2: return .codex
         
+        case 3: return .pi
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -13496,6 +14143,10 @@ public struct FfiConverterTypeChatAgent: FfiConverterRustBuffer {
         
         case .codex:
             writeInt(&buf, Int32(2))
+        
+        
+        case .pi:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -16941,6 +17592,293 @@ public func FfiConverterTypeMirrorsPatch_lift(_ buf: RustBuffer) throws -> Mirro
 
 
 
+/**
+ * Whether a coding chat can use a model.
+ */
+
+public enum ModelFit: Equatable, Hashable {
+    
+    case yes
+    /**
+     * Its context is known only once it runs, and may be enough.
+     */
+    case knownWhenRunning
+    /**
+     * Less than 32k tokens.
+     */
+    case contextTooSmall
+    case noTools
+    /**
+     * The server doesn't say how much context it has.
+     */
+    case contextUnknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ModelFit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModelFit: FfiConverterRustBuffer {
+    typealias SwiftType = ModelFit
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ModelFit {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .yes
+        
+        case 2: return .knownWhenRunning
+        
+        case 3: return .contextTooSmall
+        
+        case 4: return .noTools
+        
+        case 5: return .contextUnknown
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ModelFit, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .yes:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .knownWhenRunning:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .contextTooSmall:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .noTools:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .contextUnknown:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModelFit_lift(_ buf: RustBuffer) throws -> ModelFit {
+    return try FfiConverterTypeModelFit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeModelFit_lower(_ value: ModelFit) -> RustBuffer {
+    return FfiConverterTypeModelFit.lower(value)
+}
+
+
+
+
+public enum ModelServerKind: Equatable, Hashable {
+    
+    case ollama
+    case llamaCpp
+    case lmStudio
+    /**
+     * Another OpenAI-compatible server.
+     */
+    case other
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ModelServerKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModelServerKind: FfiConverterRustBuffer {
+    typealias SwiftType = ModelServerKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ModelServerKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ollama
+        
+        case 2: return .llamaCpp
+        
+        case 3: return .lmStudio
+        
+        case 4: return .other
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ModelServerKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ollama:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .llamaCpp:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .lmStudio:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .other:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModelServerKind_lift(_ buf: RustBuffer) throws -> ModelServerKind {
+    return try FfiConverterTypeModelServerKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeModelServerKind_lower(_ value: ModelServerKind) -> RustBuffer {
+    return FfiConverterTypeModelServerKind.lower(value)
+}
+
+
+
+/**
+ * What a server's models count as, and whether the user's word matters.
+ */
+
+public enum ModelServerTrust: Equatable, Hashable {
+    
+    /**
+     * On this device, and it says itself which models run here.
+     */
+    case thisDevice
+    /**
+     * The user confirmed that it is their own machine.
+     */
+    case confirmed
+    /**
+     * Counts as cloud until the user confirms it.
+     */
+    case unconfirmed
+    /**
+     * Confirmed, but in another network than this one: counts as cloud here.
+     */
+    case confirmedElsewhere
+    /**
+     * On the internet: always cloud.
+     */
+    case `public`
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ModelServerTrust: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModelServerTrust: FfiConverterRustBuffer {
+    typealias SwiftType = ModelServerTrust
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ModelServerTrust {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .thisDevice
+        
+        case 2: return .confirmed
+        
+        case 3: return .unconfirmed
+        
+        case 4: return .confirmedElsewhere
+        
+        case 5: return .`public`
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ModelServerTrust, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .thisDevice:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .confirmed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .unconfirmed:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .confirmedElsewhere:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .`public`:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModelServerTrust_lift(_ buf: RustBuffer) throws -> ModelServerTrust {
+    return try FfiConverterTypeModelServerTrust.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeModelServerTrust_lower(_ value: ModelServerTrust) -> RustBuffer {
+    return FfiConverterTypeModelServerTrust.lower(value)
+}
+
+
+
 
 public enum MoveStarted: Equatable, Hashable {
     
@@ -17509,6 +18447,102 @@ public func FfiConverterTypeProjectMirrors_lift(_ buf: RustBuffer) throws -> Pro
 #endif
 @Sendable public func FfiConverterTypeProjectMirrors_lower(_ value: ProjectMirrors) -> RustBuffer {
     return FfiConverterTypeProjectMirrors.lower(value)
+}
+
+
+
+/**
+ * Most urgent first: this is the order.
+ */
+
+public enum ProjectStatusKind: Equatable, Hashable {
+    
+    case needsYou
+    case failed
+    /**
+     * A running turn that doesn't get on.
+     */
+    case stuck
+    case running
+    /**
+     * Finished, and the user hasn't looked yet.
+     */
+    case finished
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProjectStatusKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectStatusKind: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectStatusKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectStatusKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .needsYou
+        
+        case 2: return .failed
+        
+        case 3: return .stuck
+        
+        case 4: return .running
+        
+        case 5: return .finished
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProjectStatusKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .needsYou:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .stuck:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .running:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .finished:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectStatusKind_lift(_ buf: RustBuffer) throws -> ProjectStatusKind {
+    return try FfiConverterTypeProjectStatusKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectStatusKind_lower(_ value: ProjectStatusKind) -> RustBuffer {
+    return FfiConverterTypeProjectStatusKind.lower(value)
 }
 
 
@@ -20200,6 +21234,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeBundledPi: FfiConverterRustBuffer {
+    typealias SwiftType = BundledPi?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBundledPi.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBundledPi.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeChatLink: FfiConverterRustBuffer {
     typealias SwiftType = ChatLink?
 
@@ -20792,6 +21850,54 @@ fileprivate struct FfiConverterOptionTypeMemoryScopeInput: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeMemoryScopeInput.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeModelServerKind: FfiConverterRustBuffer {
+    typealias SwiftType = ModelServerKind?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeModelServerKind.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeModelServerKind.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeModelServerTrust: FfiConverterRustBuffer {
+    typealias SwiftType = ModelServerTrust?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeModelServerTrust.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeModelServerTrust.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -21770,6 +22876,31 @@ fileprivate struct FfiConverterSequenceTypeMirroredChat: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeModelServerRow: FfiConverterRustBuffer {
+    typealias SwiftType = [ModelServerRow]
+
+    public static func write(_ value: [ModelServerRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeModelServerRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ModelServerRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ModelServerRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeModelServerRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProjectLink: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectLink]
 
@@ -21987,6 +23118,31 @@ fileprivate struct FfiConverterSequenceTypeQueuedMessage: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeQueuedMessage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeServerModel: FfiConverterRustBuffer {
+    typealias SwiftType = [ServerModel]
+
+    public static func write(_ value: [ServerModel], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeServerModel.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ServerModel] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ServerModel]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeServerModel.read(from: &buf))
         }
         return seq
     }
@@ -22641,6 +23797,16 @@ fileprivate struct FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterR
         return seq
     }
 }
+/**
+ * The licenses of Pi and of what is compiled into it.
+ */
+public func piNotices() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_pi_notices(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -22656,6 +23822,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_aitvaras_viewmodels_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_pi_notices() != 21352) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents() != 22875) {
         return InitializationResult.apiChecksumMismatch
@@ -22682,6 +23851,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_memorylistener_on_patches() != 24705) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_method_modelserverslistener_on_model_servers() != 47502) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_permissionslistener_on_patches() != 42578) {
@@ -22728,6 +23900,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitMcpSignInsListener()
     uniffiCallbackInitMemoryListener()
     uniffiCallbackInitMirrorsListener()
+    uniffiCallbackInitModelServersListener()
     uniffiCallbackInitPermissionsListener()
     uniffiCallbackInitProjectsListener()
     uniffiCallbackInitSettingsListener()

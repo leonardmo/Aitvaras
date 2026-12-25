@@ -613,7 +613,9 @@ impl Logins {
     /// Makes the CLI home of the new account `id` ([`LoginRunner::prepare`]).
     pub(crate) fn prepare(&self, id: &str) -> Result<(), String> {
         let backend = Backend::parse(id).ok_or("this account has no CLI here")?;
-        let cli = crate::accounts::sign_in_cli(&backend).login();
+        let cli = crate::accounts::sign_in_cli(&backend)
+            .ok_or("this account has no CLI here")?
+            .login();
         self.runner.prepare(cli, backend.account())
     }
 
@@ -621,7 +623,8 @@ impl Logins {
     pub(crate) async fn end_for(&self, id: &str) {
         let first = Backend::parse(id)
             .filter(|backend| backend.account().is_none())
-            .map(|backend| crate::accounts::sign_in_cli(&backend).login());
+            .and_then(|backend| crate::accounts::sign_in_cli(&backend))
+            .map(SignInCli::login);
         let open: Vec<(String, Option<mpsc::Sender<Control>>)> = self
             .lock()
             .entries
@@ -645,10 +648,12 @@ impl Logins {
 
     /// Signs the account `id` out with its CLI's own command.
     pub(crate) async fn sign_out(&self, id: &str) -> SignOut {
-        let Some(backend) = Backend::parse(id) else {
+        let Some((backend, cli)) = Backend::parse(id)
+            .and_then(|backend| Some((backend.clone(), crate::accounts::sign_in_cli(&backend)?)))
+        else {
             return SignOut::Failed("this account has no CLI here".to_owned());
         };
-        let cli = crate::accounts::sign_in_cli(&backend).login();
+        let cli = cli.login();
         self.runner.sign_out(cli, backend.account()).await
     }
 
@@ -684,7 +689,7 @@ impl Logins {
             SignInCli::ALL.into_iter().map(|cli| (cli, None)).collect();
         asked.extend(known.iter().filter_map(|backend| {
             let own = backend.account()?.to_owned();
-            Some((crate::accounts::sign_in_cli(backend), Some(own)))
+            Some((crate::accounts::sign_in_cli(backend)?, Some(own)))
         }));
         let started = Instant::now();
         // Ends with this call, and the CLIs it started with it.
@@ -714,7 +719,7 @@ impl Logins {
             }
             for backend in &known {
                 if backend.account() == own.as_deref()
-                    && crate::accounts::sign_in_cli(backend) == cli
+                    && crate::accounts::sign_in_cli(backend) == Some(cli)
                 {
                     inner.accounts.insert(backend.name(), found.clone());
                 }
