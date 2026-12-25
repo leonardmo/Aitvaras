@@ -444,6 +444,7 @@ impl crate::Core {
                         trigger: Trigger::User,
                         ..Provenance::default()
                     },
+                    chat_mode: false,
                     mode: Mode::Ask,
                 },
                 Some(Box::new(move |card, _| {

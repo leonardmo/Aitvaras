@@ -147,6 +147,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0037_model_servers",
         include_str!("../migrations/0037_model_servers.sql"),
     ),
+    (
+        "0038_full_access_open",
+        include_str!("../migrations/0038_full_access_open.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

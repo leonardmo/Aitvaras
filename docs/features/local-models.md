@@ -167,6 +167,8 @@ harnesses the user adds. Claude Code and Codex stay as they are.
   sandbox.
 - What asks in every mode still asks: a new host for a command and a command
   outside the sandbox (D31), proposals, and the few other hard rules.
+- It lasts as long as the user picks, counts from the next call and can go on
+  until they turn it off, as with every agent (`chat.md`, "Modes").
 - **Leaving the sandbox is a separate choice** in the same menu, with a warning
   that says what the agent can then reach. Only the user can make it, in a chat
   they started, and the chat header says so. It is offered only

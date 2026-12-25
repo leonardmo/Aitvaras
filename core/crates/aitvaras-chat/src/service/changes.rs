@@ -507,6 +507,7 @@ impl ChatService {
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
+            chat_mode: false,
             mode: Mode::Auto,
         };
         let invocation = InvocationId::new(self.store.ids().as_ref());

@@ -3533,6 +3533,7 @@ mod conversations {
             tool: tool.definition().name.clone(),
             project: launch.project,
             input,
+            chat_mode: false,
             mode: Mode::FullAccess,
             provenance: Provenance {
                 chat: Some(source),

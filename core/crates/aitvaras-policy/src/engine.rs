@@ -3,9 +3,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
 use aitvaras_model::{
-    ApprovalCard, ApprovalScope, CardId, CardState, CommandWarning, DecidedBy, Grant, InvocationId,
-    Mode, Notification, NotificationKind, Notifier, Outcome, ProjectId, Provenance, Risk, Tool,
-    ToolOutput,
+    ApprovalCard, ApprovalScope, CardId, CardState, ChatId, CommandWarning, DecidedBy, Grant,
+    InvocationId, Mode, Notification, NotificationKind, Notifier, Outcome, ProjectId, Provenance,
+    Risk, Tool, ToolOutput,
 };
 use aitvaras_store::activity::{self, NewActivity};
 use aitvaras_store::approvals::{self, Decide};
@@ -27,6 +27,10 @@ pub struct ToolCall {
     pub provenance: Provenance,
     /// The mode it runs in: the chat's, or the user's for their own calls.
     pub mode: Mode,
+    /// `mode` is the chat's own, so the chat's Full access as it is now
+    /// goes before it ([`Engine::set_full_access`]). False for a call with a
+    /// mode of its own, which picking Full access in the chat never releases.
+    pub chat_mode: bool,
 }
 
 /// What the caller gets back. A denial is a real answer the agent sees, not
@@ -92,13 +96,32 @@ enum Decision {
     Denied(Option<String>),
     /// Logged by `stop` if the card existed; otherwise by the call.
     Cancelled,
+    /// The user picked Full access for the chat, which wouldn't have asked.
+    /// The call settles its card, if it has one by now.
+    FullAccess,
+}
+
+/// How long a chat's Full access lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FullAccess {
+    /// Until this time (unix ms).
+    Until(u64),
+    /// Until the user turns it off.
+    Open,
+}
+
+/// A call that waits for its decision or its card's answer.
+struct Waiter {
+    answer: oneshot::Sender<Decision>,
+    /// Its chat, if the user's picking Full access there may release it.
+    released_in: Option<ChatId>,
 }
 
 /// The error of an entry whose call was dropped while its tool ran: the
 /// effect may or may not have happened, and the log says so.
 pub const STOPPED_WHILE_RUNNING: &str = "stopped while it was running; it may have taken effect";
 
-type Waiters = Arc<Mutex<HashMap<InvocationId, oneshot::Sender<Decision>>>>;
+type Waiters = Arc<Mutex<HashMap<InvocationId, Waiter>>>;
 
 /// Whether whoever made a call has stopped it, asked at any time and from
 /// any thread. It never blocks.
@@ -159,6 +182,10 @@ pub struct Engine {
     notifier: Arc<dyn Notifier>,
     waiters: Waiters,
     stops: Stops,
+    /// The Full access of each chat whose service reports it, `None` once
+    /// it is off. Locked only while `waiters` is, so a call either sees the
+    /// user's new choice or is there to be released by it.
+    full_access: Mutex<HashMap<ChatId, Option<FullAccess>>>,
 }
 
 impl fmt::Debug for Engine {
@@ -181,7 +208,77 @@ impl Engine {
             notifier,
             waiters: Arc::new(Mutex::new(HashMap::new())),
             stops: Stops::default(),
+            full_access: Mutex::default(),
         })
+    }
+
+    /// The user's Full access in `chat` as it is from now on, `None` when it
+    /// is off. Calls that wait there and wouldn't have asked in Full access
+    /// run at once, those that ask in every mode keep waiting (D14).
+    ///
+    /// Once told, the engine goes by this rather than by the mode a call
+    /// was made in: a call on its way when the user chose follows the
+    /// choice, and one that comes after the time is up asks.
+    pub fn set_full_access(&self, chat: ChatId, access: Option<FullAccess>) {
+        let mut waiters = self.lock_waiters();
+        self.full_access
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(chat, access);
+        if !self.holds(access) {
+            return;
+        }
+        let released: Vec<InvocationId> = waiters
+            .iter()
+            .filter(|(_, waiter)| waiter.released_in == Some(chat))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in released {
+            if let Some(waiter) = waiters.remove(&id) {
+                let _ = waiter.answer.send(Decision::FullAccess);
+            }
+        }
+    }
+
+    fn holds(&self, access: Option<FullAccess>) -> bool {
+        match access {
+            Some(FullAccess::Until(end)) => self.store.now_ms() < end,
+            Some(FullAccess::Open) => true,
+            None => false,
+        }
+    }
+
+    /// Makes the call stoppable and returns the mode it is decided in, and
+    /// whether that is stricter than the one it was made in: then nothing
+    /// was prepared to judge it, so no grant and no review counts.
+    fn wait(
+        &self,
+        id: InvocationId,
+        chat: Option<ChatId>,
+        mode: Mode,
+        asks_in_full_access: bool,
+        answer: oneshot::Sender<Decision>,
+    ) -> (Mode, bool) {
+        let mut waiters = self.lock_waiters();
+        let known = chat.and_then(|chat| {
+            self.full_access
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&chat)
+                .copied()
+        });
+        waiters.insert(
+            id,
+            Waiter {
+                answer,
+                released_in: chat.filter(|_| !asks_in_full_access),
+            },
+        );
+        match known {
+            Some(access) if self.holds(access) => (Mode::FullAccess, false),
+            Some(_) if mode == Mode::FullAccess => (Mode::Ask, true),
+            _ => (mode, false),
+        }
     }
 
     /// For a caller that stops a waiting call by dropping it (a stopped
@@ -400,19 +497,27 @@ impl Engine {
         // Stoppable from here until it runs: a stop that arrives before the
         // card exists still reaches the call.
         let (sender, mut receiver) = oneshot::channel();
-        self.lock_waiters().insert(id, sender);
+        let asks_in_full_access = tool.asks_in_full_access();
+        let (mode, stricter) = self.wait(
+            id,
+            provenance.chat.filter(|_| call.chat_mode),
+            call.mode,
+            asks_in_full_access,
+            sender,
+        );
+        let always_asks = if mode == Mode::FullAccess {
+            asks_in_full_access
+        } else {
+            // What the caller itself has a scope for runs in every mode.
+            definition.always_asks || (stricter && !scoped_grant)
+        };
 
         let hash = definition.hash();
         // A grant matters only where the mode would ask.
-        let could_ask = decide(
-            call.mode,
-            definition.risk,
-            false,
-            false,
-            Review::NotReviewed,
-        ) == Verdict::Ask;
+        let could_ask =
+            decide(mode, definition.risk, false, false, Review::NotReviewed) == Verdict::Ask;
         let granted = scoped_grant
-            || match (could_ask && !definition.always_asks, call.project) {
+            || match (could_ask && !always_asks, call.project) {
                 (true, Some(project)) => {
                     let grant = Grant {
                         project,
@@ -441,23 +546,28 @@ impl Engine {
             false
         };
 
-        // Stopped while the grant was read.
-        if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
-            return Ok(self.finish_stopped(guard).await);
+        // Stopped, or released by Full access, while the grant was read.
+        let mut released = false;
+        match receiver.try_recv() {
+            Ok(Decision::Cancelled) => return Ok(self.finish_stopped(guard).await),
+            Ok(Decision::FullAccess) => released = true,
+            _ => {}
         }
         // The reviewer, where the rule uses its verdict (D33).
-        let mut blocked = (call.mode == Mode::Auto)
-            .then(|| tool.unreviewed())
-            .flatten();
-        let review = match reviewer
-            .filter(|_| reviews(call.mode, definition.risk, definition.always_asks))
-        {
+        let mut blocked = (mode == Mode::Auto).then(|| tool.unreviewed()).flatten();
+        let review = match reviewer.filter(|_| reviews(mode, definition.risk, always_asks)) {
             None => Review::NotReviewed,
             Some(reviewer) => tokio::select! {
                 biased;
-                // No card exists yet, so only a stop (or the engine going
-                // away) gets here.
-                _ = &mut receiver => return Ok(self.finish_stopped(guard).await),
+                // No card exists yet, so only Full access, a stop or the
+                // engine going away gets here.
+                answer = &mut receiver => match answer {
+                    Ok(Decision::FullAccess) => {
+                        released = true;
+                        Review::NotReviewed
+                    }
+                    _ => return Ok(self.finish_stopped(guard).await),
+                },
                 verdict = reviewer.review() => match verdict {
                     ReviewVerdict::Allow => Review::Allowed,
                     ReviewVerdict::Block { reason } => {
@@ -467,17 +577,22 @@ impl Engine {
                 },
             },
         };
-        let decided_by = match decide(
-            call.mode,
-            definition.risk,
-            granted || connected,
-            definition.always_asks && !connected,
-            review,
-        ) {
+        let verdict = if released {
+            Verdict::Run(DecidedBy::FullAccess)
+        } else {
+            decide(
+                mode,
+                definition.risk,
+                granted || connected,
+                always_asks && !connected,
+                review,
+            )
+        };
+        let decided_by = match verdict {
             Verdict::Run(by) => {
                 self.lock_waiters().remove(&id);
                 // A stop between the check above and the removal.
-                if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
+                if !released && matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
                     return Ok(self.finish_stopped(guard).await);
                 }
                 if scoped_grant && by == DecidedBy::Grant {
@@ -554,6 +669,16 @@ impl Engine {
                     // `stop` wrote the entry, unless it came before the
                     // card existed; then the card is cancelled here.
                     Ok(Decision::Cancelled) => return Ok(self.finish_stopped(guard).await),
+                    Ok(Decision::FullAccess) => match self.settle_released(id).await? {
+                        CardState::Approved { .. } => DecidedBy::FullAccess,
+                        // An answer that was stored first counts, and both
+                        // wrote the entry.
+                        CardState::Denied { reason } => {
+                            guard.disarm();
+                            return Ok(CallResult::Denied { reason });
+                        }
+                        _ => return Ok(self.finish_stopped(guard).await),
+                    },
                     // The engine went away without an answer: the guard
                     // records the call as stopped.
                     Err(_) => return Ok(CallResult::Cancelled),
@@ -599,6 +724,30 @@ impl Engine {
             guard.disarm();
         }
         Ok(call_result)
+    }
+
+    /// Settles the card of a call Full access released, and returns how the
+    /// card ended: an answer or a stop that came first stands.
+    async fn settle_released(&self, invocation: InvocationId) -> Result<CardState, StoreError> {
+        let stops = self.stops.clone();
+        self.store
+            .write(move |ctx| {
+                let state = if lock_stops(&stops).is_stopped(invocation) {
+                    CardState::Cancelled
+                } else {
+                    CardState::Approved {
+                        scope: ApprovalScope::Once,
+                    }
+                };
+                Ok(
+                    match approvals::decide_by_invocation(ctx, invocation, &state)? {
+                        Decide::Decided(_) => state,
+                        Decide::AlreadyDecided(first) => first,
+                        Decide::NotFound => CardState::Cancelled,
+                    },
+                )
+            })
+            .await
     }
 
     /// Whether [`Engine::stop`] can still stop this call: it hasn't started
@@ -753,7 +902,7 @@ impl Engine {
                 let waiter = self.lock_waiters().remove(&invocation);
                 match waiter {
                     Some(waiter) => {
-                        let _ = waiter.send(Decision::Cancelled);
+                        let _ = waiter.answer.send(Decision::Cancelled);
                         Ok(())
                     }
                     None => Err(DecisionError::NotFound),
@@ -767,13 +916,11 @@ impl Engine {
         if let Some(waiter) = self.lock_waiters().remove(&invocation) {
             // A dropped receiver means the call was dropped; its guard
             // writes the entry.
-            let _ = waiter.send(decision);
+            let _ = waiter.answer.send(decision);
         }
     }
 
-    fn lock_waiters(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<InvocationId, oneshot::Sender<Decision>>> {
+    fn lock_waiters(&self) -> std::sync::MutexGuard<'_, HashMap<InvocationId, Waiter>> {
         self.waiters
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

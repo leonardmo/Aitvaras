@@ -327,6 +327,12 @@ impl Tool for RunWithHosts {
         aitvaras_commands::warnings(&self.request.command, &Place::new(&self.cwd))
     }
 
+    /// Built for Auto it doesn't always ask, but in Full access every call
+    /// is a card (D31).
+    fn asks_in_full_access(&self) -> bool {
+        true
+    }
+
     fn screen(&self, _input: &Value) -> Screening {
         self.stopped()
             .map_or(Screening::Suspicious, Screening::Blocked)

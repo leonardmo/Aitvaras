@@ -205,8 +205,7 @@ async fn summary_whose_agent_does_not_launch() {
     let before = s.chat(chat).mode;
     let refused = s.service.set_mode(chat, Mode::FullAccess).await;
     assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
-    let record = s.chat(chat);
-    assert_eq!((record.mode, record.mode_next), (before, None));
+    assert_eq!(s.chat(chat).mode, before);
     let returned = s
         .service
         .answer_handover(chat, HandoverAnswer::Cancel)

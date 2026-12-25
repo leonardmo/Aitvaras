@@ -668,8 +668,8 @@ async fn a_cli_that_cant_connect_says_so_once() {
     );
 }
 
-/// The agent acts by itself between the user's turns (a background task
-/// of its ended): that's under the mode the chat shows by then.
+/// A mode counts from the next call, during a turn and in one the agent
+/// starts itself between the user's turns (a background task of its ended).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_mode_holds_before_the_next_message() {
     for while_running in [false, true] {
@@ -682,8 +682,10 @@ async fn a_new_mode_holds_before_the_next_message() {
         assert_eq!(text(&call(&client, "aitvaras_draft").await), "published");
         if while_running {
             t.s.service.set_mode(chat, Mode::Ask).await.unwrap();
-            // This turn keeps its mode.
-            assert_eq!(text(&call(&client, "aitvaras_draft").await), "published");
+            let pending = start_call(&client, "aitvaras_draft");
+            let card = t.s.pending_card().await;
+            t.s.engine.deny(card.id, None).await.unwrap();
+            pending.await.unwrap();
         }
         agent.end_turn();
         t.status(chat, ChatStatus::Idle).await;

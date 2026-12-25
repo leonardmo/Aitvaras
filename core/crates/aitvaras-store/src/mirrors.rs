@@ -139,7 +139,7 @@ impl Mirror {
             full_access_until_ms: None,
             mode_before: None,
             full_access_for: Some(chats::FullAccessFor::Cli),
-            mode_next: None,
+            full_access_open: false,
         }
     }
 }

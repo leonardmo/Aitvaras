@@ -467,11 +467,15 @@ format (UUIDv7) and ownership and version fields from the start.
   - **Full access:** nothing asks or waits, and every call is still logged.
     The reviewer keeps watching and warns about what it would have blocked
     (D33), so someone who never reads a card still has a chance to notice
-    an agent doing harm. It ends after a set time, 60 minutes by default
-    (Settings → Chats): at the end of the turn running then, the chat goes
-    back to the mode it had before, or to the project's default if it
-    started in Full access. With Pi, the harness for local models, it stops
-    the questions but keeps the sandbox (D31).
+    an agent doing harm. The user picks how long: for a set time (the
+    default, 60 minutes in Settings → Chats) or until they turn it off.
+    When it ends, also in the middle of a turn, the chat goes back to the
+    mode it had before, or to the project's default if it started in Full
+    access. Without a time limit it outlives a restart, holds for that one
+    chat only (no new chat starts with it), and the chat always says so,
+    with one click to end it. Only the user picks it, on this
+    device or on one they allowed to control it. With Pi, the harness for
+    local models, it stops the questions but keeps the sandbox (D31).
   - Plan is not a mode but a separate toggle (#133).
 - **Risk levels are marks:** `read`, `reversibleWrite` (a change) and
   `confirmable` (critical). Aitvaras's own tools declare theirs. For an MCP
@@ -486,7 +490,12 @@ format (UUIDv7) and ownership and version fields from the start.
   in every mode, Full access included, and no grant covers them.
 - Every non-read action goes into the activity log with provenance: which
   chat, agent, input, device and trigger caused it.
-- Approval cards wait until answered, with no automatic timeout. Choices are
+- Approval cards wait until answered, with no automatic timeout. One other
+  thing settles them: when the user picks Full access, the chat's open cards
+  that Full access wouldn't have asked are allowed, logged as allowed by
+  Full access. A card stays open if it asks in every mode, or if it is for
+  something on D30's fixed list or for input that can't be read: picking a
+  mode isn't an answer to that one question. Choices are
   Allow once, Always allow in this project (an exact grant that drops when the
   tool definition changes), or Deny. The definition is what its author
   wrote (for MCP tools, what the server sends, annotations included), not
@@ -507,10 +516,11 @@ format (UUIDv7) and ownership and version fields from the start.
   edits too; Auto lets the CLI edit files in the project without asking.
   Edits made without a card are still logged, one entry per turn that
   unfolds to the files.
-- **The CLIs always ask Aitvaras.** In Ask, Auto and Plan, Claude Code
-  runs in its default permission mode (never `acceptEdits`) and Codex with
-  `untrusted` (never `on-request`), so the mode lives only in Aitvaras
-  (#251). Both CLIs approve some calls by themselves even then, so:
+- **The CLIs always ask Aitvaras.** In every mode, Full access and Plan
+  included, Claude Code runs in its default permission mode (never
+  `acceptEdits` or `bypassPermissions`), Codex with `untrusted` (never
+  `on-request` or `never`), and Pi's gate passes every call on, so the mode
+  lives only in Aitvaras (#251). Both CLIs approve some calls by themselves even then, so:
   - Claude Code gets ask rules for `Bash`, `Monitor`, `Edit`, `Write`,
     `NotebookEdit`, `WebFetch` and `WebSearch` through `--settings`. They're checked
     before the mode and any allow rule, and a hook's `allow` doesn't skip
@@ -524,14 +534,21 @@ format (UUIDv7) and ownership and version fields from the start.
     a millisecond, and an answered call doesn't mark the chat as needing
     the user.
 
-  Ask and Auto therefore switch at once, from the next call. A change into or out of Full access moves the sandbox, which only a
-  new process can do (an OS sandbox can't be widened for a running
-  process), so it applies at the next turn. Until then the composer shows
-  it as pending; stopping the turn applies it sooner.
+  Every change of mode therefore counts from the next call, also during a
+  turn. Only the sandbox can't follow at once: an OS sandbox can't be
+  changed for a running process, so it changes with the next turn.
+  - **Into Full access** the running turn stops asking and stays in the
+    sandbox until it ends. Leaving the sandbox still asks there.
+  - **Out of Full access**, by the user or by the clock, a turn that already
+    runs outside the sandbox asks about **every** call that reaches Aitvaras,
+    reads included, whatever the new mode: Auto counts on a sandbox this turn
+    doesn't have. No grant covers these calls. The process ends with the
+    turn. What it started before keeps running until then, and Claude Code
+    reads files in the project folder without asking, as in every mode.
+    Stopping the turn ends all of it sooner.
   While a message waits for its over-budget handover card, Full access
   can't be chosen: the message was sent inside the sandbox and never
-  starts outside it (the refusal names the card, and nothing is shown as
-  pending). Leaving Full access there applies before that message runs.
+  starts outside it (the refusal names the card). Leaving Full access there applies before that message runs.
 - **The log stays bounded.** Changes get one entry per call and are kept as
   the audit record (with a "clear older than" option). Reads are rolled up
   per turn and server, and dropped 30 days after their chat is archived or

@@ -76,6 +76,24 @@ fn pi_with(at_start: Vec<Value>, turn: Vec<Value>) -> Arc<Sink> {
     }))
 }
 
+/// A Pi that waits for the answer to each question before it goes on with
+/// `turn`, as the real one does.
+fn pi_that_waits(turn: Vec<Value>) -> Arc<Sink> {
+    let mut parts = turn
+        .split_inclusive(|frame| frame["method"] == "input")
+        .map(<[Value]>::to_vec)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let start = pi(parts.next().unwrap_or_default());
+    let parts = std::sync::Mutex::new(parts);
+    Arc::new(Sink::new(move |frame| {
+        if frame["type"] == "extension_ui_response" {
+            return parts.lock().unwrap().next().unwrap_or_default();
+        }
+        start.reply(frame)
+    }))
+}
+
 fn adapter(sink: &Arc<Sink>, policy: PermissionPolicy) -> PiAdapter {
     let mut spec = LaunchSpec::new(CWD, Profile::default_home("default"));
     spec.policy = policy;
@@ -98,6 +116,20 @@ async fn events(agent: &PiAdapter) -> Vec<AgentEvent> {
     let mut events = Vec::new();
     let wait = std::time::Duration::from_secs(1);
     while let Ok(Some(event)) = tokio::time::timeout(wait, agent.next_event()).await {
+        events.push(event);
+    }
+    events
+}
+
+/// [`events`], with the user in Full access: the core answers every call
+/// at once.
+async fn allowed_events(agent: &PiAdapter) -> Vec<AgentEvent> {
+    let mut events = Vec::new();
+    let wait = std::time::Duration::from_secs(1);
+    while let Ok(Some(event)) = tokio::time::timeout(wait, agent.next_event()).await {
+        if let AgentEvent::Request { id, .. } = &event {
+            let _ = agent.answer(id, ALLOW).await;
+        }
         events.push(event);
     }
     events
@@ -510,9 +542,9 @@ async fn a_second_call_with_the_same_id_is_denied() {
             turn.swap(at - 1, at - 2);
         }
         turn.push(json!({ "type": "agent_settled" }));
-        let sink = pi(turn);
+        let sink = pi_that_waits(turn);
         let agent = running(&sink, PermissionPolicy::FullAccess).await;
-        let events = events(&agent).await;
+        let events = allowed_events(&agent).await;
         let answers = verdicts(&sink);
         assert_eq!(answers[0].1["allow"], true);
         assert!(answers[1].1["allow"].is_null(), "{answers:?}");
@@ -546,9 +578,9 @@ async fn calls_with_an_id_used_before_are_told_apart() {
     }
     let mut seen = Vec::new();
     for _ in 0..2 {
-        let sink = pi(turn.clone());
+        let sink = pi_that_waits(turn.clone());
         let agent = running(&sink, PermissionPolicy::FullAccess).await;
-        let events = events(&agent).await;
+        let events = allowed_events(&agent).await;
         assert!(
             verdicts(&sink)
                 .iter()

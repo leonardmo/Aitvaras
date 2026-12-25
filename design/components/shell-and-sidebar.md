@@ -93,6 +93,7 @@ Titles keep full contrast in every state, including on the amber row.
 | pencil on a line | an unsent draft |
 | the device's glyph | runs on another device |
 | copy | a copy of another device's chat; the row dims while that device is offline |
+| shield with an exclamation mark, in `risk.text` | Full access is on; the tooltip says until when, or "no time limit" |
 | two arrows | moving |
 | cup | keeps this Mac awake until a usage limit resets |
 

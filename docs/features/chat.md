@@ -280,26 +280,32 @@ issues from that app that are still wanted.
   ([local-models.md](local-models.md), "Ask and Auto").
 - **The mode is saved per chat:** Ask / Auto / Full access (D14), the same
   modes as everywhere in the app; Plan is a separate toggle (#133). The mode
-  covers the agent's own tools and MCP tools alike. Ask and Auto switch from
-  the next call; a change into or out of Full access applies at the next
-  turn, and the composer shows it as pending until then (D14). The core
-  keeps the pending mode with the chat and applies it when the turn has
-  ended, before anything queued or a turn the CLI starts itself runs, so
-  it holds whichever chat or device is open then. Full access applies
-  only when the turn it was chosen in completed or was stopped: after a
-  crash, a usage limit or a restart the choice is dropped, while a waiting Ask or Auto still applies.
+  covers the agent's own tools and MCP tools alike. Every change counts from
+  the next call, also during a turn (D14).
+  - **Into Full access during a turn:** it stops asking, and the open cards
+    Full access wouldn't have asked are allowed at once, also a call the
+    reviewer is still judging or has stopped. Cards that ask in every mode
+    (a new host, a command outside the sandbox, a proposal, a connection
+    between chats) stay open, and so do cards for D30's fixed list and for
+    input that can't be read. The turn stays in the sandbox; the next one
+    runs outside it where Full access does.
+  - **Out of Full access during a turn:** the next call is judged by the new
+    mode. A turn that runs outside the sandbox asks about every call until
+    it ends, reads included, and offers only Allow once and Deny. Its process ends with the
+    turn, before anything queued or a turn the CLI starts itself runs. The
+    header says "Outside the sandbox" for as long as that is true.
+  - After a crash, a usage limit or a restart the chosen mode stays.
   A message that waits for its handover card (over budget, below) was sent
   in a sandboxed mode and never starts outside the sandbox: from Send until
   it is sent on or given back, also while its summary is written or after that failed, choosing
-  Full access is refused with "Answer the card first", so the composer
-  never shows it as pending.
+  Full access is refused with "Answer the card first".
   At the open card no turn runs, so for Full access the chat counts as
   idle: leaving Full access applies at once and ends the agent outside the
   sandbox, and Full access whose time is over ends there like in an idle
   chat, also right before a turn the old agent starts itself, which then
   doesn't run. The card and its message stay. A turn the old agent did
   start itself at the card, inside its time, is a running turn like any
-  other and keeps Full access until it ends, also while it asks the user.
+  other.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the
@@ -375,15 +381,24 @@ issues from that app that are still wanted.
     with the reason under the call's row (a gateway call's row is the
     CLI's, so it gets none), an activity entry with that mark and the
     reason, and a notification. For a memory call the reason is replaced
-    by a fixed one, as it may quote the memory (D20). Full access ends
-    after 60 minutes ("Full access ends after" in Settings → Chats, only
-    the user changes it) and the chat goes back to its previous mode (Ask
-    or Auto). A turn never starts in ended Full access, whether
-    the user sent it, it was queued, or the CLI started it itself (a
-    background task that finished); a running turn finishes, then the
-    chat switches. The Mode chip counts the minutes
+    by a fixed one, as it may quote the memory (D20).
+  - **How long:** choosing Full access offers "For an hour" and "Until I
+    turn it off". The first is the default and lasts as long as
+    "Full access ends after" in Settings → Chats says (60 minutes, only the
+    user changes it); then the chat goes back to its previous mode (Ask or
+    Auto), also during a turn. A turn never starts in ended Full access,
+    whether the user sent it, it was queued, or the CLI started it itself (a
+    background task that finished). The Mode chip counts the minutes
     down, in the needs-you color from 5 minutes, and its menu has Add an
-    Hour, which extends from the later of now and the current end.
+    Hour, which extends from the later of now and the current end, and No
+    Time Limit.
+  - **Without a time limit** it goes on until the user turns it off, also
+    after the app or server restarts and in turns the chat starts itself.
+    It holds for this chat only: the project doesn't remember it for new
+    chats, and a Move doesn't take it along. The composer says "Full access,
+    no time limit" with a button that ends it, and the chat has a mark in the
+    sidebar. Switching between Pi and another agent ends it like any Full
+    access.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
     In chats Aitvaras started it stays inside, and with Pi too, unless
