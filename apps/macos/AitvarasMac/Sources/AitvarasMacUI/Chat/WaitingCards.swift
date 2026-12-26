@@ -29,6 +29,8 @@ final class WaitingCards {
         return place.map { "\($0 + 1) of \(total)" }
     }
 
+    func contains(_ seq: UInt64) -> Bool { rows.contains(seq) }
+
     /// Returns whether anything changed.
     func update(rows next: [UInt64]) -> Bool {
         guard rows != next else { return false }

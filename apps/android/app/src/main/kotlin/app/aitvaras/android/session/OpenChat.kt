@@ -27,6 +27,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
 
     val finder = ChatFinder(id, main, { seq ->
         transcript.around(seq)
+        transcript.found = seq
         jump = Jump(seq)
     }) { session.core.searchChats(it) }
 
@@ -42,6 +43,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     fun endFind() {
         finds = false
         jump = null
+        transcript.found = null
         finder.ask("")
     }
 

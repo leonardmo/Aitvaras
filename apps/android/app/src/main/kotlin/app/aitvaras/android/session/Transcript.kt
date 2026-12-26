@@ -1,5 +1,6 @@
 package app.aitvaras.android.session
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,6 +39,23 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
 
     /** The window asked for last, so that scrolling doesn't ask twice. */
     private var asked: WindowRequest = tail
+
+    /** The turns whose details the user opened, by their first row. */
+    var openDetails by mutableStateOf<Set<ULong>>(emptySet())
+        private set
+
+    /** The row Find looks at. It shows also where its turn's details are closed. */
+    var found by mutableStateOf<ULong?>(null)
+
+    /** What the list shows of [rows], oldest first. */
+    val entries by derivedStateOf { place(rows, openDetails, found) }
+
+    /** The cards among them that wait for the user, oldest first. */
+    val waiting by derivedStateOf { entries.mapNotNull { entry -> (entry as? Placed.Row)?.takeIf { it.row.item.waits }?.seq } }
+
+    fun toggleDetails(turn: ULong) {
+        openDetails = if (turn in openDetails) openDetails - turn else openDetails + turn
+    }
 
     val hasOlder get() = rows.isNotEmpty() && rows.first().seq > 1uL
 
@@ -109,16 +127,20 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
     /**
      * Loads more when the visible rows, [oldest] to [newest], come near an
      * edge of the window, and keeps all of them: the rows of a folded turn
-     * take no room, so hundreds can lie between two visible ones or behind
-     * the last.
+     * take no room, so hundreds can lie between two visible ones, before the
+     * first or behind the last.
      */
     fun scrolled(oldest: ULong, newest: ULong) {
         val first = rows.firstOrNull()?.seq ?: return
         val last = rows.last().seq
-        val reached = rows.firstOrNull { it.seq > newest && it.isShown }?.let { it.seq - 1uL } ?: last
-        val nearStart = hasOlder && oldest < first + EDGE
+        val reached = entries.firstOrNull { it.seq > newest }?.let { it.seq - 1uL } ?: last
+        val from = entries.lastOrNull { it.seq < oldest }?.let { it.seq + 1uL } ?: first
+        val nearStart = hasOlder && from < first + EDGE
         val nearEnd = newer > 0 && reached + EDGE > last
-        if (nearStart || nearEnd) ask(WindowRequest.Around(oldest, REACH, REACH + (maxOf(reached, oldest) - oldest).toUInt()))
+        if (nearStart || nearEnd) {
+            val before = REACH + (oldest - minOf(from, oldest)).toUInt()
+            ask(WindowRequest.Around(oldest, minOf(before, MOST), REACH + (maxOf(reached, oldest) - oldest).toUInt()))
+        }
     }
 
     private fun ask(window: WindowRequest) {
@@ -136,6 +158,3 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
         private const val MOST = 2_000u
     }
 }
-
-/** Rows of a turn hide behind its activity panel, which hangs on one of them. */
-val TranscriptRow.isShown get() = !grouped || activity != null

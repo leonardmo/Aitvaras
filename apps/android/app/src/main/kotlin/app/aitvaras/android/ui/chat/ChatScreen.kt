@@ -1,6 +1,11 @@
 package app.aitvaras.android.ui.chat
 
 import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import app.aitvaras.android.session.Placed
+import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.ui.LineButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,7 +58,6 @@ import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Transcript
-import app.aitvaras.android.session.isShown
 import app.aitvaras.android.ui.ChatGlyph
 import app.aitvaras.android.ui.Chip
 import app.aitvaras.android.ui.Dock
@@ -70,6 +74,7 @@ import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.fadedEnd
 import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.memory.MemorySheet
 import app.aitvaras.android.ui.surface
 import app.aitvaras.android.ui.systemTop
 import app.aitvaras.tokens.AitvarasGlyph
@@ -77,8 +82,10 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.MemoryRow
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
+import uniffi.aitvaras_viewmodels.TurnAction
 
 /** One chat: the transcript over the whole screen, its header and the dock floating above it (android.md, "Chat"). */
 @Composable
@@ -99,7 +106,8 @@ fun ChatScreen(session: Session, chat: OpenChat) {
         val room = { dock.room + cards }
         Rows(
             chat.transcript, chat.jump, chat::inputs, actions, room,
-            DockRoom(room, density, with(density) { header.toDp() } + 10.dp, 20.dp, 42.dp),
+            DockRoom(room, density, with(density) { header.toDp() } + 10.dp - GAP / 2, 20.dp, 42.dp - GAP / 2),
+            cardsBelow = chat.device?.let { countedBelow(it, chat.id, chat.transcript).size } ?: 0,
         )
         chat.device?.let { device ->
             Box(
@@ -109,6 +117,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
         }
         Header(session, chat, Modifier.onSizeChanged { header = it.height })
     }
+    actions.editing?.let { MemorySheet(session, it) { actions.editing = null } }
 }
 
 /**
@@ -190,16 +199,20 @@ private fun LinkedChats(session: Session, chat: OpenChat) {
 @Composable
 internal fun Rows(
     transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions, room: () -> Int = { 0 },
-    padding: PaddingValues = PaddingValues(20.dp),
-) = key(transcript) { TranscriptList(transcript, jump, inputs, actions, room, padding) }
+    padding: PaddingValues = PaddingValues(20.dp), cardsBelow: Int = 0,
+) = key(transcript) { TranscriptList(transcript, jump, inputs, actions, room, padding, cardsBelow) }
+
+/** Between two rows; quiet lines stand closer. */
+private val GAP = T.Space.lg
 
 @Composable
 private fun TranscriptList(
-    transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions, room: () -> Int, padding: PaddingValues,
+    transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions, room: () -> Int, padding: PaddingValues, cardsBelow: Int,
 ) {
     val list = rememberLazyListState()
     var follows by remember { mutableStateOf(true) }
-    val rows = remember(transcript.rows) { transcript.rows.filter { it.isShown }.asReversed() }
+    val rows = transcript.entries.asReversed()
+    val waiting = transcript.waiting
 
     // Only the user's own scrolling decides whether to follow.
     LaunchedEffect(list) {
@@ -214,13 +227,13 @@ private fun TranscriptList(
     LaunchedEffect(rows, transcript.streaming, follows) {
         if (follows && !list.isScrollInProgress) list.scrollToItem(0)
     }
-    // A match in a folded panel shows at the row the panel hangs on, the nearest one before it.
-    val match = remember(rows, jump) { jump?.let { rows.firstOrNull { row -> row.seq <= jump.seq } }?.takeIf { transcript.rows.any { it.seq == jump.seq } } }
-    LaunchedEffect(jump, match?.seq) {
-        if (match == null) return@LaunchedEffect
+    // It shows also where its turn's details are closed.
+    val match = remember(rows, jump) { rows.indexOfFirst { it is Placed.Row && it.seq == jump?.seq } }
+    LaunchedEffect(jump, match >= 0) {
+        if (match < 0) return@LaunchedEffect
         follows = false
         val above = if (transcript.streaming != null && transcript.newer == 0L) 1 else 0
-        list.scrollToItem(rows.indexOf(match) + above)
+        list.scrollToItem(match + above)
     }
     LoadsMore(list, transcript, follows)
     FillsScreen(list, transcript, follows)
@@ -230,7 +243,7 @@ private fun TranscriptList(
             Text("Nothing here yet.", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
         }
     }
-    val header = with(LocalDensity.current) { padding.calculateTopPadding().toPx() }
+    val header = with(LocalDensity.current) { (padding.calculateTopPadding() + GAP / 2).toPx() }
 
     /** An activity panel fills the room below, then opens upwards until its head would leave the screen: from there it goes down. */
     fun grew(by: Float, top: Float) {
@@ -242,17 +255,34 @@ private fun TranscriptList(
     }
     LazyColumn(
         Modifier.fillMaxSize().fadedEnd(room), list, contentPadding = padding, reverseLayout = true,
-        verticalArrangement = Arrangement.spacedBy(T.Space.lg, Alignment.Top),
+        verticalArrangement = Arrangement.Top,
     ) {
         val streaming = transcript.streaming
         if (streaming != null && transcript.newer == 0L) {
             item(key = "streaming") {
-                MarkdownView(streaming.committed + streaming.tail, T.Color.Text.primary())
+                Box(Modifier.padding(vertical = GAP / 2)) { MarkdownView(streaming.committed + streaming.tail, T.Color.Text.primary()) }
             }
         }
-        items(rows, key = { it.seq.toLong() }) { row ->
-            val marked = if (row.seq == match?.seq) Modifier.clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.selection()) else Modifier
-            Box(marked.fillMaxWidth()) { TranscriptRowView(row, inputs, actions, ::grew) }
+        items(rows, key = { it.key }, contentType = { it::class }) { entry ->
+            when (entry) {
+                is Placed.Row -> {
+                    val found = entry.seq == jump?.seq
+                    val marked = if (found) Modifier.clip(RoundedCornerShape(T.Radius.sm)).background(T.Color.Surface.selection()) else Modifier
+                    val index = waiting.indexOf(entry.seq)
+                    CompositionLocalProvider(LocalCardCount provides if (index < 0) null else cardCount(index, waiting.size + cardsBelow)) {
+                        Box(Modifier.padding(vertical = if (entry.isLine) T.Space.xxs else GAP / 2).then(marked).fillMaxWidth()) { TranscriptRowView(entry.row, inputs, actions, found) }
+                    }
+                }
+                is Placed.Panel -> {
+                    val top = remember { floatArrayOf(0f) }
+                    Box(Modifier.padding(vertical = GAP / 2)) {
+                        TurnPanel(
+                            entry.activity, Modifier.onGloballyPositioned { top[0] = it.positionInRoot().y }, memory = actions.panels, detailsOpen = entry.detailsOpen,
+                            toggleDetails = { transcript.toggleDetails(entry.turn) }, stop = actions.stopAndContinue,
+                        ) { grew(it, top[0]) }
+                    }
+                }
+            }
         }
     }
     val away by remember(list, transcript) { derivedStateOf { !list.atEnd || transcript.newer > 0 } }
@@ -287,10 +317,11 @@ private val LazyListState.atEnd get() = firstVisibleItemIndex == 0 && firstVisib
 /** Asks for the rows around the user's place when they come near an edge of what is loaded. */
 @Composable
 private fun LoadsMore(list: LazyListState, transcript: Transcript, follows: Boolean) {
+    val seqs by remember(transcript) { derivedStateOf { transcript.entries.associate { it.key to it.seq } } }
     LaunchedEffect(list, follows) {
         if (follows) return@LaunchedEffect
         snapshotFlow {
-            val shown = list.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? Long)?.toULong() }
+            val shown = list.layoutInfo.visibleItemsInfo.mapNotNull { seqs[it.key] }
             // Also looked at again when more rows came, for a long folded turn.
             listOf(shown.minOrNull(), shown.maxOrNull(), transcript.rows.firstOrNull()?.seq, transcript.rows.lastOrNull()?.seq)
         }.collect { (oldest, newest) -> if (oldest != null && newest != null) transcript.scrolled(oldest, newest) }
@@ -309,7 +340,7 @@ private fun FillsScreen(list: LazyListState, transcript: Transcript, follows: Bo
             val layout = list.layoutInfo
             val fits = layout.visibleItemsInfo.lastOrNull()?.index == layout.totalItemsCount - 1
             // A layout of other rows than these says nothing about them.
-            val drawn = fits && layout.totalItemsCount == transcript.rows.count { it.isShown } + if (transcript.streaming != null) 1 else 0
+            val drawn = fits && layout.totalItemsCount == transcript.entries.size + if (transcript.streaming != null) 1 else 0
             drawn to transcript.rows.size
         }.collect { (drawn, _) -> if (drawn) transcript.fill() }
     }
@@ -333,6 +364,18 @@ private class Actions(private val session: Session, private val chat: OpenChat) 
     // Memories are synced, so this phone takes the change back itself.
     override fun undoMemory(change: MemoryUndoView) = session.act { session.core.undoMemoryChange(change.memoryId, change.changeId) }
     override fun openMemory() = session.show(Place.Memory)
+
+    // The phone has the memories too, so it changes them itself.
+    var editing by mutableStateOf<MemoryRow?>(null)
+    override fun forgetMemory(memory: MemoryRow) = session.act { session.core.trashMemory(memory.id) }
+    override fun editMemory(memory: MemoryRow) {
+        editing = memory
+    }
+
+    override val allowProposalAgain: ((String, UInt) -> Unit)?
+        get() = if (chat.device == null) null else { id, revision -> ask { it.allowProposalAgain(id, revision) } }
+    override val stopAndContinue: (() -> Unit)?
+        get() = if (chat.device == null) null else ({ ask { it.turnAction(chat.id, TurnAction.StopAndContinue) } })
 
     override val filesStayOn get() = if (chat.device == null) session.copy(chat.id)?.ownerName?.ifEmpty { null } ?: "another device" else null
 

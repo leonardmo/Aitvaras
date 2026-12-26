@@ -181,8 +181,14 @@ The one entry for everything the user wants done.
   transcript. Their buttons share the row, the main one at the right; an
   "Always allow" is a quiet row below them. They stack when a label doesn't fit.
   For one command on Pi it names the command, with the note, as on the Mac.
+  When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
-- **Activity panel** starts as the working pill and opens in place.
+- **Activity panel, details and summary** are those of `activity-panel.md`, with
+  the same rows, words and order as on the Mac. Two things differ:
+  - The panel starts as the working pill and opens in place, because open it
+    fills most of the screen.
+  - **Stop and continue** is on a line of its own below the title: beside it
+    there is no room for a button 48 dp high.
 - **Cards the chat waits for outside its transcript** (worker, configuration
   proposal, Aitvaras's own tools, catch-up over budget) sit between transcript
   and composer and scroll within half the screen, so the composer stays

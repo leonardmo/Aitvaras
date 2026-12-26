@@ -36,6 +36,9 @@ android {
         val samples = rootDir.resolve("../../design/samples.json")
         it.inputs.file(samples)
         it.systemProperty("aitvaras.samples", samples.path)
+        val turns = rootDir.resolve("../../design/turns.json")
+        it.inputs.file(turns)
+        it.systemProperty("aitvaras.turns", turns.path)
         it.inputs.property("samplesDir", providers.environmentVariable("AITVARAS_SAMPLES_DIR").orElse(""))
     }
 }

@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui.chat
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.lerp
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -63,6 +64,9 @@ import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.QuestionOptionView
 import uniffi.aitvaras_viewmodels.QuestionView
 
+/** "1 of 3" in the head of a card, where several wait in one chat. */
+val LocalCardCount = compositionLocalOf<String?> { null }
+
 enum class CardTone { NeedsYou, Risk, Quiet }
 
 /** [needsReady]: only once the card is filled in. A no never is. */
@@ -105,10 +109,12 @@ fun AskCard(
             horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
         ) {
             CardTile(symbol, tone)
+            val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
                 Text(title, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
                 if (!subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
+            if (count != null) Text(count, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
         }
         if (body != null) Box(Modifier.fillMaxWidth().padding(horizontal = T.Space.lg).padding(bottom = 14.dp)) { body() }
         if (buttons.isNotEmpty()) Answers(buttons, inputs, ready)
@@ -177,7 +183,7 @@ private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolea
 @Composable
 fun RequestBody(request: RequestContent) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch))) {
-        request.stopped?.let { RiskLine(R.drawable.sym_visibility, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
+        request.stopped?.let { RiskLine(R.drawable.sym_back_hand, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
         request.unreviewed?.let { NoteLine(R.drawable.sym_visibility, it) }
         val terminal = request.command != null
         val well = if (terminal) Modifier.background(terminalGround()) else Modifier.background(T.Color.Surface.cardWell())
