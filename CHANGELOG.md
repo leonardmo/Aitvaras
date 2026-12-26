@@ -24,6 +24,9 @@ Notable changes per release. The format follows
   lists. Nothing from that file is added or started without your approval.
 - Mac: a finished turn ends with a short summary: what was done, the changed
   files, the tests that ran and what is still open.
+- **Local models search the web** with a service you set up on the device's page:
+  your own SearXNG, or Brave, Exa or Tavily with your own key. The key stays in
+  that device's secret store.
 - **Agents read any public web page:** Aitvaras opens it for them, without a
   card in Auto. Pages on your own device or network stay closed.
 - **Commands can reach other hosts:** an agent can ask to run one command with

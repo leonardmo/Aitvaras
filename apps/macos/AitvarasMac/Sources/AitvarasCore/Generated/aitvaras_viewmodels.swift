@@ -4528,6 +4528,206 @@ public func FfiConverterTypeUsageListener_lift(_ handle: UInt64) throws -> Usage
 
 
 
+
+
+public protocol WebSearchListener: AnyObject, Sendable {
+    
+    func onWebSearch(view: WebSearchView) 
+    
+}
+open class WebSearchListenerImpl: WebSearchListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_websearchlistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_websearchlistener(handle, $0) }
+    }
+
+    
+
+    
+open func onWebSearch(view: WebSearchView)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_websearchlistener_on_web_search(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeWebSearchView_lower(view),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceWebSearchListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceWebSearchListener = UniffiVTableCallbackInterfaceWebSearchListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeWebSearchListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface WebSearchListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeWebSearchListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface WebSearchListener: handle missing in uniffiClone")
+            }
+        },
+        onWebSearch: { (
+            uniffiHandle: UInt64,
+            view: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let view = view
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeWebSearchListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onWebSearch(
+                     view: try FfiConverterTypeWebSearchView_lift(view)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceWebSearchListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceWebSearchListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitWebSearchListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_websearchlistener(UniffiCallbackInterfaceWebSearchListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWebSearchListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<WebSearchListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = WebSearchListener
+
+    public static func lift(_ handle: UInt64) throws -> WebSearchListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return WebSearchListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: WebSearchListener) -> UInt64 {
+         if let rustImpl = value as? WebSearchListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WebSearchListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: WebSearchListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWebSearchListener_lift(_ handle: UInt64) throws -> WebSearchListener {
+    return try FfiConverterTypeWebSearchListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWebSearchListener_lower(_ value: WebSearchListener) -> UInt64 {
+    return FfiConverterTypeWebSearchListener.lower(value)
+}
+
+
+
+
 /**
  * One of the user's other devices on a device's page.
  */
@@ -7070,6 +7270,10 @@ public struct DeviceDetails: Equatable, Hashable {
      * Its model servers with their models. An older peer sends none.
      */
     public var modelServers: [ModelServerRow]
+    /**
+     * Its search service. An older peer has none to set up.
+     */
+    public var webSearch: WebSearchView?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7102,7 +7306,10 @@ public struct DeviceDetails: Equatable, Hashable {
          */pi: BundledPi? = nil, 
         /**
          * Its model servers with their models. An older peer sends none.
-         */modelServers: [ModelServerRow] = []) {
+         */modelServers: [ModelServerRow] = [], 
+        /**
+         * Its search service. An older peer has none to set up.
+         */webSearch: WebSearchView? = nil) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
@@ -7116,6 +7323,7 @@ public struct DeviceDetails: Equatable, Hashable {
         self.network = network
         self.pi = pi
         self.modelServers = modelServers
+        self.webSearch = webSearch
     }
 
     
@@ -7146,7 +7354,8 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 access: FfiConverterSequenceTypeAccessRow.read(from: &buf), 
                 network: FfiConverterOptionTypeNetworkView.read(from: &buf), 
                 pi: FfiConverterOptionTypeBundledPi.read(from: &buf), 
-                modelServers: FfiConverterSequenceTypeModelServerRow.read(from: &buf)
+                modelServers: FfiConverterSequenceTypeModelServerRow.read(from: &buf), 
+                webSearch: FfiConverterOptionTypeWebSearchView.read(from: &buf)
         )
     }
 
@@ -7164,6 +7373,7 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterOptionTypeNetworkView.write(value.network, into: &buf)
         FfiConverterOptionTypeBundledPi.write(value.pi, into: &buf)
         FfiConverterSequenceTypeModelServerRow.write(value.modelServers, into: &buf)
+        FfiConverterOptionTypeWebSearchView.write(value.webSearch, into: &buf)
     }
 }
 
@@ -12087,6 +12297,83 @@ public func FfiConverterTypeReviewingView_lift(_ buf: RustBuffer) throws -> Revi
 }
 
 
+/**
+ * A service the user can choose, for the sheet.
+ */
+public struct SearchServiceChoice: Equatable, Hashable {
+    public var kind: SearchServiceKind
+    public var name: String
+    /**
+     * It asks for a key; the others for an address.
+     */
+    public var needsKey: Bool
+    /**
+     * Where the words go and what happens to them there.
+     */
+    public var terms: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: SearchServiceKind, name: String, 
+        /**
+         * It asks for a key; the others for an address.
+         */needsKey: Bool, 
+        /**
+         * Where the words go and what happens to them there.
+         */terms: String) {
+        self.kind = kind
+        self.name = name
+        self.needsKey = needsKey
+        self.terms = terms
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SearchServiceChoice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchServiceChoice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchServiceChoice {
+        return
+            try SearchServiceChoice(
+                kind: FfiConverterTypeSearchServiceKind.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                needsKey: FfiConverterBool.read(from: &buf), 
+                terms: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SearchServiceChoice, into buf: inout [UInt8]) {
+        FfiConverterTypeSearchServiceKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.needsKey, into: &buf)
+        FfiConverterString.write(value.terms, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchServiceChoice_lift(_ buf: RustBuffer) throws -> SearchServiceChoice {
+    return try FfiConverterTypeSearchServiceChoice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSearchServiceChoice_lower(_ value: SearchServiceChoice) -> RustBuffer {
+    return FfiConverterTypeSearchServiceChoice.lower(value)
+}
+
+
 public struct ServerModel: Equatable, Hashable {
     public var id: String
     /**
@@ -13622,6 +13909,225 @@ public func FfiConverterTypeWaitingDevice_lift(_ buf: RustBuffer) throws -> Wait
 #endif
 @Sendable public func FfiConverterTypeWaitingDevice_lower(_ value: WaitingDevice) -> RustBuffer {
     return FfiConverterTypeWaitingDevice.lower(value)
+}
+
+
+/**
+ * What the user entered in the sheet.
+ */
+public struct WebSearchInput: Equatable, Hashable {
+    public var kind: SearchServiceKind
+    /**
+     * A SearXNG's; ignored for the others.
+     */
+    public var address: String
+    /**
+     * The others'; ignored for a SearXNG.
+     */
+    public var key: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: SearchServiceKind, 
+        /**
+         * A SearXNG's; ignored for the others.
+         */address: String, 
+        /**
+         * The others'; ignored for a SearXNG.
+         */key: String) {
+        self.kind = kind
+        self.address = address
+        self.key = key
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WebSearchInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWebSearchInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WebSearchInput {
+        return
+            try WebSearchInput(
+                kind: FfiConverterTypeSearchServiceKind.read(from: &buf), 
+                address: FfiConverterString.read(from: &buf), 
+                key: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WebSearchInput, into buf: inout [UInt8]) {
+        FfiConverterTypeSearchServiceKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.address, into: &buf)
+        FfiConverterString.write(value.key, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWebSearchInput_lift(_ buf: RustBuffer) throws -> WebSearchInput {
+    return try FfiConverterTypeWebSearchInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWebSearchInput_lower(_ value: WebSearchInput) -> RustBuffer {
+    return FfiConverterTypeWebSearchInput.lower(value)
+}
+
+
+/**
+ * The service set up on a device.
+ */
+public struct WebSearchService: Equatable, Hashable {
+    public var kind: SearchServiceKind
+    public var name: String
+    /**
+     * A SearXNG's.
+     */
+    public var address: String?
+    /**
+     * Why it can't be used now, in words.
+     */
+    public var problem: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: SearchServiceKind, name: String, 
+        /**
+         * A SearXNG's.
+         */address: String?, 
+        /**
+         * Why it can't be used now, in words.
+         */problem: String?) {
+        self.kind = kind
+        self.name = name
+        self.address = address
+        self.problem = problem
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WebSearchService: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWebSearchService: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WebSearchService {
+        return
+            try WebSearchService(
+                kind: FfiConverterTypeSearchServiceKind.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                address: FfiConverterOptionString.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WebSearchService, into buf: inout [UInt8]) {
+        FfiConverterTypeSearchServiceKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.address, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWebSearchService_lift(_ buf: RustBuffer) throws -> WebSearchService {
+    return try FfiConverterTypeWebSearchService.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWebSearchService_lower(_ value: WebSearchService) -> RustBuffer {
+    return FfiConverterTypeWebSearchService.lower(value)
+}
+
+
+/**
+ * The Web search group of a device's page.
+ */
+public struct WebSearchView: Equatable, Hashable {
+    /**
+     * `None` while none is set up.
+     */
+    public var service: WebSearchService?
+    /**
+     * The "Web access" setting: off means that nothing is searched.
+     */
+    public var webAccess: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `None` while none is set up.
+         */service: WebSearchService?, 
+        /**
+         * The "Web access" setting: off means that nothing is searched.
+         */webAccess: Bool) {
+        self.service = service
+        self.webAccess = webAccess
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WebSearchView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWebSearchView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WebSearchView {
+        return
+            try WebSearchView(
+                service: FfiConverterOptionTypeWebSearchService.read(from: &buf), 
+                webAccess: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WebSearchView, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeWebSearchService.write(value.service, into: &buf)
+        FfiConverterBool.write(value.webAccess, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWebSearchView_lift(_ buf: RustBuffer) throws -> WebSearchView {
+    return try FfiConverterTypeWebSearchView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWebSearchView_lower(_ value: WebSearchView) -> RustBuffer {
+    return FfiConverterTypeWebSearchView.lower(value)
 }
 
 
@@ -19458,6 +19964,86 @@ public func FfiConverterTypeReviewStage_lift(_ buf: RustBuffer) throws -> Review
 
 
 
+
+public enum SearchServiceKind: Equatable, Hashable {
+    
+    case searxng
+    case brave
+    case exa
+    case tavily
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SearchServiceKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchServiceKind: FfiConverterRustBuffer {
+    typealias SwiftType = SearchServiceKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchServiceKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .searxng
+        
+        case 2: return .brave
+        
+        case 3: return .exa
+        
+        case 4: return .tavily
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SearchServiceKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .searxng:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .brave:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .exa:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .tavily:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchServiceKind_lift(_ buf: RustBuffer) throws -> SearchServiceKind {
+    return try FfiConverterTypeSearchServiceKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSearchServiceKind_lower(_ value: SearchServiceKind) -> RustBuffer {
+    return FfiConverterTypeSearchServiceKind.lower(value)
+}
+
+
+
 /**
  * What a message does while a turn runs; without one, it starts a turn.
  */
@@ -22467,6 +23053,54 @@ fileprivate struct FfiConverterOptionTypeUsageWindow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeWebSearchService: FfiConverterRustBuffer {
+    typealias SwiftType = WebSearchService?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWebSearchService.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWebSearchService.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeWebSearchView: FfiConverterRustBuffer {
+    typealias SwiftType = WebSearchView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWebSearchView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWebSearchView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeWorkerCard: FfiConverterRustBuffer {
     typealias SwiftType = WorkerCard?
 
@@ -23903,6 +24537,31 @@ fileprivate struct FfiConverterSequenceTypeQueuedMessage: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSearchServiceChoice: FfiConverterRustBuffer {
+    typealias SwiftType = [SearchServiceChoice]
+
+    public static func write(_ value: [SearchServiceChoice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSearchServiceChoice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SearchServiceChoice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SearchServiceChoice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSearchServiceChoice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeServerModel: FfiConverterRustBuffer {
     typealias SwiftType = [ServerModel]
 
@@ -24597,6 +25256,13 @@ public func localModel(choice: String, servers: [ModelServerRow]?) -> LocalModel
     )
 })
 }
+public func searchServiceChoices() -> [SearchServiceChoice]  {
+    return try!  FfiConverterSequenceTypeSearchServiceChoice.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_search_service_choices(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -24617,6 +25283,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_local_model() != 61845) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_search_service_choices() != 1964) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents() != 22875) {
@@ -24679,6 +25348,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_usagelistener_on_patches() != 31747) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_websearchlistener_on_web_search() != 42425) {
+        return InitializationResult.apiChecksumMismatch
+    }
 
     uniffiCallbackInitActivityListener()
     uniffiCallbackInitAgentsListener()
@@ -24699,6 +25371,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitSettingsListener()
     uniffiCallbackInitTranscriptListener()
     uniffiCallbackInitUsageListener()
+    uniffiCallbackInitWebSearchListener()
     return InitializationResult.ok
 }()
 

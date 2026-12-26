@@ -57,6 +57,7 @@ pub mod turn_activity;
 mod turn_facts;
 pub mod turn_flow;
 pub mod usage;
+pub mod web_search;
 mod window;
 
 pub use crate::core::conversation::MessageTool;
@@ -146,6 +147,10 @@ pub use turn_flow::{
     UsageLimitOptions,
 };
 pub use usage::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
+pub use web_search::{
+    SearchServiceChoice, SearchServiceKind, WEB_SEARCH_SERVICE_TOOL, WebSearchInput,
+    WebSearchListener, WebSearchService, WebSearchView, search_service_choices,
+};
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

@@ -1475,8 +1475,15 @@ Agents read any public web page through one read-only gateway tool,
   CLI's own tools.
   Claude Code's instructions name the tool at each launch: without that it
   often tried `curl` first.
-- **"Web access" turns it off,** together with both CLIs' own web search:
-  the tool at once, the CLIs' from the next message. It is on by default,
+- **Searching (#515).** Chats on local models search with the one service the
+  user set up on that device: their own SearXNG, or Brave, Exa or Tavily with
+  their own key (D13). The key goes only to that service. Searches are judged
+  like ordinary pages: at once in Auto, a card in Ask. Its setting says what the
+  service does with them.
+  → [features/local-models.md](features/local-models.md), "Web access"
+- **"Web access" turns it off,** together with the search service and both
+  CLIs' own web search: Aitvaras's tools at once, the CLIs' from the next
+  message. It is on by default,
   User-only, and independent of the local-only switch (D4). The Auto reviewer
   never has web tools. It doesn't cover
   commands: the sandbox does, and a command that asks for another host

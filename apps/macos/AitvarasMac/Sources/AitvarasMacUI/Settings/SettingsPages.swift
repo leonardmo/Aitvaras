@@ -146,6 +146,7 @@ struct ThisMacPage: View {
             UpdateSection(updates: session.updates)
             AgentsGroup(session: session, place: .mac)
             ModelServersGroup(session: session, place: .mac)
+            WebSearchGroup(session: session, place: .mac)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
             RegistryGroups(model: session.settings, rows: rows)
             if let network {
@@ -155,6 +156,9 @@ struct ThisMacPage: View {
             }
             ActivityRetention(session: session, highlighted: session.settings.highlighted == SettingIds.activityClear)
         }
+        // Not on the Web search group: it is empty until this has answered,
+        // and SwiftUI doesn't call onAppear on an empty view.
+        .onAppear(perform: session.startWebSearch)
         .task(id: sources) {
             await reload()
             // The mesh takes a moment to bind another address or port.
@@ -375,6 +379,7 @@ struct DevicePage: View {
                 if details.mayUse {
                     AgentsGroup(session: session, place: .device(device.id))
                     ModelServersGroup(session: session, place: .device(device.id))
+                    WebSearchGroup(session: session, place: .device(device.id))
                 }
                 AccessGroup(session: session, place: .device(device.id), rows: details.access)
             }
