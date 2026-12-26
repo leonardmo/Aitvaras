@@ -1,0 +1,502 @@
+//! Subchats in the service (#595; chat.md, "Subchats"): the parent's cap on
+//! running chats, the report at the end of a turn, and questions the parent
+//! has first. What is stored is in [`aitvaras_store::subchats`].
+
+use aitvaras_agents::{FailureKind, Question};
+use aitvaras_model::conversation::Outcome;
+use aitvaras_store::subchats::{self, AskKind, Post};
+
+use super::*;
+use crate::bridge::edited_paths;
+
+/// How much of a subchat's answer its parent gets, in bytes.
+pub const ANSWER_LIMIT: usize = 8 * 1024;
+/// Changed files named in a report.
+const MAX_FILES: usize = 20;
+/// How much of a question or proposal the parent gets, in bytes.
+const ASK_LIMIT: usize = 8 * 1024;
+
+/// What the end of a turn says to the parent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TurnReport {
+    pub(super) outcome: Outcome,
+    pub(super) text: String,
+    /// The user started the turn, so the parent isn't woken.
+    pub(super) by_user: bool,
+}
+
+/// The report of a turn from its rows, however it ended.
+pub(super) fn turn_report(
+    rows: &[Row],
+    kind: AgentKind,
+    status: ChatStatus,
+    first_turn: bool,
+    took_ms: Option<u64>,
+) -> TurnReport {
+    let ended = rows.iter().rev().find_map(|row| match row {
+        Row::Marker(Marker::Stopped(outcome)) => Some(outcome),
+        _ => None,
+    });
+    let answer = rows.iter().rev().find_map(|row| match row {
+        Row::Assistant {
+            text,
+            commentary: false,
+            ..
+        } if !text.trim().is_empty() => Some(text.trim()),
+        _ => None,
+    });
+    let (outcome, mut text) = match ended {
+        Some(TurnOutcome::UsageLimit { resets_at }) => (
+            Outcome::UsageLimit,
+            match resets_at {
+                Some(at) => format!(
+                    "Reached a usage limit. It goes on by itself when the limit resets (Unix time {at})."
+                ),
+                None => "Reached a usage limit. It goes on by itself when the limit resets.".into(),
+            },
+        ),
+        Some(TurnOutcome::Failed(why)) => (
+            Outcome::Failed,
+            format!("The turn failed: {}.", reason(*why)),
+        ),
+        Some(TurnOutcome::Interrupted) => (Outcome::Stopped, String::new()),
+        Some(TurnOutcome::Completed) | None => match status {
+            ChatStatus::Failed => (Outcome::Failed, "The turn failed.".into()),
+            ChatStatus::Stopped => (Outcome::Stopped, String::new()),
+            _ => (Outcome::Finished, "The turn is done.".into()),
+        },
+    };
+    if let Some(ms) = took_ms.filter(|_| outcome == Outcome::Finished) {
+        text.push_str(&format!(" It took {} seconds.", ms / 1000));
+    }
+    let files: BTreeSet<&str> = rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Tool {
+                name,
+                input,
+                state: aitvaras_agents::transcript::ToolState::Succeeded,
+                ..
+            } => Some(edited_paths(kind, name, input)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if !files.is_empty() {
+        let mut named: Vec<String> = files
+            .iter()
+            .take(MAX_FILES)
+            .map(|file| cut(file, 200).to_owned())
+            .collect();
+        if files.len() > MAX_FILES {
+            named.push(format!("and {} more", files.len() - MAX_FILES));
+        }
+        text.push_str(&format!("\nChanged files: {}", named.join(", ")));
+    }
+    if let Some(answer) = answer.filter(|_| outcome != Outcome::Stopped) {
+        let shown = cut(answer, ANSWER_LIMIT);
+        text.push_str("\nAnswer:\n");
+        text.push_str(shown);
+        if shown.len() < answer.len() {
+            text.push_str(
+                "\n[Cut after 8 KB. aitvaras_read_project_chat with this chat's ID has the rest.]",
+            );
+        }
+    }
+    // The brief is the parent's, although it is stored as a message.
+    let opened_by_user = rows
+        .iter()
+        .find_map(|row| match row {
+            Row::User { .. } | Row::Marker(Marker::Notice(_)) => Some(true),
+            Row::Marker(Marker::Autonomous(_)) => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
+    TurnReport {
+        outcome,
+        text,
+        by_user: opened_by_user && !first_turn,
+    }
+}
+
+fn reason(why: FailureKind) -> &'static str {
+    match why {
+        FailureKind::SignedOut => "its agent is signed out",
+        FailureKind::Offline => "no network",
+        FailureKind::Provider => "the provider answered with an error",
+        FailureKind::ModelServer => "the local model's server didn't answer",
+        FailureKind::Crashed => "its agent process ended",
+        FailureKind::Protocol => "its agent sent something unreadable",
+        FailureKind::ApiKey => "its agent uses an API key",
+    }
+}
+
+/// The start of `text` of at most `limit` bytes.
+fn cut(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// The end of a turn as its chat's parent and its own subchats need it. In
+/// the write that ends the turn, so neither happens alone. Does nothing for a
+/// chat that is neither.
+pub(super) fn store_turn_end(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+    status: ChatStatus,
+    report: Option<&TurnReport>,
+) -> Result<(), StoreError> {
+    // What its agent asked ends with the turn.
+    subchats::close_asks(ctx, chat, Some(AskKind::Question))?;
+    if let Some(report) = report {
+        if report.outcome == Outcome::Stopped {
+            subchats::report_end(ctx, chat, Outcome::Stopped)?;
+        } else {
+            let wakes = !report.by_user && report.outcome != Outcome::UsageLimit;
+            subchats::report(ctx, chat, report.outcome, report.text.clone(), wakes)?;
+        }
+    }
+    // As a parent: what it read and didn't answer is the user's now.
+    subchats::pass_on_open(ctx, chat, status != ChatStatus::Idle)
+}
+
+fn question_text(questions: &[Question]) -> String {
+    let mut text = String::from("Its agent asks, and waits for the answer:");
+    for (index, question) in questions.iter().enumerate() {
+        text.push_str(&format!("\n{}. {}", index + 1, question.prompt));
+        for option in &question.options {
+            text.push_str(&format!("\n   - {}", option.label));
+        }
+    }
+    cut(&text, ASK_LIMIT).to_owned()
+}
+
+impl ChatService {
+    /// The chats under `parent` that run here follow what counts of it now,
+    /// from their next call on.
+    pub(super) async fn follow_children(&self, parent: ChatId) {
+        let children = self
+            .read(move |store| store.read(|conn| subchats::here(conn, parent)))
+            .await
+            .unwrap_or_default();
+        for child in children {
+            self.follow_parent(child).await;
+        }
+    }
+
+    /// The chat's calls go by what this device knows about its parent now.
+    pub async fn follow_parent(&self, child: ChatId) {
+        let session = lock(&self.sessions).get(&child).cloned();
+        let (Some(session), Ok(record)) = (session, self.record(child).await) else {
+            return;
+        };
+        self.follow_mode(&session, &record);
+    }
+
+    /// Whether a question or proposal of the chat goes to its parent first:
+    /// not to one that is archived, nor one whose text its own model may not
+    /// have.
+    async fn asks_parent(&self, session: &Session) -> bool {
+        let Ok(record) = self.record(session.chat).await else {
+            return false;
+        };
+        record.parent.is_some_and(|parent| {
+            !parent.state.archived
+                && (!parent.state.restricted || session.launched_local.load(Ordering::SeqCst))
+        })
+    }
+
+    /// Gives the agent's questions to the parent. `None`: the user has them.
+    pub(super) async fn ask_parent(
+        &self,
+        session: &Session,
+        questions: &[Question],
+    ) -> Option<Uuid> {
+        if !self.asks_parent(session).await {
+            return None;
+        }
+        let (chat, ask) = (session.chat, self.store.ids().new_uuid());
+        let text = question_text(questions);
+        let asked = self
+            .store
+            .write(move |ctx| subchats::ask(ctx, chat, ask, AskKind::Question, text))
+            .await;
+        matches!(asked, Ok(true)).then_some(ask)
+    }
+
+    /// The user has the question from now on: the parent passed it on, or
+    /// kept it too long. Does nothing once it is answered.
+    pub async fn ask_user(&self, chat: ChatId, ask: Uuid) -> Result<(), ChatError> {
+        let closed = self
+            .store
+            .write(move |ctx| {
+                let closed = subchats::close_ask(ctx, chat, ask)?;
+                if closed {
+                    // The parent can't answer it any more.
+                    subchats::post_up(ctx, chat, Post::Closed { ask })?;
+                }
+                Ok(closed)
+            })
+            .await?;
+        if closed {
+            self.question_waits(chat, ask).await;
+        }
+        Ok(())
+    }
+
+    /// The open question behind `ask` waits for the user.
+    async fn question_waits(&self, chat: ChatId, ask: Uuid) {
+        let session = lock(&self.sessions).get(&chat).cloned();
+        let Some(session) = session else { return };
+        let found = {
+            let mut live = lock(&session.live);
+            live.open_requests
+                .iter_mut()
+                .filter(|open| open.with_parent == Some(ask))
+                .map(|open| open.with_parent = None)
+                .count()
+                > 0
+        };
+        if !found {
+            return;
+        }
+        let _ = self
+            .store
+            .write(move |ctx| {
+                let waits = lock(&session.live).asks_the_user();
+                if waits
+                    && chats::get(ctx.conn(), chat)?
+                        .is_some_and(|record| record.status == ChatStatus::Running)
+                {
+                    chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)?;
+                }
+                Ok(())
+            })
+            .await;
+        self.store.announce(Change::Chat(chat));
+    }
+
+    /// The parent's answer to a question of the chat's agent. It is never the
+    /// user's: it says so, and allows nothing. False once somebody else
+    /// answered, or the user has the question.
+    pub async fn parent_answers(
+        &self,
+        chat: ChatId,
+        ask: Uuid,
+        answers: &[String],
+    ) -> Result<bool, ChatError> {
+        let session = lock(&self.sessions).get(&chat).cloned();
+        let open = session.as_ref().and_then(|session| {
+            lock(&session.live)
+                .open_requests
+                .iter()
+                .find(|open| open.with_parent == Some(ask))
+                .cloned()
+        });
+        let closed = self
+            .store
+            .write(move |ctx| subchats::close_ask(ctx, chat, ask))
+            .await?;
+        let (true, Some(session), Some(open)) = (closed, session, open) else {
+            return Ok(false);
+        };
+        let request = RequestId(open.id.clone());
+        let questions = {
+            let state = session.state.lock().await;
+            state
+                .transcript
+                .rows()
+                .iter()
+                .rev()
+                .find_map(|row| match row {
+                    Row::Card {
+                        request: id,
+                        kind: RequestKind::Questions { questions },
+                        ..
+                    } if *id == request => Some(questions.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
+        let said = |index: usize| {
+            answers
+                .get(index)
+                .or(answers.first().filter(|_| answers.len() == 1))
+                .map_or("No answer.", |text| cut(text, ASK_LIMIT))
+                .to_owned()
+        };
+        let map = questions
+            .iter()
+            .enumerate()
+            .map(|(index, question)| {
+                let text = format!(
+                    "From the parent chat's agent, not from the user: {}",
+                    said(index)
+                );
+                (question.id.clone(), vec![text])
+            })
+            .collect();
+        if let Err(error) = self.answer(chat, &open.id, Answer::Answers(map)).await {
+            // It couldn't be given: then it is the user's.
+            self.question_waits(chat, ask).await;
+            return Err(error);
+        }
+        let all: Vec<String> = (0..questions.len()).map(said).collect();
+        let _ = self
+            .notice(
+                chat,
+                &format!("Answered by the parent chat: {}", all.join(" / ")),
+            )
+            .await;
+        Ok(true)
+    }
+
+    /// Questions and proposals a parent kept too long go to the user.
+    pub(super) async fn pass_on_overdue(&self) {
+        let now = self.store.now_ms();
+        let overdue = self
+            .read(move |store| store.read(|conn| subchats::overdue(conn, now)))
+            .await
+            .unwrap_or_default();
+        for (chat, ask) in overdue {
+            let _ = self.ask_user(chat, ask).await;
+        }
+    }
+
+    pub(super) async fn next_overdue(&self) -> Option<u64> {
+        self.read(|store| store.read(subchats::next_overdue))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// The agent has been silent for long: its parent hears it once.
+    pub(super) async fn report_silent(&self, chat: ChatId, minutes: u64) {
+        let _ = self
+            .store
+            .write(move |ctx| {
+                let text = format!("Its agent gave no sign of life for {minutes} minutes.");
+                subchats::report(ctx, chat, Outcome::Silent, text, true)
+            })
+            .await;
+    }
+
+    /// Stops the chat and every subchat of it that runs here, and takes back
+    /// the starts no device has claimed.
+    pub async fn stop_all(self: &Arc<Self>, parent: ChatId) -> Result<(), ChatError> {
+        self.store
+            .write(move |ctx| aitvaras_store::workers::cancel_waiting(ctx, parent))
+            .await?;
+        let children = self
+            .read(move |store| store.read(|conn| subchats::here(conn, parent)))
+            .await?;
+        let mut result = self.stop(parent).await;
+        for child in children {
+            let stopped = self.stop(child).await;
+            result = result.and(stopped);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aitvaras_agents::transcript::ToolState;
+
+    fn user() -> Row {
+        Row::User {
+            input: InputId(Uuid::nil()),
+            text: "Go".into(),
+            accepted: true,
+            attachments: Vec::new(),
+            into_turn: false,
+        }
+    }
+
+    fn said(text: &str, commentary: bool) -> Row {
+        Row::Assistant {
+            item: "i".into(),
+            text: text.into(),
+            commentary,
+        }
+    }
+
+    fn report(rows: &[Row], first: bool) -> TurnReport {
+        turn_report(
+            rows,
+            AgentKind::Claude,
+            ChatStatus::Idle,
+            first,
+            Some(3_400),
+        )
+    }
+
+    #[test]
+    fn a_report_has_the_last_answer_the_files_and_the_time() {
+        let edit = Row::Tool {
+            call: "c".into(),
+            name: "Edit".into(),
+            input: serde_json::json!({"file_path": "/work/a.rs"}),
+            state: ToolState::Succeeded,
+            output: String::new(),
+            warnings: Vec::new(),
+            flagged: None,
+        };
+        let rows = [
+            user(),
+            said("Looking", true),
+            said("First", false),
+            edit,
+            said("All tests pass.", false),
+        ];
+        let report = report(&rows, true);
+        assert_eq!(report.outcome, Outcome::Finished);
+        assert_eq!(
+            report.text,
+            "The turn is done. It took 3 seconds.\nChanged files: /work/a.rs\n\
+             Answer:\nAll tests pass."
+        );
+        assert!(!report.by_user, "the brief is the parent's");
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_at_a_character_and_fits_a_message() {
+        let long = "ä".repeat(ANSWER_LIMIT);
+        let report = report(&[user(), said(&long, false)], false);
+        assert!(report.by_user);
+        assert!(report.text.contains("[Cut after 8 KB."));
+        assert!(report.text.len() < aitvaras_model::conversation::TOPIC_LIMIT);
+    }
+
+    #[test]
+    fn how_a_turn_ended_comes_from_its_last_stop() {
+        let ended = |outcome| {
+            let rows = [
+                Row::Marker(Marker::Autonomous(WakeReason::Conversation)),
+                said("Half", false),
+                Row::Marker(Marker::Stopped(outcome)),
+                Row::Marker(Marker::Notice("Later".into())),
+            ];
+            let report = report(&rows, false);
+            assert!(!report.by_user);
+            report
+        };
+        assert_eq!(
+            ended(TurnOutcome::Failed(FailureKind::Crashed)).text,
+            "The turn failed: its agent process ended.\nAnswer:\nHalf"
+        );
+        let limit = ended(TurnOutcome::UsageLimit {
+            resets_at: Some(12),
+        });
+        assert_eq!(limit.outcome, Outcome::UsageLimit);
+        assert!(limit.text.contains("(Unix time 12)"));
+        assert_eq!(ended(TurnOutcome::Interrupted).outcome, Outcome::Stopped);
+    }
+}

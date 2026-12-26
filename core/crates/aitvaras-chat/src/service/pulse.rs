@@ -197,7 +197,7 @@ impl ChatService {
 
     /// Compares the turn with what the chat shows, and tells the user when
     /// it stays stuck. It never stops a turn.
-    pub(super) fn check_pulse(&self, session: &Session, agent: &dyn Agent) {
+    pub(super) fn check_pulse(self: &Arc<Self>, session: &Session, agent: &dyn Agent) {
         let (now, after) = (Instant::now(), self.quiet_after());
         let busy = busy(&lock(&session.live));
         let (found, say) = {
@@ -243,12 +243,17 @@ impl ChatService {
         }
     }
 
-    fn say_stuck(&self, session: &Session, kind: StuckKind) {
+    fn say_stuck(self: &Arc<Self>, session: &Session, kind: StuckKind) {
         let (store, engine, chat) = (self.store.clone(), Arc::clone(&self.engine), session.chat);
         let minutes = self.quiet_after().as_secs() / 60;
         let body = kind
             .note(session.kind)
             .unwrap_or_else(|| format!("No sign of life for {minutes} minutes"));
+        if kind == StuckKind::Silent {
+            let service = Arc::clone(self);
+            self.runtime
+                .spawn(async move { service.report_silent(chat, minutes).await });
+        }
         self.runtime.spawn(async move {
             let read = move || store.read(|conn| chats::get(conn, chat));
             let Ok(Ok(Some(record))) = tokio::task::spawn_blocking(read).await else {

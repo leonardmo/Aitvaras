@@ -744,6 +744,11 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
     remember_mode(ctx, chat.project, &chat.agent, mode)
 }
 
+/// [`set_mode`] for this chat alone: the project doesn't remember it.
+pub fn set_own_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), StoreError> {
+    apply_mode(ctx, id, mode).map(drop)
+}
+
 /// The user chose Full access with its usual end, or (`open`) until they
 /// turn it off. In a chat already in Full access only its end changes:
 /// what it was chosen for, and whether Pi left the sandbox, stay.

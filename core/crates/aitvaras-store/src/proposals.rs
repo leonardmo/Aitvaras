@@ -875,7 +875,8 @@ fn stage_from(
         .as_deref()
         .ok_or(StoreError::Refused("No active turn."))?;
     let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
-    if !record.user_started {
+    // A subchat's reach the user through its parent (#595).
+    if !record.user_started && record.parent.is_none() {
         return Err(StoreError::Refused(
             "Only a chat the user started can propose configuration changes. Tell the user to \
              ask for it in one of theirs.",
@@ -966,7 +967,7 @@ fn stage_from(
                 }
                 if *target == project {
                     return Err(StoreError::Refused(
-                        "Use a worker for a new chat in this project.",
+                        "Use a subchat for a new chat in this project.",
                     ));
                 }
                 format!("chat:{target}")
@@ -1086,6 +1087,24 @@ fn stage_from(
         ],
     )?;
     ctx.changed(Change::Chat(chat));
+    if let Some(parent) = record.parent
+        && !parent.state.archived
+        && !(parent.state.restricted && !record.mark.restricted)
+    {
+        let mut text = String::from("Its agent proposes a change. Only the user can approve it:");
+        for change in &proposal.diff {
+            text.push_str(&format!(
+                "\n- {}: {} → {}",
+                change.label, change.before, change.after
+            ));
+        }
+        let mut end = text.len().min(8 * 1024);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        crate::subchats::ask(ctx, chat, id, crate::subchats::AskKind::Proposal, text)?;
+    }
     // The chat list says whether one waits.
     ctx.changed(Change::Chats);
     Ok(id)
@@ -1187,6 +1206,19 @@ pub fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreErro
     )?)
 }
 
+/// [`has_unresolved`] without what a parent chat still has.
+pub fn needs_user(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}) \
+             AND NOT EXISTS (SELECT 1 FROM subchat_asks a WHERE a.chat = p.chat \
+             AND a.until_ms IS NOT NULL AND lower(hex(a.ask)) = replace(p.id, '-', '')))"
+        ),
+        [chat.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn get(conn: &Connection, id: Uuid) -> Result<Option<Proposal>, StoreError> {
     let text: Option<String> = conn
         .query_row(
@@ -1255,8 +1287,32 @@ pub fn decide(
         proposal.status = Status::Rejected;
         Decision::Rejected
     };
+    if let Some(chat) = proposal.provenance.chat
+        && proposal.status != Status::Pending
+        && crate::subchats::close_ask(ctx, chat, id)?
+    {
+        // The user was faster than the parent.
+        crate::subchats::post_up(ctx, chat, crate::subchats::Post::Closed { ask: id })?;
+    }
     save(ctx, &proposal)?;
     Ok(result)
+}
+
+/// A subchat's parent turned the proposal down. Approving is only the
+/// user's (D16), so there is no other word it can have. False once the user
+/// has it or decided.
+pub fn decline(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    if !crate::subchats::close_ask(ctx, chat, id)? {
+        return Ok(false);
+    }
+    let Some(mut proposal) = get(ctx.conn(), id)?.filter(|proposal| {
+        proposal.status == Status::Pending && proposal.provenance.chat == Some(chat)
+    }) else {
+        return Ok(false);
+    };
+    proposal.status = Status::Rejected;
+    save(ctx, &proposal)?;
+    Ok(true)
 }
 
 pub fn allow_again(ctx: &mut WriteCtx<'_>, id: Uuid, revision: u32) -> Result<(), StoreError> {

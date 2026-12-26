@@ -309,6 +309,7 @@ fn message(s: &Setup, source: ChatId, chat: ChatId, permission: String) -> Messa
             text: "the blood results".into(),
             reply_to: None,
             wake_on_receipt: false,
+            topic: None,
         },
         permission,
         status: Status::Delivered,

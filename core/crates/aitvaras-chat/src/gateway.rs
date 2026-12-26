@@ -54,6 +54,8 @@ pub struct ChatLaunch {
     pub stopped: CancellationToken,
     /// Whether its text may go to a cloud model.
     pub mark: Mark,
+    /// It stands under another chat, so it gets no tool to start subchats.
+    pub subchat: bool,
 }
 
 /// The gateway as chats use it.
@@ -123,6 +125,7 @@ fn context(spec: &LaunchSpec, kind: AgentKind, launch: &ChatLaunch) -> LaunchCon
         launch.state.clone(),
     )
     .with_title_input(launch.title_input.clone())
+    .with_parent(launch.subchat)
     .with_reviewer(launch.reviewer.clone())
     // Pi has no reviewer, and D30's fallback knows only commands.
     .with_server_changes_asking(kind == AgentKind::Pi)
@@ -167,6 +170,7 @@ mod tests {
             stopped: CancellationToken::new(),
             edit_hook: None,
             mark: Default::default(),
+            subchat: false,
         };
         let spec = LaunchSpec::new("/", launch::Profile::default_home("default"));
         for (kind, asks) in [

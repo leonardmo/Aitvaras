@@ -194,6 +194,8 @@ pub struct Engine {
     /// it is off. Locked only while `waiters` is, so a call either sees the
     /// user's new choice or is there to be released by it.
     full_access: Mutex<HashMap<ChatId, Option<FullAccess>>>,
+    /// Subchats' most from a time on ([`Engine::set_limit`]).
+    limits: Mutex<HashMap<ChatId, (u64, Mode)>>,
 }
 
 impl fmt::Debug for Engine {
@@ -217,6 +219,7 @@ impl Engine {
             waiters: Arc::new(Mutex::new(HashMap::new())),
             stops: Stops::default(),
             full_access: Mutex::default(),
+            limits: Mutex::default(),
         })
     }
 
@@ -245,6 +248,35 @@ impl Engine {
             if let Some(waiter) = waiters.remove(&id) {
                 let _ = waiter.answer.send(Decision::FullAccess);
             }
+        }
+    }
+
+    /// From the time in `limit` on, the calls of the subchat `chat` count at
+    /// most as made in its mode: the parent's Full access ends then, also
+    /// while nothing here is told (#595).
+    pub fn set_limit(&self, chat: ChatId, limit: Option<(u64, Mode)>) {
+        let mut limits = self
+            .limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match limit {
+            Some(limit) => limits.insert(chat, limit),
+            None => limits.remove(&chat),
+        };
+    }
+
+    /// `mode` as the chat's limit leaves it.
+    fn limited(&self, chat: Option<ChatId>, mode: Mode) -> Mode {
+        let limits = self
+            .limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match chat.and_then(|chat| limits.get(&chat)) {
+            Some((from, Mode::Ask)) if self.store.now_ms() >= *from => Mode::Ask,
+            Some((from, _)) if self.store.now_ms() >= *from && mode == Mode::FullAccess => {
+                Mode::Auto
+            }
+            _ => mode,
         }
     }
 
@@ -301,6 +333,10 @@ impl Engine {
                 released_in: chat.filter(|_| !asks_in_full_access),
             },
         );
+        let limited = self.limited(chat, mode);
+        if limited != mode {
+            return (limited, true);
+        }
         match known {
             Some(access) if self.holds(access) => (Mode::FullAccess, false),
             Some(_) if mode == Mode::FullAccess => (Mode::Ask, true),

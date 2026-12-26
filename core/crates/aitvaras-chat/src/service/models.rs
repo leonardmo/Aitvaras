@@ -162,7 +162,7 @@ impl ChatService {
         self.read_models(&backend.into(), force, true).await
     }
 
-    /// Before dispatching a worker, require an answer from the target
+    /// Before starting a subchat, require an answer from the target
     /// CLI. A cached list can describe a model that was withdrawn.
     pub async fn verify_worker_models(
         &self,
@@ -206,9 +206,9 @@ impl ChatService {
                     .await?;
                 Ok(models)
             }
-            Err(_) if !allow_cached => {
-                Err(ChatError::Invalid("Cannot verify worker models.".into()))
-            }
+            Err(_) if !allow_cached => Err(ChatError::Invalid(
+                "Cannot check the models for this subchat.".into(),
+            )),
             // The last list stays; the chip offers it until a read works.
             Err(_) => Ok(stored
                 .and_then(|stored| serde_json::from_str(&stored.models).ok())
@@ -256,11 +256,15 @@ impl ChatService {
         }
         if !record.user_started
             || self
-                .read(move |store| store.read(|c| aitvaras_store::workers::started(c, chat)))
+                .read(move |store| {
+                    store.read(|c| {
+                        aitvaras_store::subchats::parent(c, chat).map(|parent| parent.is_some())
+                    })
+                })
                 .await?
         {
             return Err(ChatError::Invalid(
-                "Choose a replacement model for this worker before sending.".into(),
+                "Choose a replacement model for this subchat before sending.".into(),
             ));
         }
         let (model, effort) = pin_default(kind, &models, "", &record.effort);
