@@ -81,17 +81,19 @@ const chatRow = (id, { dim = false, doing, time } = {}) => {
   const c = samples[id];
   return `<button class="ph-row ${c.state === 'needs' && !dim ? 'needs-row' : ''} ${dim ? 'is-away' : ''}" data-ph="open:${id}" data-menu="${id}">${glyph(c.glyph, dim ? null : c.state)}<span class="ph-text"><b>${c.title}</b><span>${doing ?? c.doing}</span></span>${dim ? ic('copy', 14, 'dim') : ''}<span class="ph-time num">${time ?? c.time}</span></button>`;
 };
-const folder = (name, rows, { open = true, state = null, more = false } = {}) => `<section class="ph-folder" data-open="${open}"><div class="ph-folder-head"><button class="ph-fold" data-ph="fold" aria-expanded="${open}">${ic('chevronRight', 18, 'chev')}${ic('folder', 19)}<b>${name}</b></button>${state ? `<span class="agg">${d.badgeHtml(state)}</span>` : ''}<button class="ph-plus" data-ph="new:${name}" title="New chat in ${name}" aria-label="New chat in ${name}">${ic('plus', 19)}</button></div>
+const count = (running, waiting) => running + waiting ? `<span class="active-count num ${waiting ? 'waits' : ''}" title="${[waiting && `${waiting} waiting`, running && `${running} running`].filter(Boolean).join(', ')}">${running + waiting}</span>` : '';
+// A project's box, as in the Mac's sidebar.
+const folder = (name, symbol, rows, { open = true, running = 0, waiting = 0, ended = null, more = false } = {}) => `<section class="ph-folder" data-open="${open}"><div class="ph-folder-head"><button class="ph-fold" data-ph="fold" aria-expanded="${open}">${ic(symbol)}<b>${name}</b>${count(running, waiting)}</button>${ended ? `<span class="agg">${d.badgeHtml(ended)}</span>` : ''}<button class="ph-plus" data-ph="new:${name}" title="New chat in ${name}" aria-label="New chat in ${name}">${ic('plus', 19)}</button>${ic('chevronRight', 18, 'chev')}</div>
     ${rows.length ? `<div class="ph-rows"><div>${rows.join('')}${more ? '<button class="ph-more">Show more</button>' : ''}</div></div>` : ''}</section>`;
 // The general chat, first in the list as on the Mac's sidebar.
 const aiRow = (waiting = 2) => `<button class="ph-row ph-ai" data-ph="aitvaras">${ember(28)}<span class="ph-text"><b>Aitvaras</b><span>${waiting ? 'What’s left on the garden plan?' : 'One chat for everything'}</span></span>${waiting ? `<span class="wait-count num" title="${waiting} waiting for you">${waiting}</span>` : ''}</button>`;
 const homeActions = () => round('search', 'Search', 'search');
 const chatsPlace = (body, waiting) => place('chats', 'Chats', `${aiRow(waiting)}${body ?? `
-    ${folder('Website', [chatRow('sync'), chatRow('notes'), chatRow('branch')], { more: true })}
-    ${folder('Garden planner', [chatRow('week'), chatRow('chart'), chatRow('script')])}
-    ${folder('Recipes app', [chatRow('branch', { doing: 'Home server', time: '5 d' })], { open: false, state: 'needs' })}
-    ${folder('Travel 2027', [], { open: false })}
-    <button class="ph-new-project" data-ph="sheet:project">${ic('folderPlus', 19)}New project</button>`}`, { actions: homeActions() });
+    ${folder('Website', 'globe', [chatRow('sync'), chatRow('notes'), chatRow('branch')], { more: true, running: 1, waiting: 1 })}
+    ${folder('Garden planner', 'home', [chatRow('week'), chatRow('chart'), chatRow('script')])}
+    ${folder('Recipes app', 'food', [chatRow('branch', { doing: 'Home server', time: '5 d' })], { open: false, waiting: 1 })}
+    ${folder('Travel 2027', 'trip', [], { open: false })}
+    <button class="ph-new-project" data-ph="sheet:project">${ic('folderPlus')}New project</button>`}`, { actions: homeActions() });
 
 const setting = (label, hint = '', control = '', { lead = '', cls = '', act = '' } = {}) => `<${act ? 'button' : 'div'} class="setting ${cls}" ${act ? `data-ph="${act}"` : ''}>${lead}<span class="text">${label}${hint ? `<span class="hint">${hint}</span>` : ''}</span>${control}</${act ? 'button' : 'div'}>`;
 const group = (title, ...rows) => `${title ? `<div class="group-title">${title}</div>` : ''}<div class="group">${rows.join('')}</div>`;
@@ -249,7 +251,7 @@ export function addPhone(helpers) {
 
   section('phone-home', 'Chats', 'The sidebar as the first screen. A row says what the chat is doing, so most of the time you don’t need to open it.', () => set(
     () => home({ caption: 'Chats', note: 'States, colors and the amber row are the sidebar’s' }),
-    () => home({ caption: 'A device is away', note: 'Its chats stay readable as copies, and dim', waiting: 0, body: `<button class="ph-notice">${ic('cloud', 18)}<span>Mac is offline since 8:15</span></button>${folder('Website', [chatRow('sync'), chatRow('notes', { dim: true, doing: 'Copy from Mac', time: '2 h' }), chatRow('branch', { dim: true, doing: 'Copy from Mac' })])}${folder('Garden planner', [chatRow('week'), chatRow('script', { dim: true, doing: 'Copy from Mac', time: '5 h' })])}` }),
+    () => home({ caption: 'A device is away', note: 'Its chats stay readable as copies', waiting: 0, body: `<button class="ph-notice">${ic('cloud', 18)}<span>Mac is offline since 8:15</span></button>${folder('Website', 'globe', [chatRow('sync'), chatRow('notes', { dim: true, doing: 'Copy from Mac', time: '2 h' }), chatRow('branch', { dim: true, doing: 'Copy from Mac' })], { running: 1 })}${folder('Garden planner', 'home', [chatRow('week'), chatRow('script', { dim: true, doing: 'Copy from Mac', time: '5 h' })])}` }),
     () => phone(`<div class="ph-place" data-place="chats"><div class="ph-hits"><div class="group-title">Chats</div>${chatRow('sync')}<div class="group-title">Messages</div>${[['bug', 'Fix flaky sync test', 'On slow runners the <mark>merge</mark> takes longer, so…', '14:02'], ['branch', 'Branch cleanup', 'Delete the branches that are <mark>merge</mark>d into main?', 'Sun'], ['terminal', 'Migrate build script', '…waits for the <mark>merge</mark> queue before it…', 'Dec 12']].map(([g, t, x, w]) => `<button class="ph-row">${glyph(g)}<span class="ph-text"><b>${t}</b><span>${x}</span></span><span class="ph-time num">${w}</span></button>`).join('')}</div></div>${dock({ search: 'merge<i class="ph-caret"></i>' })}${keyboard()}`, { caption: 'Search', note: 'The bar becomes the field, at your thumb', attrs: 'data-view="find" data-place="chats" data-keys' }),
     () => home({ caption: 'No chats yet', waiting: 0, body: `<div class="ph-empty"><h2>No chats yet</h2><p>Press the dragon to start one, or start it on your Mac. It shows up on both.</p></div>` })));
 
@@ -317,7 +319,7 @@ export function addPhone(helpers) {
     () => phone(`<div class="ph-lock is-shade">${note('Draft release notes', 'Wants to run npm run build', 'now', 'is-needs')}${note('Plan the week', 'Finished', '14 min')}${note('Usage chart for the dashboard', 'Failed: the data file is empty', '1 h')}</div>`, { caption: 'Unlocked', cls: 'is-wall', status: true })));
 
   section('phone-rules', 'Big text and no blur', 'At 200% text everything wraps and nothing is cut off; the bar keeps its icons. Where Android can’t blur (battery saver), glass becomes a solid surface of the same shape.', () => set(
-    () => home({ caption: 'Text at 200%', cls: 'is-big', body: `${folder('Website', [chatRow('sync'), chatRow('notes')])}` }),
+    () => home({ caption: 'Text at 200%', cls: 'is-big', body: `${folder('Website', 'globe', [chatRow('sync'), chatRow('notes')], { running: 1, waiting: 1 })}` }),
     () => start('aitvaras', { caption: 'Start page at 200%', cls: 'is-big' }),
     () => chat(samples.notes, askRun, { caption: 'Card at 200%', cls: 'is-big' }),
     () => chat(samples.sync, bodies.sync(), { caption: 'Without blur', cls: 'is-solid', attrs: 'data-running' })));

@@ -51,11 +51,15 @@
 .ph-screen.is-live[data-view="chat"] .ph-place { transform: translateX(-84px); }
 .ph-title { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 var(--space-sm); margin-bottom: var(--space-s); }
 .ph-brand { display: grid; }
-.ph-folder { margin-bottom: var(--space-s); }
-.ph-folder-head { display: flex; align-items: center; height: 48px; }
+/* A project's box; its rows' corners sit inside its own. Names start at 36, the chats' glyphs below them. */
+.ph-folder, .ph-new-project, .ph-notice { background: var(--color-surface-sidebar-box) !important; border-radius: calc(var(--radius-lg) + var(--space-xs)) !important; }
+.ph-folder { margin-bottom: var(--space-sm); padding: var(--space-xs); }
+.ph-folder-head { display: flex; align-items: center; height: 48px; padding-right: 12px; }
+.ph-folder .active-count { flex: none; min-width: 20px; height: 20px; padding: 0 6px; }
+.ph-folder .active-count:not(.waits) { color: var(--color-text-secondary); }
 .ph-fold { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 var(--space-sm) !important; border-radius: var(--radius-lg); }
 .ph-fold b { font-size: 16px; font-weight: var(--font-weight-semibold); }
-.ph-fold .chev { color: var(--color-text-secondary); transition: transform var(--move); }
+.ph-folder-head .chev { flex: none; color: var(--color-text-secondary); transition: transform var(--move); }
 .ph-folder[data-open="true"] .chev { transform: rotate(90deg); }
 .ph-folder .agg { display: grid; opacity: 0; transition: opacity var(--fade); }
 .ph-folder[data-open="false"] .agg { opacity: 1; }
@@ -67,11 +71,12 @@
 .ph-row { position: relative; width: 100%; min-height: var(--layout-row-height-touch); flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 14px 8px 12px !important; border-radius: var(--radius-lg); overflow: hidden; user-select: none; }
 .ph-row .glyph, .ph-menu-head .glyph { --badge-ring: transparent; }
 .ph-screen .needs-row .ph-text > span, .ph-screen .needs-row .ph-time { color: var(--color-text-on-needs-you); }
-.ph-row.is-away .glyph, .ph-row.is-away b { opacity: .6; }
+.ph-row.is-away .glyph { opacity: .6; }
 .ph-screen .ph-row.needs-row { background-color: transparent; background-image: var(--grain), linear-gradient(100deg in oklab, var(--color-state-needs-you-row), var(--color-state-needs-you-row-end), var(--color-state-needs-you-row)); background-size: 128px 128px, 200% 100%; background-repeat: repeat, repeat-x; }
-.ph-more, .ph-new-project { height: 44px; padding: 0 12px 0 52px !important; font-size: var(--text-footnote) !important; color: var(--color-text-secondary) !important; }
-.ph-new-project { width: 100%; display: flex; align-items: center; gap: 8px; padding-left: 34px !important; font-size: var(--text-body) !important; }
-.ph-notice { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: var(--space-s); padding: 0 14px !important; border-radius: var(--radius-lg); background: var(--color-fill-secondary) !important; }
+.ph-folder .ph-row { padding-left: 32px !important; }
+.ph-more, .ph-new-project { height: 48px; padding: 0 12px 0 36px !important; font-size: var(--text-footnote) !important; color: var(--color-text-secondary) !important; }
+.ph-new-project { width: 100%; display: flex; align-items: center; gap: 8px; padding-left: 12px !important; font-size: 16px !important; }
+.ph-notice { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: var(--space-sm); padding: 0 14px !important; }
 .ph-notice .icon { color: var(--color-text-secondary); }
 .ph-empty { height: 520px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 0 32px; }
 .ph-empty p, .ph-hero p { margin: 0; color: var(--color-text-secondary); text-wrap: balance; }

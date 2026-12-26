@@ -4,6 +4,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,8 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,19 +31,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.aitvaras.android.R
@@ -50,19 +52,20 @@ import app.aitvaras.android.device.localNetworkAllowed
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.ActiveCount
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.ChatGlyph
+import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.EmptyState
 import app.aitvaras.android.ui.IconAction
-import app.aitvaras.android.ui.MenuRow
 import app.aitvaras.android.ui.Motion
 import app.aitvaras.android.ui.PlacePage
-import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.needsYouRow
@@ -79,7 +82,7 @@ fun ChatsScreen(session: Session) {
     var closed by rememberSaveable { mutableStateOf(listOf<String>()) }
     var everything by rememberSaveable { mutableStateOf(listOf<String>()) }
     var menu by remember { mutableStateOf<ChatOnDevice?>(null) }
-    var projectMenu by remember { mutableStateOf<ChatFolder?>(null) }
+    var projectMenu by remember { mutableStateOf<String?>(null) }
     val notices = notices(session)
     val nothing = session.devices.all { it.chats.hasLoaded || !it.isOnline } && folders.size <= 1 && folders.all { it.chats.isEmpty() }
     fun toggled(list: List<String>, id: String) = if (id in list) list - id else list + id
@@ -89,70 +92,82 @@ fun ChatsScreen(session: Session) {
             EmptyState("No chats yet", "Press the dragon to start one, or start it on your Mac. It shows up on both.", Modifier.animateItem())
         } else for (folder in folders) {
             val open = folder.id !in closed
+            val rows = if (!open) emptyList() else if (folder.id in everything) folder.chats else folder.recent
+            val more = open && folder.recent.size < folder.chats.size
             item(key = "project ${folder.id}") {
-                FolderRow(folder, open, Modifier.animateItem(), { session.startNewChat(folder.id) }, { projectMenu = folder }) { closed = toggled(closed, folder.id) }
+                FolderRow(folder, open, Modifier.animateItem().boxSlice(first = true, last = rows.isEmpty()), { session.startNewChat(folder.id) }, { projectMenu = folder.id }) {
+                    closed = toggled(closed, folder.id)
+                }
             }
-            if (open) rows(session, folder, folder.id in everything, { menu = it }) { everything = toggled(everything, folder.id) }
-            item(key = "end ${folder.id}") { Spacer(Modifier.height(T.Space.s)) }
+            itemsIndexed(rows, key = { _, it -> "chat ${it.device} ${it.chat.id}" }) { index, row ->
+                ChatRow(
+                    row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more), start = CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                ) { session.open(row) }
+            }
+            if (more) item(key = "more ${folder.id}") {
+                val all = folder.id in everything
+                Box(
+                    Modifier.animateItem().boxSlice(last = true).fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button) { everything = toggled(everything, folder.id) }
+                        .heightIn(min = T.Control.touch).padding(start = NAME_INDENT, end = T.Space.md),
+                    contentAlignment = Alignment.CenterStart,
+                ) { Text(if (all) "Show less" else "Show more", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
+            }
+            item(key = "end ${folder.id}") { Spacer(Modifier.height(T.Space.sm)) }
         }
         item(key = "new project") {
             Row(
-                Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button) { session.projectActions.startNew() }
-                    .heightIn(min = T.Control.touch).padding(start = 34.dp, end = T.Space.md),
+                Modifier.animateItem().boxSlice(first = true, last = true).fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button) { session.projectActions.startNew() }
+                    .heightIn(min = T.Control.touch).padding(horizontal = T.Space.sm),
                 horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Symbol(R.drawable.sym_create_new_folder, tint = T.Color.Text.secondary(), size = 19.dp)
-                Text("New project", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+                Symbol(R.drawable.sym_create_new_folder, tint = T.Color.Text.secondary())
+                Text("New project", color = T.Color.Text.secondary(), style = TypeRole.Row.style())
             }
         }
     }
-    projectMenu?.takeIf { it.id.isNotEmpty() }?.let { folder ->
-        Sheet(folder.name, { projectMenu = null }) {
-            MenuRow("New chat", R.drawable.sym_edit_square) {
-                projectMenu = null
-                session.startNewChat(folder.id)
-            }
-            MenuRow("Project settings", R.drawable.sym_settings) {
-                projectMenu = null
-                session.projectActions.open(folder.id)
-            }
-        }
-    }
+    session.projects.rows.firstOrNull { it.id == projectMenu }?.let { ProjectMenu(session, it) { projectMenu = null } }
     menu?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
 }
 
-private fun LazyListScope.rows(session: Session, folder: ChatFolder, all: Boolean, menu: (ChatOnDevice) -> Unit, toggle: () -> Unit) {
-    items(if (all) folder.chats else folder.recent, key = { "chat ${it.device} ${it.chat.id}" }) { row ->
-        ChatRow(row, Modifier.animateItem().padding(bottom = T.Space.xxs), menu = if (row.copy) null else ({ menu(row) })) { session.open(row) }
-    }
-    if (folder.recent.size < folder.chats.size) item(key = "more ${folder.id}") {
-        Box(
-            Modifier.animateItem().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button, onClick = toggle).heightIn(min = T.Control.touch)
-                .padding(start = 52.dp, end = T.Space.md),
-            contentAlignment = Alignment.CenterStart,
-        ) { Text(if (all) "Show less" else "Show more", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
-    }
+/** Where a project's name starts, and below it its chats' glyphs, which stand in a wider frame than its icon. */
+private val NAME_INDENT = T.Space.sm + 20.dp + T.Space.sm
+private val CHAT_INDENT = NAME_INDENT - 4.dp
+
+/** A row's part of its project's box (shell-and-sidebar.md, "Projects as boxes"). The corners follow those of the rows inside. */
+@Composable
+private fun Modifier.boxSlice(first: Boolean = false, last: Boolean = false): Modifier {
+    val inset = T.Space.xs
+    val round = T.Radius.lg + inset
+    val top = if (first) round else 0.dp
+    val bottom by animateDpAsState(if (last) round else 0.dp, Motion.fade(), label = "corner")
+    return background(T.Color.Surface.sidebarBox(), RoundedCornerShape(top, top, bottom, bottom))
+        .padding(start = inset, end = inset, top = if (first) inset else 0.dp, bottom = if (last) inset else T.Space.xxs)
 }
 
 @Composable
-private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, new: () -> Unit, menu: () -> Unit, toggle: () -> Unit) =
-    Row(modifier.fillMaxWidth().heightIn(min = T.Control.touch), verticalAlignment = Alignment.CenterVertically) {
-        val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
-        Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(T.Radius.lg)).combinedClickable(role = Role.Button, onLongClickLabel = "Project menu", onLongClick = menu, onClick = toggle)
-                .semantics { stateDescription = if (open) "Open" else "Closed" }.heightIn(min = T.Control.touch).padding(horizontal = T.Space.sm),
-            horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Symbol(R.drawable.sym_chevron_right, Modifier.rotate(turn), tint = T.Color.Text.secondary(), size = 18.dp)
-            Symbol(R.drawable.sym_folder, size = 19.dp)
+private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, new: () -> Unit, menu: () -> Unit, toggle: () -> Unit) {
+    val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
+    val filed = folder.id.isNotEmpty()
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg))
+            .combinedClickable(role = Role.Button, onLongClickLabel = if (filed) "Project menu" else null, onLongClick = if (filed) menu else null, onClick = toggle)
+            .semantics { stateDescription = if (open) "Open" else "Closed" }.heightIn(min = T.Control.touch).padding(start = T.Space.sm, end = T.Space.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+            Symbol(folder.glyph.drawable)
             Text(
-                folder.name, Modifier.weight(1f), color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                folder.name, Modifier.weight(1f, fill = false), color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = TypeRole.Row.style(T.FontWeight.semibold),
             )
-            if (!open) folder.loudest?.let { StateDot(it) }
+            ActiveCount(folder.running, folder.waiting)
         }
-        if (folder.id.isNotEmpty()) IconAction(R.drawable.sym_add, "New chat in ${folder.name}", tint = T.Color.Text.secondary(), size = 19.dp, onClick = new)
+        if (!open) folder.ended?.let { StateDot(it, Modifier.padding(start = T.Space.sm)) }
+        if (filed) IconAction(R.drawable.sym_add, "New chat in ${folder.name}", tint = T.Color.Text.secondary(), size = 19.dp, onClick = new)
+        else Spacer(Modifier.width(T.Space.sm))
+        Symbol(R.drawable.sym_chevron_right, Modifier.rotate(turn), tint = T.Color.Text.secondary(), size = 18.dp)
     }
+}
 
 /** What the chat is doing, in words, until the core's list says more. */
 val ChatOnDevice.line: String
@@ -160,38 +175,40 @@ val ChatOnDevice.line: String
         copy -> "Copy from $deviceName"
         notAllowed -> "$deviceName doesn't allow this phone"
         !online -> "$deviceName is offline"
-        else -> when (chat.state) {
-            ChatState.RUNNING -> "Running on $deviceName"
-            ChatState.NEEDS_YOU -> "Needs you on $deviceName"
-            ChatState.FINISHED -> "Finished on $deviceName"
-            ChatState.FAILED -> "Failed on $deviceName"
-            ChatState.STOPPED -> "Stopped on $deviceName"
-            ChatState.MOVING -> "Moving from $deviceName"
-            ChatState.SEEN -> deviceName
+        chat.state == ChatState.MOVING -> "Moving from $deviceName"
+        else -> when (chat.dot) {
+            DotState.Running -> "Running on $deviceName"
+            DotState.Stuck -> "Not responding on $deviceName"
+            DotState.NeedsYou -> "Needs you on $deviceName"
+            DotState.Finished -> "Finished on $deviceName"
+            DotState.Failed -> "Failed on $deviceName"
+            DotState.Stopped -> "Stopped on $deviceName"
+            DotState.Seen -> deviceName
         }
     }
 
-/** One chat: its glyph with the state, title, one line, and how long ago (android.md, "Chats"). A [plain] one, a message's hit, has no state. */
+/** One chat: its glyph with the state, title, one line, and how long ago (android.md, "Chats"). A [plain] one, a message's hit, has no state. Titles keep full contrast in every state; only the glyph of a copy dims. */
 @Composable
 fun ChatRow(
-    row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, menu: (() -> Unit)? = null, onClick: () -> Unit,
+    row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, start: Dp = T.Space.md,
+    menu: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     // Large text needs the room; nothing is cut then.
     val lines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1
-    val away = row.copy || !row.online
-    val needs = row.chat.state == ChatState.NEEDS_YOU && !away && !plain
+    val away = !row.isLive
+    val needs = row.chat.dot == DotState.NeedsYou && !away && !plain
     val radius = T.Radius.lg
     val quiet = if (needs) T.Color.Text.onNeedsYou() else T.Color.Text.secondary()
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(radius)).then(if (needs) Modifier.needsYouRow(radius) else Modifier)
             .combinedClickable(role = Role.Button, onLongClickLabel = if (menu == null) null else "Chat menu", onLongClick = menu, onClick = onClick)
-            .heightIn(min = T.Layout.rowHeightTouch).padding(start = T.Space.md, end = 14.dp, top = T.Space.sm, bottom = T.Space.sm),
+            .heightIn(min = T.Layout.rowHeightTouch).padding(start = start, end = T.Space.md, top = T.Space.sm, bottom = T.Space.sm),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatGlyph(AitvarasGlyph.of(row.chat.glyph).drawable, if (plain) ChatState.SEEN else row.chat.state, dim = away)
+        ChatGlyph(AitvarasGlyph.of(row.chat.glyph).drawable, if (plain) DotState.Seen else row.chat.dot, dim = away)
         Column(Modifier.weight(1f)) {
             Text(
-                row.chat.title, Modifier.alpha(if (away) 0.6f else 1f), color = T.Color.Text.primary(), maxLines = lines, overflow = TextOverflow.Ellipsis,
+                row.chat.title, color = T.Color.Text.primary(), maxLines = lines, overflow = TextOverflow.Ellipsis,
                 style = TypeRole.Row.style(if (row.chat.unseen && !plain) T.FontWeight.semibold else T.FontWeight.medium),
             )
             Text(line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
@@ -220,23 +237,22 @@ private fun notices(session: Session): List<Notice> {
                 allowed = activity.localNetworkAllowed()
             }
         }) else for (device in session.devices) {
-            val text = device.trouble ?: continue
+            val text = device.trouble(copies = session.allChats.any { it.copy && it.device == device.id }) ?: continue
             add(Notice("device ${device.id}", R.drawable.sym_cloud, text, null) { session.showDevice(device) })
         }
     }
 }
 
 /** Only of a device whose chats are in the list: that another phone is off says nothing. */
-private val PairedDevice.trouble
-    get() = when (row.link) {
-        DeviceLink.OFFLINE -> "${row.name} is offline".takeIf { chats.rows.isNotEmpty() || row.hasScreen == false }
-        DeviceLink.UPDATE_NEEDED -> "${row.name} needs an update"
-        else -> null
-    }
+private fun PairedDevice.trouble(copies: Boolean) = when (row.link) {
+    DeviceLink.OFFLINE -> (if (row.syncsThrough == null) "${row.name} is offline" else "Can't reach ${row.name}").takeIf { copies || chats.rows.isNotEmpty() || row.hasScreen == false }
+    DeviceLink.UPDATE_NEEDED -> "${row.name} needs an update"
+    else -> null
+}
 
 @Composable
 private fun NoticeRow(notice: Notice) = Row(
-    Modifier.padding(bottom = T.Space.s).fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).background(T.Color.Fill.secondary())
+    Modifier.padding(bottom = T.Space.sm).fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg + T.Space.xs)).background(T.Color.Surface.sidebarBox())
         .clickable(role = Role.Button, onClick = notice.press).heightIn(min = T.Control.touch).padding(start = 14.dp, end = if (notice.button == null) 14.dp else T.Space.xxs),
     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
 ) {

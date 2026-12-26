@@ -1,5 +1,8 @@
 package app.aitvaras.android.ui.chats
 
+import app.aitvaras.android.ui.DotState
+import app.aitvaras.android.ui.dot
+import app.aitvaras.tokens.AitvarasGlyph
 import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
@@ -39,20 +42,29 @@ data class ChatOnDevice(
     val device: String, val deviceName: String, val chat: ChatSummary, val copy: Boolean = false, val online: Boolean = true,
     /** Its device is online but doesn't let this phone in (D35). */
     val notAllowed: Boolean = false,
-)
+) {
+    /** What it says is so now. */
+    val isLive get() = online && !copy
+}
 
-data class ChatFolder(val id: String, val name: String, val chats: List<ChatOnDevice>) {
-    /** What a closed folder shows: needs you, failed, running, finished. */
-    val loudest: ChatState?
-        get() = LOUDNESS.firstOrNull { state -> chats.any { it.chat.state == state } }
+data class ChatFolder(val id: String, val name: String, val chats: List<ChatOnDevice>, val glyph: AitvarasGlyph = AitvarasGlyph.Folder) {
+    /** The chats that run or wait, beside the project's name. What a copy says may have passed since. */
+    val running get() = count(DotState.Running) + count(DotState.Stuck)
+    val waiting get() = count(DotState.NeedsYou)
+
+    private fun count(dot: DotState) = chats.count { it.isLive && it.chat.dot == dot }
+
+    /** What a closed box shows besides the count: a chat that failed or finished, unless a louder one is in the count. */
+    val ended: DotState?
+        get() = LOUDNESS.firstOrNull { dot -> count(dot) > 0 }?.takeIf { it == DotState.Failed || it == DotState.Finished }
 
     /** The five most recent, plus every running or waiting one, in the list's order. */
     val recent: List<ChatOnDevice>
-        get() = chats.filterIndexed { index, row -> index < RECENT || row.chat.state == ChatState.RUNNING || row.chat.state == ChatState.NEEDS_YOU }
+        get() = chats.filterIndexed { index, row -> index < RECENT || row.chat.state == ChatState.RUNNING || row.chat.dot == DotState.NeedsYou }
 
     private companion object {
         const val RECENT = 5
-        val LOUDNESS = listOf(ChatState.NEEDS_YOU, ChatState.FAILED, ChatState.RUNNING, ChatState.FINISHED)
+        val LOUDNESS = listOf(DotState.NeedsYou, DotState.Failed, DotState.Stuck, DotState.Running, DotState.Finished)
     }
 }
 
@@ -75,11 +87,14 @@ fun mergedChats(devices: List<DeviceChats>, copies: List<MirroredChat>): List<Ch
         ).sortedByDescending { it.chat.updatedMs }
 }
 
+/** The project's icon; a folder from a device that knows no icons yet. */
+val ProjectRow.icon: AitvarasGlyph get() = AitvarasGlyph.entries.firstOrNull { it.id == glyph } ?: AitvarasGlyph.Folder
+
 /** Every chat in its project. One whose project isn't known here is still shown, under no project. */
 fun chatFolders(projects: List<ProjectRow>, chats: List<ChatOnDevice>): List<ChatFolder> {
     val inProject = chats.groupBy { it.chat.projectId }
     val known = projects.map { it.id }.toSet()
     val unfiled = chats.filter { it.chat.projectId !in known }
-    return projects.map { ChatFolder(it.id, it.name, inProject[it.id].orEmpty()) } +
-        if (unfiled.isEmpty()) emptyList() else listOf(ChatFolder("", "Chats without a project", unfiled))
+    return projects.map { ChatFolder(it.id, it.name, inProject[it.id].orEmpty(), it.icon) } +
+        if (unfiled.isEmpty()) emptyList() else listOf(ChatFolder("", "Without a project", unfiled))
 }
