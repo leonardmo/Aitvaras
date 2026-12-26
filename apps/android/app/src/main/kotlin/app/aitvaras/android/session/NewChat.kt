@@ -71,9 +71,6 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** What is left of the limits on the device it would run on. */
     val usage get() = device?.details?.usage?.firstOrNull { it.agent == agent && it.account == account }
 
-    /** The draft whose message is on its way. */
-    private var sending: Draft? = null
-
     /** The files of its first message, kept like its text. */
     val attachments get() = written.attachments
 
@@ -113,7 +110,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
             before.pick = before.pick
             before.chat = null
         }
-        if (before !== sending) session.drafts.move(before, written)
+        if (!before.starting && !written.starting) session.drafts.move(before, written)
         written.pick = pick
         written.chat = this
         session.newPlace = project.newChatPlace
@@ -250,7 +247,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val files = attachments.ready.map { it.id }
         if (!canStart) return
         val sent = written
-        sending = sent
+        sent.starting = true
         session.startingChat = true
         session.act {
             try {
@@ -260,7 +257,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
                 sent.attachments.sent(files.toSet())
                 if (sent.text.trim() == text) sent.text = ""
                 // Not over what the user went to meanwhile.
-                if (session.newChat === this@NewChat) {
+                if (session.newChat === this@NewChat && written === sent) {
                     // What was added meanwhile goes along into its field.
                     session.drafts.move(sent, session.drafts[DraftPlace.Chat(id)])
                     session.leaveNewChat()
@@ -270,7 +267,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
                 if (asChosen) session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
                 if (open && chosen.agent != ChatAgent.PI) session.forgetFullAccess(chosen.project)
             } finally {
-                sending = null
+                sent.starting = false
                 session.startingChat = false
             }
         }

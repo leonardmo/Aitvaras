@@ -373,4 +373,52 @@ class NewChatChoiceTest {
         failed.startNewChat("general")
         assertEquals(listOf("New", "opus"), failed.newChat!!.run { listOf(draft, model) })
     }
+
+    /** On the same page or on another one: only a message that is sent leaves its draft, and no other joins it. */
+    @Test
+    fun aMessageOnItsWayStaysWhereItIs() {
+        for (anotherPage in listOf(false, true)) {
+            phone.drafts.clear()
+            val session = session(listOf(account("claude")), emptyList())
+            fun choose(project: String) = session.newChat!!.choose(session.projects.rows.first { it.id == project })
+            session.startNewChat("other")
+            session.newChat!!.draft = "Old"
+            session.leaveNewChat()
+            session.startNewChat("general")
+            session.on("a").draft = "New"
+            session.newChat!!.start()
+            if (anotherPage) {
+                session.leaveNewChat()
+                session.startNewChat("other")
+                choose("general")
+            }
+            choose("other")
+            if (!anotherPage) choose("general")
+            phone.remotes["a"]!!.starts.complete("chat")
+            assertEquals(emptySet<String>(), session.drafts.chats)
+            session.startNewChat("other")
+            assertEquals("Old", session.newChat!!.draft)
+            session.startNewChat("general")
+            assertEquals("", session.newChat!!.draft)
+        }
+    }
+
+    /** The page stays where the user went, and after a failed start the text goes along again. */
+    @Test
+    fun aStartThatEndsLeavesTheUserWhereTheyAre() {
+        val session = session(listOf(account("claude")), emptyList())
+        fun choose(project: String) = session.newChat!!.choose(session.projects.rows.first { it.id == project })
+        session.startNewChat("general")
+        session.on("a").draft = "New"
+        session.newChat!!.start()
+        phone.remotes["a"]!!.starts.completeExceptionally(CoreException.Unreachable("Gone"))
+        choose("other")
+        assertEquals("New", session.newChat!!.draft)
+
+        phone.remotes["a"]!!.starts = CompletableDeferred()
+        session.newChat!!.start()
+        choose("general")
+        phone.remotes["a"]!!.starts.complete("chat")
+        assertEquals("general", session.newChat!!.project.id)
+    }
 }

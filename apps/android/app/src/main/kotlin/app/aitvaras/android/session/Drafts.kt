@@ -29,6 +29,9 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
     /** The new chat it is written for, with everything chosen there. */
     var chat by mutableStateOf<NewChat?>(null)
 
+    /** Its message starts a chat now: nothing moves in or out until it did. */
+    var starting = false
+
     /** What was chosen for it before the app ended, until its device is known. */
     private var keptPick by mutableStateOf<SavedPick?>(null)
     var pick: SavedPick?
