@@ -10590,13 +10590,23 @@ public struct NewProject: Equatable, Hashable {
     public var name: String
     public var instructions: String
     public var folder: NewProjectFolder
+    /**
+     * The device (mesh ID, hex) that gets the first folder when it isn't
+     * this one ([`NewProjectFolder::Elsewhere`]).
+     */
+    public var device: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, instructions: String, folder: NewProjectFolder) {
+    public init(name: String, instructions: String, folder: NewProjectFolder, 
+        /**
+         * The device (mesh ID, hex) that gets the first folder when it isn't
+         * this one ([`NewProjectFolder::Elsewhere`]).
+         */device: String? = nil) {
         self.name = name
         self.instructions = instructions
         self.folder = folder
+        self.device = device
     }
 
     
@@ -10617,7 +10627,8 @@ public struct FfiConverterTypeNewProject: FfiConverterRustBuffer {
             try NewProject(
                 name: FfiConverterString.read(from: &buf), 
                 instructions: FfiConverterString.read(from: &buf), 
-                folder: FfiConverterTypeNewProjectFolder.read(from: &buf)
+                folder: FfiConverterTypeNewProjectFolder.read(from: &buf), 
+                device: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -10625,6 +10636,7 @@ public struct FfiConverterTypeNewProject: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterString.write(value.instructions, into: &buf)
         FfiConverterTypeNewProjectFolder.write(value.folder, into: &buf)
+        FfiConverterOptionString.write(value.device, into: &buf)
     }
 }
 
@@ -10824,6 +10836,12 @@ public struct ProjectRow: Equatable, Hashable {
      * reviewer and so starts in Ask. Absent on older peers.
      */
     public var localMode: ChatMode?
+    /**
+     * The device (mesh ID, hex) the project was started for. New chats
+     * prefer it where [`ProjectRow::runs_on`] names no device the app can
+     * use. Absent for General, older projects and older peers.
+     */
+    public var createdOn: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10866,7 +10884,12 @@ public struct ProjectRow: Equatable, Hashable {
         /**
          * [`ProjectRow::mode`] for a chat on a local model, which has no
          * reviewer and so starts in Ask. Absent on older peers.
-         */localMode: ChatMode? = nil) {
+         */localMode: ChatMode? = nil, 
+        /**
+         * The device (mesh ID, hex) the project was started for. New chats
+         * prefer it where [`ProjectRow::runs_on`] names no device the app can
+         * use. Absent for General, older projects and older peers.
+         */createdOn: String? = nil) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
@@ -10881,6 +10904,7 @@ public struct ProjectRow: Equatable, Hashable {
         self.glyphChosen = glyphChosen
         self.fullAccessMinutes = fullAccessMinutes
         self.localMode = localMode
+        self.createdOn = createdOn
     }
 
     
@@ -10912,7 +10936,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 glyph: FfiConverterString.read(from: &buf), 
                 glyphChosen: FfiConverterBool.read(from: &buf), 
                 fullAccessMinutes: FfiConverterOptionUInt32.read(from: &buf), 
-                localMode: FfiConverterOptionTypeChatMode.read(from: &buf)
+                localMode: FfiConverterOptionTypeChatMode.read(from: &buf), 
+                createdOn: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -10931,6 +10956,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterBool.write(value.glyphChosen, into: &buf)
         FfiConverterOptionUInt32.write(value.fullAccessMinutes, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.localMode, into: &buf)
+        FfiConverterOptionString.write(value.createdOn, into: &buf)
     }
 }
 

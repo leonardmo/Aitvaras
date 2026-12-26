@@ -60,6 +60,12 @@ pub struct ProjectRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub local_mode: Option<ChatMode>,
+    /// The device (mesh ID, hex) the project was started for. New chats
+    /// prefer it where [`ProjectRow::runs_on`] names no device the app can
+    /// use. Absent for General, older projects and older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub created_on: Option<String>,
 }
 
 /// A project as the project page creates it: everything at once, so a
@@ -70,6 +76,10 @@ pub struct NewProject {
     pub name: String,
     pub instructions: String,
     pub folder: NewProjectFolder,
+    /// The device (mesh ID, hex) that gets the first folder when it isn't
+    /// this one ([`NewProjectFolder::Elsewhere`]).
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub device: Option<String>,
 }
 
 /// Where a new project's agents work on this device.
@@ -205,6 +215,7 @@ impl From<&Project> for ProjectRow {
             glyph: aitvaras_tools::glyphs::unset(project).to_owned(),
             glyph_chosen: false,
             local_mode: Some(ChatMode::Ask),
+            created_on: None,
         }
     }
 }
@@ -266,6 +277,7 @@ impl Screen for ProjectsScreen {
                         mode: Some(chats::project_mode(conn, project.id)?.into()),
                         storage: Some(settings.storage.into()),
                         runs_on: Some(settings.runs_on.into()),
+                        created_on: settings.created_on,
                         mirrors: Some(settings.mirrors.into()),
                         instructions: settings.instructions,
                         links: crate::links::of(conn, project.id)?,

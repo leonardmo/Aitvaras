@@ -143,6 +143,7 @@ pub(crate) mod field {
     pub const MARK: &str = "mark";
     pub const STORAGE: &str = "storage";
     pub const RUNS_ON: &str = "runsOn";
+    pub const CREATED_ON: &str = "createdOn";
     pub const MIRRORS: &str = "mirrors";
     pub const INSTRUCTIONS: &str = "instructions";
     /// The icon the user chose, and the one an agent picked. Two fields, so
@@ -419,6 +420,24 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Keeps which device (mesh ID, hex) a new project was started for.
+    pub fn set_project_created_on(
+        &mut self,
+        id: ProjectId,
+        device: &str,
+    ) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        self.local_op(
+            EntityKind::Project,
+            id.0,
+            field::CREATED_ON,
+            Value::from(device),
+        )?;
+        Ok(())
+    }
+
     /// Sets what every agent in the project is told (empty: nothing).
     pub fn set_project_instructions(
         &mut self,
@@ -676,14 +695,15 @@ pub fn presence_storage(
 pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSettings, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
-         AND field IN (?2, ?3, ?4, ?5)",
+         AND field IN (?2, ?3, ?4, ?5, ?6)",
     )?;
     let mut rows = statement.query(params![
         id.0.as_bytes().as_slice(),
         field::STORAGE,
         field::RUNS_ON,
         field::MIRRORS,
-        field::INSTRUCTIONS
+        field::INSTRUCTIONS,
+        field::CREATED_ON
     ])?;
     let mut settings = ProjectSettings::default();
     while let Some(row) = rows.next()? {
@@ -695,6 +715,8 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
             settings.mirrors = serde_json::from_str(&value).unwrap_or_default();
         } else if name == field::INSTRUCTIONS {
             settings.instructions = serde_json::from_str(&value).unwrap_or_default();
+        } else if name == field::CREATED_ON {
+            settings.created_on = serde_json::from_str(&value).unwrap_or_default();
         } else {
             settings.runs_on = serde_json::from_str(&value).unwrap_or_default();
         }
@@ -707,6 +729,9 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
         *device = devices::successor(conn, device)?;
     }
     if let RunsOn::Device { device } = &mut settings.runs_on {
+        *device = devices::successor(conn, device)?;
+    }
+    if let Some(device) = &mut settings.created_on {
         *device = devices::successor(conn, device)?;
     }
     follow_keys(conn, &mut settings.mirrors)?;

@@ -3927,6 +3927,14 @@ async move {
     pub async fn create_project_with(&self, new: NewProject) -> Result<ProjectRow, CoreError> {
         let name = project_name(&new.name)?;
         let instructions = project_instructions(&new.instructions)?;
+        let created_on = match (&new.folder, new.device) {
+            (NewProjectFolder::Elsewhere, Some(device)) => {
+                Some(self.known_device(&device)?.to_hex())
+            }
+            (NewProjectFolder::Elsewhere, None) => None,
+            _ => self.device_id(),
+        };
+        let on = created_on.clone();
         let (folder, made) = match new.folder {
             NewProjectFolder::Elsewhere => (None, false),
             NewProjectFolder::Existing { path } => {
@@ -3962,12 +3970,16 @@ async move {
                 if let Some(folder) = &stored {
                     aitvaras_store::chats::set_folder(ctx, project.id, Some(folder))?;
                 }
+                if let Some(device) = &on {
+                    ctx.set_project_created_on(project.id, device)?;
+                }
                 Ok(project)
             })
             .await;
         match created {
             Ok(project) => Ok(ProjectRow {
                 folder,
+                created_on,
                 ..ProjectRow::from(&project)
             }),
             Err(error) => {

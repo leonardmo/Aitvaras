@@ -708,6 +708,52 @@ async fn a_project_on_one_device_never_moves_and_runs_only_there() {
         .unwrap_err();
 }
 
+/// The phone creates a project for another device, and every device knows
+/// which one, so a new chat starts there (projects.md).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_keeps_the_device_it_was_started_for() {
+    use aitvaras_viewmodels::{NewProject, NewProjectFolder};
+    let (server, mac, _net, general) = pair().await;
+    let new = |device: Option<String>| NewProject {
+        name: "Garden".into(),
+        instructions: String::new(),
+        folder: NewProjectFolder::Elsewhere,
+        device,
+    };
+    let row = mac
+        .core
+        .create_project_with(new(Some(server.id())))
+        .await
+        .unwrap();
+    assert_eq!(row.created_on, Some(server.id()));
+    let created_on = |id: &str| {
+        let id: aitvaras_model::ProjectId = id.parse().unwrap();
+        server
+            .store()
+            .read(|conn| aitvaras_store::ops::project_settings(conn, id))
+            .unwrap()
+            .created_on
+    };
+    eventually(|| created_on(&row.id) == Some(server.id())).await;
+    assert_eq!(created_on(&general), None);
+
+    let folder = tempfile::tempdir().unwrap();
+    let own = NewProject {
+        folder: NewProjectFolder::Existing {
+            path: folder.path().to_string_lossy().into_owned(),
+        },
+        ..new(None)
+    };
+    let own = mac.core.create_project_with(own).await.unwrap();
+    assert_eq!(own.created_on, Some(mac.id()));
+
+    // A device that isn't paired can't be named, and nothing is created.
+    mac.core
+        .create_project_with(new(Some(device(9).to_hex())))
+        .await
+        .unwrap_err();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn new_chats_run_on_replicates_and_names_only_known_devices() {
     let (server, mac, _net, project) = pair().await;
