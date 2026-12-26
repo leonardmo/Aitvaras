@@ -128,7 +128,7 @@ class AitvarasApp : Application() {
         session.look()
     }
 
-    private suspend fun connect(session: Session) {
+    internal suspend fun connect(session: Session) {
         val keys = try {
             KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device"))
         } catch (error: Exception) {
