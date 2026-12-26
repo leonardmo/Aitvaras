@@ -9,10 +9,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use aitvaras_model::{
-    InvocationId, Mode, Provenance, Risk, Tool, ToolDefinition, ToolError, ToolOutput, Trigger,
+    ConnectProblem, InvocationId, Mode, Provenance, Risk, Tool, ToolDefinition, ToolError,
+    ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::mcp::{McpServerRecord, get_mcp_server};
+use aitvaras_store::proposals;
 use aitvaras_tools::{Gateway, SignInState};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -158,7 +160,22 @@ pub(crate) async fn run(
         server: record,
         out,
     });
-    run_for_user(core, action).await
+    run_for_user(core, action).await?;
+    if !out {
+        // It can start now, wherever the user did that: a card that still
+        // says why it couldn't would be wrong on every other device.
+        core.store()
+            .write(
+                move |ctx| match proposals::waiting_for(ctx.conn(), server)? {
+                    Some(waiting) => {
+                        proposals::sign_in_is(ctx, waiting.id, server, ConnectProblem::SignInNeeded)
+                    }
+                    None => Ok(()),
+                },
+            )
+            .await?;
+    }
+    Ok(())
 }
 
 /// What the user does to a server from the app's own controls.

@@ -26,6 +26,11 @@ import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.WindowRequest
 
+/** Ends quietly: without a core, the real one throws into whichever test runs next. */
+internal class SilentSubscription : ScreenSubscription(NoHandle) {
+    override suspend fun end() = Unit
+}
+
 /** A device that sends only what the test tells it to. */
 internal class SilentRemote : RemoteCore(NoHandle) {
     var chats: ChatsListener? = null
@@ -44,11 +49,11 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         started += Started(agent, model, account, mode)
         return starts.await()
     }
-    override fun subscribeApprovals(listener: ApprovalsListener) = ScreenSubscription(NoHandle)
-    override fun subscribeChats(listener: ChatsListener) = ScreenSubscription(NoHandle).also { chats = listener }
-    override fun subscribeDevice(listener: DeviceListener) = ScreenSubscription(NoHandle).also { details = listener }
-    override fun subscribeProjects(listener: ProjectsListener) = ScreenSubscription(NoHandle).also { projects = listener }
-    override fun subscribeSettings(listener: SettingsListener) = ScreenSubscription(NoHandle)
+    override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription()
+    override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
+    override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
+    override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
+    override fun subscribeSettings(listener: SettingsListener) = SilentSubscription()
 }
 
 /** A core with nothing in it, whose devices the test names. */
@@ -73,14 +78,14 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override suspend fun connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) = problem?.let { throw it } ?: ""
     override fun device(device: String): RemoteCore = remotes[device] ?: remote
     override fun subscribeActivity(window: WindowRequest, listener: ActivityListener) = WindowScreenSubscription(NoHandle)
-    override fun subscribeDevices(listener: DevicesListener) = ScreenSubscription(NoHandle).also { devices = listener }
-    override fun subscribeGroup(listener: GroupListener) = ScreenSubscription(NoHandle)
-    override fun subscribeMcpServers(listener: McpServersListener) = ScreenSubscription(NoHandle)
+    override fun subscribeDevices(listener: DevicesListener) = SilentSubscription().also { devices = listener }
+    override fun subscribeGroup(listener: GroupListener) = SilentSubscription()
+    override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription()
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
-    override fun subscribeMirrors(listener: MirrorsListener) = ScreenSubscription(NoHandle)
-    override fun subscribePermissions(listener: PermissionsListener) = ScreenSubscription(NoHandle)
-    override fun subscribeProjects(listener: ProjectsListener) = ScreenSubscription(NoHandle).also { projects = listener }
-    override fun subscribeSettings(projectId: String?, listener: SettingsListener) = ScreenSubscription(NoHandle).also { settings = listener }
+    override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription()
+    override fun subscribePermissions(listener: PermissionsListener) = SilentSubscription()
+    override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
+    override fun subscribeSettings(projectId: String?, listener: SettingsListener) = SilentSubscription().also { settings = listener }
 }
 
 internal object NoKeys : DeviceKeyStore {

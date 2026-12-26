@@ -190,7 +190,9 @@ is tracked in #123.
    [agents.md](agents.md#mcp-gateway), "Signing in to an MCP server".
 3. **A key field appears only** if the server has no browser sign-in, or if it
    failed and the agent named another header for its key. The key goes into
-   this device's secret store. If it doesn't work, the card asks again.
+   this device's secret store. If the server refuses it, the card says so and
+   asks again. After any other failure the key stays saved: Try Again uses it,
+   and another one can be entered.
 4. **Connected:** the server turns on by itself, and the card lists its tools.
    Each tool's mark follows the server's annotations, or the agent's proposal
    where that is stricter; the agent can't loosen one. A command never turns on
@@ -201,6 +203,12 @@ is tracked in #123.
    start a chat the user stopped; there, the tools are ready for the next
    message.
 
+- **A failed try says why:** the key was refused, the sign-in service had a
+  problem, no answer in time, not reachable, an error (with its HTTP status), an
+  answer that isn't MCP, too many tools (over 100 on a card), or the secret store
+  is still closed. The proposal and the activity log keep the same reason. It is
+  always Aitvaras's own sentence plus at most the status code, never text from
+  the server (D19). A command's failed check says why, too.
 - **When a sign-in ends or is missing on this Mac,** the tools return an error
   that says so, and chats whose project uses the server show a card to sign in.
 - **In Settings,** each hosted server has a line for this Mac: Connect, Sign In,
