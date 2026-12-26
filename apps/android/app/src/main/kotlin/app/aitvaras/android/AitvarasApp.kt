@@ -12,17 +12,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.aitvaras.android.device.Crashes
 import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
 import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.Reopen
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
-import app.aitvaras.android.session.words
+import app.aitvaras.android.session.Start
+import app.aitvaras.android.session.contained
 import app.aitvaras.android.ui.MotionScale
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -36,14 +40,24 @@ import kotlinx.coroutines.launch
 
 /** Owns the one core of this process; activities come and go. */
 class AitvarasApp : Application() {
-    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + contained { session?.lastError = it })
 
     var session by mutableStateOf<Session?>(null)
         private set
 
-    /** Why the core didn't open, in words for the user. */
-    var problem by mutableStateOf<String?>(null)
+    /** Opens the core, and knows why it didn't. */
+    val start = Start(main, { Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), main) }, ::opened)
+
+    private val crashes by lazy { Crashes(this) }
+
+    /** The app crashed, and the user hasn't read so yet. */
+    var crashed by mutableStateOf(false)
         private set
+
+    fun readCrash() {
+        crashed = false
+        crashes.told()
+    }
 
     /**
      * Settings > Appearance. The core keeps it; the copy here only gives the
@@ -60,43 +74,43 @@ class AitvarasApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        main.launch {
-            try {
-                val opened = Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this@AitvarasApp), SharedFiles(this@AitvarasApp), main)
-                session = opened
-                main.launch { rememberLook() }
-                main.launch { stayConnected(opened) }
-                ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-                    override fun onStart(owner: LifecycleOwner) {
-                        opened.inFront = true
-                        resting?.cancel()
-                        opened.rest(false)
-                        main.launch { connectAfterProblem(opened) }
-                    }
+        if (Reopen.isThisProcess()) return
+        crashed = crashes.untold
+        crashes.reopenAfterCrash { ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+        start.begin()
+    }
 
-                    override fun onStop(owner: LifecycleOwner) {
-                        opened.inFront = false
-                        // Not at once: picking a photo also leaves the app for a moment.
-                        resting = main.launch {
-                            if (getSystemService(PowerManager::class.java).isInteractive) delay(LEFT_MS)
-                            opened.rest(true)
-                        }
-                    }
-                })
-                // The phone sleeps now, and that wait would sleep with it.
-                val dark = object : BroadcastReceiver() {
-                    override fun onReceive(context: Context, intent: Intent) {
-                        if (!opened.inFront) opened.rest(true)
-                    }
+    private fun opened(opened: Session) {
+        session = opened
+        main.launch { rememberLook() }
+        main.launch { stayConnected(opened) }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                opened.inFront = true
+                resting?.cancel()
+                opened.rest(false)
+                main.launch { connectAfterProblem(opened) }
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                opened.inFront = false
+                // Not at once: picking a photo also leaves the app for a moment.
+                resting = main.launch {
+                    if (getSystemService(PowerManager::class.java).isInteractive) delay(LEFT_MS)
+                    opened.rest(true)
                 }
-                registerReceiver(dark, IntentFilter(Intent.ACTION_SCREEN_OFF))
-                saved?.let(opened::restore)
-                wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
-                connect(opened)
-            } catch (error: Exception) {
-                problem = error.words()
+            }
+        })
+        // The phone sleeps now, and that wait would sleep with it.
+        val dark = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (!opened.inFront) opened.rest(true)
             }
         }
+        registerReceiver(dark, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        saved?.let(opened::restore)
+        wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
+        main.launch { connect(opened) }
     }
 
     // No backup copy ever leaves the phone, also from a tool that ignores the manifest.

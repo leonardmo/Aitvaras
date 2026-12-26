@@ -34,6 +34,9 @@ and then it has an issue.
 | Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
 
+| A failed start | a small window with Quit and Try Again | a page with Try Again | An app is left with Home or Back on a phone; no app there has a Quit button. |
+| The error bar | glass at the bottom of the window, with Dismiss | a dialog, with OK | The bottom of the screen belongs to the dock and the keyboard. |
+
 - **State dots of another size:** only the one on the large tile that heads a
   device's page, `icon.badgeLargeTouch` (16). The running mark in the step list
   is a step mark, and a count is a badge with a number, not a dot.
@@ -289,6 +292,33 @@ The one entry for everything the user wants done.
   code after the user's check. The code goes away when the page is left.
 - **Waiting for the OK** shows the device that can give it inside the running
   ring, the short code large, and Stop Waiting.
+
+## When something goes wrong
+
+As in [launch-and-notices.md](launch-and-notices.md), except for this:
+
+- **A failed start** is a page on the backdrop: the gray dragon, a title, what
+  happened, the details in a code well that can be selected, and **Try Again**
+  at the bottom. Data from a newer version has no button: only an update helps.
+  Show Backups is missing too, because no other app can open the folder they
+  are in. While it tries again, the dragon is in color over "Opening Aitvaras…"
+  and the bar, for at least half a second.
+- **An error the user didn't cause** (a part of the app that couldn't read what
+  the core sent) says "Something went wrong inside Aitvaras, so this wasn't
+  finished." in the dialog. The app stays open. Its log names the kind of error
+  and the place in Aitvaras's own code, never the error's text.
+- **After a crash** the app opens again by itself if it was on the screen, and a
+  dialog says: "Aitvaras closed unexpectedly", "Your chats are still here." It
+  comes until the user presses OK, and keeps a place next to OK for sending a
+  report. What was typed and not sent isn't promised: only the open chat's text
+  can come back so far (#532).
+- **It stays closed** when it wasn't on the screen, when it crashes again within
+  ten minutes of opening again, and when the error was in native code or in
+  Android's own, where the app gets no chance to act. Then the dialog comes the
+  next time the user opens it. The connection in the background comes back by
+  itself either way: Android restarts that service.
+- **Not a crash:** the user closing it, an update, and Android ending the app
+  because it needs the memory or because it didn't answer.
 
 ## Notifications
 

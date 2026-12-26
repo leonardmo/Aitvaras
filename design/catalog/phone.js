@@ -14,7 +14,7 @@ let d; // the catalog's helpers, set by addPhone
 
 export const phoneGroups = [
   ['Try it', ['phone']],
-  ['Screens', ['phone-home', 'phone-start', 'phone-aitvaras', 'phone-chat', 'phone-asks', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices']],
+  ['Screens', ['phone-home', 'phone-start', 'phone-aitvaras', 'phone-chat', 'phone-asks', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices', 'phone-problems']],
   ['Around the app', ['phone-system', 'phone-rules']],
   ['Later', ['phone-later']],
 ];
@@ -312,6 +312,11 @@ export function addPhone(helpers) {
       ${group('May use Home server', setting('This phone', 'Run chats, change settings, answer', sw(true)), setting('Mac', 'Sync and copies only', sw(false)))}
       ${group('Updates', setting('Update on its own', 'When no chat is running', sw(true)))}
       <button class="btn destructive ph-unpair">Unpair…</button>`, { caption: 'A device' })));
+
+  section('phone-problems', 'When something goes wrong', 'A failed start never closes the app: the page says what is wrong and tries again. After a crash the app opens again and says so.', () => set(
+    () => welcome(`<div class="ph-hero">${mark(96, true)}<h2>Aitvaras couldn’t start</h2><p>Aitvaras can’t read its data. Nothing was changed.</p><div class="s-code">file is not a database</div></div><div class="ph-foot">${btn('Try Again', 'primary')}</div>`, { caption: 'A failed start' }),
+    () => welcome(`<div class="ph-hero">${mark(96)}<h2>Opening Aitvaras…</h2><div class="s-progress" role="progressbar" aria-label="Opening Aitvaras"><i></i></div></div>`, { caption: 'Trying again' }),
+    () => home({ caption: 'After a crash', note: 'A place next to OK stays free for sending a report', sheet: `<div class="ph-scrim"></div><div class="ph-dialog" role="alertdialog" aria-label="Aitvaras closed unexpectedly"><h3>Aitvaras closed unexpectedly</h3><p>Your chats are still here.</p><div class="ph-dialog-foot">${btn('OK', 'plain')}</div></div>` })));
 
   const note = (title, text, when, cls = '') => `<div class="ph-note glass ${cls}"><span class="s-app"><span class="dragon-mark" style="width:20px;height:20px"></span></span><span class="ph-text"><b>${title}</b><span>${text}</span></span><span class="ph-time num">${when}</span></div>`;
   section('phone-system', 'Notifications', 'They say which chat and what it wants, and open the card. There is no Allow button: you decide where you can see everything it covers.', () => set(
