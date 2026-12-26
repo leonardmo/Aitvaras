@@ -98,6 +98,16 @@ final class LaunchTests: XCTestCase {
         XCTAssertNil(launch.window)
     }
 
+    /// A failed update is on screen by then.
+    func testACancelledNoticeNeverCoversAProblem() async throws {
+        sql("CREATE TABLE chats (mine TEXT); PRAGMA user_version = 1;")
+        let launch = LaunchWindow()
+        let notice = UpdateNotice(database: database, in: launch, after: .milliseconds(50))
+        notice.cancel()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(launch.window)
+    }
+
     func testTheCausesAreDetailsNotPartOfTheSentence() {
         let failed = LaunchProblem(OpenError.Failed(message: "Aitvaras can't read its data.\n\nfile is not a database"))
         XCTAssertEqual(failed.text, "Aitvaras can't read its data.")

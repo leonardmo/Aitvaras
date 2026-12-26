@@ -34,6 +34,34 @@ public enum CrashWatch {
         ending.isCrash && !(wasOpenedAgain && lived < loopLimit)
     }
 
+    /// What the watching process is told. The app that `openArguments` opened
+    /// passes on that it was, which is what ends a loop of crashes.
+    struct Job: Equatable {
+        let app: pid_t
+        let wasOpenedAgain: Bool
+
+        /// `app`, which was started with the arguments `own`.
+        init(app: pid_t, startedWith own: [String]) {
+            self.app = app
+            wasOpenedAgain = own.contains(openedArgument)
+        }
+
+        /// From a watching process's own arguments; `nil` in the app.
+        init?(arguments: [String]) {
+            guard arguments.count > 2, arguments[1] == watchArgument, let app = pid_t(arguments[2]) else { return nil }
+            self.init(app: app, startedWith: arguments)
+        }
+
+        var arguments: [String] {
+            [watchArgument, "\(app)"] + (wasOpenedAgain ? [openedArgument] : [])
+        }
+    }
+
+    /// What `/usr/bin/open` gets, to open the app again.
+    static func openArguments(_ app: URL, isolated: Bool) -> [String] {
+        (isolated ? ["-n"] : []) + [app.path, "--args", openedArgument]
+    }
+
     // MARK: In the app
 
     /// Starts the process that watches this one. `nil` outside an app bundle
@@ -43,8 +71,7 @@ public enum CrashWatch {
         guard Bundle.main.bundleURL.pathExtension == "app", let program = Bundle.main.executableURL else { return nil }
         let watcher = Process()
         watcher.executableURL = program
-        watcher.arguments = [watchArgument, "\(getpid())"]
-            + CommandLine.arguments.filter { $0 == openedArgument }
+        watcher.arguments = Job(app: getpid(), startedWith: CommandLine.arguments).arguments
         watcher.standardInput = FileHandle.nullDevice
         watcher.standardOutput = FileHandle.nullDevice
         watcher.standardError = FileHandle.nullDevice
@@ -57,15 +84,14 @@ public enum CrashWatch {
     /// Called first in `main`. In a process started by `start` it watches,
     /// and never returns.
     public static func runIfAsked() {
-        let arguments = CommandLine.arguments
-        guard arguments.count > 2, arguments[1] == watchArgument, let app = pid_t(arguments[2]) else { return }
+        guard let job = Job(arguments: CommandLine.arguments) else { return }
         let started = SuspendingClock.now
         // Only its own parent: a number may belong to another program by now.
-        guard let ending = wait(for: app, while: { getppid() == app }), ending.isCrash else { exit(0) }
+        guard let ending = wait(for: job.app, while: { getppid() == job.app }), ending.isCrash else { exit(0) }
         if let directory = try? StateDirectory.resolve() { CrashRecord.write(in: directory) }
         if opensAgain(
             after: ending, lived: SuspendingClock.now - started,
-            wasOpenedAgain: arguments.contains(openedArgument)) {
+            wasOpenedAgain: job.wasOpenedAgain) {
             open(Bundle.main.bundleURL)
         }
         exit(0)
@@ -102,7 +128,7 @@ public enum CrashWatch {
         for _ in 0..<5 {
             let opener = Process()
             opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            opener.arguments = (isolated ? ["-n"] : []) + [app.path, "--args", openedArgument]
+            opener.arguments = openArguments(app, isolated: isolated)
             guard (try? opener.run()) != nil else { return }
             opener.waitUntilExit()
             if opener.terminationStatus == 0 { return }

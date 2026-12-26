@@ -81,6 +81,24 @@ final class CrashWatchTests: XCTestCase {
         XCTAssertTrue(again(.seconds(60), true))
     }
 
+    /// The whole chain: `open` starts the app, the app its watching process.
+    /// If the word got lost on the way, a crash at every start would loop.
+    func testAnAppOpenedAgainTellsItsWatcher() throws {
+        for isolated in [false, true] {
+            let open = CrashWatch.openArguments(URL(fileURLWithPath: "/Example.app"), isolated: isolated)
+            let split = try XCTUnwrap(open.firstIndex(of: "--args"))
+            let app = ["/Example.app/Contents/MacOS/Example"] + open[(split + 1)...]
+            XCTAssertNil(CrashWatch.Job(arguments: app), "the app itself watches nothing")
+            let watcher = ["Example"] + CrashWatch.Job(app: 42, startedWith: app).arguments
+            let job = try XCTUnwrap(CrashWatch.Job(arguments: watcher))
+            XCTAssertEqual(job.app, 42)
+            XCTAssertTrue(job.wasOpenedAgain)
+        }
+        let first = ["Example"] + CrashWatch.Job(app: 42, startedWith: ["Example"]).arguments
+        XCTAssertEqual(CrashWatch.Job(arguments: first)?.wasOpenedAgain, false)
+        XCTAssertNil(CrashWatch.Job(arguments: ["Example", "--watch", "nonsense"]))
+    }
+
     func testTheNextStartHearsOfACrashOnce() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("aitvaras-crash-\(UUID().uuidString)", isDirectory: true)
