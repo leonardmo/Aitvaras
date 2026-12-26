@@ -78,7 +78,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         }
     private var ownWorktree by mutableStateOf<Boolean?>(null)
     private var chosenAccount by mutableStateOf<String?>(null)
-    private val account get() = if (agent == chosenAgent) chosenAccount else instead?.let { own -> own.id.takeIf { it != own.agent.id } }
+    private val account get() = if (agent == chosenAgent) chosenAccount?.takeIf { id -> device?.details?.accounts?.any { it.id == id } != false } else instead?.let { own -> own.id.takeIf { it != own.agent.id } }
 
     init {
         choose(project)

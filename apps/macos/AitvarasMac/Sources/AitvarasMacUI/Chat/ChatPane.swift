@@ -822,7 +822,13 @@ struct Composer: View {
             focusRequest += 1
         }
         // Another device has its own models.
-        .onChange(of: runOn) { draftMode = nil; draftChoice = nil }
+        .onChange(of: runOn) {
+            draftMode = nil
+            draftChoice = nil
+            // A local model was picked for the device before: back on this
+            // Mac its own default counts.
+            if agent == .pi { agentPicked = false }
+        }
         // Full access on Pi keeps the sandbox, elsewhere it doesn't: nobody
         // leaves the sandbox by picking a model (local-models.md).
         .onChange(of: newChoice.agent == .pi) {
