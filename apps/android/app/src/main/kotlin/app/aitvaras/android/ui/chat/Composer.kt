@@ -95,6 +95,7 @@ fun Composer(session: Session, chat: OpenChat) {
     val summary = chat.summary
     var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
+        if (session.showsLocalModelWarning && summary?.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
         Notes(session, chat, device)
         Writer(
             chat.draft, { chat.draft = it }, "Message", chat.attachments, { AttachButton(session, chat.attachments) },
@@ -109,10 +110,12 @@ fun Composer(session: Session, chat: OpenChat) {
 
 /** The same for a chat that doesn't exist yet. Its options are on the page above. */
 @Composable
-fun StartComposer(session: Session, chat: NewChat) =
+fun StartComposer(session: Session, chat: NewChat) = Column(Modifier.fillMaxWidth()) {
+    if (session.showsLocalModelWarning && chat.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
     Writer(chat.draft, { chat.draft = it }, "First message", chat.attachments, { AttachButton(session, chat.attachments) }, {}) {
         UsagePill(chat.usage, null)
     }
+}
 
 private const val FILES = 0
 private const val FIELD = 1

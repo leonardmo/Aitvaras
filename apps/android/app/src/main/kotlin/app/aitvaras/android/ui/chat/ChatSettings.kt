@@ -2,6 +2,9 @@ package app.aitvaras.android.ui.chat
 
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.android.ui.LineButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.AskText
+import app.aitvaras.android.ui.ButtonKind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.AgentChoice
+import app.aitvaras.android.session.LocalModelWarnings
 import app.aitvaras.android.session.LocalModels
 import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.NewChat
@@ -73,6 +77,7 @@ import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.LocalModel
 import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.ModelServerRow
@@ -132,6 +137,11 @@ class FullAccess(
     val minutes: Int = 60,
     /** Where the running turn's process is, if the next one's will differ: the sandbox can't follow it. */
     val turnSandboxed: Boolean? = null,
+    /** Whether a local model's agent leaves the sandbox; none where the chat has no such choice. */
+    val outside: Boolean? = null,
+    /** The sandbox changes only between turns. */
+    val turnRuns: Boolean = false,
+    val leaveSandbox: (Boolean) -> Unit = {},
     val start: (open: Boolean) -> Unit = {},
     /** Only for a chat that exists: a new one has no clock yet. */
     val addHour: (() -> Unit)? = null,
@@ -144,6 +154,9 @@ class FullAccess(
             minutes % 60 == 0 -> "For ${minutes / 60} hours"
             else -> "For $minutes minutes"
         }
+
+    /** What the dialog's button says: "For an Hour", "For 15 Minutes". */
+    val lengthTitle: String get() = length.replace(" hour", " Hour").replace(" minutes", " Minutes")
 
     /** What the running turn does otherwise than the mode says. */
     val turnNote: String?
@@ -207,6 +220,9 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
             endsMs = row.fullAccessEndsMs?.toLong(),
             minutes = device.fullAccessMinutes(row.projectId),
             turnSandboxed = row.sandboxed.takeIf { row.sandboxNext != null },
+            outside = if (row.mayLeaveSandbox) !(row.sandboxNext ?: row.sandboxed) else null,
+            turnRuns = row.state == ChatState.RUNNING || row.state == ChatState.NEEDS_YOU,
+            leaveSandbox = { session.act { core.setLeavesSandbox(chat.id, it) } },
             start = { open ->
                 session.act {
                     core.setFullAccess(chat.id, open)
@@ -368,11 +384,28 @@ internal fun SettingsBody(settings: RunSettings) {
     val full = settings.fullAccess
     // Full access asks for its length first: nothing changes before one is tapped.
     var asksLength by remember(settings.mode) { mutableStateOf(false) }
-    OptionList(ChatMode.entries.map { Option(it, it.title, it.hint, it.symbol, it == ChatMode.FULL_ACCESS) }, settings.mode) {
+    // On a local model a dialog asks for it, with what can go wrong.
+    val local = settings.agent == ChatAgent.PI
+    var asking by remember(settings.mode, local) { mutableStateOf<LocalModelWarnings.Question?>(null) }
+    asking?.let { WarningQuestion(it, settings) { asking = null } }
+    OptionList(
+        ChatMode.entries.map {
+            val line = if (local) LocalModelWarnings.line(it, full.outside == true) else null
+            Option(it, it.title, line ?: it.hint, it.symbol, it == ChatMode.FULL_ACCESS)
+        },
+        settings.mode,
+    ) {
         if (it == settings.mode) return@OptionList
-        if (it == ChatMode.FULL_ACCESS) asksLength = !asksLength else settings.setMode(it)
+        if (it == ChatMode.FULL_ACCESS && local) asking = LocalModelWarnings.Question.FullAccess
+        else if (it == ChatMode.FULL_ACCESS) asksLength = !asksLength else settings.setMode(it)
     }
-    if (asksLength && settings.mode != ChatMode.FULL_ACCESS) {
+    full.outside?.let { outside ->
+        OptionTile(
+            if (outside) "Back into the sandbox" else "Leave the sandbox…", if (full.turnRuns) "Once this turn has ended" else "", false,
+            Modifier.fillMaxWidth().padding(top = 6.dp), if (outside) R.drawable.sym_shield else R.drawable.sym_gpp_maybe, enabled = !full.turnRuns,
+        ) { if (outside) full.leaveSandbox(false) else asking = LocalModelWarnings.Question.LeaveSandbox }
+    }
+    if (asksLength && !local && settings.mode != ChatMode.FULL_ACCESS) {
         OptionList(
             listOf(Option(false, full.length, "", R.drawable.sym_schedule, true), Option(true, "Until I turn it off", "", R.drawable.sym_all_inclusive, true)),
             null as Boolean?,
@@ -402,6 +435,43 @@ internal fun SettingsBody(settings: RunSettings) {
             AitvarasButton("No Time Limit") { full.start(true) }
         }
     }
+}
+
+/** Before Full access on a local model, with its two lengths, and the stronger one before leaving the sandbox (composer.md, "Pickers"). */
+@Composable
+private fun WarningQuestion(question: LocalModelWarnings.Question, settings: RunSettings, close: () -> Unit) {
+    val full = settings.fullAccess
+    Ask(
+        question.title, close,
+        confirm = {
+            when (question) {
+                LocalModelWarnings.Question.FullAccess -> {
+                    AitvarasButton("Until I Turn It Off") {
+                        close()
+                        full.start(true)
+                    }
+                    AitvarasButton(full.lengthTitle, kind = ButtonKind.Primary) {
+                        close()
+                        full.start(false)
+                    }
+                }
+                LocalModelWarnings.Question.LeaveSandbox -> AitvarasButton("Leave the Sandbox", kind = ButtonKind.DestructiveConfirm) {
+                    close()
+                    full.leaveSandbox(true)
+                }
+            }
+        },
+    ) { AskText(LocalModelWarnings.message(question, settings.device?.row?.name ?: "its device")) }
+}
+
+/** The first of the warnings, above the text field until the user has read it. */
+@Composable
+internal fun LocalModelNotice(read: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), horizontalArrangement = Arrangement.spacedBy(T.Space.sm),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(LocalModelWarnings.FIRST, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+    LineButton("Got It", onClick = read)
 }
 
 /** Two or three beside each other; more than that below each other. */

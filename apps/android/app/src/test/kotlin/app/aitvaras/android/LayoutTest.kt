@@ -47,6 +47,7 @@ import app.aitvaras.android.ui.chat.FileChip
 import app.aitvaras.android.ui.chat.FullAccess
 import app.aitvaras.android.ui.chat.LocalTiles
 import app.aitvaras.android.ui.chat.ModeChip
+import app.aitvaras.android.ui.chat.LocalModelNotice
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
 import app.aitvaras.android.ui.chat.RequestCard
@@ -135,6 +136,8 @@ class LayoutTest {
         ModelChip(settings) {}
         ModeChip(settings) {}
         SettingsBody(settings)
+        SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = false, turnRuns = true)))
+        LocalModelNotice {}
         AttachBody({}, {}, {})
         Segments(listOf(Option(1, "Claude Code"), Option(2, "Codex")), 1) {}
         Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
@@ -239,6 +242,51 @@ class LayoutTest {
         assertEquals(emptyList<Boolean>(), started)
         compose.onNodeWithText("Until I turn it off").performScrollTo().performClick()
         assertEquals(listOf(true), started)
+    }
+
+    private fun local(mode: ChatMode, full: FullAccess, set: (ChatMode) -> Unit = {}) =
+        RunSettings(null, emptyList(), ChatAgent.PI, "", "", mode, {}, {}, {}, {}, set, fullAccess = full)
+
+    /** local-models.md, "Warnings": the dialog has the two lengths, and nothing changes before one is tapped. */
+    @Test
+    fun fullAccessOnALocalModelWarnsFirst() {
+        val started = mutableListOf<Boolean>()
+        show(1f) { Column { SettingsBody(local(ChatMode.ASK, FullAccess(minutes = 15, start = started::add)) { error("changed at once") }) } }
+        compose.onNodeWithText("Asks more here", substring = true).assertExists()
+        compose.onNodeWithText("Only the sandbox limits it.", substring = true).assertExists()
+        compose.onNodeWithText("Leave the sandbox…").assertDoesNotExist()
+        compose.onNodeWithText("Full access").performScrollTo().performClick()
+        compose.onNodeWithText("Use Full access?").assertExists()
+        assertEquals(emptyList<Boolean>(), started)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Use Full access?").assertDoesNotExist()
+        compose.onNodeWithText("Full access").performScrollTo().performClick()
+        compose.onNodeWithText("For 15 Minutes").performClick()
+        assertEquals(listOf(false), started)
+    }
+
+    @Test
+    fun leavingTheSandboxAsksAndComingBackDoesNot() {
+        val chosen = mutableListOf<Boolean>()
+        val outside = androidx.compose.runtime.mutableStateOf(false)
+        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = outside.value, leaveSandbox = chosen::add))) } }
+        compose.onNodeWithText("Leave the sandbox…").performScrollTo().performClick()
+        compose.onNodeWithText("send it anywhere, without asking", substring = true).assertExists()
+        assertEquals(emptyList<Boolean>(), chosen)
+        compose.onNodeWithText("Leave the Sandbox").performClick()
+        assertEquals(listOf(true), chosen)
+        outside.value = true
+        compose.onNodeWithText("No sandbox limits it.", substring = true).assertExists()
+        compose.onNodeWithText("Back into the sandbox").performScrollTo().performClick()
+        assertEquals(listOf(true, false), chosen)
+    }
+
+    @Test
+    fun theSandboxStaysAsItIsDuringATurn() {
+        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = false, turnRuns = true, leaveSandbox = { error("left") }))) } }
+        compose.onNodeWithText("Leave the sandbox…").performScrollTo().assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Once this turn has ended", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Leave the Sandbox").assertDoesNotExist()
     }
 
     @Test

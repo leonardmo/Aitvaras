@@ -1069,6 +1069,17 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func listedServers(chat: String) async throws  -> [String]
     
     /**
+     * Got It.
+     */
+    func localModelWarningRead() async throws 
+    
+    /**
+     * Whether this device still has to show the first warning on local
+     * models. Nothing waits for it.
+     */
+    func localModelWarningUnread() async throws  -> Bool
+    
+    /**
      * Finds out now which devices are there and what changed on them: after
      * a sleep or a change of network. Takes about 12 s at most.
      */
@@ -1256,6 +1267,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * user turns it off.
      */
     func setFullAccess(chatId: String, `open`: Bool) async throws 
+    
+    /**
+     * The user lets a local model's agent leave the sandbox in this Full
+     * access (`ChatSummary.may_leave_sandbox`), or brings it back.
+     */
+    func setLeavesSandbox(chatId: String, leaves: Bool) async throws 
     
     func setMcpServerKey(serverId: String, key: String) async throws 
     
@@ -2464,6 +2481,45 @@ open func listedServers(chat: String)async throws  -> [String]  {
 }
     
     /**
+     * Got It.
+     */
+open func localModelWarningRead()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_local_model_warning_read(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Whether this device still has to show the first warning on local
+     * models. Nothing waits for it.
+     */
+open func localModelWarningUnread()async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_local_model_warning_unread(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Finds out now which devices are there and what changed on them: after
      * a sleep or a change of network. Takes about 12 s at most.
      */
@@ -3246,6 +3302,26 @@ open func setFullAccess(chatId: String, `open`: Bool)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_full_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(`open`)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The user lets a local model's agent leave the sandbox in this Full
+     * access (`ChatSummary.may_leave_sandbox`), or brings it back.
+     */
+open func setLeavesSandbox(chatId: String, leaves: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_leaves_sandbox(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(leaves)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5427,6 +5503,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func setFullAccess(chatId: String, `open`: Bool) async throws 
     
     /**
+     * Out of the sandbox or back, on the device that runs the chat.
+     */
+    func setLeavesSandbox(chatId: String, leaves: Bool) async throws 
+    
+    /**
      * Sets the project's folder on that device.
      */
     func setProjectFolder(projectId: String, folder: String?) async throws 
@@ -6245,6 +6326,25 @@ open func setFullAccess(chatId: String, `open`: Bool)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_set_full_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(`open`)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Out of the sandbox or back, on the device that runs the chat.
+     */
+open func setLeavesSandbox(chatId: String, leaves: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_leaves_sandbox(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(leaves)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7807,6 +7907,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_listed_servers() != 52258) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_local_model_warning_read() != 35239) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_local_model_warning_unread() != 35113) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_look_for_devices() != 19449) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7940,6 +8046,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_full_access() != 5467) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_leaves_sandbox() != 46723) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key() != 32159) {
@@ -8237,6 +8346,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_full_access() != 50889) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_leaves_sandbox() != 42270) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder() != 49248) {

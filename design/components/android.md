@@ -219,7 +219,7 @@ The one entry for everything the user wants done.
   the same words. The permanent lines take the place of the tiles' second line.
   Tapping Full access opens its dialog instead of the two lengths under it.
   **Leave the sandbox…** and **Back into the sandbox** are a tile below the
-  modes; during a turn it is greyed, with "Once this turn has ended" as its
+  modes, neutral like the others until chosen; during a turn it is greyed, with "Once this turn has ended" as its
   second line, because a phone has no tooltip. The line for the first local
   model stands above the text field, also in a new chat.
 - **Local models** are the last choice next to the agents. Their tiles stand

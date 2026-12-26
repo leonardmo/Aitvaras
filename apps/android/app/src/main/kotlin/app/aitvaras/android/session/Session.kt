@@ -145,6 +145,15 @@ class Session(
     /** The first message of a chat that isn't started yet. */
     var newDraft by mutableStateOf("")
 
+    /** The first warning on local models, until the user has read it on this phone. The core remembers that. */
+    var showsLocalModelWarning by mutableStateOf(false)
+        private set
+
+    fun readLocalModelWarning() {
+        showsLocalModelWarning = false
+        act { core.localModelWarningRead() }
+    }
+
     /** Chats with a message on its way, also while they are closed: reopened, they don't send it again. */
     val sending = mutableStateMapOf<String, Unit>()
     var startingChat by mutableStateOf(false)
@@ -352,6 +361,7 @@ class Session(
                 followChat()
             }
         })
+        act(quiet = true) { showsLocalModelWarning = core.localModelWarningUnread() }
     }
 
     /** Whether the app is on screen. Nothing is news about the chat the user looks at. */

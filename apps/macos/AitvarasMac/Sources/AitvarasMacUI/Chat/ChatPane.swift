@@ -608,7 +608,9 @@ struct Composer: View {
         let project = openSummary?.projectId ?? newChatProject
         let minutes = session.fullAccessMinutes(in: project, on: session.openChat?.place ?? runOn)
         if session.openChat != nil, let openSummary { return ModeState(chat: openSummary, minutes: minutes) }
-        return ModeState(mode: selectedMode ?? .auto, open: draftMode?.isOpen == true, minutes: minutes)
+        return ModeState(
+            mode: selectedMode ?? .auto, open: draftMode?.isOpen == true, minutes: minutes,
+            local: newChoice.agent == .pi)
     }
 
     private var modePicker: some View {
@@ -616,8 +618,15 @@ struct Composer: View {
         return ModeChip(
             state: modeState, pick: changeMode,
             addHour: chat.map { chat in { Task { await session.addFullAccessHour(for: chat) } } },
-            end: endFullAccess
+            end: endFullAccess,
+            leaveSandbox: { leaves in
+                guard let chat else { return }
+                changing { await session.setLeavesSandbox(leaves, for: chat) }
+            },
+            device: session.nameInSentence(of: chat?.place ?? runOn)
         )
+        // A question asked in one chat never changes another.
+        .id(chat?.id)
         .disabled(selectedMode == nil || draft.sending || settingMode)
     }
 
@@ -690,6 +699,9 @@ struct Composer: View {
             }
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, edit: queueEdit)
+            }
+            if session.showsLocalModelWarning, (openSummary?.agent ?? newChoice.agent) == .pi {
+                LocalModelNotice(read: session.readLocalModelWarning)
             }
             if let handover = live?.handover {
                 if let card = handover.card {
@@ -810,6 +822,7 @@ struct Composer: View {
         .composerPlace()
         .onChange(of: barHeight, initial: true) { chromeHeight = max(0, barHeight - editorHeight) }
         .onAppear { focusRequest += 1 }
+        .task { await session.loadLocalModelWarning() }
         .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
             noteContextSize()
         }
