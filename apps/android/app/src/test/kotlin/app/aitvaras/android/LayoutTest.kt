@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.StartProblem
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.GlassButton
@@ -37,6 +38,7 @@ import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.Segments
+import app.aitvaras.android.ui.StartProblemPage
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.chat.AskCard
@@ -47,6 +49,7 @@ import app.aitvaras.android.ui.chat.FileChip
 import app.aitvaras.android.ui.chat.FullAccess
 import app.aitvaras.android.ui.chat.LocalTiles
 import app.aitvaras.android.ui.chat.ModeChip
+import app.aitvaras.android.ui.chat.LocalModelNotice
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
 import app.aitvaras.android.ui.chat.RequestCard
@@ -68,6 +71,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ContextGauge
 import uniffi.aitvaras_viewmodels.QuestionOptionView
 import uniffi.aitvaras_viewmodels.QuestionView
@@ -135,6 +140,8 @@ class LayoutTest {
         ModelChip(settings) {}
         ModeChip(settings) {}
         SettingsBody(settings)
+        SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, mayLeave = true, turnRuns = true)))
+        LocalModelNotice {}
         AttachBody({}, {}, {})
         Segments(listOf(Option(1, "Claude Code"), Option(2, "Codex")), 1) {}
         Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
@@ -159,6 +166,20 @@ class LayoutTest {
         assertTargets()
         // A file's name is shortened in the middle on purpose.
         assertEquals(emptyList<String>(), cutOff(setOf("a-long-name-of-a-file.pdf")))
+    }
+
+    /** A page of its own height, so it isn't one of [Everything]. */
+    @Test
+    fun aFailedStartFitsAtTwiceTheTextSize() {
+        val problem = StartProblem("Aitvaras couldn't back up your data", "Your data couldn't be backed up, so it wasn't updated. Nothing was changed.", "database disk image is malformed: page_of_a_table_with_a_very_long_name")
+        var tries = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) { AitvarasTheme(dark = false) { StartProblemPage(problem) { tries++ } } }
+        }
+        assertTargets()
+        assertEquals(emptyList<String>(), cutOff())
+        compose.onNodeWithText("Try Again").performScrollTo().performClick()
+        assertEquals(1, tries)
     }
 
     @Test
@@ -239,6 +260,71 @@ class LayoutTest {
         assertEquals(emptyList<Boolean>(), started)
         compose.onNodeWithText("Until I turn it off").performScrollTo().performClick()
         assertEquals(listOf(true), started)
+    }
+
+    private fun local(mode: ChatMode, full: FullAccess, set: (ChatMode) -> Unit = {}) =
+        RunSettings(null, emptyList(), ChatAgent.PI, "", "", mode, {}, {}, {}, {}, set, fullAccess = full)
+
+    /** local-models.md, "Warnings": the dialog has the two lengths, and nothing changes before one is tapped. */
+    @Test
+    fun fullAccessOnALocalModelWarnsFirst() {
+        val started = mutableListOf<Boolean>()
+        show(1f) { Column { SettingsBody(local(ChatMode.ASK, FullAccess(minutes = 15, start = started::add)) { error("changed at once") }) } }
+        compose.onNodeWithText("Asks more here", substring = true).assertExists()
+        compose.onNodeWithText("Only the sandbox limits it.", substring = true).assertExists()
+        compose.onNodeWithText("Leave the sandbox…").assertDoesNotExist()
+        compose.onNodeWithText("Full access").performScrollTo().performClick()
+        compose.onNodeWithText("Use Full access?").assertExists()
+        assertEquals(emptyList<Boolean>(), started)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Use Full access?").assertDoesNotExist()
+        compose.onNodeWithText("Full access").performScrollTo().performClick()
+        compose.onNodeWithText("For 15 Minutes").performClick()
+        assertEquals(listOf(false), started)
+    }
+
+    @Test
+    fun leavingTheSandboxAsksAndComingBackDoesNot() {
+        val chosen = mutableListOf<Boolean>()
+        val outside = androidx.compose.runtime.mutableStateOf(false)
+        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = outside.value, mayLeave = true, leaveSandbox = chosen::add))) } }
+        compose.onNodeWithText("Leave the sandbox…").performScrollTo().performClick()
+        compose.onNodeWithText("send it anywhere, without asking", substring = true).assertExists()
+        assertEquals(emptyList<Boolean>(), chosen)
+        compose.onNodeWithText("Leave the Sandbox").performClick()
+        assertEquals(listOf(true), chosen)
+        outside.value = true
+        compose.onNodeWithText("No sandbox limits it.", substring = true).assertExists()
+        compose.onNodeWithText("Back into the sandbox").performScrollTo().performClick()
+        assertEquals(listOf(true, false), chosen)
+    }
+
+    /** What the menu says comes from the chat's row, also where it offers no choice: another agent's turn while a switch waits. */
+    @Test
+    fun theRowSaysWhereAFullAccessRuns() {
+        fun row(sandboxed: Boolean, next: Boolean? = null, mayLeave: Boolean = true, mode: ChatMode = ChatMode.FULL_ACCESS, state: ChatState = ChatState.SEEN) =
+            FullAccess.of(ChatSummary(
+                id = "c", projectId = "p", title = "Chat", glyph = "chat", archived = false, agentTitle = "", state = state, unseen = false, updatedMs = 0uL,
+                mode = mode, sandboxed = sandboxed, sandboxNext = next, mayLeaveSandbox = mayLeave, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+            ), 60)
+        fun says(it: FullAccess) = Triple(it.outside, it.mayLeave, it.turnRuns)
+        assertEquals(Triple(false, true, false), says(row(sandboxed = true)))
+        assertEquals(Triple(true, true, false), says(row(sandboxed = false)))
+        assertEquals(Triple(true, true, true), says(row(sandboxed = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, true, true), says(row(sandboxed = true, state = ChatState.NEEDS_YOU)))
+        assertEquals(Triple(true, false, true), says(row(sandboxed = false, mayLeave = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, false, true), says(row(sandboxed = true, next = false, mayLeave = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, true, true), says(row(sandboxed = false, next = true, state = ChatState.RUNNING)))
+        assertEquals(Triple(true, true, true), says(row(sandboxed = true, next = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, false, true), says(row(sandboxed = false, next = true, mayLeave = false, mode = ChatMode.ASK, state = ChatState.RUNNING)))
+    }
+
+    @Test
+    fun theSandboxStaysAsItIsDuringATurn() {
+        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, mayLeave = true, turnRuns = true, leaveSandbox = { error("left") }))) } }
+        compose.onNodeWithText("Leave the sandbox…").performScrollTo().assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Once this turn has ended", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Leave the Sandbox").assertDoesNotExist()
     }
 
     @Test

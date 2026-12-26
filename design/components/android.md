@@ -33,6 +33,8 @@ and then it has an issue.
 | The other ways to send while a turn runs | an arrow beside Send, a right-click, ⌥Return | holding Send | The dock's one round button has no room beside it. |
 | Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
+| A failed start | a small window with Quit and Try Again | a page with Try Again | An app is left with Home or Back on a phone; no app there has a Quit button. |
+| The error bar | glass at the bottom of the window, with Dismiss | a dialog, with OK | The bottom of the screen belongs to the dock and the keyboard. |
 
 - **State dots of another size:** only the one on the large tile that heads a
   device's page, `icon.badgeLargeTouch` (16). The running mark in the step list
@@ -227,6 +229,13 @@ The one entry for everything the user wants done.
   "For an hour" and "Until I turn it off"; nothing changes before one is
   tapped. While it is on, the sheet says when it ends and has **Add an Hour**
   and **No Time Limit**, or "No time limit" and **End Now**.
+- **On a local model** the warnings are those of `composer.md`, "Pickers", with
+  the same words. The permanent lines take the place of the tiles' second line.
+  Tapping Full access opens its dialog instead of the two lengths under it.
+  **Leave the sandbox…** and **Back into the sandbox** are a tile below the
+  modes, neutral like the others until chosen; during a turn it is greyed, with "Once this turn has ended" as its
+  second line, because a phone has no tooltip. The line for the first local
+  model stands above the text field, also in a new chat.
 - **Local models** are the last choice next to the agents. Their tiles stand
   under the name of their server, with the context or "Not running" as the
   second line; one that can't run a chat is greyed with the reason, and a server
@@ -298,6 +307,35 @@ The one entry for everything the user wants done.
   code after the user's check. The code goes away when the page is left.
 - **Waiting for the OK** shows the device that can give it inside the running
   ring, the short code large, and Stop Waiting.
+
+## When something goes wrong
+
+As in [launch-and-notices.md](launch-and-notices.md), except for this:
+
+- **A failed start** is a page on the backdrop: the gray dragon, a title, what
+  happened, the details in a code well that can be selected, and **Try Again**
+  at the bottom. Data from a newer version has no button, because only an
+  update helps, and neither has an installation with a part missing.
+  Show Backups is missing too, because no other app can open the folder they
+  are in. While it tries again, the dragon is in color over "Opening Aitvaras…"
+  and the bar, for at least half a second.
+- **An error the user didn't cause** (a part of the app that couldn't read what
+  the core sent) says "Something went wrong inside Aitvaras, so this wasn't
+  finished." in the dialog. The app stays open. Its log names the kind of error
+  and the place in Aitvaras's own code, never the error's text.
+- **After a crash** the app opens again by itself if it was on the screen, and a
+  dialog says: "Aitvaras closed unexpectedly", "Your chats are still here." It
+  comes until the user presses OK, and keeps a place next to OK for sending a
+  report. What was typed and not sent is lost so far, so it isn't promised
+  (#532). When Android shows its own "keeps stopping" first, the app follows
+  about three seconds later.
+- **It stays closed** when it wasn't on the screen, when it crashes again within
+  ten minutes of opening again, and when the error was in native code or in
+  Android's own, where the app gets no chance to act. Then the dialog comes the
+  next time the user opens it. The connection in the background comes back by
+  itself either way: Android restarts that service.
+- **Not a crash:** the user closing it, an update, and Android ending the app
+  because it needs the memory or because it didn't answer.
 
 ## Notifications
 

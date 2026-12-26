@@ -81,8 +81,8 @@ as after any quit, and the text typed in the last second may be missing.
 - **The bar keeps a place** for a second button next to Dismiss, to send a
   report. There is none yet.
 
-On the Mac this works for the app in its bundle. Android has its own rules for
-starting again: not built yet (#576).
+On the Mac this works for the app in its bundle. What Android allows is in
+[android.md](android.md), "When something goes wrong".
 
 ## Before something can't be undone
 

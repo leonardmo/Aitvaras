@@ -43,6 +43,9 @@ Notable changes per release. The format follows
 - **Full access without a time limit:** choose "Until I turn it off" instead of
   "For an hour". It holds for that one chat, also after a restart, and ends with
   one click. The Mac's sidebar marks chats in Full access.
+- **Chats on local models say what can go wrong:** once at the start, in the mode
+  menu, and before Full access. Full access keeps the sandbox there. Leaving it
+  is a choice of its own, with a stronger warning, and ends with Full access.
 
 ### Changed
 
