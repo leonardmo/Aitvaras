@@ -765,7 +765,7 @@ RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_run_demo(uint64_t ptr, Rus
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SAVE_DRAFT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SAVE_DRAFT
-uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(uint64_t ptr, RustBuffer place, RustBuffer text, RustBuffer attachments
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(uint64_t ptr, RustBuffer place, RustBuffer text, RustBuffer attachments, RustBuffer pick
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEARCH_ACTIVITY

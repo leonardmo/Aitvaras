@@ -225,6 +225,45 @@ struct NewChatPick: Equatable {
     }
 }
 
+/// As the core keeps it with the draft.
+extension NewChatPick {
+    init(_ stored: DraftPick) {
+        place = stored.device.map(Place.init)
+        choice = stored.choice.map {
+            ModelChoice(agent: $0.agent, model: $0.model, effort: $0.effort, account: $0.account)
+        }
+        madeFor = stored.choice.map { Place($0.madeFor) }
+    }
+
+    /// `nil` while nothing is picked.
+    var stored: DraftPick? {
+        guard self != NewChatPick() else { return nil }
+        return DraftPick(
+            device: place?.draftDevice,
+            choice: choice.map {
+                DraftChoice(
+                    agent: $0.agent, account: $0.account, model: $0.model, effort: $0.effort,
+                    madeFor: (madeFor ?? .mac).draftDevice)
+            })
+    }
+}
+
+extension Place {
+    fileprivate init(_ stored: DraftDevice) {
+        self = switch stored {
+        case .thisDevice: .mac
+        case .paired(let id): .device(id)
+        }
+    }
+
+    fileprivate var draftDevice: DraftDevice {
+        switch self {
+        case .mac: .thisDevice
+        case .device(let id): .paired(id: id)
+        }
+    }
+}
+
 extension AppSession {
     /// Whether a new chat whose agent so far is `agent` runs on a local model.
     private func runsLocally(_ agent: ChatAgent, on place: Place) -> Bool {

@@ -138,8 +138,8 @@ public final class AppSession {
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
         memory = MemoryModel(core: core)
-        drafts = Drafts { [core] place, text, attachments in
-            try await core.saveDraft(place: place, text: text, attachments: attachments)
+        drafts = Drafts { [core] place, text, attachments, pick in
+            try await core.saveDraft(place: place, text: text, attachments: attachments, pick: pick)
         }
         updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
         settings.applyUpdates = { [updates] check, keep, automatic in

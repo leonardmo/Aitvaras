@@ -12,7 +12,7 @@ final class Draft {
     /// Files on their way into the message.
     var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
     /// Where and on what a new chat's first message goes.
-    var pick = NewChatPick()
+    var pick = NewChatPick() { didSet { if pick != oldValue { changed(self) } } }
     /// Send is on its way.
     var sending = false
     /// The chat's draft this one went into when its chat started.
@@ -78,7 +78,7 @@ final class Drafts {
     @ObservationIgnored private var last: Task<Void, Never>?
     @ObservationIgnored var report: (Error) -> Void = { _ in }
 
-    typealias Save = @Sendable (DraftPlace, String, [String]) async throws -> Void
+    typealias Save = @Sendable (DraftPlace, String, [String], DraftPick?) async throws -> Void
     @ObservationIgnored private let save: Save
 
     static let saveAfter = Duration.milliseconds(500)
@@ -123,6 +123,8 @@ final class Drafts {
                     draft.staged = stored.attachments.map {
                         StagedAttachment(name: $0.name, state: .ready($0))
                     } + draft.staged
+                    // Something picked before this arrived counts.
+                    if draft.pick == NewChatPick(), let pick = stored.pick { draft.pick = NewChatPick(pick) }
                 }
             } catch {
                 report(error)
@@ -159,7 +161,7 @@ final class Drafts {
             await before?.value
             for draft in changed {
                 do {
-                    try await save(draft.place, draft.text, draft.ready)
+                    try await save(draft.place, draft.text, draft.ready, draft.pick.stored)
                 } catch {
                     // Tried again with the next change, and on quitting.
                     unsaved.insert(draft.place)

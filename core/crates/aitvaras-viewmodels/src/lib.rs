@@ -87,7 +87,8 @@ pub use changes::{
 };
 pub use chats::{
     ChatAgent, ChatDraft, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree,
-    ChatsListener, ChatsPatch, DraftPlace, MirrorsListener, MirrorsPatch,
+    ChatsListener, ChatsPatch, DraftChoice, DraftDevice, DraftPick, DraftPlace, MirrorsListener,
+    MirrorsPatch,
 };
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;

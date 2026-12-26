@@ -82,6 +82,8 @@ pub struct Draft {
     pub text: String,
     /// Staged, so they can be sent.
     pub attachments: Vec<AttachmentRef>,
+    /// What the user picked for a new chat, as it was saved.
+    pub pick: Option<String>,
 }
 
 /// Without what was typed: it never belongs in a log.
@@ -830,6 +832,7 @@ impl ChatService {
                         .into_iter()
                         .filter_map(|id| attachments.restage(id).ok())
                         .collect(),
+                    pick: draft.pick,
                 })
                 .filter(|draft| !draft.text.trim().is_empty() || !draft.attachments.is_empty())
                 .collect())
@@ -844,12 +847,14 @@ impl ChatService {
         place: drafts::Place,
         text: String,
         attachments: Vec<uuid::Uuid>,
+        pick: Option<String>,
     ) -> Result<(), ChatError> {
         let files = attachments.clone();
         let draft = drafts::Draft {
             place,
             text,
             attachments,
+            pick,
         };
         let kept = self
             .store

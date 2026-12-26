@@ -722,6 +722,7 @@ async fn drafts_keep_their_attachments_across_a_restart_and_go_with_their_chat()
             Place::Chat(chat),
             "Half a thought".into(),
             vec![files[0].id, files[2].id],
+            None,
         )
         .await
         .unwrap();
@@ -730,6 +731,7 @@ async fn drafts_keep_their_attachments_across_a_restart_and_go_with_their_chat()
             Place::NewChat(ProjectId::GENERAL),
             String::new(),
             vec![files[1].id],
+            Some("a pick".into()),
         )
         .await
         .unwrap();
@@ -747,6 +749,10 @@ async fn drafts_keep_their_attachments_across_a_restart_and_go_with_their_chat()
         of(Place::NewChat(ProjectId::GENERAL)).attachments,
         [files[1].clone()]
     );
+    assert_eq!(
+        of(Place::NewChat(ProjectId::GENERAL)).pick.as_deref(),
+        Some("a pick")
+    );
 
     // Archived chats keep theirs.
     s.service.set_archived(chat, true).await.unwrap();
@@ -757,7 +763,7 @@ async fn drafts_keep_their_attachments_across_a_restart_and_go_with_their_chat()
     assert!(staged.join(files[1].id.to_string()).exists());
     // A save that was on its way brings nothing back.
     s.service
-        .save_draft(Place::Chat(chat), "Late".into(), vec![])
+        .save_draft(Place::Chat(chat), "Late".into(), vec![], None)
         .await
         .unwrap();
     let left = s.service.drafts().await.unwrap();
@@ -790,7 +796,7 @@ async fn startup_removes_only_drafts_known_to_be_gone() {
             .await
             .unwrap();
         s.service
-            .save_draft(Place::Chat(chat), "Draft".into(), vec![file.id])
+            .save_draft(Place::Chat(chat), "Draft".into(), vec![file.id], None)
             .await
             .unwrap();
         files.push(s.dir.path().join(format!("attachments/staged/{}", file.id)));

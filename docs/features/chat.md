@@ -526,7 +526,8 @@ What is written and not sent yet belongs to its chat, with its attached files.
   that chat's field. Emptying the field removes the draft.
 - **Kept across closing and updating the app.** The core stores drafts within
   a second of a change, on leaving the chat and on quitting. A file that was
-  refused isn't kept.
+  refused isn't kept. A new chat's draft includes what the user picked for it
+  (device, agent, model).
 - **Only on the device they are typed on**: in its database, never synced,
   in a copy, moved along with a chat or logged. (Syncing them is a later
   idea.)
@@ -536,7 +537,8 @@ What is written and not sent yet belongs to its chat, with its attached files.
 - The sidebar shows a pencil on a chat with a draft.
 
 The Mac app does all of this. The Android app keeps one text per chat only
-while it runs.
+while it runs. When Android ends it in the background, the open chat's text
+and the new chat's come back, the latter with what was picked for it.
 
 ## Turns, activity and cards
 

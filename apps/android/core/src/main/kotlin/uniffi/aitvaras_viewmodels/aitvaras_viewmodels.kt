@@ -9187,6 +9187,11 @@ data class ChatDraft (
      * Staged, ready to be sent.
      */
     var `attachments`: List<AttachmentView>
+    , 
+    /**
+     * For a chat not started yet, once the user picked something.
+     */
+    var `pick`: DraftPick?
     
 ){
     
@@ -9206,19 +9211,22 @@ public object FfiConverterTypeChatDraft: FfiConverterRustBuffer<ChatDraft> {
             FfiConverterTypeDraftPlace.read(buf),
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeAttachmentView.read(buf),
+            FfiConverterOptionalTypeDraftPick.read(buf),
         )
     }
 
     override fun allocationSize(value: ChatDraft) = (
             FfiConverterTypeDraftPlace.allocationSize(value.`place`) +
             FfiConverterString.allocationSize(value.`text`) +
-            FfiConverterSequenceTypeAttachmentView.allocationSize(value.`attachments`)
+            FfiConverterSequenceTypeAttachmentView.allocationSize(value.`attachments`) +
+            FfiConverterOptionalTypeDraftPick.allocationSize(value.`pick`)
     )
 
     override fun write(value: ChatDraft, buf: ByteBuffer) {
             FfiConverterTypeDraftPlace.write(value.`place`, buf)
             FfiConverterString.write(value.`text`, buf)
             FfiConverterSequenceTypeAttachmentView.write(value.`attachments`, buf)
+            FfiConverterOptionalTypeDraftPick.write(value.`pick`, buf)
     }
 }
 
@@ -10141,6 +10149,111 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterBoolean.write(value.`newer`, buf)
             FfiConverterOptionalString.write(value.`syncsThrough`, buf)
             FfiConverterOptionalBoolean.write(value.`mayUse`, buf)
+    }
+}
+
+
+
+data class DraftChoice (
+    var `agent`: ChatAgent
+    , 
+    var `account`: kotlin.String?
+    , 
+    var `model`: kotlin.String
+    , 
+    var `effort`: kotlin.String
+    , 
+    /**
+     * The device it was picked for: each has its own models.
+     */
+    var `madeFor`: DraftDevice
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDraftChoice: FfiConverterRustBuffer<DraftChoice> {
+    override fun read(buf: ByteBuffer): DraftChoice {
+        return DraftChoice(
+            FfiConverterTypeChatAgent.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeDraftDevice.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DraftChoice) = (
+            FfiConverterTypeChatAgent.allocationSize(value.`agent`) +
+            FfiConverterOptionalString.allocationSize(value.`account`) +
+            FfiConverterString.allocationSize(value.`model`) +
+            FfiConverterString.allocationSize(value.`effort`) +
+            FfiConverterTypeDraftDevice.allocationSize(value.`madeFor`)
+    )
+
+    override fun write(value: DraftChoice, buf: ByteBuffer) {
+            FfiConverterTypeChatAgent.write(value.`agent`, buf)
+            FfiConverterOptionalString.write(value.`account`, buf)
+            FfiConverterString.write(value.`model`, buf)
+            FfiConverterString.write(value.`effort`, buf)
+            FfiConverterTypeDraftDevice.write(value.`madeFor`, buf)
+    }
+}
+
+
+
+/**
+ * Where and on what the user wants a chat not started yet. It stays with
+ * the text: what was written for a local model must not go to a cloud agent
+ * because the app was closed in between (composer.md, "Local models").
+ */
+data class DraftPick (
+    /**
+     * `None` follows the project's "New chats run on".
+     */
+    var `device`: DraftDevice?
+    , 
+    /**
+     * `None` follows the default.
+     */
+    var `choice`: DraftChoice?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDraftPick: FfiConverterRustBuffer<DraftPick> {
+    override fun read(buf: ByteBuffer): DraftPick {
+        return DraftPick(
+            FfiConverterOptionalTypeDraftDevice.read(buf),
+            FfiConverterOptionalTypeDraftChoice.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DraftPick) = (
+            FfiConverterOptionalTypeDraftDevice.allocationSize(value.`device`) +
+            FfiConverterOptionalTypeDraftChoice.allocationSize(value.`choice`)
+    )
+
+    override fun write(value: DraftPick, buf: ByteBuffer) {
+            FfiConverterOptionalTypeDraftDevice.write(value.`device`, buf)
+            FfiConverterOptionalTypeDraftChoice.write(value.`choice`, buf)
     }
 }
 
@@ -16330,6 +16443,82 @@ public object FfiConverterTypeDevicesPatch : FfiConverterRustBuffer<DevicesPatch
 
 
 
+sealed class DraftDevice {
+    
+    object ThisDevice : DraftDevice()
+    
+    
+    /**
+     * By its mesh ID.
+     */
+    data class Paired(
+        val `id`: kotlin.String) : DraftDevice()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDraftDevice : FfiConverterRustBuffer<DraftDevice>{
+    override fun read(buf: ByteBuffer): DraftDevice {
+        return when(buf.getInt()) {
+            1 -> DraftDevice.ThisDevice
+            2 -> DraftDevice.Paired(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: DraftDevice): ULong = when(value) {
+        is DraftDevice.ThisDevice -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is DraftDevice.Paired -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`id`)
+            )
+        }
+    }
+
+    override fun write(value: DraftDevice, buf: ByteBuffer) {
+        when(value) {
+            is DraftDevice.ThisDevice -> {
+                buf.putInt(1)
+                Unit
+            }
+            is DraftDevice.Paired -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`id`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 /**
  * Whose message field a draft is in.
  */
@@ -22433,6 +22622,70 @@ public object FfiConverterOptionalTypeContextGauge: FfiConverterRustBuffer<Conte
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeDraftChoice: FfiConverterRustBuffer<DraftChoice?> {
+    override fun read(buf: ByteBuffer): DraftChoice? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDraftChoice.read(buf)
+    }
+
+    override fun allocationSize(value: DraftChoice?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDraftChoice.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DraftChoice?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDraftChoice.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeDraftPick: FfiConverterRustBuffer<DraftPick?> {
+    override fun read(buf: ByteBuffer): DraftPick? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDraftPick.read(buf)
+    }
+
+    override fun allocationSize(value: DraftPick?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDraftPick.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DraftPick?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDraftPick.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeFolderDifferences: FfiConverterRustBuffer<FolderDifferences?> {
     override fun read(buf: ByteBuffer): FolderDifferences? {
         if (buf.get().toInt() == 0) {
@@ -23063,6 +23316,38 @@ public object FfiConverterOptionalTypeChatMode: FfiConverterRustBuffer<ChatMode?
         } else {
             buf.put(1)
             FfiConverterTypeChatMode.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeDraftDevice: FfiConverterRustBuffer<DraftDevice?> {
+    override fun read(buf: ByteBuffer): DraftDevice? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDraftDevice.read(buf)
+    }
+
+    override fun allocationSize(value: DraftDevice?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDraftDevice.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DraftDevice?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDraftDevice.write(value, buf)
         }
     }
 }

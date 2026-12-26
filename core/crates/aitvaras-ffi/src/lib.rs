@@ -20,11 +20,11 @@ use aitvaras_viewmodels::{
     AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
     ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
     CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
-    DevicesListener, DraftPlace, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
-    LoginRequest, McpServerInput, McpServersListener, McpSignInsListener, MemoryChangeRow,
-    MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot,
-    MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView, NewChatsRunOn,
-    NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
+    DevicesListener, DraftPick, DraftPlace, FolderListing, GatewayHelper, GroupListener,
+    HandoverChoice, LoginRequest, McpServerInput, McpServersListener, McpSignInsListener,
+    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
+    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
+    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
     ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
     ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
     WindowRequest, WindowSubscription, WorktreeRemovalResult,
@@ -480,9 +480,10 @@ impl AitvarasCore {
         place: DraftPlace,
         text: String,
         attachments: Vec<String>,
+        pick: Option<DraftPick>,
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.save_draft(place, text, attachments).await })
+        self.run(async move { core.save_draft(place, text, attachments, pick).await })
             .await
     }
 

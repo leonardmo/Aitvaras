@@ -12,6 +12,7 @@ fn draft(place: Place, text: &str) -> Draft {
         place,
         text: text.into(),
         attachments: Vec::new(),
+        pick: None,
     }
 }
 

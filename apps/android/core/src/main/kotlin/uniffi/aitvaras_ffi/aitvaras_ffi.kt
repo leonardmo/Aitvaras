@@ -60,6 +60,7 @@ import uniffi.aitvaras_viewmodels.DemoAction
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
+import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAccessRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivityListener
@@ -83,6 +84,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeDemoAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceKeyStore
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDevicesListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPick
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeFolderListing
 import uniffi.aitvaras_viewmodels.FfiConverterTypeGroupListener
@@ -200,6 +202,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDemoAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceKeyStore
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDevicesListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPick
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPlace
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFolderListing
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferGroupListener
@@ -1699,7 +1702,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_run_demo(`ptr`: Long,`action`: RustBufferDemoAction.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(`ptr`: Long,`place`: RustBufferDraftPlace.ByValue,`text`: RustBuffer.ByValue,`attachments`: RustBuffer.ByValue,
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(`ptr`: Long,`place`: RustBufferDraftPlace.ByValue,`text`: RustBuffer.ByValue,`attachments`: RustBuffer.ByValue,`pick`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_search_activity(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,
     ): Long
@@ -2387,7 +2390,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() and 0xFFFF) != 60587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() and 0xFFFF) != 8164) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() and 0xFFFF) != 41001) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() and 0xFFFF) != 23544) {
@@ -3970,7 +3973,7 @@ public interface AitvarasCoreInterface {
      * Keeps the text and the staged attachments (their IDs) of a message
      * not sent yet; an empty one is removed. Stays on this device.
      */
-    suspend fun `saveDraft`(`place`: DraftPlace, `text`: kotlin.String, `attachments`: List<kotlin.String>)
+    suspend fun `saveDraft`(`place`: DraftPlace, `text`: kotlin.String, `attachments`: List<kotlin.String>, `pick`: DraftPick?)
     
     suspend fun `searchActivity`(`query`: kotlin.String, `limit`: kotlin.UInt): ActivitySearch
     
@@ -6381,7 +6384,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `saveDraft`(`place`: DraftPlace, `text`: kotlin.String, `attachments`: List<kotlin.String>) {
+    override suspend fun `saveDraft`(`place`: DraftPlace, `text`: kotlin.String, `attachments`: List<kotlin.String>, `pick`: DraftPick?) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(
@@ -6390,6 +6393,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         FfiConverterTypeDraftPlace.lower(`place`),
         FfiConverterString.lower(`text`),
         FfiConverterSequenceString.lower(`attachments`),
+        FfiConverterOptionalTypeDraftPick.lower(`pick`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -12474,6 +12478,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeDraftPick: FfiConverterRustBuffer<DraftPick?> {
+    override fun read(buf: ByteBuffer): DraftPick? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDraftPick.read(buf)
+    }
+
+    override fun allocationSize(value: DraftPick?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDraftPick.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DraftPick?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDraftPick.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeNetworkView: FfiConverterRustBuffer<NetworkView?> {
     override fun read(buf: ByteBuffer): NetworkView? {
         if (buf.get().toInt() == 0) {
@@ -12995,6 +13031,8 @@ public object FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer<
         }
     }
 }
+
+
 
 
 

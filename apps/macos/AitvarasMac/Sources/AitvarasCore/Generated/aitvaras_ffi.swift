@@ -1199,7 +1199,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Keeps the text and the staged attachments (their IDs) of a message
      * not sent yet; an empty one is removed. Stays on this device.
      */
-    func saveDraft(place: DraftPlace, text: String, attachments: [String]) async throws 
+    func saveDraft(place: DraftPlace, text: String, attachments: [String], pick: DraftPick?) async throws 
     
     func searchActivity(query: String, limit: UInt32) async throws  -> ActivitySearch
     
@@ -3008,12 +3008,12 @@ open func runDemo(action: DemoAction, projectId: String?)throws  -> String  {
      * Keeps the text and the staged attachments (their IDs) of a message
      * not sent yet; an empty one is removed. Stays on this device.
      */
-open func saveDraft(place: DraftPlace, text: String, attachments: [String])async throws   {
+open func saveDraft(place: DraftPlace, text: String, attachments: [String], pick: DraftPick?)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(
-                        self.uniffiCloneHandle(),FfiConverterTypeDraftPlace_lower(place),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                        self.uniffiCloneHandle(),FfiConverterTypeDraftPlace_lower(place),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments),FfiConverterOptionTypeDraftPick.lower(pick)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7081,6 +7081,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeDraftPick: FfiConverterRustBuffer {
+    typealias SwiftType = DraftPick?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeDraftPick.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeDraftPick.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
     typealias SwiftType = NetworkView?
 
@@ -7876,7 +7900,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() != 60587) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() != 8164) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() != 41001) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() != 23544) {

@@ -160,7 +160,10 @@ class Session(
 
     /** After Android ended the app: the chat that was open, and what was typed. */
     fun restore(saved: SavedPlace) {
-        if (saved.newDraft.isNotEmpty() && newDraft.isEmpty()) newDraft = saved.newDraft
+        if (saved.newDraft.isNotEmpty() && newDraft.isEmpty()) {
+            newDraft = saved.newDraft
+            savedPick = saved.newPick
+        }
         val chat = saved.chat ?: return
         if (saved.draft.isNotEmpty() && drafts[chat].isNullOrEmpty()) drafts[chat] = saved.draft
         saved.device?.let { openWhenKnown(it, chat) }
@@ -297,14 +300,26 @@ class Session(
     /** The last one that wasn't started: its text is kept, so what it was written for is, too. */
     private var unsent: NewChat? = null
 
+    /** The same from before Android ended the app, until its device is known. */
+    private var savedPick: SavedPick? = null
+
+    /** What the text of the new chat was written for. */
+    val newPick get() = unsent?.takeIf { it.device != null }?.saved ?: savedPick
+
     /** Without a [project] it starts on the one used last. */
     fun startNewChat(project: String? = null) {
         unsent?.takeIf { it.goesOn(project) }?.let {
             newChat = it
             return
         }
-        val row = projects.rows.firstOrNull { it.id == project } ?: byUse(projects.rows, allChats).firstOrNull() ?: return
-        newChat = NewChat(this, row).also { unsent = it }
+        val saved = savedPick?.takeIf { newDraft.isNotBlank() && (project == null || project == it.project) }
+        val wanted = saved?.project ?: project
+        val row = projects.rows.firstOrNull { it.id == wanted } ?: byUse(projects.rows, allChats).firstOrNull() ?: return
+        val chat = NewChat(this, row)
+        saved?.let(chat::restore)
+        if (saved == null || chat.device != null) savedPick = null
+        unsent = chat
+        newChat = chat
     }
 
     fun leaveNewChat() {
@@ -504,7 +519,22 @@ class Session(
 }
 
 /** What a restart by Android must not lose. */
-data class SavedPlace(val device: String?, val chat: String?, val draft: String, val newDraft: String)
+data class SavedPlace(val device: String?, val chat: String?, val draft: String, val newDraft: String, val newPick: SavedPick? = null)
+
+/** What a new chat's text was written for. */
+data class SavedPick(
+    val project: String, val device: String?, val touched: Boolean,
+    val agent: String, val account: String?, val model: String, val effort: String, val localOn: String?,
+) {
+    fun values() = arrayOf(project, device, touched.toString(), agent, account, model, effort, localOn)
+
+    companion object {
+        fun of(values: Array<String?>?): SavedPick? {
+            if (values?.size != 8) return null
+            return SavedPick(values[0] ?: return null, values[1], values[2] == "true", values[3].orEmpty(), values[4], values[5].orEmpty(), values[6].orEmpty(), values[7])
+        }
+    }
+}
 
 /** An approval card and the device it waits on. */
 data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)

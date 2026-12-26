@@ -61,7 +61,10 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     val remotes = mutableMapOf<String, SilentRemote>()
     var defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.ASK)
     val remembered = mutableListOf<Pair<String, String>>()
-    override suspend fun newChatDefaults(projectId: String) = defaults
+
+    /** The defaults take this long. */
+    var defaultsWait: CompletableDeferred<Unit>? = null
+    override suspend fun newChatDefaults(projectId: String) = defaults.also { defaultsWait?.await() }
     override suspend fun rememberChatChoice(projectId: String, settingId: String, value: String) {
         remembered += settingId to value
     }

@@ -149,7 +149,7 @@ chip says what they are); arrow keys and Return work in them.
     on. On another device that has an agent but no local model, the new chat
     starts on that device's agent.
   - What the user picked for a new chat (device, agent, model) is kept with its
-    draft and changes only by what they do. A local model never becomes a cloud
+    draft, also when the app is closed, and changes only by what they do. A local model never becomes a cloud
     agent, or another model, by itself: when its device drops out or no longer
     has it, the chip says that it is gone, and the message isn't sent.
   - Where no model is named, a remembered one that counts as cloud isn't used.

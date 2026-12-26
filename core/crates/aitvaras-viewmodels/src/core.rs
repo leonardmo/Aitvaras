@@ -47,7 +47,7 @@ use crate::approvals::{ApprovalsListener, ApprovalsScreen};
 use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
 use crate::chats::{
-    ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPlace,
+    ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPick, DraftPlace,
 };
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
@@ -3719,18 +3719,21 @@ impl Core {
                     .iter()
                     .map(|staged| self.staged_view(staged))
                     .collect(),
+                pick: draft.pick.and_then(|pick| serde_json::from_str(&pick).ok()),
             })
             .collect())
     }
 
     /// Keeps the text and the staged attachments (their IDs) of a message
     /// not sent yet; an empty one is removed. Stays on this device. Nothing
-    /// is kept for a chat or project that was deleted.
+    /// is kept for a chat or project that was deleted. `pick` is for a chat
+    /// not started yet.
     pub async fn save_draft(
         &self,
         place: DraftPlace,
         text: String,
         attachments: Vec<String>,
+        pick: Option<DraftPick>,
     ) -> Result<(), CoreError> {
         let place = match place {
             DraftPlace::Chat { id } => drafts::Place::Chat(chat_id(&id)?),
@@ -3740,7 +3743,11 @@ impl Core {
             }
         };
         let attachments = attachment_ids(&attachments)?;
-        Ok(self.chats.save_draft(place, text, attachments).await?)
+        let pick = pick.and_then(|pick| serde_json::to_string(&pick).ok());
+        Ok(self
+            .chats
+            .save_draft(place, text, attachments, pick)
+            .await?)
     }
 
     pub(crate) fn staged_view(&self, staged: &aitvaras_agents::AttachmentRef) -> AttachmentView {

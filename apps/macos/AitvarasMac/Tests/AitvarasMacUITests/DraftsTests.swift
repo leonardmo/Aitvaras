@@ -104,6 +104,38 @@ final class DraftsTests: XCTestCase {
         await session.close()
     }
 
+    /// What was written for a local model doesn't go to a cloud agent
+    /// because the app was closed in between.
+    func testANewChatsPickSurvivesARestart() async throws {
+        var session = try await open()
+        let local = ModelChoice(agent: .pi, model: "server/a", effort: "", account: nil)
+        let cloud = ModelChoice(agent: .claudeCode, model: "opus", effort: "high", account: "claude:work")
+        session.draft.text = "Plan the garden"
+        await session.drafts.close()
+        // Picked after the text was saved.
+        session.draft.pick.pick(local, on: .mac)
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.text, "Plan the garden")
+        XCTAssertEqual(session.newChoice(session.draft.pick, standard: cloud, on: .mac), local)
+        // Also with a device of its own, and an account.
+        session.draft.pick.pick(cloud, on: .device("a"))
+        session.draft.pick.choose(.mac)
+        let pick = session.draft.pick
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.pick, pick)
+        // Started or given up: the next one follows the defaults.
+        session.draft.text = ""
+        session.draft.pick = NewChatPick()
+        await session.close()
+        session = try await open()
+        XCTAssertEqual(session.draft.pick, NewChatPick())
+        await session.close()
+    }
+
     func testOnlyASentMessageLeavesItsOwnDraftWhateverChatIsOpen() async throws {
         let session = try await open()
         let first = try await startChat(session, "One")
@@ -240,11 +272,11 @@ final class DraftsTests: XCTestCase {
 
     func testAFailedSaveIsTriedAgainAndSavesNeverOvertake() async throws {
         let saves = Saves()
-        let drafts = Drafts { place, text, _ in try await saves.save(text) }
+        let drafts = Drafts { place, text, _, _ in try await saves.save(text) }
         var reported = 0
         drafts.report = { _ in reported += 1 }
         drafts.load({ try await Task.sleep(for: .milliseconds(20))
-            return [ChatDraft(place: .chat(id: "a"), text: "Stored", attachments: [])]
+            return [ChatDraft(place: .chat(id: "a"), text: "Stored", attachments: [], pick: nil)]
         }, then: {})
         // Typed before the stored draft arrived: neither is lost.
         let draft = drafts[.chat(id: "a")]

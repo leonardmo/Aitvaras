@@ -180,6 +180,21 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** A local model belongs to one device: on another one it's that device's own choice. One picked there stays, and says that it is gone. */
     val shownModel get() = if (localOn != device?.id && LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
 
+    /** Its choices, for after Android ended the app. */
+    val saved get() = SavedPick(project.id, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn)
+
+    /** As it was when Android ended the app. Without its device, the user has to choose one. */
+    fun restore(saved: SavedPick) {
+        device = session.devices.firstOrNull { it.id == saved.device }
+        if (!saved.touched) return
+        touched = true
+        chosenAgent = ChatAgent.entries.firstOrNull { it.name == saved.agent } ?: return
+        chosenAccount = saved.account
+        chosenModel = saved.model
+        effort = saved.effort
+        localOn = saved.localOn
+    }
+
     /** What is written for it goes on with everything chosen here, unless it is for another project or its device is gone. */
     fun goesOn(project: String?) = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && (project == null || project == this.project.id) && session.devices.any { it === device }
 

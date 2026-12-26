@@ -2,8 +2,11 @@ package app.aitvaras.android
 
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.SavedPick
+import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -119,5 +122,62 @@ class NewChatChoiceTest {
         session.leaveNewChat()
         session.startNewChat("other")
         assertEquals(ChatAgent.CLAUDE_CODE, session.newChat!!.agent)
+    }
+
+    /** Android ends an app in the background: the text comes back, and so does what it was written for. */
+    @Test
+    fun aPickedLocalModelSurvivesTheEndOfTheApp() {
+        val servers = listOf(modelServer(serverModel("a")))
+        fun session() = session(listOf(account("claude")), listOf(account("claude")), servers)
+        fun Session.ended() = SavedPlace(null, null, "", newDraft, SavedPick.of(newPick?.values()))
+        val before = session()
+        before.startNewChat("other")
+        before.on("b").chooseLocal("server/a")
+        before.newChat!!.draft = "Plan the garden"
+
+        // Ended again before the user went back to it.
+        val between = session().also { it.restore(before.ended()) }
+        assertEquals(before.newPick, between.newPick)
+        val after = session().also { it.restore(between.ended()) }
+        after.startNewChat()
+        assertEquals("other", after.newChat!!.project.id)
+        assertEquals("b", after.newChat!!.device!!.id)
+        assertEquals(SilentRemote.Started(ChatAgent.PI, "server/a", null, ChatMode.ASK), after.starts("b"))
+
+        // Its device is gone: no other one, with another agent, in its place.
+        val without = session().also { it.restore(SavedPlace(null, null, "", "Plan", before.newPick!!.copy(device = "c"))) }
+        without.startNewChat()
+        assertNull(without.newChat!!.device)
+        assertEquals(false, without.newChat!!.canStart)
+        // It was only not known yet.
+        without.leaveNewChat()
+        phone.remotes["c"] = SilentRemote()
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf("a", "c").map { DeviceRow(it, it, true, DeviceLink.ONLINE, null, false, null, true) })))
+        without.startNewChat()
+        assertEquals("c", without.newChat!!.device!!.id)
+        assertEquals(ChatAgent.PI, without.newChat!!.agent)
+    }
+
+    @Test
+    fun aDeviceChosenWithNothingElseSurvivesToo() {
+        val before = session(listOf(account("claude")), emptyList())
+        before.startNewChat("general")
+        before.on("b").draft = "Plan the garden"
+        assertEquals(ChatAgent.PI, before.newChat!!.agent)
+        val after = session(listOf(account("claude")), emptyList())
+        after.restore(SavedPlace(null, null, "", before.newDraft, before.newPick))
+        after.startNewChat("general")
+        assertEquals(ChatAgent.PI, after.starts("b").agent)
+    }
+
+    @Test
+    fun defaultsThatComeLateDontReplaceAPick() {
+        phone.defaultsWait = CompletableDeferred()
+        val session = session(listOf(account("claude")), emptyList(), listOf(modelServer(serverModel("a"))))
+        session.startNewChat("general")
+        session.on("a").chooseLocal("server/a")
+        phone.defaultsWait!!.complete(Unit)
+        assertEquals("server/a", session.newChat!!.shownModel)
+        assertEquals(ChatAgent.PI, session.newChat!!.agent)
     }
 }
