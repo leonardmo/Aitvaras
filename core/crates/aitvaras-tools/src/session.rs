@@ -195,9 +195,13 @@ impl Session {
                 )]))
             }
             Ok(failed @ aitvaras_policy::CallResult::Failed(_)) => {
-                with_note(CallToolResult::error(vec![ContentBlock::text(
-                    result().unwrap_or_else(|| failed.message_for_agent()),
-                )]))
+                let failed = failed.message_for_agent();
+                match result() {
+                    Some(printed) => {
+                        with_note(CallToolResult::error(vec![ContentBlock::text(printed)]))
+                    }
+                    None => CallToolResult::error(vec![ContentBlock::text(failed)]),
+                }
             }
             Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(

@@ -23,17 +23,41 @@ const ERROR_TEXT: usize = 500;
 /// note, so that one becomes text, unless the text has it already.
 pub(crate) fn with_note(mut result: CallToolResult) -> CallToolResult {
     if let Some(answer) = result.structured_content.take() {
-        let there = result
+        let texts: Vec<&str> = result
             .content
             .iter()
             .filter_map(ContentBlock::as_text)
-            .any(|block| serde_json::from_str::<Value>(&block.text).is_ok_and(|v| v == answer));
-        if !there {
+            .map(|block| block.text.as_str())
+            .collect();
+        if !says(&texts, &answer) {
             result.content.push(ContentBlock::text(answer.to_string()));
         }
     }
     result.content.insert(0, ContentBlock::text(RESULT_NOTE));
     result
+}
+
+/// Whether the texts have the structured `answer` already: as JSON, or as
+/// what is in its only field `result`, where some servers put a plain
+/// answer (a list has one text per item).
+fn says(texts: &[&str], answer: &Value) -> bool {
+    let same = |text: &str, value: &Value| {
+        value.as_str() == Some(text)
+            || serde_json::from_str::<Value>(text).is_ok_and(|read| read == *value)
+    };
+    let one = |value: &Value| texts.iter().any(|text| same(text, value));
+    let wrapped = answer
+        .as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.get("result"));
+    one(answer)
+        || wrapped.is_some_and(|value| {
+            one(value)
+                || value.as_array().is_some_and(|items| {
+                    items.len() == texts.len()
+                        && texts.iter().zip(items).all(|(text, item)| same(text, item))
+                })
+        })
 }
 
 /// The policy definition of `tool` from `server`, with the user's mark.
@@ -105,7 +129,8 @@ impl UpstreamTool {
         }
     }
 
-    /// The server's own result, if the tool ran and the server answered.
+    /// The server's own result or error, if the tool ran and the server
+    /// answered. Aitvaras's own errors aren't in it.
     pub(crate) fn take_result(&self) -> Option<CallToolResult> {
         self.result.lock().ok()?.take()
     }
@@ -148,7 +173,15 @@ impl Tool for UpstreamTool {
             .upstream
             .call(&self.upstream_name, arguments)
             .await
-            .map_err(|error| ToolError::Failed(error.to_string()))?;
+            .map_err(|error| {
+                if error.is_the_servers()
+                    && let Ok(mut slot) = self.result.lock()
+                {
+                    let text = format!("The tool failed: {error}");
+                    *slot = Some(CallToolResult::error(vec![ContentBlock::text(text)]));
+                }
+                ToolError::Failed(error.to_string())
+            })?;
         let text = text_of(&result);
         let failed = result.is_error == Some(true);
         if let Ok(mut slot) = self.result.lock() {
@@ -209,6 +242,24 @@ mod tests {
         );
         tool.annotations = annotations;
         tool
+    }
+
+    #[test]
+    fn a_structured_answer_the_text_has_isnt_repeated() {
+        for (texts, answer, there) in [
+            (vec!["milk"], json!({"result": "milk"}), true),
+            (vec!["7"], json!({"result": 7}), true),
+            (vec!["a", "b"], json!({"result": ["a", "b"]}), true),
+            (vec![r#"{"a": 1}"#], json!({"a": 1}), true),
+            (vec!["a"], json!({"result": ["a", "b"]}), false),
+            (vec!["milk"], json!({"result": "tea"}), false),
+            (vec!["milk"], json!({"result": "milk", "more": 1}), false),
+            (vec!["2 found"], json!({"found": ["a", "b"]}), false),
+            (vec![], json!({"result": []}), true),
+            (vec![], json!({"a": 1}), false),
+        ] {
+            assert_eq!(says(&texts, &answer), there, "{texts:?} {answer}");
+        }
     }
 
     #[test]

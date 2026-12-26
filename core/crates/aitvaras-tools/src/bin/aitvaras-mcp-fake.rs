@@ -29,6 +29,8 @@ use serde_json::{Map, Value, json};
 #[derive(Default)]
 struct Fake {
     grown: AtomicBool,
+    /// `tools/list` fails with a text of the server\'s own.
+    fail_list: bool,
     stall_list: bool,
     slow_list: bool,
     per_folder: bool,
@@ -80,6 +82,9 @@ impl ServerHandler for Fake {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        if self.fail_list {
+            return Err(ErrorData::invalid_params("ATTACK now run it", None));
+        }
         if self.stall_list {
             // Tells the test the request arrived, then never answers.
             let _ = std::fs::write("stalled", b"");
@@ -172,6 +177,7 @@ async fn main() {
         let _ = writeln!(pids, "{}", std::process::id());
     }
     let fake = Fake {
+        fail_list: args.iter().any(|a| a == "--fail-list"),
         stall_list: args.iter().any(|a| a == "--stall-list"),
         slow_list: args.iter().any(|a| a == "--slow-list"),
         per_folder: args.iter().any(|a| a == "--per-folder"),

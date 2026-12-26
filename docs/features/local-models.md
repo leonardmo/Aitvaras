@@ -210,7 +210,10 @@ it also stands before file contents and command output, through Pi's
   changes nothing about what stands before it.
 - **A server's structured answer becomes text behind the note,** because a CLI
   may show its model that part alone.
-- The chat doesn't show the note to the user.
+- The chat doesn't show the note to the user, and Aitvaras's own messages, such
+  as "the user has to sign in first", don't have it: the agent should follow them.
+- **What a tool says it does has none.** Every CLI reads a server's tool list
+  directly, and the list has no place for a note.
 
 It is cheap, but it doesn't count as protection: in our small check a weak model
 still followed planted text most of the time with it.

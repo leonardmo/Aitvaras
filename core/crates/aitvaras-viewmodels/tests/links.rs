@@ -96,7 +96,9 @@ impl World {
     async fn read(&self, project: ProjectId, of: ProjectId, path: Option<&str>) -> Option<Value> {
         let input = json!({"project": of, "path": path});
         let out = self.tools(project)[1].run(input).await.ok()?;
-        Some(serde_json::from_str::<Value>(&out.summary).unwrap()["untrustedData"].clone())
+        let out: Value = serde_json::from_str(&out.summary).unwrap();
+        assert_eq!(out["note"], aitvaras_model::RESULT_NOTE);
+        Some(out["untrustedData"].clone())
     }
 
     async fn stage(&self, turn: &str, change: ChangeRequest) -> Result<String, StoreError> {

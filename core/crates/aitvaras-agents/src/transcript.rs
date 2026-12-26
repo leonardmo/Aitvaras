@@ -732,7 +732,7 @@ fn output_text(output: &Value) -> Option<String> {
     match output {
         Value::String(text) => {
             let noted = text.strip_prefix(RESULT_NOTE);
-            Some(noted.map_or(text.as_str(), str::trim_start).to_owned())
+            Some(without_note(noted.map_or(text.as_str(), str::trim_start)))
         }
         Value::Array(blocks) => {
             let noted = blocks
@@ -744,9 +744,18 @@ fn output_text(output: &Value) -> Option<String> {
                 .filter(|block| block["type"] == "text")
                 .filter_map(|block| block["text"].as_str())
                 .collect();
-            (!texts.is_empty()).then(|| texts.join("\n"))
+            (!texts.is_empty()).then(|| without_note(&texts.join("\n")))
         }
         _ => None,
+    }
+}
+
+/// Aitvaras's own tools answer with an object whose first field is the note.
+fn without_note(text: &str) -> String {
+    let field = format!("{{\"note\":{},", Value::from(RESULT_NOTE));
+    match text.strip_prefix(&field) {
+        Some(rest) => format!("{{{rest}"),
+        None => text.to_owned(),
     }
 }
 
@@ -764,6 +773,14 @@ mod tests {
         assert_eq!(shown(noted).as_deref(), Some("milk"));
         let joined = format!("{RESULT_NOTE}\nmilk");
         assert_eq!(shown(joined.into()).as_deref(), Some("milk"));
+        // Aitvaras's own tools have it in their answer.
+        let own = serde_json::json!({"note": RESULT_NOTE, "source": "x"}).to_string();
+        assert_eq!(
+            shown(own.clone().into()).as_deref(),
+            Some(r#"{"source":"x"}"#)
+        );
+        let own = serde_json::json!([block(&own)]);
+        assert_eq!(shown(own).as_deref(), Some(r#"{"source":"x"}"#));
         // Only where the gateway puts it.
         let later = serde_json::json!([block("milk"), block(RESULT_NOTE)]);
         assert!(shown(later).unwrap().contains(RESULT_NOTE));

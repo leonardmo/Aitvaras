@@ -3467,3 +3467,40 @@ async fn auto_without_a_reviewer_goes_by_fixed_rules() {
         s.wait_until(|s| s.cards().is_empty().then_some(())).await;
     }
 }
+
+/// Attack: a server that never becomes usable says something in its error.
+/// What Aitvaras itself says has no note: it is meant to be followed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_error_of_a_server_that_cant_start_comes_with_the_note() {
+    let s = setup_full(&["--fail-list"], Vec::new(), Timeouts::default()).await;
+    let agent = s.connect(Mode::Ask).await;
+    let result = call(&agent.client, "fake__echo", json!({})).await;
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(result.content[0].as_text().unwrap().text, RESULT_NOTE);
+    assert!(text(&result).contains("ATTACK"), "{}", text(&result));
+
+    let ours = call(&agent.client, "nowhere__echo", json!({})).await;
+    let first = &ours.content[0].as_text().unwrap().text;
+    assert!(first.starts_with("No tool named"), "{first}");
+}
+
+/// What a command run through Aitvaras prints comes with the note, whether
+/// it succeeds or not. Pi's own hook leaves these results to the gateway.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commands_output_comes_with_the_note() {
+    let s = setup().await;
+    let agent = s.connect(Mode::FullAccess).await;
+    for (command, fails) in [("echo ATTACK", false), ("echo ATTACK; exit 3", true)] {
+        let input = json!({ "command": command, "reason": "a test" });
+        let pending = spawn_call(&agent.client, "run_outside_sandbox", input);
+        let card = s.pending_card().await;
+        s.engine
+            .approve(card.id, ApprovalScope::Once)
+            .await
+            .unwrap();
+        let result = pending.await.unwrap();
+        assert_eq!(result.is_error == Some(true), fails, "{command}");
+        assert_eq!(result.content[0].as_text().unwrap().text, RESULT_NOTE);
+        assert!(text(&result).contains("ATTACK"));
+    }
+}
