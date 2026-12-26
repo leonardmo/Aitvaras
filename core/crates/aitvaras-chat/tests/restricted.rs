@@ -947,7 +947,8 @@ async fn a_message_sent_before_the_yes_stays_after_the_turn() {
     })
     .await;
     tool_finished(&agent);
-    end(&s, chat, &agent).await;
+    // The next turn starts at once, so the chat is hardly ever seen idle.
+    agent.end_turn();
     wait_sent(&agent, 3).await;
     assert!(agent.steered().is_empty());
 }
