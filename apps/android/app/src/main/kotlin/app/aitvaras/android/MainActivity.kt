@@ -35,7 +35,7 @@ class MainActivity : FragmentActivity() {
                 enableEdgeToEdge(SystemBarStyle.auto(clear, clear) { dark }, SystemBarStyle.auto(clear, clear) { dark })
                 onDispose {}
             }
-            AitvarasTheme(dark) { Root(app.session, app.problem) }
+            AitvarasTheme(dark) { Root(app.session, app.start, app.crashed, app::readCrash) }
         }
         // Not again after a rotation: the user may have left the chat since.
         if (savedInstanceState == null) openFrom(intent) else app.restore(savedInstanceState.place())

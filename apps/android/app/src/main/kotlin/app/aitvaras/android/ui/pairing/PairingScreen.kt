@@ -100,7 +100,8 @@ private fun Unpaired(session: Session, removed: GroupState.Removed?, form: PairF
 
 /** The dragon in the ember gradient of the app's mark. */
 @Composable
-private fun Mark(size: Int) {
+internal fun Mark(size: Int, gray: Boolean = false) {
+    if (gray) return Symbol(R.drawable.dragon_mark, tint = T.Color.Text.tertiary(), size = size.dp)
     val ember = T.Gradient.ember().diagonal()
     Symbol(
         R.drawable.dragon_mark,

@@ -373,7 +373,7 @@ fun JoinCard(session: Session, device: WaitingDevice) {
             if (device.canApprove) add(CardButton("Allow…", ButtonKind.Primary) {
                 session.act {
                     try {
-                        Trust(activity!!) { session.lastError = it }.letIn(name) { session.core.approveDevice(device.id, device.hasScreen) }
+                        Trust(activity ?: return@act) { session.lastError = it }.letIn(name) { session.core.approveDevice(device.id, device.hasScreen) }
                     } finally {
                         inputs.sent = false
                     }

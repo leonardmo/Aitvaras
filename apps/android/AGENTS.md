@@ -37,6 +37,10 @@ For something new on the screen, look first at how the Mac shows it.
 
 - State lives in the core. `Session` holds what the screens show and is used
   on the main thread only; the core calls listeners on its own threads.
+- An error never ends the app. Background work runs in the app's scope, whose
+  handler (`contained`) tells the user; a failed start shows `StartProblemPage`;
+  after a crash `Crashes` opens the app again. An error's own text may quote a
+  chat, so it is never shown or logged: `words()` and `place()`.
 - No agent runs on the phone until #110 is decided. Chats, their files and
   their approvals belong to the device that runs them: ask that device
   (`PairedDevice.core`), not this phone's core.
