@@ -16,6 +16,15 @@ const DEFAULT: Options = Options {
     names: true,
 };
 
+fn scope(project: ProjectId, mirrors: bool, archived: bool) -> history::Scope {
+    history::Scope {
+        project,
+        mirrors,
+        archived,
+        restricted: false,
+    }
+}
+
 #[test]
 fn find_scopes_fields_and_rebuilds_from_the_transcript() {
     let dir = tempfile::tempdir().unwrap();
@@ -99,7 +108,7 @@ fn find_scopes_fields_and_rebuilds_from_the_transcript() {
             );
             assert!(run("folded", DEFAULT)[0].preview.contains("folded result"));
             for term in ["ponder", "folded", "ginger", "resume"] {
-                assert!(history::search(conn, project, true, true, term, "")?.is_empty());
+                assert!(history::search(conn, scope(project, true, true), term, "")?.is_empty());
             }
             Ok(())
         })

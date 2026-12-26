@@ -10,6 +10,7 @@ use aitvaras_store::{
     StoreError, chats, devices,
     history::{self, Hit, Page},
     ops,
+    restricted::{self, Access, Mark, Reach},
 };
 use aitvaras_tools::{AitvarasTool, LaunchContext};
 use async_trait::async_trait;
@@ -72,6 +73,51 @@ fn invalid() -> ToolError {
     ToolError::InvalidInput("Invalid project history arguments".into())
 }
 
+/// Whether the caller may get text of restricted chats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    No,
+    /// It is restricted before it sees any. A list alone doesn't do that,
+    /// so there it sees only that such chats exist.
+    Restricts,
+    /// It is restricted already.
+    Yes,
+}
+
+impl Open {
+    fn of(mark: Mark, reach: Reach) -> Self {
+        match restricted::access(mark, reach) {
+            Access::Open if mark.restricted => Self::Yes,
+            Access::Open => Self::Restricts,
+            Access::Never | Access::NotAllowed => Self::No,
+        }
+    }
+
+    fn covers(self, request: &Request) -> bool {
+        match self {
+            Self::No => false,
+            Self::Yes => true,
+            Self::Restricts => !matches!(request, Request::Search(s) if s.lists()),
+        }
+    }
+}
+
+impl Search {
+    /// Neither words nor a file: every chat of the project.
+    fn lists(&self) -> bool {
+        self.query.trim().is_empty() && self.file.trim().is_empty()
+    }
+}
+
+impl Answer {
+    fn restricted(&self) -> bool {
+        match self {
+            Self::Hits { hits, .. } => hits.iter().any(|hit| hit.restricted),
+            Self::Page(page) => page.as_ref().is_some_and(|page| page.restricted),
+        }
+    }
+}
+
 impl Request {
     fn valid(&self) -> bool {
         match self {
@@ -88,14 +134,19 @@ impl Request {
         project: ProjectId,
         mirrors: bool,
         caller: ChatId,
+        open: Open,
     ) -> Result<Answer, StoreError> {
+        let scope = |include_archived, restricted| history::Scope {
+            project,
+            mirrors,
+            archived: include_archived,
+            restricted,
+        };
         match self {
             Self::Search(s) => {
                 let mut hits = history::search(
                     conn,
-                    project,
-                    mirrors,
-                    s.include_archived,
+                    scope(s.include_archived, open.covers(self)),
                     &s.query,
                     &s.file,
                 )?;
@@ -109,9 +160,7 @@ impl Request {
                 let (seq, offset) = r.cursor.unwrap_or((1, 0));
                 Ok(Answer::Page(history::read(
                     conn,
-                    project,
-                    mirrors,
-                    r.include_archived,
+                    scope(r.include_archived, open.covers(self)),
                     r.chat,
                     seq,
                     offset,
@@ -181,6 +230,8 @@ impl AitvarasTool for HistoryTool {
             read: self.read,
             definition: definition(self.read),
             remote: None,
+            reach: launch.reach,
+            open: false,
         }))
     }
 }
@@ -193,6 +244,9 @@ struct Bound {
     read: bool,
     definition: ToolDefinition,
     remote: Option<DeviceId>,
+    reach: Reach,
+    /// For `remote`: the caller there may get restricted text.
+    open: bool,
 }
 
 #[async_trait]
@@ -213,16 +267,31 @@ impl Tool for Bound {
             return Err(invalid());
         }
         let core = self.core.upgrade().ok_or_else(unavailable)?;
+        let (caller, reach) = (self.caller, self.reach);
+        let open = match (self.remote, self.open) {
+            (Some(_), false) => Open::No,
+            // The caller's device applied the difference already.
+            (Some(_), true) => Open::Yes,
+            (None, _) => core
+                .read_blocking(move |conn| Ok(Open::of(restricted::mark(conn, caller)?, reach)))
+                .await
+                .map_err(|_| unavailable())?,
+        };
         let (answer, peers) = core
-            .history_local(self.project, self.caller, self.remote, request.clone())
+            .history_local(self.project, caller, self.remote, request.clone(), open)
             .await
             .map_err(|_| unavailable())?;
         let summary = if self.remote.is_some() {
             serde_json::to_string(&answer).map_err(|_| unavailable())?
         } else {
             let result = core
-                .merge_history(self.project, self.caller, request, answer, peers)
+                .merge_history(self.project, caller, request, answer, peers, open)
                 .await?;
+            let (result, restricts) = result;
+            core.store
+                .write(move |ctx| restricted::pass(ctx, restricts, caller, reach))
+                .await
+                .map_err(|_| unavailable())?;
             json!({"note":RESULT_NOTE,"source":"project chat history","project":self.project,"untrustedData":result})
                 .to_string()
         };
@@ -240,6 +309,7 @@ impl Core {
         caller: ChatId,
         from: Option<DeviceId>,
         request: Request,
+        open: Open,
     ) -> Result<(Answer, Vec<DeviceId>), CoreError> {
         let link = self.link.get();
         let here = link.map(|l| l.network.local_id().to_hex());
@@ -268,7 +338,7 @@ impl Core {
             let mirrors = from.is_none() && !single
                 && ops::known_mirror_setting(conn,project)?
                     .is_some_and(|setting|here.is_some_and(|id|setting.keeps(&id)));
-            let answer = request.local(conn,project,mirrors,caller)?;
+            let answer = request.local(conn,project,mirrors,caller,open)?;
             let known: Vec<String> = peers.iter().map(|id| id.to_hex()).collect();
             let removed = devices::removed_with(conn, &known)?;
             let peers = peers.into_iter()
@@ -284,6 +354,7 @@ impl Core {
         project: ProjectId,
         caller: ChatId,
         request: Request,
+        restricted: bool,
     ) -> Result<Reply, String> {
         let (read, input) = match request {
             Request::Read(r) => (true, json!(r)),
@@ -296,6 +367,8 @@ impl Core {
             read,
             definition: definition(read),
             remote: Some(from),
+            reach: Reach::default(),
+            open: restricted,
         };
         let call = ToolCall {
             tool: tool.definition.name.clone(),
@@ -329,7 +402,9 @@ impl Core {
         request: Request,
         local: Answer,
         peers: Vec<DeviceId>,
-    ) -> Result<Value, ToolError> {
+        open: Open,
+    ) -> Result<(Value, bool), ToolError> {
+        let covers = open.covers(&request);
         let mut jobs = JoinSet::new();
         let mut incomplete = false;
         let mut online = HashSet::new();
@@ -341,6 +416,7 @@ impl Core {
                     project,
                     caller,
                     request: request.clone(),
+                    restricted: covers,
                 };
                 jobs.spawn(async move {
                     let reply = tokio::time::timeout(TIMEOUT, client.app(json!(message)))
@@ -362,7 +438,10 @@ impl Core {
                     incomplete = true;
                     continue;
                 };
-                if !link.network.pinned().contains(&peer) || !valid(&request, &answer, caller) {
+                if !link.network.pinned().contains(&peer)
+                    || !valid(&request, &answer, caller)
+                    || (answer.restricted() && !covers)
+                {
                     incomplete = true;
                     continue;
                 }
@@ -375,6 +454,8 @@ impl Core {
             |l| l.network.local_id().to_hex(),
         );
         answers.push((here.clone(), local));
+        // Any of it counts, also what the merge below leaves out.
+        let restricts = answers.iter().any(|(_, answer)| answer.restricted());
         match request {
             Request::Search(s) => {
                 let mut results = BTreeMap::new();
@@ -410,7 +491,8 @@ impl Core {
                         value
                     })
                     .collect::<Vec<_>>();
-                Ok(json!({"hits":rows,"incomplete":incomplete,"nextOffset":next}))
+                let result = json!({"hits":rows,"incomplete":incomplete,"nextOffset":next});
+                Ok((result, restricts))
             }
             Request::Read(_) => {
                 let mut found = None;
@@ -429,7 +511,7 @@ impl Core {
                         found = Some(page);
                     }
                 }
-                Ok(json!({"page":found,"incomplete":incomplete}))
+                Ok((json!({"page":found,"incomplete":incomplete}), restricts))
             }
         }
     }
@@ -483,6 +565,7 @@ mod tests {
             title: "Example".into(),
             entries: vec![],
             next: None,
+            restricted: false,
         };
         assert!(valid(&req, &Answer::Page(Some(page.clone())), caller));
         page.chat = caller;

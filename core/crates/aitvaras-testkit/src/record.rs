@@ -39,6 +39,7 @@ pub fn pi_access() -> ModelAccess {
         context_tokens: 32_768,
         images: false,
         tools: true,
+        local: true,
     }
 }
 

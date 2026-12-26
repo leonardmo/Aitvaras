@@ -504,3 +504,33 @@ async fn a_worker_runs_on_the_account_that_is_set_up() {
         .unwrap();
     assert_eq!(record.agent, "codex@a1");
 }
+
+/// Workers run on cloud agents only, and the brief is the chat's text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restricted_chat_starts_no_worker() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let a = chat(&mac).await;
+    models(&server, "codex", "small").await;
+    models(&mac, "codex", "small").await;
+    tool(&mac, a, draft(1)).await.unwrap();
+    let proposed = card(&mac, a).unwrap();
+    mac.core
+        .store()
+        .write(move |ctx| aitvaras_store::restricted::restrict(ctx, a))
+        .await
+        .unwrap();
+    // Proposed before the chat was restricted: Start is refused.
+    let start = mac
+        .core
+        .decide_worker(&a.to_string(), &proposed.id, Some(proposed.edit.clone()))
+        .await;
+    assert!(start.is_err());
+    assert_eq!(card(&mac, a).unwrap().state, WorkerState::Draft);
+    mac.core
+        .decide_worker(&a.to_string(), &proposed.id, None)
+        .await
+        .unwrap();
+    assert!(tool(&mac, a, draft(1)).await.is_err());
+    assert!(card(&mac, a).is_none());
+    assert_eq!(server.launcher.launched(), 0);
+}

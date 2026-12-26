@@ -86,6 +86,7 @@ fn conversation_restart_move_replay_and_reapproval() {
                 hops: 2,
                 continued_from: None,
                 handovers: "[]".into(),
+                mark: Default::default(),
             };
             moves::stage(ctx, back, &arriving, "peer")?;
             moves::write_arriving_rows(ctx, back, b, &rows)?;

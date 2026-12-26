@@ -373,6 +373,7 @@ impl ChatService {
         }
         self.check_account(&backend).await?;
         let (model, effort) = self.pin(&backend, model, effort).await?;
+        self.check_restricted(chat, &backend, &model).await?;
         let name = backend.name();
         // Serialized with the card's answers and with turn starts: an
         // answer stored after the release would leave a card with no
@@ -1074,6 +1075,7 @@ impl ChatService {
         let (model, effort) = self
             .new_chat_model(record.project, &backend, &StartOptions::default())
             .await?;
+        self.check_restricted(chat, &backend, &model).await?;
         let name = backend.name();
         let (_session, sending) = self.locked_session(chat).await?;
         self.store

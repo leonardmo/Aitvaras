@@ -38,6 +38,12 @@ pub enum AppMessage {
         offer: crate::core::conversation::Offer,
         nonce: uuid::Uuid,
     },
+    /// From a restricted chat: a peer that doesn't know them must not
+    /// fetch the message.
+    OfferRestrictedMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
     FetchMail {
         offer: crate::core::conversation::Offer,
         nonce: uuid::Uuid,
@@ -46,6 +52,10 @@ pub enum AppMessage {
         project: aitvaras_model::ProjectId,
         caller: aitvaras_model::ChatId,
         request: crate::core::history::Request,
+        /// The caller may get text of restricted chats, and is restricted
+        /// before it sees any.
+        #[serde(default)]
+        restricted: bool,
     },
     ProjectPresence {
         project: aitvaras_model::ProjectId,
@@ -95,6 +105,10 @@ pub enum AppMessage {
     PausedMoveOffer {
         offer: Box<MoveOffer>,
     },
+    /// A peer that doesn't know restricted chats must refuse the Move.
+    RestrictedMoveOffer {
+        offer: Box<MoveOffer>,
+    },
     /// Target → source: a piece of one of the Move's parts.
     MoveFetch {
         id: String,
@@ -128,6 +142,10 @@ pub enum AppMessage {
     /// chat `after` in ID order.
     MirrorHeads {
         after: Option<String>,
+        /// The asker keeps the mark of restricted chats. Without this it
+        /// gets none of them (local-models.md, "Restricted chats").
+        #[serde(default)]
+        marks: bool,
     },
     /// Rows of one chat changed after the owner's revision `since`, from
     /// `after_seq` on. `hops` is the copy the asker holds.
@@ -136,6 +154,9 @@ pub enum AppMessage {
         hops: u32,
         since: u64,
         after_seq: u64,
+        /// As in `MirrorHeads`.
+        #[serde(default)]
+        marks: bool,
     },
     /// Chats changed on the sender: pull its heads.
     MirrorsChanged,
@@ -184,6 +205,11 @@ pub struct WireHead {
     pub archived: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_sig: Option<String>,
+    /// Whether its text may reach a cloud model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<aitvaras_store::restricted::Mark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark_sig: Option<String>,
     pub chat: String,
     /// The owner's mesh ID (hex).
     pub owner: String,
@@ -357,6 +383,9 @@ pub struct MoveOffer {
     /// target. Older peers never say so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue_next: bool,
+    /// Whether its text may reach a cloud model.
+    #[serde(default)]
+    pub mark: aitvaras_store::restricted::Mark,
 }
 
 /// A wake-up that moves with its chat.

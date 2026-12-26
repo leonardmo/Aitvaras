@@ -25,6 +25,8 @@ pub struct FakeLauncher {
     pub refuse: std::sync::atomic::AtomicBool,
     /// What `models` answers; empty: the CLI can't list them.
     pub models: Mutex<Vec<aitvaras_agents::ModelInfo>>,
+    /// Pi's models count as local.
+    pub counts_local: std::sync::atomic::AtomicBool,
     /// Where chats on Pi get their models.
     pub local: Mutex<Option<Arc<dyn aitvaras_chat::LocalModels>>>,
 }
@@ -50,6 +52,34 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    async fn counts_as_local(
+        &self,
+        backend: &aitvaras_chat::Backend,
+        _model: &str,
+    ) -> Option<bool> {
+        Some(
+            backend.kind == AgentKind::Pi
+                && self.counts_local.load(std::sync::atomic::Ordering::SeqCst),
+        )
+    }
+
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
+        _chat: &aitvaras_chat::ChatLaunch,
+    ) -> Result<aitvaras_chat::Launched, LaunchError> {
+        Ok(aitvaras_chat::Launched {
+            agent: self.launch(kind, cwd, start, mode).await?,
+            connection: None,
+            missing_tools: None,
+            local: kind == AgentKind::Pi
+                && self.counts_local.load(std::sync::atomic::Ordering::SeqCst),
+        })
+    }
+
     fn local_models(&self) -> Option<Arc<dyn aitvaras_chat::LocalModels>> {
         self.local.lock().unwrap().clone()
     }

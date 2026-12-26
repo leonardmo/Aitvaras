@@ -344,7 +344,10 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
     from before a Move never replaces one from after it. Protocol 1.6 signs
     archive state. An older head with unknown state is refreshed even at
     the same revision. A separate signature keeps
-    the original head verifiable by older apps.
+    the original head verifiable by older apps. The mark of a restricted
+    chat ([local-models.md](local-models.md), "Restricted chats") is signed
+    the same way. Agents get nothing of a copy without it, and a device that
+    doesn't ask with `marks` gets no restricted chat.
   - Mirrors pass through any device: each one pulls from every device that
     talks to it and serves what it holds, so a phone reads a Mac's chats
     without ever meeting the Mac, through the server or, with no server or

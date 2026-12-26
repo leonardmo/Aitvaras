@@ -67,6 +67,13 @@ impl ServerModels {
 
 #[async_trait]
 impl LocalModels for ServerModels {
+    async fn counts_as_local(&self, model: &str) -> Option<bool> {
+        match chosen(model) {
+            Some((server, model)) => self.0.counts_as_local(server, model).await,
+            None => Some(false),
+        }
+    }
+
     async fn list(&self) -> Vec<ModelInfo> {
         let mut models = Vec::new();
         // The default is one that already runs here, else the first here.
@@ -151,6 +158,7 @@ impl LocalModels for ServerModels {
             context_tokens: route.context_tokens(),
             images: route.images(),
             tools: route.tools(),
+            local: route.local(),
         };
         Ok((access, LaunchModel(Arc::new(route))))
     }
@@ -198,6 +206,7 @@ mod tests {
             assert!(aitvaras_agents::models::safe_value(&choice), "{choice}");
             let (access, _) = models.access(&choice).await.unwrap();
             assert_eq!(access.model, "hf.co/org/small:4b");
+            assert!(access.local && models.counts_as_local(&choice).await == Some(true));
             assert_eq!(access.context_tokens, *context);
             assert!(access.tools && !access.images);
             tokens.push(access.token.expose().to_owned());
@@ -206,7 +215,37 @@ mod tests {
         let gone = model_choice(Uuid::nil(), "hf.co/org/small:4b");
         for wrong in ["", "hf.co/org/small:4b", "small", &gone] {
             assert!(models.access(wrong).await.is_err(), "{wrong:?}");
+            let local = models.counts_as_local(wrong).await;
+            assert_eq!(local, Some(false), "{wrong:?}");
         }
+        // Its server is gone for now: that isn't a cloud model.
+        let (id, _, server) = servers.remove(0);
+        drop(server);
+        let choice = model_choice(id, "hf.co/org/small:4b");
+        assert_eq!(models.counts_as_local(&choice).await, None);
+    }
+
+    /// A model that its server runs elsewhere is a cloud model, and the
+    /// launch that gets it says so.
+    #[tokio::test]
+    async fn a_cloud_model_on_a_local_server_never_counts_as_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("test.sqlite"),
+            clock: ManualClock::new(),
+            ids: Arc::new(RandomIds),
+            readers: 1,
+        })
+        .unwrap();
+        let server = FakeModelServer::start().await;
+        server.ollama(&json!([ollama_model("big:cloud", 262_144)]), &json!([]));
+        let address = ServerAddress::parse(&server.address()).unwrap();
+        let added = store.write(move |ctx| model_servers::add(ctx, "", &address));
+        let choice = model_choice(added.await.unwrap().id, "big:cloud");
+        let models = ServerModels(ModelServers::new(store, Arc::new(SystemNetwork)));
+        let (access, _) = models.access(&choice).await.unwrap();
+        assert!(!access.local);
+        assert_eq!(models.counts_as_local(&choice).await, Some(false));
     }
 
     /// Nobody's prompt goes to the cloud because a list happened to begin

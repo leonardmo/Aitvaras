@@ -25,9 +25,9 @@ use aitvaras_agents::{Prepared, ProcessSpec};
 use aitvaras_commands::Place;
 use aitvaras_model::settings::id::WEB_ACCESS;
 use aitvaras_model::{
-    CommandWarning, Mode, Risk, Screening, Tool, ToolDefinition, ToolError, ToolOutput,
+    ChatId, CommandWarning, Mode, Risk, Screening, Tool, ToolDefinition, ToolError, ToolOutput,
 };
-use aitvaras_store::{Store, StoreError, ops, settings};
+use aitvaras_store::{Store, StoreError, ops, restricted, settings};
 use async_trait::async_trait;
 use rmcp::model::{Tool as McpTool, ToolAnnotations};
 use serde_json::{Map, Value, json};
@@ -52,10 +52,18 @@ pub struct Commands {
     pub env: Vec<(String, String)>,
 }
 
-/// Whether "Web access" (D36) is on now. Unreadable counts as off.
-pub(crate) fn web_access(store: &Store) -> bool {
-    let on = store.read(|conn| settings::value(conn, WEB_ACCESS, None));
-    matches!(on, Ok(Value::Bool(true)))
+/// Whether `chat` has web access now: "Web access" (D36) is on, and the chat
+/// isn't restricted without the user's yes. Unreadable counts as off.
+pub(crate) fn web_access(store: &Store, chat: Option<ChatId>) -> bool {
+    let on = store.read(|conn| {
+        let on = settings::value(conn, WEB_ACCESS, None)? == true;
+        Ok(on
+            && match chat {
+                Some(chat) => restricted::may_browse(restricted::mark(conn, chat)?),
+                None => true,
+            })
+    });
+    on.unwrap_or(false)
 }
 
 /// `name` as a host an agent or the user may choose: one full public name,

@@ -9,6 +9,7 @@ use aitvaras_model::{ChatId, Mode, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::StoreError;
+use crate::restricted::Mark;
 use crate::store::{Change, WriteCtx};
 
 /// Where a chat stands, for the sidebar's one color and shape per state
@@ -108,6 +109,8 @@ pub struct ChatRecord {
     pub mode_before: Option<Mode>,
     /// `None`: for an agent this version doesn't know.
     pub full_access_for: Option<FullAccessFor>,
+    /// Whether its text may reach a cloud model.
+    pub mark: Mark,
 }
 
 impl ChatRecord {
@@ -278,7 +281,8 @@ pub struct StoredRow {
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
      mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision, \
-     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, full_access_open, full_access_for";
+     model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, full_access_open, full_access_for, \
+     restricted, web_answer";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -320,6 +324,10 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
             .and_then(Mode::parse),
         full_access_open: row.get::<_, i64>(26)? != 0,
         full_access_for: FullAccessFor::parse(row.get::<_, Option<String>>(27)?.as_deref()),
+        mark: Mark {
+            restricted: row.get(28)?,
+            web: row.get(29)?,
+        },
     })
 }
 
