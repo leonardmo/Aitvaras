@@ -129,8 +129,13 @@ class AitvarasApp : Application() {
     }
 
     private suspend fun connect(session: Session) {
+        val keys = try {
+            KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device"))
+        } catch (error: Exception) {
+            return session.cantConnect(error)
+        }
         session.connect(
-            keys = KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device")),
+            keys = keys,
             peers = File(state, "peers.json"),
             name = Build.MODEL,
             version = BuildConfig.VERSION_NAME,

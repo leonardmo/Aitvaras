@@ -419,6 +419,11 @@ class Session(
     /** Connecting, or connected. */
     private var connects = false
 
+    /** Said where the devices would be; the app tries again when the user comes back to it. */
+    fun cantConnect(error: Exception) {
+        devicesProblem = error.words()
+    }
+
     /** Reads the device key and connects to the paired devices. After a failure it can be called again. */
     suspend fun connect(keys: DeviceKeyStore, peers: File, name: String, version: String) {
         if (connects) return
@@ -426,7 +431,7 @@ class Session(
         try {
             core.connectDevices(keys, peers.path, name, version)
         } catch (error: Exception) {
-            devicesProblem = error.words()
+            cantConnect(error)
             connects = false
             return
         }
@@ -514,14 +519,17 @@ class Session(
                 // No agents on the phone until the Android spike (#110).
                 AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifier)
             }
-            return try {
-                Session(core, notifier, files, main)
+            return over(core) { Session(core, notifier, files, main) }
+        }
+
+        /** Whatever fails once the core is open closes it: else the next try finds the data in use. */
+        internal suspend fun over(core: AitvarasCore, screens: () -> Session): Session =
+            try {
+                screens()
             } catch (error: Exception) {
-                // Else the next try finds the data in use.
                 withContext(NonCancellable) { runCatching { core.shutdown() } }
                 throw error
             }
-        }
     }
 }
 

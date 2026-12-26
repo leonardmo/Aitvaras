@@ -18,6 +18,7 @@ data class StartProblem(val title: String, val text: String, val detail: String?
             is OpenException.NoBackup -> of("Aitvaras couldn't back up your data", error.text)
             is OpenException.UpdateFailed -> of("Aitvaras couldn't update your data", error.text)
             is OpenException.Failed -> of(FAILED, error.text)
+            is LinkageError -> StartProblem(FAILED, "A part of Aitvaras is missing or doesn't fit this phone. Install the app again; that keeps your data if you don't remove it first.", generateSequence<Throwable>(error) { it.cause }.firstNotNullOfOrNull { it.message }, canTryAgain = false)
             else -> of(FAILED, error.words())
         }
 

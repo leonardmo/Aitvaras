@@ -2,6 +2,8 @@ package app.aitvaras.android
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Process
 import app.aitvaras.android.device.Crashes
@@ -10,7 +12,9 @@ import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +23,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowActivityManager
+import org.robolectric.shadows.ShadowApplication
+import org.robolectric.shadows.ShadowProcess
 
 /** After a crash the app opens again, not in a loop, and says so until the user has read it (android.md, "When something goes wrong"). */
 @RunWith(RobolectricTestRunner::class)
@@ -28,8 +34,13 @@ class CrashesTest {
     private var now = 1_000_000_000L
     private fun crashes() = Crashes(app) { now }
 
+    private val runs = Reopen.runs
+
     @After
-    fun end() = Thread.setDefaultUncaughtExceptionHandler(android)
+    fun end() {
+        Thread.setDefaultUncaughtExceptionHandler(android)
+        Reopen.runs = runs
+    }
 
     private fun ended(reason: Int, at: Long = now, process: String = app.packageName, pid: Int = 7) =
         shadowOf(app.getSystemService(ActivityManager::class.java)).addApplicationExitInfo(
@@ -77,6 +88,9 @@ class CrashesTest {
     fun itOpensAgainOnceInTenMinutesAndOnlyFromTheScreen() {
         assertNull(crash { false })
         assertEquals(Reopen::class.java.name, crash { true }?.component?.className)
+        now += 60_000
+        assertEquals("Android didn't let it start, so it doesn't count", Reopen::class.java.name, crash { true }?.component?.className)
+        crashes().reopened()
         now += 9 * 60_000
         assertNull("no loop", crash { true })
         now += 2 * 60_000
@@ -87,24 +101,50 @@ class CrashesTest {
         assertNull("a failing handler hides nothing", crash { error("on purpose") })
     }
 
+    private fun reopen(pid: Int) = Robolectric.buildActivity(Reopen::class.java, Reopen.intent(app).also { it.putExtra("ended", pid) }).create().get()
+
     @Test
     fun itWaitsForTheEndOfTheCrashedProcess() {
-        val main = shadowOf(app.mainLooper)
-        val reopen = Robolectric.buildActivity(Reopen::class.java, Reopen.intent(app).also { it.putExtra("ended", 7) }).create().get()
-        main.idleFor(1, TimeUnit.SECONDS)
-        assertNull(shadowOf(app).nextStartedActivity)
+        var alive = true
+        Reopen.runs = { alive && it == 7 }
+        val reopen = reopen(7)
+        // Android has listed the crash, and still shows its own dialog over the process.
         ended(ApplicationExitInfo.REASON_CRASH)
-        main.idleFor(1, TimeUnit.SECONDS)
+        shadowOf(app.mainLooper).idleFor(1, TimeUnit.SECONDS)
+        assertNull(shadowOf(app).nextStartedActivity)
+        alive = false
+        shadowOf(app.mainLooper).idleFor(300, TimeUnit.MILLISECONDS)
+        assertNull("Android may not have noticed yet", shadowOf(app).nextStartedActivity)
+        shadowOf(app.mainLooper).idleFor(1, TimeUnit.SECONDS)
         assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity?.component?.className)
         assertTrue(reopen.isFinishing)
+        assertFalse(ShadowProcess.wasKilled(7))
     }
 
     @Test
     fun anOldProcessThatHangsIsEnded() {
-        Robolectric.buildActivity(Reopen::class.java, Reopen.intent(app).also { it.putExtra("ended", 8) }).create()
+        Reopen.runs = { !ShadowProcess.wasKilled(it) }
+        reopen(8)
         shadowOf(app.mainLooper).idleFor(4, TimeUnit.SECONDS)
-        assertTrue(org.robolectric.shadows.ShadowProcess.wasKilled(8))
-        assertFalse(org.robolectric.shadows.ShadowProcess.wasKilled(Process.myPid()))
+        assertTrue(ShadowProcess.wasKilled(8))
+        assertFalse(ShadowProcess.wasKilled(Process.myPid()))
         assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity?.component?.className)
+    }
+
+    /** Two processes with one database: the second would find it in use, or take the lock from the app. */
+    @Test
+    fun theProcessThatOpensTheAppNeverOpensTheCore() {
+        fun started(process: String): AitvarasApp {
+            ShadowApplication.setProcessName(process)
+            return AitvarasApp().also {
+                ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java).apply { isAccessible = true }.invoke(it, app)
+                it.onCreate()
+            }
+        }
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        started("${app.packageName}:reopen")
+        assertSame(before, Thread.getDefaultUncaughtExceptionHandler())
+        started(app.packageName)
+        assertNotSame(before, Thread.getDefaultUncaughtExceptionHandler())
     }
 }

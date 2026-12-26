@@ -1,5 +1,6 @@
 package app.aitvaras.android.device
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
@@ -12,6 +13,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import app.aitvaras.android.MainActivity
+import java.io.File
 
 /**
  * What the app does about its own crashes: it opens again by itself where
@@ -31,20 +33,17 @@ class Crashes(private val context: Context, private val now: () -> Long = System
     val untold: Boolean
         get() {
             val told = kept.getLong(TOLD, 0)
-            return exits(0).any { it.processName == context.packageName && it.timestamp > told && it.reason in CRASHES }
+            return exits().any { it.processName == context.packageName && it.timestamp > told && it.reason in CRASHES }
         }
 
     /** The user has read it. */
     fun told() = kept.edit().putLong(TOLD, now()).apply()
 
-    private fun exits(pid: Int): List<ApplicationExitInfo> = try {
-        context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, pid, 0)
+    private fun exits(): List<ApplicationExitInfo> = try {
+        context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, 0, 0)
     } catch (_: RuntimeException) {
         emptyList()
     }
-
-    /** Android knows how the process [pid] ended, so it has. */
-    fun hasEnded(pid: Int) = exits(pid).isNotEmpty()
 
     /** Opens the app again after an error nothing caught, if [visible] says that the user was looking at it. */
     fun reopenAfterCrash(visible: () -> Boolean) {
@@ -65,9 +64,13 @@ class Crashes(private val context: Context, private val now: () -> Long = System
         val last = kept.getLong(REOPENED, 0)
         val now = now()
         // A clock that was set back must not switch it off for long.
-        if (now - last in 0 until AGAIN_MS) return false
-        // Written at once: the process is about to end.
-        return kept.edit().putLong(REOPENED, now).commit()
+        return now - last !in 0 until AGAIN_MS
+    }
+
+    /** Only now it counts: Android may refuse to start [Reopen], when the user was just leaving. */
+    @SuppressLint("ApplySharedPref") // The app reads it in another process, which starts right after.
+    fun reopened() {
+        kept.edit().putLong(REOPENED, now()).commit()
     }
 
     private companion object {
@@ -84,21 +87,26 @@ class Crashes(private val context: Context, private val now: () -> Long = System
  */
 class Reopen : Activity() {
     private val main = Handler(Looper.getMainLooper())
-    private val until = SystemClock.elapsedRealtime() + LONGEST_MS
+    private val start = SystemClock.elapsedRealtime()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crashes(this).reopened()
         wait(intent.getIntExtra(ENDED, 0))
     }
 
+    private var endedAt: Long? = null
+
     private fun wait(pid: Int) {
-        val ended = pid == 0 || Crashes(this).hasEnded(pid)
-        if (!ended && SystemClock.elapsedRealtime() < until) {
+        val now = SystemClock.elapsedRealtime()
+        if (runs(pid)) endedAt = null else endedAt = endedAt ?: now
+        val settled = endedAt?.let { now >= it + SETTLE_MS } == true
+        if (!settled && now < start + LONGEST_MS) {
+            // When an app crashes repeatedly, Android shows its own dialog and keeps the process meanwhile.
+            if (endedAt == null && now >= start + PATIENT_MS) Process.killProcess(pid)
             main.postDelayed({ wait(pid) }, STEP_MS)
             return
         }
-        // Android shows its own dialog first when an app crashes repeatedly, and keeps the process meanwhile.
-        if (!ended) Process.killProcess(pid)
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         finish()
     }
@@ -111,7 +119,14 @@ class Reopen : Activity() {
     companion object {
         private const val ENDED = "ended"
         private const val STEP_MS = 50L
-        private const val LONGEST_MS = 3_000L
+        private const val PATIENT_MS = 3_000L
+        private const val LONGEST_MS = 6_000L
+
+        /** Android notices the end a moment later, and until then gives a new activity to the dead process. */
+        private const val SETTLE_MS = 500L
+
+        /** Android's list of how the app ended can't tell: it names a crash before the process is gone. */
+        internal var runs: (Int) -> Boolean = { File("/proc/$it").exists() }
 
         internal fun intent(context: Context) = Intent(context, Reopen::class.java).putExtra(ENDED, Process.myPid())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

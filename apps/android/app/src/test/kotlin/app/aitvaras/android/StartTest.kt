@@ -15,12 +15,14 @@ import app.aitvaras.android.session.place
 import app.aitvaras.android.session.words
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.Root
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -37,7 +39,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLog
+import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_ffi.InternalException
+import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_viewmodels.OpenException
 
 /** A failed start and an error in the background never end the app (android.md, "When something goes wrong"). */
@@ -57,6 +61,49 @@ class StartTest {
         assertEquals("a\n\nb", StartProblem.of(OpenException.UpdateFailed("Restored.\n\na\n\nb", "/backups")).detail)
         assertFalse("only an update helps", StartProblem.of(OpenException.NewerData("Update.")).canTryAgain)
         assertTrue(StartProblem.of(OpenException.AlreadyRunning("Quit it first")).canTryAgain)
+    }
+
+    @Test
+    fun aMissingLibraryIsSaidInWords() {
+        val problem = StartProblem.of(UnsatisfiedLinkError("dlopen failed"))
+        assertEquals("dlopen failed", problem.detail)
+        assertFalse("it fails the same way until the app is installed again", problem.canTryAgain)
+        assertFalse("dlopen" in problem.text)
+        assertEquals("another version", StartProblem.of(ExceptionInInitializerError(IllegalStateException("another version"))).detail)
+    }
+
+    /** The screen would stay empty without the reason, and nothing would try again. */
+    @Test
+    fun aKeystoreThatCantBeOpenedIsSaidAndTriedAgain() {
+        val context = RuntimeEnvironment.getApplication()
+        val core = SilentCore()
+        val session = Session(core, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
+        session.cantConnect(IllegalStateException("busy"))
+        assertEquals(SOMETHING_WENT_WRONG, session.devicesProblem)
+        runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
+        assertNull(session.devicesProblem)
+    }
+
+    /** Else the next try finds the data in use. */
+    @Test
+    fun screensThatCantStartCloseTheCore() = runBlocking {
+        var closed = 0
+        val core = object : AitvarasCore(NoHandle) {
+            override suspend fun shutdown() {
+                closed++
+            }
+        }
+        val failed = runCatching { Session.over(core) { error("on purpose") } }
+        assertEquals("on purpose", failed.exceptionOrNull()?.message)
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun aProcessThatIsBrokenStillEnds() {
+        val told = mutableListOf<String>()
+        val handler = contained { told += it }
+        assertTrue(runCatching { handler.handleException(handler, OutOfMemoryError()) }.exceptionOrNull() is OutOfMemoryError)
+        assertEquals(emptyList<String>(), told)
     }
 
     @Test
