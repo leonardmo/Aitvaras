@@ -2132,7 +2132,15 @@ impl ChatService {
 
     /// Tells the gateway and the policy what the chat's calls run under:
     /// again with every new process, and once one has ended.
+    /// Not from a session the chat has no more: its mode is an old one, and
+    /// would replace what the agent that runs now was given.
     fn apply_mode(&self, session: &Session) {
+        let replaced = lock(&self.sessions)
+            .get(&session.chat)
+            .is_some_and(|current| !std::ptr::eq(Arc::as_ptr(current), session));
+        if replaced {
+            return;
+        }
         // Held to the end, so two of these can't finish in each other's
         // place.
         let live = lock(&session.mode);

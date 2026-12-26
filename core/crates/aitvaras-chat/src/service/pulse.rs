@@ -355,9 +355,12 @@ impl ChatService {
         {
             let _sending = session.sending.lock().await;
             let _launching = session.launching.lock().await;
+            if !self.is_current(session) {
+                // Replaced meanwhile, which ended its process and its turn.
+                return Ok(());
+            }
             self.detach(session).await;
-            // Not the turn of a session that replaced this one.
-            if self.is_current(session) && self.record(chat).await?.status.is_active() {
+            if self.record(chat).await?.status.is_active() {
                 self.end_turn(
                     session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),

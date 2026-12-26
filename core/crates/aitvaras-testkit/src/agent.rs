@@ -42,7 +42,7 @@ pub struct FakeAgent {
     pub hangs_interrupt: AtomicBool,
     /// When the CLI last said something no event carries.
     pub sign: Mutex<Option<tokio::time::Instant>>,
-    /// `send` returns only a moment after the process ended.
+    /// `send` fails, and only a moment after the process ended.
     pub hangs_send: AtomicBool,
     /// The next call of this method panics, once: `send`, `next_event`
     /// (with the next event) or `answer`.
@@ -160,6 +160,8 @@ impl Agent for FakeAgent {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            self.may_panic("send");
+            return Err(AgentError::InvalidState("exited"));
         }
         self.may_panic("send");
         // Held until the acknowledgement is queued: a test that sees the

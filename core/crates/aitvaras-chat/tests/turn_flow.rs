@@ -1701,10 +1701,19 @@ async fn a_message_during_the_cleanup_after_a_panic_gets_its_own_agent() {
     assert!(second.shut_down.load(std::sync::atomic::Ordering::SeqCst));
 }
 
-/// A panic of a turn that is long over leaves the agent that replaced its
-/// own alone.
+/// A panic or an error of a turn that is long over leaves the agent that
+/// replaced its own alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_panic_of_a_replaced_agent_leaves_the_new_turn_alone() {
+    late_end_of_a_replaced_agent(Some("send")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_error_of_a_replaced_agent_leaves_the_new_turn_alone() {
+    late_end_of_a_replaced_agent(None).await;
+}
+
+async fn late_end_of_a_replaced_agent(panics_in: Option<&'static str>) {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
     let (chat, first) = running(&s, &fake, "First").await;
@@ -1713,7 +1722,7 @@ async fn a_late_panic_of_a_replaced_agent_leaves_the_new_turn_alone() {
     first
         .hangs_send
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    *first.panics_in.lock().unwrap() = Some("send");
+    *first.panics_in.lock().unwrap() = panics_in;
     s.service.send(chat, "Never answered").await.unwrap();
     idle(&s, chat, ChatStatus::Running).await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -1736,7 +1745,7 @@ async fn a_late_panic_of_a_replaced_agent_leaves_the_new_turn_alone() {
     assert!(
         !rows
             .iter()
-            .any(|row| matches!(row, Row::Marker(Marker::Stopped(_)))),
+            .any(|row| matches!(row, Row::Marker(Marker::Stopped(_) | Marker::Notice(_)))),
         "{rows:?}"
     );
     second.end_turn();
