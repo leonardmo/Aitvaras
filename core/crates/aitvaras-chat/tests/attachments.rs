@@ -349,7 +349,7 @@ async fn unknown_and_repeated_attachments_are_refused() {
     let bogus = uuid::Uuid::new_v4();
     let message = invalid(
         s.service
-            .send_with(chat, "look", vec![bogus])
+            .send_with(chat, "look", vec![bogus], Default::default())
             .await
             .unwrap_err(),
     );
@@ -362,7 +362,7 @@ async fn unknown_and_repeated_attachments_are_refused() {
         .unwrap();
     let error = s
         .service
-        .send_with(chat, "look", vec![staged.id, staged.id])
+        .send_with(chat, "look", vec![staged.id, staged.id], Default::default())
         .await
         .unwrap_err();
     invalid(error);
@@ -375,7 +375,7 @@ async fn unknown_and_repeated_attachments_are_refused() {
         1
     );
     s.service
-        .send_with(chat, "look", vec![staged.id])
+        .send_with(chat, "look", vec![staged.id], Default::default())
         .await
         .unwrap();
 }
@@ -443,7 +443,7 @@ async fn compact_never_carries_attachments() {
     // While the turn runs.
     let message = invalid(
         s.service
-            .send_with(chat, "/compact", vec![staged.id])
+            .send_with(chat, "/compact", vec![staged.id], Default::default())
             .await
             .unwrap_err(),
     );
@@ -453,13 +453,13 @@ async fn compact_never_carries_attachments() {
     // And when idle.
     invalid(
         s.service
-            .send_with(chat, "/compact", vec![staged.id])
+            .send_with(chat, "/compact", vec![staged.id], Default::default())
             .await
             .unwrap_err(),
     );
     // Still staged: it goes with the next message.
     s.service
-        .send_with(chat, "look", vec![staged.id])
+        .send_with(chat, "look", vec![staged.id], Default::default())
         .await
         .unwrap();
 }
@@ -481,7 +481,7 @@ async fn attachments_join_the_queue_while_a_turn_runs() {
         .unwrap();
     let sent = s
         .service
-        .send_with(chat, "and this", vec![staged.id])
+        .send_with(chat, "and this", vec![staged.id], Default::default())
         .await
         .unwrap();
     assert!(matches!(sent, aitvaras_chat::Sent::Queued(_)));

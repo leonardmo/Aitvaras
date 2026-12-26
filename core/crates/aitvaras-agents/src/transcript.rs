@@ -81,6 +81,9 @@ pub enum Row {
         /// their mirrors' signatures) stay as they were.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<crate::AttachmentRef>,
+        /// Sent into the turn that ran, and read there.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        into_turn: bool,
     },
     Assistant {
         item: String,
@@ -342,6 +345,24 @@ impl Transcript {
             text: text.into(),
             accepted: false,
             attachments,
+            into_turn: false,
+        });
+    }
+
+    /// The agent read a message of the user inside the running turn.
+    pub fn user_joined(
+        &mut self,
+        input: InputId,
+        text: impl Into<String>,
+        attachments: Vec<crate::AttachmentRef>,
+    ) {
+        self.flush_streaming();
+        self.push(Row::User {
+            input,
+            text: text.into(),
+            accepted: true,
+            attachments,
+            into_turn: true,
         });
     }
 
@@ -630,6 +651,7 @@ impl Transcript {
             | AgentEvent::ThinkingDelta { .. }
             | AgentEvent::Usage(_)
             | AgentEvent::ContextAdded { .. }
+            | AgentEvent::InputsCarried { .. }
             | AgentEvent::RateLimit(_)
             | AgentEvent::Retrying { .. }
             | AgentEvent::Compacting { .. }

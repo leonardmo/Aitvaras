@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::capability::CapabilityTable;
 use crate::error::AgentError;
-use crate::event::{AgentEvent, RequestId};
+use crate::event::{AgentEvent, InputId, RequestId};
 use crate::input::{CatchUp, TurnInput};
 
 /// Defines [`AgentKind`] with the list of its kinds, so none is left out.
@@ -27,6 +27,16 @@ macro_rules! agent_kinds {
 }
 
 agent_kinds!(Claude, Codex, Pi);
+
+impl AgentKind {
+    pub fn capabilities(self) -> &'static CapabilityTable {
+        match self {
+            AgentKind::Claude => &crate::claude::CAPABILITIES,
+            AgentKind::Codex => &crate::codex::CAPABILITIES,
+            AgentKind::Pi => &crate::pi::CAPABILITIES,
+        }
+    }
+}
 
 /// How a session begins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,10 +107,20 @@ pub trait Agent: Send + Sync {
     fn takes_facts(&self, _input: &TurnInput) -> bool {
         true
     }
-    /// Send a user input. While a turn runs, agents with native steering
-    /// take it into the running turn; others reject it, and the chat layer
-    /// queues it.
+    /// Sends a user input that starts a turn.
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError>;
+    /// Gives a user input to the running turn without stopping it (chat.md,
+    /// "A message into the running turn"). [`AgentEvent::InputAccepted`]
+    /// says when the agent has it. An error means that it has nothing of it,
+    /// also when no turn runs: this never starts one.
+    async fn steer(&self, _input: TurnInput) -> Result<(), AgentError> {
+        Err(AgentError::Unsupported(crate::Feature::Steering))
+    }
+    /// Takes back an input given with [`Agent::steer`]. False when the agent
+    /// has it already or doesn't give it back.
+    async fn take_back(&self, _input: InputId) -> bool {
+        false
+    }
     /// The next event, or `None` after the CLI exited and every event was
     /// delivered.
     async fn next_event(&self) -> Option<AgentEvent>;

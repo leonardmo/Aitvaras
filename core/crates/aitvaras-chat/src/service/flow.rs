@@ -71,6 +71,20 @@ pub enum Sent {
     Queued(Uuid),
 }
 
+/// What a message does when a turn runs (chat.md, "A message into the
+/// running turn"). Without one, it starts a turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SendTiming {
+    /// The agent gets it at its next step, without stopping. One that can't
+    /// gets it after the turn.
+    #[default]
+    IntoTurn,
+    /// Waits in the queue for the turn's end.
+    AfterTurn,
+    /// The turn stops, and the message goes out before the queue.
+    StopTurn,
+}
+
 /// How a turn shows in the transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Opening {
@@ -112,6 +126,11 @@ pub(super) struct TurnStart {
     pub(super) queue_paused: Option<bool>,
     /// The user's attachments that go with the message.
     pub(super) attachments: Attaching,
+    /// Into the running turn, if one runs that takes it (chat.md).
+    pub(super) into_turn: bool,
+    /// The agent has this queued message already and starts the turn with
+    /// it by itself.
+    pub(super) carried: bool,
 }
 
 /// A message's attachments: still staged, or already in the chat's
@@ -141,6 +160,7 @@ impl TurnStart {
     pub(super) fn may_resume(&self, record: &ChatRecord) -> bool {
         self.from_user
             && !self.next_only
+            && !self.carried
             && (self.delivery.is_none() || self.live_at_stop_revision == Some(record.stop_revision))
     }
 
@@ -230,6 +250,7 @@ impl ChatService {
     /// editor is open, more often than every [`EDIT_LEASE`]: an edit whose
     /// app is gone ends like a cancelled one (#463).
     pub async fn hold_queued(self: &Arc<Self>, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
+        let _steering = self.take_back(chat, id).await?;
         self.store
             .write(move |ctx| {
                 queue_is_mutable(ctx, chat)?;
@@ -299,6 +320,8 @@ impl ChatService {
         id: Uuid,
         text: &str,
     ) -> Result<(), ChatError> {
+        // The hold may have failed or run out, and the agent got it since.
+        let _steering = self.take_back(chat, id).await?;
         let text = text.to_owned();
         self.store
             .write(move |ctx| {
@@ -327,6 +350,7 @@ impl ChatService {
 
     /// Deletes a queued message. Not found once it went out.
     pub async fn delete_queued(self: &Arc<Self>, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
+        let _steering = self.take_back(chat, id).await?;
         let removed = self
             .store
             .write(move |ctx| {
@@ -353,9 +377,19 @@ impl ChatService {
         Ok(())
     }
 
-    /// Sends a queued message now: a running turn is stopped first (agents
-    /// can't take a second message mid-turn), and the rest of the queue
-    /// follows once this one completes.
+    /// "Stop and send": the message is in the queue already, so its sender
+    /// doesn't wait for the stop. If that fails, it waits there.
+    pub(super) fn stop_for(self: &Arc<Self>, chat: ChatId, sent: Sent, timing: SendTiming) {
+        if let (Sent::Queued(id), SendTiming::StopTurn) = (sent, timing) {
+            let service = Arc::clone(self);
+            self.runtime.spawn(async move {
+                let _ = service.send_queued_now(chat, id).await;
+            });
+        }
+    }
+
+    /// Stops a running turn and sends a queued message as the next one. The
+    /// rest of the queue follows once that completes.
     pub async fn send_queued_now(
         self: &Arc<Self>,
         chat: ChatId,
@@ -375,6 +409,17 @@ impl ChatService {
         if self.record(chat).await?.status.is_active() {
             self.stop(chat).await?;
             self.wait_not_active(chat).await?;
+            let read = !self.queue(chat).await?.iter().any(|q| q.id == id);
+            if queued.into_turn && read {
+                // The agent read it in the last moment: the stopped turn
+                // has it, and goes on with it.
+                let last = self
+                    .read(move |store| {
+                        store.read(|conn| aitvaras_store::conversation::last_turn_row(conn, chat))
+                    })
+                    .await?;
+                return self.continue_turn(chat, last).await;
+            }
         }
         let start = TurnStart {
             dequeue: Some(id),
@@ -420,11 +465,18 @@ impl ChatService {
         self.kick_queue(chat);
     }
 
-    /// Sends the next queued message if the chat is idle (not paused).
+    /// Sends the next queued message if the chat is idle (not paused), or
+    /// hands the running turn what is meant for it.
     pub(super) fn kick_queue(self: &Arc<Self>, chat: ChatId) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
-            service.drain(chat).await;
+            Arc::clone(&service).drain(chat).await;
+            // What waits for the running turn instead.
+            let session = lock(&service.sessions).get(&chat).cloned();
+            if let Some(session) = session {
+                session.steer_waits.store(true, Ordering::SeqCst);
+                service.hand_over(&session).await;
+            }
         });
     }
 
@@ -484,7 +536,8 @@ impl ChatService {
         id: Uuid,
         text: &str,
     ) -> Result<(), ChatError> {
-        self.deliver_with(chat, id, text, Vec::new(), None).await
+        self.deliver_with(chat, id, text, Vec::new(), None, SendTiming::IntoTurn)
+            .await
     }
 
     pub async fn deliver_with(
@@ -494,6 +547,7 @@ impl ChatService {
         text: &str,
         attachments: Vec<Uuid>,
         live_at_stop_revision: Option<i64>,
+        timing: SendTiming,
     ) -> Result<(), ChatError> {
         let text = super::validate_message(text, !attachments.is_empty())?;
         if self
@@ -509,13 +563,18 @@ impl ChatService {
             delivery: Some(id),
             live_at_stop_revision,
             attachments: Attaching::Staged(attachments),
+            into_turn: timing == SendTiming::IntoTurn,
             ..TurnStart::default()
         };
         match self
             .start_turn(chat, text, Opening::User, start, true)
             .await
         {
-            Ok(_) | Err(ChatError::Store(StoreError::Refused(ALREADY_DELIVERED))) => Ok(()),
+            Ok(sent) => {
+                self.stop_for(chat, sent, timing);
+                Ok(())
+            }
+            Err(ChatError::Store(StoreError::Refused(ALREADY_DELIVERED))) => Ok(()),
             Err(error) => Err(error),
         }
     }
@@ -1137,6 +1196,37 @@ mod tests {
             .write_blocking(move |ctx| first.store(ctx, chat, &next.text))
             .unwrap();
         assert!(store.read(|c| turns::queue(c, chat)).unwrap().is_empty());
+    }
+
+    /// The CLI goes on with a message by itself, wherever it is in the queue.
+    /// A Stop or an edit just before the write stays in force.
+    #[test]
+    fn a_carried_message_resumes_nothing_and_needs_no_place() {
+        use aitvaras_store::turns;
+        let (_dir, store, chat) = store();
+        let ids = store
+            .write_blocking(move |ctx| {
+                let first = turns::enqueue_as(ctx, chat, "hello", &[], true)?;
+                turns::set_held(ctx, chat, first, true)?;
+                Ok([first, turns::enqueue_as(ctx, chat, "hello", &[], true)?])
+            })
+            .unwrap();
+        let carried = |id| TurnStart {
+            dequeue: Some(id),
+            from_user: true,
+            carried: true,
+            ..Default::default()
+        };
+        let refused = |result| matches!(result, Err(StoreError::Refused(_)));
+        assert!(refused(start(&store, chat, carried(ids[0]))), "held");
+        store
+            .write_blocking(move |ctx| turns::pause_automation(ctx, chat, true))
+            .unwrap();
+        assert!(refused(start(&store, chat, carried(ids[1]))), "paused");
+        store
+            .write_blocking(move |ctx| turns::pause_automation(ctx, chat, false))
+            .unwrap();
+        start(&store, chat, carried(ids[1])).unwrap();
     }
 
     /// Review of #216: two deliveries of the same message that both passed

@@ -57,9 +57,9 @@ struct KeptMessages: View {
     }
 }
 
-/// Messages sent while a turn runs, pinned above the composer (chat.md,
-/// "Queue"). They go out in order; each can be sent now, edited or
-/// deleted while it waits. Editing holds it and everything behind it.
+/// Messages the agent doesn't have yet, pinned above the composer (chat.md,
+/// "A message into the running turn" and "Queue"). They go out in order; each
+/// can be sent now, edited or deleted while it waits. Editing holds it and everything behind it.
 /// The hold is a lease in the core: the editor renews it while it is open
 /// and gives it back when it goes away (#463).
 /// After a stop or failure the queue waits for the user, and says so.
@@ -67,6 +67,8 @@ struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
+    /// A turn runs, which "Send now" stops.
+    var working = false
     /// The chat is archived: its device takes no messages until it isn't.
     var archived = false
     /// The edit of one of them. The composer owns it, because this strip
@@ -103,7 +105,7 @@ struct QueueStrip: View {
     @ViewBuilder
     private func row(_ message: QueuedMessage) -> some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            Image(systemName: "clock")
+            Image(systemName: message.intoTurn ? "arrow.turn.down.right" : "clock")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
             if edit.id == message.id {
                 TextField("Message", text: Bindable(edit).draft)
@@ -135,10 +137,15 @@ struct QueueStrip: View {
                     Text("Editing")
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 } else {
-                    Button { act(.sendQueuedNow(id: message.id)) } label: {
-                        Label("Send now", systemImage: "bolt")
+                    if message.intoTurn {
+                        Text("Waiting for the agent's next step")
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .lineLimit(1)
                     }
-                    .help("Stop the running turn and send this message now")
+                    Button { act(.sendQueuedNow(id: message.id)) } label: {
+                        Label(working ? "Stop and send" : "Send now", systemImage: "bolt")
+                    }
+                    .help(working ? "Stop the running turn and send this message" : "Send this message now")
                 }
                 if message.waitingOn == nil {
                     Button {

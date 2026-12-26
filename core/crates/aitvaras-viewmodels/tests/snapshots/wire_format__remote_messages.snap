@@ -238,7 +238,8 @@ expression: messages
       "type": "deliverQueued",
       "chat": "c",
       "id": "q",
-      "text": "Kept while you were offline"
+      "text": "Kept while you were offline",
+      "timing": "afterTurn"
     }
   },
   {

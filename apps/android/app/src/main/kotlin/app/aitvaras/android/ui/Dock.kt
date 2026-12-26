@@ -6,7 +6,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -77,9 +77,11 @@ import app.aitvaras.android.ui.chat.Composer
 import app.aitvaras.android.ui.chat.InsteadOfComposer
 import app.aitvaras.android.ui.chat.StartComposer
 import app.aitvaras.android.ui.chat.runs
+import app.aitvaras.android.session.TurnSend
 import app.aitvaras.tokens.AitvarasMotion
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.math.roundToInt
+import uniffi.aitvaras_viewmodels.SendTiming
 
 /** What the one piece of glass at the bottom is right now (android.md, "Shape"). */
 sealed interface DockFace {
@@ -129,17 +131,19 @@ class DockState {
 val LocalDock = staticCompositionLocalOf { DockState() }
 
 /** What the round button does while it is Send. */
-class DockSend(val ready: Boolean, val runs: Boolean, val send: () -> Unit, val stop: () -> Unit = {})
+class DockSend(
+    val ready: Boolean, val runs: Boolean, val send: (SendTiming) -> Unit, val turn: TurnSend? = null, val stop: () -> Unit = {},
+)
 
 private fun sendOf(face: DockFace, session: Session): DockSend? = when (face) {
     is DockFace.Write -> {
         val chat = face.chat
         val files = chat.attachments
         DockSend(
-            (chat.draft.isNotBlank() || files.ready.isNotEmpty()) && !files.adding && !chat.sending, chat.transcript.live?.state?.runs == true, chat::send,
+            (chat.draft.isNotBlank() || files.ready.isNotEmpty()) && !files.adding && !chat.sending, chat.transcript.live?.state?.runs == true, chat::send, chat.turnSend,
         ) { chat.device?.let { device -> session.act { device.core.stopChat(chat.id) } } }
     }
-    is DockFace.Start -> DockSend(face.chat.canStart, false, face.chat::start)
+    is DockFace.Start -> DockSend(face.chat.canStart, false, { face.chat.start() })
     else -> null
 }
 
@@ -319,11 +323,20 @@ private fun Orb(session: Session, state: DockState, face: DockFace, modifier: Mo
     val send = sendOf(face, session)
     val stops = send != null && send.runs && !send.ready
     val presses = remember { SendThenStop() }
+    val others = send?.takeIf { it.ready }?.turn?.others.orEmpty()
+    var choosing by remember { mutableStateOf(false) }
+    // The turn ended or the text is gone: there is nothing left to choose.
+    LaunchedEffect(others.isEmpty()) { if (others.isEmpty()) choosing = false }
+    if (choosing && others.isNotEmpty()) SendSheet(others, { choosing = false }) {
+        choosing = false
+        presses.sent()
+        send?.send?.invoke(it)
+    }
     val lit by animateFloatAsState(if (send == null || send.ready) 1f else 0f, Motion.fade(), label = "lit")
     val label = when {
         send == null -> "Aitvaras: start something"
         stops -> "Stop"
-        send.runs -> "Queue"
+        send.turn != null -> send.turn.label
         else -> "Send"
     }
     Box(
@@ -333,13 +346,17 @@ private fun Orb(session: Session, state: DockState, face: DockFace, modifier: Mo
             layout(size, size) { placeable.place(0, 0) }
         }.softShadow(T.Shadow.floating, Dock.radius) { 1 - state.wide.value }.clip(CircleShape)
             .background(T.Color.Fill.secondary())
-            .clickable(send == null || send.ready || stops, onClickLabel = label, role = Role.Button) {
+            .combinedClickable(
+                send == null || send.ready || stops, onClickLabel = label, role = Role.Button,
+                onLongClickLabel = if (others.isEmpty()) null else "Other ways to send",
+                onLongClick = if (others.isEmpty()) null else ({ choosing = true }),
+            ) {
                 when {
                     send == null -> session.startNewChat()
                     stops -> if (presses.mayStop()) send.stop()
                     else -> {
                         presses.sent()
-                        send.send()
+                        send.send(SendTiming.INTO_TURN)
                     }
                 }
             }.semantics { contentDescription = label },
@@ -349,6 +366,14 @@ private fun Orb(session: Session, state: DockState, face: DockFace, modifier: Mo
         Look(send == null) { DragonMark(34) }
         Look(send != null && !stops) { Symbol(R.drawable.sym_arrow_upward, tint = if (send?.ready == true) T.Color.Text.onAccent() else T.Color.Text.tertiary(), size = 22.dp) }
         Look(stops) { Box(Modifier.size(11.dp).background(T.Color.Text.primary(), RoundedCornerShape(1.5.dp))) }
+    }
+}
+
+/** Held Send: what else a message can do while a turn runs (composer.md, "Sending during a turn"). */
+@Composable
+internal fun SendSheet(others: List<Pair<String, SendTiming>>, close: () -> Unit, send: (SendTiming) -> Unit) = Sheet("Other ways to send", close) {
+    for ((text, timing) in others) {
+        MenuRow(text, if (timing == SendTiming.STOP_TURN) R.drawable.sym_bolt else R.drawable.sym_schedule) { send(timing) }
     }
 }
 

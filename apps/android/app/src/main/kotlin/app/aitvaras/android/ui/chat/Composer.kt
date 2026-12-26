@@ -97,7 +97,7 @@ fun Composer(session: Session, chat: OpenChat) {
     Column(Modifier.fillMaxWidth()) {
         Notes(session, chat, device)
         Writer(
-            chat.draft, { chat.draft = it }, "Message", chat.attachments, { AttachButton(session, chat.attachments) },
+            chat.draft, { chat.draft = it }, chat.turnSend?.hint ?: "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it) { choosing = true } } },
         ) {
             UsagePill(device.details?.usage?.firstOrNull { it.agent == summary?.agent && it.account == summary.account }, live?.context)
@@ -224,9 +224,16 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
         if (live.queue.isNotEmpty()) Queue(
-            live.queue, live.queuePaused, ::turn,
+            live.queue, live.queuePaused, ::turn, working = chat.turnSend != null,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
+            // The editor opens once the message is held: the agent may have it already, and then the error says so.
+            hold = { id, held ->
+                session.act {
+                    device.core.turnAction(chat.id, TurnAction.HoldQueued(id))
+                    held()
+                }
+            },
             keep = { text -> chat.draft = if (chat.draft.isEmpty()) text else text + "\n" + chat.draft },
         ) { message, text, finished ->
             session.act {
@@ -263,7 +270,7 @@ internal fun KeptMessages(queue: List<QueuedMessage>, turn: (TurnAction) -> Unit
     if (kept.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         // These can't be edited, so nothing is kept or saved.
-        Queue(kept, false, turn, {}, {}, archived = true) { _, _, _ -> }
+        Queue(kept, false, turn, {}, { _, _ -> }, {}, archived = true) { _, _, _ -> }
     }
 }
 
@@ -300,28 +307,32 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
     }
 }
 
-/** Messages that wait for their turn (chat.md, "Queue"). */
+/** Messages the agent doesn't have yet (chat.md, "A message into the running turn" and "Queue"). */
 @Composable
-private fun Queue(
-    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, keep: (String) -> Unit,
-    archived: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+internal fun Queue(
+    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, hold: (String, () -> Unit) -> Unit, keep: (String) -> Unit,
+    archived: Boolean = false, working: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
+    val left = remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { left.value = true } }
     if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
     for (message in queue) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Symbol(R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
+            Symbol(if (message.intoTurn) R.drawable.sym_subdirectory_arrow_right else R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
                 val note = if (message.undelivered) "Not delivered: the project was deleted"
-                else message.waitingOn?.let { if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else null
+                else message.waitingOn?.let { if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else if (message.intoTurn) "Waiting for the agent's next step" else null
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {
-                if (!message.held) IconAction(R.drawable.sym_bolt, "Stop the running turn and send this message now") { turn(TurnAction.SendQueuedNow(message.id)) }
+                if (!message.held) IconAction(R.drawable.sym_bolt, if (working) "Stop and send" else "Send now") { turn(TurnAction.SendQueuedNow(message.id)) }
                 IconAction(R.drawable.sym_edit, "Edit") {
-                    turn(TurnAction.HoldQueued(message.id))
-                    editing = message
+                    hold(message.id) {
+                        // Nobody edits it any more, and it would stop the ones behind it.
+                        if (left.value) quietly(TurnAction.ReleaseQueued(message.id)) else editing = message
+                    }
                 }
             }
             IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }

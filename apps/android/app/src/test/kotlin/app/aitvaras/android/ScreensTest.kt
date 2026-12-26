@@ -1,5 +1,15 @@
 package app.aitvaras.android
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertCountEquals
+import app.aitvaras.android.session.TurnSend
+import app.aitvaras.android.ui.SendSheet
+import app.aitvaras.android.ui.chat.Queue
+import app.aitvaras.android.ui.chat.TranscriptRowView
+import uniffi.aitvaras_viewmodels.SendTiming
+import uniffi.aitvaras_viewmodels.TranscriptItem
+import uniffi.aitvaras_viewmodels.TranscriptRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -117,6 +127,65 @@ class ScreensTest {
         compose.onNodeWithContentDescription("Edit").assertDoesNotExist()
         compose.onAllNodes(hasContentDescription("Delete"))[0].performClick()
         assertEquals(listOf<TurnAction>(TurnAction.DeleteQueued("a")), actions)
+    }
+
+    @Test
+    fun aMessageForTheRunningTurnSaysWhatItWaitsFor() {
+        val holds = mutableMapOf<String, () -> Unit>()
+        val actions = mutableListOf<TurnAction>()
+        val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true), QueuedMessage("b", "Then that", false, null))
+        compose.setContent { AitvarasTheme(dark = false) { Column { Queue(queue, false, { actions += it }, {}, { id, done -> holds[id] = done }, {}, working = true) { _, _, _ -> } } } }
+        compose.onAllNodes(hasText("Waiting for the agent's next step")).assertCountEquals(1)
+        compose.onAllNodes(hasContentDescription("Stop and send"))[1].performClick()
+        assertEquals(listOf<TurnAction>(TurnAction.SendQueuedNow("b")), actions)
+        // No editor for a message the agent may already have.
+        compose.onAllNodes(hasContentDescription("Edit"))[0].performClick()
+        compose.onNodeWithText("Edit message").assertDoesNotExist()
+        compose.runOnIdle { holds.getValue("a")() }
+        compose.onNodeWithText("Edit message").assertExists()
+    }
+
+    @Test
+    fun anEditThatBeginsAfterLeavingIsGivenBack() {
+        val quiet = mutableListOf<TurnAction>()
+        var held: (() -> Unit)? = null
+        var shown by mutableStateOf(true)
+        val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true))
+        compose.setContent {
+            AitvarasTheme(dark = false) { Column { if (shown) Queue(queue, false, {}, { quiet += it }, { _, done -> held = done }, {}) { _, _, _ -> } } }
+        }
+        compose.onNodeWithContentDescription("Edit").performClick()
+        compose.runOnIdle { shown = false }
+        compose.waitForIdle()
+        held!!()
+        assertEquals(listOf<TurnAction>(TurnAction.ReleaseQueued("a")), quiet)
+    }
+
+    @Test
+    fun holdingSendOffersTheOtherWays() {
+        assertEquals("Message the agent while it works", TurnSend(true).hint)
+        assertEquals(listOf(SendTiming.AFTER_TURN, SendTiming.STOP_TURN), TurnSend(true).others.map { it.second })
+        // An agent that takes nothing during a turn: Send queues, and only stopping is another way.
+        assertEquals("Queue", TurnSend(false).label)
+        assertEquals("Queue a message for after this turn", TurnSend(false).hint)
+        assertEquals(listOf(SendTiming.STOP_TURN), TurnSend(false).others.map { it.second })
+
+        val chosen = mutableListOf<SendTiming>()
+        compose.setContent { AitvarasTheme(dark = false) { SendSheet(TurnSend(true).others, {}) { chosen += it } } }
+        compose.onNodeWithText("Send after this turn").performClick()
+        compose.onNodeWithText("Stop and send").assertExists()
+        assertEquals(listOf(SendTiming.AFTER_TURN), chosen)
+    }
+
+    @Test
+    fun aMessageReadInsideATurnSaysDelivered() {
+        val rows = listOf(TranscriptItem.User("First", true, emptyList()), TranscriptItem.User("Also this", true, emptyList(), intoTurn = true))
+        compose.setContent {
+            AitvarasTheme(dark = false) {
+                Column { rows.forEachIndexed { at, item -> TranscriptRowView(TranscriptRow((at + 1).toULong(), item), { CardInputs() }, FollowTest.None) } }
+            }
+        }
+        compose.onAllNodes(hasText("Delivered")).assertCountEquals(1)
     }
 
     @Test

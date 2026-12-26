@@ -148,6 +148,7 @@ fn user(text: &str) -> Row {
         text: text.into(),
         accepted: true,
         attachments: Vec::new(),
+        into_turn: false,
     }
 }
 
@@ -2422,6 +2423,7 @@ async fn remote_attachment_reaches_the_server_and_a_mirror_fetches_it_once() {
                     sha256: String::new(),
                 },
             }],
+            timing: aitvaras_viewmodels::SendTiming::default(),
         },
     };
     let reply = aitvaras_peer::PeerClient::new(
@@ -2516,6 +2518,7 @@ async fn a_move_carries_original_scaled_and_queued_attachments() {
             text: String::new(),
             accepted: true,
             attachments: files,
+            into_turn: false,
         }],
     )
     .await;
@@ -2584,6 +2587,7 @@ async fn attachment_read_leases_bind_the_peer_row_and_mirror_access() {
                 text: String::new(),
                 accepted: true,
                 attachments,
+                into_turn: false,
             }],
         )
         .await;
@@ -2972,6 +2976,7 @@ async fn a_message_that_arrived_is_never_answered_as_undelivered() {
         chat: chat.to_string(),
         id: uuid::Uuid::from_u128(7).to_string(),
         text: "First".into(),
+        timing: aitvaras_viewmodels::SendTiming::default(),
     };
     assert!(again(&text).await);
     let staged = mac
@@ -2992,6 +2997,7 @@ async fn a_message_that_arrived_is_never_answered_as_undelivered() {
                 sha256: String::new(),
             },
         }],
+        timing: aitvaras_viewmodels::SendTiming::default(),
     };
     mac.core
         .on(&server.id())

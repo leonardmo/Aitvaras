@@ -37,7 +37,7 @@ Aitvaras's own agent interface sets the features, not a harness's protocol.
 | Plan mode | native | generic | generic | core (#133) |
 | Questions | native | as text | none; a gateway tool | gateway; Codex gains it too |
 | Step list | yes | yes | none | a gateway tool, later |
-| Queue, Stop, Send now | yes | yes | yes; it also takes a message into a running turn | |
+| Message into a running turn, queue, Stop | yes | yes | yes; a message it has can't be taken back | |
 | Continue, Retry | core | core | core | |
 | Resume | native | native | native | |
 | Fork | native | native | native | |

@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use aitvaras_agents::{
-    Agent, AgentError, AgentEvent, AgentKind, Answer, CapabilityTable, CatchUp, PermissionPolicy,
-    RequestId, RequestKind, SessionStart, TurnInput, TurnOutcome,
+    Agent, AgentError, AgentEvent, AgentKind, Answer, CapabilityTable, CatchUp, InputId,
+    PermissionPolicy, RequestId, RequestKind, SessionStart, TurnInput, TurnOutcome,
 };
 use async_trait::async_trait;
 use tokio::sync::mpsc;
@@ -40,6 +40,11 @@ pub struct FakeAgent {
     pub late_interrupt: AtomicBool,
     /// `interrupt` never returns while the process lives.
     pub hangs_interrupt: AtomicBool,
+    /// It takes messages during a turn, and which it was given.
+    pub steers: AtomicBool,
+    pub steered: Mutex<Vec<(InputId, String)>>,
+    /// It gives back a message it hasn't read.
+    pub gives_back: AtomicBool,
     /// When the CLI last said something no event carries.
     pub sign: Mutex<Option<tokio::time::Instant>>,
     /// `send` fails, and only a moment after the process ended.
@@ -72,6 +77,9 @@ impl FakeAgent {
             no_ack: AtomicBool::new(false),
             late_interrupt: AtomicBool::new(false),
             hangs_interrupt: AtomicBool::new(false),
+            steers: AtomicBool::new(false),
+            steered: Mutex::new(Vec::new()),
+            gives_back: AtomicBool::new(false),
             sign: Mutex::new(None),
             hangs_send: AtomicBool::new(false),
             panics_in: Mutex::new(None),
@@ -91,6 +99,32 @@ impl FakeAgent {
     pub fn emit(&self, event: AgentEvent) {
         // The receiver lives as long as the agent.
         let _ = self.tx.send(event);
+    }
+
+    /// The messages it was given during the turn and hasn't read.
+    pub fn steered(&self) -> Vec<(InputId, String)> {
+        self.steered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Reads the first message it was given during the turn.
+    pub fn read_steered(&self) {
+        let (input, _) = self
+            .steered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(0);
+        self.emit(AgentEvent::InputAccepted { input });
+    }
+
+    /// Ends the turn without having read what it was given: like Claude Code,
+    /// it goes on with that by itself.
+    pub fn end_turn_carrying(&self) {
+        let inputs = self.steered().into_iter().map(|(input, _)| input).collect();
+        self.emit(AgentEvent::InputsCarried { inputs });
+        self.end_turn();
     }
 
     pub fn end_turn(&self) {
@@ -191,6 +225,28 @@ impl Agent for FakeAgent {
             let _ = self.tx.send(AgentEvent::InputAccepted { input: input.id });
         }
         Ok(if sent { CatchUp::Sent } else { CatchUp::None })
+    }
+
+    async fn steer(&self, input: TurnInput) -> Result<(), AgentError> {
+        if !self.steers.load(Ordering::SeqCst) {
+            return Err(AgentError::Unsupported(aitvaras_agents::Feature::Steering));
+        }
+        self.steered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((input.id, input.text));
+        Ok(())
+    }
+
+    async fn take_back(&self, input: InputId) -> bool {
+        let gives = self.gives_back.load(Ordering::SeqCst);
+        if gives {
+            self.steered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(id, _)| *id != input);
+        }
+        gives
     }
 
     async fn next_event(&self) -> Option<AgentEvent> {

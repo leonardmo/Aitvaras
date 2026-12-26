@@ -116,6 +116,7 @@ async fn a_turn_streams_then_lands_as_rows() {
                         text: "Please tidy the notes".into(),
                         accepted: true,
                         attachments: Vec::new(),
+                        into_turn: false,
                     }
             })
         })

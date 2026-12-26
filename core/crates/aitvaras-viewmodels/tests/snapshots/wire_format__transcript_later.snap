@@ -212,7 +212,8 @@ expression: later
           "text": "Then the tests",
           "held": false,
           "waitingOn": "server",
-          "undelivered": true
+          "undelivered": true,
+          "intoTurn": true
         }
       ],
       "proposals": [
@@ -255,6 +256,7 @@ expression: later
         }
       ],
       "queuePaused": false,
+      "takesMessages": true,
       "stop": null,
       "nextWakeupMs": null,
       "reviewing": [

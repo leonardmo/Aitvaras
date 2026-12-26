@@ -319,6 +319,44 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(frame.maxX, column.x + column.width, accuracy: 0.5)
     }
 
+    func testAMessageReadInsideATurnSaysDelivered() {
+        let read = TranscriptLayouts.layout(
+            .user(text: "Also this", accepted: true, attachments: [], intoTurn: true), actions: TranscriptActions())
+        guard case .text(let last) = read.parts.last else { return XCTFail("a line of text") }
+        XCTAssertEqual(last.string, "Delivered")
+        XCTAssertEqual(TranscriptSelection.plain(last), "", "it isn't part of the message")
+        XCTAssertEqual(read.parts.count, 2)
+        XCTAssertEqual(bubble("Also this").parts.count, 1, "a turn's own message says nothing")
+    }
+
+    func testWhatSendDoesWhileATurnRuns() {
+        let takes = TurnSend(takesMessages: true)
+        XCTAssertEqual(takes.placeholder, "Message the agent while it works")
+        XCTAssertEqual(takes.label, "Send")
+        XCTAssertTrue(takes.offersAfterTurn)
+        // An agent that can't: Send queues, and the only other way stops it.
+        let queues = TurnSend(takesMessages: false)
+        XCTAssertEqual(queues.placeholder, "Queue a message for after this turn")
+        XCTAssertEqual(queues.label, "Queue")
+        XCTAssertFalse(queues.offersAfterTurn)
+    }
+
+    func testOptionReturnSendsAfterTheTurnOnlyWhileOneTakesMessages() {
+        var (sent, after) = (0, 0)
+        func press(_ selector: Selector, afterTurn: (() -> Void)?) -> Bool {
+            let editor = ComposerEditor(
+                text: .constant("Hi"), focusRequest: 0, submit: { sent += 1 }, submitAfterTurn: afterTurn,
+                pasteFiles: { _ in false }, pastePicture: { _ in false })
+            return editor.makeCoordinator().textView(NSTextView(), doCommandBy: selector)
+        }
+        let optionReturn = #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+        XCTAssertTrue(press(#selector(NSResponder.insertNewline(_:)), afterTurn: { after += 1 }))
+        XCTAssertTrue(press(optionReturn, afterTurn: { after += 1 }))
+        XCTAssertEqual([sent, after], [1, 1])
+        XCTAssertFalse(press(optionReturn, afterTurn: nil), "a new line, as everywhere else")
+        XCTAssertEqual([sent, after], [1, 1])
+    }
+
     func testAnAttachedFileWidensTheBubbleNoMoreThanItNeeds() {
         let button = RowButton(title: "notes.txt", kind: .normal) {}
         let layout = RowLayout(style: .bubble, parts: [.text(RowStyle.body("Hi")), .buttons([button])])

@@ -19,6 +19,38 @@ use crate::error::CoreError;
 /// Auto-continue waits this long past the reset (as the chat service does).
 const RESET_MARGIN_MS: u64 = 30_000;
 
+/// What a message does while a turn runs; without one, it starts a turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum SendTiming {
+    /// The agent gets it at its next step, without stopping. One that can't
+    /// gets it after the turn.
+    #[default]
+    IntoTurn,
+    /// "Send after this turn".
+    AfterTurn,
+    /// "Stop and send". Kept for a device that is offline, it stops nothing
+    /// once it arrives.
+    StopTurn,
+}
+
+impl SendTiming {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl From<SendTiming> for aitvaras_chat::SendTiming {
+    fn from(timing: SendTiming) -> Self {
+        match timing {
+            SendTiming::IntoTurn => Self::IntoTurn,
+            SendTiming::AfterTurn => Self::AfterTurn,
+            SendTiming::StopTurn => Self::StopTurn,
+        }
+    }
+}
+
 /// A message waiting for its turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -38,6 +70,10 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub undelivered: bool,
+    /// For the running turn: the agent gets it at its next step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub into_turn: bool,
 }
 
 /// What the stopped row offers. Present only while the chat's last row is
@@ -160,11 +196,18 @@ pub enum TurnAction {
 pub(crate) struct Loaded {
     pub(crate) queue: Vec<QueuedMessage>,
     pub(crate) queue_paused: bool,
+    pub(crate) takes_messages: bool,
     pub(crate) stop: Option<StopActions>,
     pub(crate) next_wakeup_ms: Option<u64>,
 }
 
-pub(crate) fn load(conn: &Connection, record: Option<&ChatRecord>) -> Result<Loaded, StoreError> {
+/// `takes_messages`: whether the running turn takes one
+/// ([`aitvaras_chat::ChatService::takes_messages`]).
+pub(crate) fn load(
+    conn: &Connection,
+    record: Option<&ChatRecord>,
+    takes_messages: bool,
+) -> Result<Loaded, StoreError> {
     let Some(record) = record else {
         return Ok(Loaded::default());
     };
@@ -177,6 +220,7 @@ pub(crate) fn load(conn: &Connection, record: Option<&ChatRecord>) -> Result<Loa
             held: q.held,
             waiting_on: None,
             undelivered: false,
+            into_turn: q.into_turn && takes_messages,
         })
         .collect();
     // Stopped or failed, or idle after a turn the agent started there.
@@ -194,6 +238,7 @@ pub(crate) fn load(conn: &Connection, record: Option<&ChatRecord>) -> Result<Loa
     Ok(Loaded {
         queue,
         queue_paused,
+        takes_messages,
         stop,
         next_wakeup_ms: next_wakeup,
     })

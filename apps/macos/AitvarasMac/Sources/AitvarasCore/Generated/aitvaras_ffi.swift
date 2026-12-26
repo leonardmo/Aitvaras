@@ -1219,9 +1219,9 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     /**
      * Sends a message with staged attachments; the text may be empty
-     * when there are some. A busy chat queues the message and its files.
+     * when there are some. `timing` says what it does while a turn runs.
      */
-    func sendMessageWith(chatId: String, text: String, attachments: [String]) async throws 
+    func sendMessageWith(chatId: String, text: String, attachments: [String], timing: SendTiming) async throws 
     
     /**
      * Switches the chat to another agent from its next turn, with a
@@ -3106,14 +3106,14 @@ open func sendMessage(chatId: String, text: String)async throws   {
     
     /**
      * Sends a message with staged attachments; the text may be empty
-     * when there are some. A busy chat queues the message and its files.
+     * when there are some. `timing` says what it does while a turn runs.
      */
-open func sendMessageWith(chatId: String, text: String, attachments: [String])async throws   {
+open func sendMessageWith(chatId: String, text: String, attachments: [String], timing: SendTiming)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments),FfiConverterTypeSendTiming_lower(timing)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5397,7 +5397,7 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func sendMessage(chatId: String, text: String) async throws 
     
-    func sendMessageWith(chatId: String, text: String, attachments: [String]) async throws 
+    func sendMessageWith(chatId: String, text: String, attachments: [String], timing: SendTiming) async throws 
     
     /**
      * Lets `device` use that device, or no longer (D35). Ask for the
@@ -6114,12 +6114,12 @@ open func sendMessage(chatId: String, text: String)async throws   {
         )
 }
     
-open func sendMessageWith(chatId: String, text: String, attachments: [String])async throws   {
+open func sendMessageWith(chatId: String, text: String, attachments: [String], timing: SendTiming)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments),FfiConverterTypeSendTiming_lower(timing)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7918,7 +7918,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() != 5336) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message_with() != 17619) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message_with() != 5079) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_agent() != 64523) {
@@ -8215,7 +8215,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message() != 24716) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with() != 15078) {
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with() != 49997) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_access() != 5957) {
