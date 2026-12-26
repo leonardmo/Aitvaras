@@ -301,7 +301,7 @@ impl Setup {
 
     /// An agent whose launch asks for every change a server makes.
     async fn connect_asking(&self, mode: Mode) -> Connected {
-        let chat = ChatId(Uuid::from_u128(7));
+        let chat = self.chat(7).await;
         let (sender, state) = watch::channel(CallState {
             mode,
             turn: Some("turn-1".into()),
