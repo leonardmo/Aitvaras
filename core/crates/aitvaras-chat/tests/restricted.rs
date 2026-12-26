@@ -698,3 +698,30 @@ async fn a_carried_message_starts_nothing_on_a_model_that_became_cloud() {
     .await;
     assert_eq!(s.queue(chat).len(), 1);
 }
+
+/// Its server went away during the turn: the message waits, and goes out
+/// once when the model is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_into_the_turn_waits_while_the_model_server_is_away() {
+    let (s, fake, chat, agent) = taking(false).await;
+    fake.silent.store(true, Ordering::SeqCst);
+    into_turn(&s, chat, "the second page").await;
+    tool_finished(&agent);
+    end(&s, chat, &agent).await;
+    s.wait_until("the note", |s| {
+        format!("{:?}", s.rows(chat))
+            .contains(restricted::NEEDS_LOCAL)
+            .then_some(())
+    })
+    .await;
+    assert!(agent.steered().is_empty());
+    assert_eq!((agent.sent().len(), s.queue(chat).len()), (1, 1));
+
+    fake.silent.store(false, Ordering::SeqCst);
+    s.clock.advance_ms(61_000);
+    s.service.fire_due_triggers().await;
+    s.wait_until("it goes out", |s| s.queue(chat).is_empty().then_some(()))
+        .await;
+    wait_sent(&agent, 2).await;
+    assert!(agent.steered().is_empty(), "once, as a turn of its own");
+}

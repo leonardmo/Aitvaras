@@ -643,3 +643,61 @@ async fn a_message_given_back_goes_in_under_a_new_id() {
     wait_users(&s, chat, &[user("first", false), user("fixed", true)]).await;
     assert!(s.queue(chat).is_empty());
 }
+
+fn tool_finished(agent: &FakeAgent) {
+    agent.emit(AgentEvent::ToolFinished {
+        call: "call".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+}
+
+/// Something in Aitvaras breaks (#576) while the agent has a message: the
+/// message waits like after any failure, and the next agent gets it once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_session_neither_loses_nor_repeats_a_message() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    // One it hasn't read, and one whose confirmation breaks.
+    for confirmed in [false, true] {
+        let launched = fake.launched();
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, AgentKind::Claude, "first")
+            .await
+            .unwrap();
+        poll("the agent", || fake.launched() == launched + 1).await;
+        let broken = fake.latest();
+        broken.steers.store(true, Ordering::SeqCst);
+        wait_sent(&broken, 1).await;
+        send(&s, chat, "also this", SendTiming::IntoTurn).await;
+        wait_given(&broken, &["also this"]).await;
+
+        *broken.panics_in.lock().unwrap() = Some("next_event");
+        if confirmed {
+            broken.read_steered();
+        } else {
+            tool_finished(&broken);
+        }
+        wait_status(&s, chat, ChatStatus::Failed).await;
+        assert!(broken.shut_down.load(Ordering::SeqCst));
+        assert_eq!(queued(&s, chat), ["also this"], "it waits");
+        assert_eq!(users(&s, chat), [user("first", false)]);
+
+        s.service.send(chat, "go on").await.unwrap();
+        poll("the new agent", || fake.launched() == launched + 2).await;
+        let agent = fake.latest();
+        agent.steers.store(true, Ordering::SeqCst);
+        wait_sent(&agent, 1).await;
+        tool_finished(&agent);
+        agent.end_turn();
+        wait_sent(&agent, 2).await;
+        agent.end_turn();
+        wait_status(&s, chat, ChatStatus::Idle).await;
+        assert!(s.queue(chat).is_empty());
+        assert!(given(&agent).is_empty(), "not into a turn as well");
+        assert_eq!(agent.sent(), ["go on", "also this"]);
+        let all = ["first", "go on", "also this"].map(|text| user(text, false));
+        assert_eq!(users(&s, chat), all);
+    }
+}
