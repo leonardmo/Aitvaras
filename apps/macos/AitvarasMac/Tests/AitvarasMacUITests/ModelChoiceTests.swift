@@ -196,7 +196,8 @@ final class ModelChoiceTests: XCTestCase {
                 pi: BundledPi(version: "1", found: found), servers: servers)
         }
         XCTAssertFalse(runs(.pi))
-        XCTAssertFalse(runs(.pi, picked: true, found: false))
+        XCTAssertFalse(runs(.pi, found: false))
+        XCTAssertTrue(runs(.pi, picked: true, found: false), "it says why it can't start, and stays off the cloud")
         XCTAssertTrue(runs(.pi, picked: true))
         XCTAssertTrue(runs(.pi, elsewhere: false))
         XCTAssertTrue(runs(.pi, servers: [row([], problem: "Down")]))
@@ -212,5 +213,31 @@ final class ModelChoiceTests: XCTestCase {
 
     func testAStoredAgentIsRead() {
         XCTAssertEqual([ChatAgent(kind: "pi"), ChatAgent(kind: "codex"), ChatAgent(kind: "new")], [.pi, .codex, .claudeCode])
+    }
+
+    /// A device that drops out for a moment doesn't turn a picked local model
+    /// into a cloud agent; only the user's own change does.
+    func testAPickedLocalModelStaysUntilTheUserChangesSomething() {
+        let cloud = ModelChoice(agent: .claudeCode, model: "opus", effort: "", account: "claude:work")
+        var chosen = NewChatAgent()
+        chosen.pick(ModelChoice(agent: .pi, model: "s/a", effort: ""))
+        // Its device is gone, so the chat would run here, by this Mac's default.
+        chosen.follow(cloud)
+        XCTAssertEqual(chosen.agent, .pi)
+        XCTAssertTrue(LocalModels.runs(chosen.agent, picked: chosen.picked, elsewhere: false, accounts: nil, pi: nil, servers: []))
+
+        chosen.deviceChosen()
+        XCTAssertEqual(chosen.agent, .pi, "until the default is known")
+        chosen.follow(cloud)
+        XCTAssertEqual(chosen.agent, .claudeCode)
+        XCTAssertEqual(chosen.account, "claude:work")
+
+        chosen.pick(ModelChoice(agent: .codex, model: "", effort: ""))
+        chosen.deviceChosen()
+        chosen.follow(cloud)
+        XCTAssertEqual(chosen.agent, .codex, "a cloud agent goes along")
+        chosen.release()
+        chosen.follow(cloud)
+        XCTAssertEqual(chosen.agent, .claudeCode)
     }
 }

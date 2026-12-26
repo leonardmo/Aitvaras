@@ -85,12 +85,16 @@ class LocalModelsTest {
         fun details(accounts: List<AgentAccount> = listOf(claude), found: Boolean = true, vararg servers: ModelServerRow) = DeviceDetails(
             "Server", "1", DeviceUpdate.UpToDate, emptyList(), emptyList(), emptyList(), accounts = accounts, pi = BundledPi("1", found), modelServers = servers.toList(),
         )
-        assertEquals(false, LocalModels.runs(ChatAgent.PI, false, details()))
-        assertEquals(false, LocalModels.runs(ChatAgent.PI, true, details(found = false)))
-        assertEquals(true, LocalModels.runs(ChatAgent.PI, true, details()))
-        assertEquals(true, LocalModels.runs(ChatAgent.PI, false, details(servers = arrayOf(modelServer(problem = "Nothing answers.")))))
-        assertEquals(true, LocalModels.runs(ChatAgent.CLAUDE_CODE, false, details(accounts = emptyList())))
-        assertEquals(false, LocalModels.runs(ChatAgent.CLAUDE_CODE, false, details(servers = arrayOf(modelServer(serverModel("a"))))))
-        assertEquals("not known yet", true, LocalModels.runs(ChatAgent.PI, false, null))
+        assertEquals(false, LocalModels.runs(ChatAgent.PI, "", false, details()))
+        assertEquals(false, LocalModels.runs(ChatAgent.PI, "", false, details(found = false)))
+        // The device's own default stays off the cloud, also when its model can't run now.
+        val small = arrayOf(modelServer(serverModel("a", unusable = "Context too small")))
+        assertEquals(true, LocalModels.runs(ChatAgent.PI, "server/a", false, details(servers = small)))
+        assertEquals(false, LocalModels.runs(ChatAgent.PI, "other/a", false, details(servers = small)))
+        assertEquals(true, LocalModels.runs(ChatAgent.PI, "", true, details()))
+        assertEquals(true, LocalModels.runs(ChatAgent.PI, "", false, details(servers = arrayOf(modelServer(problem = "Nothing answers.")))))
+        assertEquals(true, LocalModels.runs(ChatAgent.CLAUDE_CODE, "", false, details(accounts = emptyList())))
+        assertEquals(false, LocalModels.runs(ChatAgent.CLAUDE_CODE, "", false, details(servers = arrayOf(modelServer(serverModel("a"))))))
+        assertEquals("not known yet", true, LocalModels.runs(ChatAgent.PI, "", false, null))
     }
 }

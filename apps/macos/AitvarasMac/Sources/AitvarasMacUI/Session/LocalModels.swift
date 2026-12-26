@@ -35,15 +35,18 @@ struct LocalModels {
     }
 
     /// Whether a new chat runs on a local model of a device, whose choice so
-    /// far is `agent`. One `picked` for it stays; a default from `elsewhere`
+    /// far is `agent`. A local model the user `picked` never becomes a cloud
+    /// agent by itself, whatever the device says; a default from `elsewhere`
     /// goes to the device's own agent where no local model can run it.
     static func runs(
         _ agent: ChatAgent, picked: Bool, elsewhere: Bool, accounts: [AgentAccount]?, pi: BundledPi?,
         servers: [ModelServerRow]?
     ) -> Bool {
         if only(accounts: accounts, pi: pi) { return true }
-        guard agent == .pi, pi?.found == true else { return false }
-        return picked || !elsewhere || mayRun(on: servers)
+        guard agent == .pi else { return false }
+        // Nothing known of the device yet is no reason to change it either.
+        if picked || (accounts == nil && pi == nil) { return true }
+        return pi?.found == true && (!elsewhere || mayRun(on: servers))
     }
 
     /// Below the server's name when it lists no models.
@@ -187,4 +190,32 @@ final class ModelServersFeed: ModelServersListener {
     deinit { stream.finish() }
 
     func onModelServers(servers: [ModelServerRow]) { stream.yield(servers) }
+}
+
+/// The agent of a chat that isn't started yet.
+struct NewChatAgent: Equatable {
+    private(set) var agent: ChatAgent = .claudeCode
+    /// Its account, when it isn't the first one (#344).
+    private(set) var account: String?
+    /// The user picked it; the project's default no longer applies.
+    private(set) var picked = false
+
+    mutating func pick(_ choice: ModelChoice) {
+        (agent, account, picked) = (choice.agent, choice.account, true)
+    }
+
+    /// The project's default, unless the user picked.
+    mutating func follow(_ standard: ModelChoice) {
+        if !picked { (agent, account) = (standard.agent, standard.account) }
+    }
+
+    /// The next chat follows the default again.
+    mutating func release() { picked = false }
+
+    /// The user chose another device: a local model was one of the device
+    /// before. Not when a device only drops out: what was meant for a local
+    /// model would go to the cloud.
+    mutating func deviceChosen() {
+        if agent == .pi { release() }
+    }
 }

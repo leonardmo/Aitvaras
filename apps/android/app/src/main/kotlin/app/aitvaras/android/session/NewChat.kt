@@ -36,7 +36,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** The choice, as the device can run it: never on an agent nobody set up there, nor on local models it doesn't have. */
     val agent
         get() = when {
-            LocalModels.runs(chosenAgent, localOn != null && localOn == device?.id, device?.details) -> ChatAgent.PI
+            LocalModels.runs(chosenAgent, chosenModel, localOn != null && localOn == device?.id, device?.details) -> ChatAgent.PI
             chosenAgent != ChatAgent.PI -> chosenAgent
             else -> instead?.agent ?: ChatAgent.CLAUDE_CODE
         }
@@ -179,7 +179,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val chosen = Chosen(project.id, agent, shownModel, effort, mode)
         val account = account
         // What only this device made of it is no choice for the next chat.
-        val asChosen = agent == chosenAgent
+        val asChosen = agent == chosenAgent && shownModel == model
         val ownFolder = worktree
         val open = fullAccessOpen
         val files = attachments.ready.map { it.id }

@@ -43,11 +43,16 @@ object LocalModels {
 
     /**
      * Whether a new chat runs on a local model there, when its choice so far
-     * is [agent]. One [picked] for the device stays; a default from elsewhere
+     * is [agent] with [model]. One [picked] for the device, or one of its own
+     * servers, never becomes a cloud agent by itself; a default from elsewhere
      * goes to the device's own agent where no local model can run it.
      */
-    fun runs(agent: ChatAgent, picked: Boolean, details: DeviceDetails?) =
-        only(details) || agent == ChatAgent.PI && (details == null || details.pi?.found == true && (picked || mayRun(details.modelServers)))
+    fun runs(agent: ChatAgent, model: String, picked: Boolean, details: DeviceDetails?): Boolean {
+        if (only(details)) return true
+        if (agent != ChatAgent.PI) return false
+        if (details == null || picked || details.modelServers.any { model.startsWith("${it.id}/") }) return true
+        return details.pi?.found == true && mayRun(details.modelServers)
+    }
 
     /** What a chat's model stands with on its chip. */
     fun symbol(device: PairedDevice?, model: LocalModel?): Int = when {

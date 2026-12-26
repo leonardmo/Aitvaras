@@ -535,11 +535,7 @@ struct Composer: View {
     /// part of it.
     let paneHeight: CGFloat
     let barHeight: CGFloat
-    @State private var agent: ChatAgent = .claudeCode
-    /// Its account, when it isn't the first one (#344).
-    @State private var account: String?
-    /// The user picked the agent; the project's default no longer applies.
-    @State private var agentPicked = false
+    @State private var newAgent = NewChatAgent()
     /// The device the user picked for a new chat; `nil` follows the
     /// project's "New chats run on".
     @State private var place: Place?
@@ -825,16 +821,13 @@ struct Composer: View {
         .onChange(of: runOn) {
             draftMode = nil
             draftChoice = nil
-            // A local model was picked for the device before: back on this
-            // Mac its own default counts.
-            if agent == .pi { agentPicked = false }
         }
         // Full access on Pi keeps the sandbox, elsewhere it doesn't: nobody
         // leaves the sandbox by picking a model (local-models.md).
         .onChange(of: newChoice.agent == .pi) {
             if draftMode?.mode == .fullAccess { draftMode = nil }
         }
-        .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
+        .onChange(of: newChatProject) { place = nil; newAgent.release(); draftChoice = nil }
         .onChange(of: isWorking) {
             clearAppliedModel()
         }
@@ -970,6 +963,7 @@ struct Composer: View {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: places.map { choice in
                     deviceOption(choice, selected: choice == runOn) {
+                        if choice != runOn { newAgent.deviceChosen() }
                         place = choice
                         close()
                     }
@@ -997,9 +991,7 @@ struct Composer: View {
             problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
             local: session.localModels(on: runOn), opened: { checkAgents(on: runOn) }
         ) { choice in
-            agent = choice.agent
-            account = choice.account
-            agentPicked = true
+            newAgent.pick(choice)
             draftChoice = choice
         }
         .task(id: runOn) { refreshModels(on: runOn) }
@@ -1018,7 +1010,7 @@ struct Composer: View {
         ) {
             guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
             defaultChoice = chosen
-            if !agentPicked { agent = chosen.agent; account = chosen.account }
+            newAgent.follow(chosen)
         }
         if offersWorktree {
             WorktreeChip(on: worktree == true) { worktree = !(worktree ?? false) }
@@ -1034,7 +1026,7 @@ struct Composer: View {
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
         if LocalModels.runs(
-            agent, picked: draftChoice?.agent == .pi, elsewhere: runOn != .mac, accounts: session.accounts(on: runOn),
+            newAgent.agent, picked: newAgent.picked, elsewhere: runOn != .mac, accounts: session.accounts(on: runOn),
             pi: session.pi(on: runOn), servers: session.modelServers(on: runOn)
         ) {
             // A choice belongs to the device whose server has the model.
@@ -1047,9 +1039,9 @@ struct Composer: View {
         let options = AgentOption.all(
             session.agents(on: runOn), accounts: session.accounts(on: runOn) ?? [],
             models: session.agentModels(on: runOn))
-        let option = options.first { $0.id == account ?? agent.backend } ?? options.first
+        let option = options.first { $0.id == newAgent.account ?? newAgent.agent.backend } ?? options.first
         return .forNewChat(
-            agent: option?.agent ?? agent, account: option?.account, picked: draftChoice,
+            agent: option?.agent ?? newAgent.agent, account: option?.account, picked: draftChoice,
             projectDefault: defaultChoice, here: runOn == .mac, in: option?.models ?? [])
     }
 
@@ -1197,6 +1189,7 @@ struct Composer: View {
             PickerRow(title: session.name(of: choice), detail: "Choose the project's folder there") {
                 close()
                 place = choice
+                newAgent.deviceChosen()
                 if let project = newChatProject { session.chooseFolder(for: project, on: choice) }
             } icon: {
                 PickerMark(symbol: deviceSymbol(choice))
@@ -1322,7 +1315,7 @@ struct Composer: View {
             // another project's new chat stays.
             if started, session.openChat != nil || newChatProject == project {
                 draftChoice = nil
-                agentPicked = false
+                newAgent.release()
             }
             return started
         }
