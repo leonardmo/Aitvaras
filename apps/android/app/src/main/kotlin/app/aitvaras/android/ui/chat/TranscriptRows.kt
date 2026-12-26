@@ -43,6 +43,7 @@ import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
@@ -51,7 +52,6 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AttachmentView
-import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.MarkerTone
 import uniffi.aitvaras_viewmodels.MemoryLineKind
 import uniffi.aitvaras_viewmodels.MemoryLineView
@@ -161,7 +161,7 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
     if (reviewing != null && !item.answered && !item.actionable) {
         Column {
             Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-                StateDot(ChatState.RUNNING)
+                StateDot(DotState.Running)
                 ToolText(RequestContent.plainName(item.tool), item.summary.ifEmpty { item.tool }, Modifier.weight(1f))
             }
             Text(reviewText("Reviewing", reviewing), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
@@ -300,7 +300,7 @@ private fun Warnings(warnings: List<String>) {
 fun ToolLine(name: String, summary: String, state: ToolRowState) {
     Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = T.Space.s2xl)) {
         if (state == ToolRowState.RUNNING) {
-            Box(Modifier.size(T.Icon.frameMd), contentAlignment = Alignment.Center) { StateDot(ChatState.RUNNING) }
+            Box(Modifier.size(T.Icon.frameMd), contentAlignment = Alignment.Center) { StateDot(DotState.Running) }
         } else {
             Symbol(toolSymbol(name), tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
         }

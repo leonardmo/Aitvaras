@@ -119,8 +119,10 @@ surface.
 
 With Reduce Motion on, tracks that move (size, position, scale, frame) complete
 instantly; opacity and color still animate. The setting "Play animations even
-with Reduce Motion" turns everything back on. Loops (the running dot, needs-you
-rows, the working pill) stop on their first frame unless that setting is on.
+with Reduce Motion" turns everything back on. On Android the system's setting
+takes out every animation, fades too, and the setting is called "Always play
+animations". Loops (the running dot, needs-you rows, the working pill) stop on
+their first frame unless that setting is on.
 
 ## At rest, on the pixel grid
 

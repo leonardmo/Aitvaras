@@ -292,13 +292,15 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
     Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
     Text(
         when (owner?.reach) {
-            Reach.CURRENT -> "A copy. $name runs this chat."
+            // Its list says a moment after the connection whether it still has the chat.
+            Reach.CURRENT -> if (owner.chats.hasLoaded) "A copy. $name runs this chat." else "A copy. Getting the chat from $name…"
             Reach.NOT_ALLOWED -> "A copy. $name doesn't allow this phone."
-            else -> "A copy. $name is offline."
+            else -> if (owner?.row?.syncsThrough == null) "A copy. $name is offline." else "A copy. $name is offline, or this phone can't reach it."
         },
         Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),
     )
+    if (owner?.row?.syncsThrough != null) AitvarasButton("Why?", small = true) { session.showDevice(owner) }
     if (owner?.isOnline == true) {
         if (owner.isBlocked) AitvarasButton("Allow…", small = true) { session.showDevice(owner) }
         else if (owner.chat(chat.id) != null) AitvarasButton("Open on $name", kind = ButtonKind.Primary, small = true) { session.open(owner, chat.id) }

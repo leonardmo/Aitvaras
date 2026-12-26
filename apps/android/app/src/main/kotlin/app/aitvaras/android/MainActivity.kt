@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.session.SavedPlace
@@ -15,11 +17,12 @@ import app.aitvaras.android.ui.Root
 
 // A FragmentActivity, because the system's user check (biometric) needs one.
 class MainActivity : FragmentActivity() {
+    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as AitvarasApp
-        setContent {
+        setContent(window.decorView.createLifecycleAwareWindowRecomposer(app.motion, lifecycle)) {
             val dark = when (app.look) {
                 Look.Light -> false
                 Look.Dark -> true
