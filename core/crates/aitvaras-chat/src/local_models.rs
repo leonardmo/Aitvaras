@@ -115,4 +115,27 @@ mod tests {
         let choice = model_choice(id, "hf.co/org/small:4b");
         assert_eq!(models.counts_as_local(&choice).await, None);
     }
+
+    /// A model that its server runs elsewhere is a cloud model, and the
+    /// launch that gets it says so.
+    #[tokio::test]
+    async fn a_cloud_model_on_a_local_server_never_counts_as_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("test.sqlite"),
+            clock: ManualClock::new(),
+            ids: Arc::new(RandomIds),
+            readers: 1,
+        })
+        .unwrap();
+        let server = FakeModelServer::start().await;
+        server.ollama(&json!([ollama_model("big:cloud", 262_144)]), &json!([]));
+        let address = ServerAddress::parse(&server.address()).unwrap();
+        let added = store.write(move |ctx| model_servers::add(ctx, "", &address));
+        let choice = model_choice(added.await.unwrap().id, "big:cloud");
+        let models = ServerModels(ModelServers::new(store, Arc::new(SystemNetwork)));
+        let (access, _) = models.access(&choice).await.unwrap();
+        assert!(!access.local);
+        assert_eq!(models.counts_as_local(&choice).await, Some(false));
+    }
 }

@@ -251,7 +251,7 @@ async fn a_server_that_doesnt_answer_gets_nothing_and_fails_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_queued_message_of_a_restricted_chat_waits_and_says_why() {
+async fn a_queued_message_of_a_restricted_chat_waits_says_why_and_goes_on() {
     let (s, fake, chat, agent) = local_chat().await;
     s.service.send(chat, "look again").await.unwrap();
     wait_sent(&agent, 2).await;
@@ -268,8 +268,18 @@ async fn a_queued_message_of_a_restricted_chat_waits_and_says_why() {
     };
     s.wait_until("the notice", |_| (why() == 1).then_some(()))
         .await;
+    s.clock.advance_ms(61_000);
+    s.service.fire_due_triggers().await;
     assert_eq!(s.queue(chat).len(), 1);
-    assert_eq!(agent.sent().len(), 2);
+    assert_eq!((agent.sent().len(), why()), (2, 1));
+
+    // The server is back.
+    fake.local.store(true, Ordering::SeqCst);
+    s.clock.advance_ms(61_000);
+    s.service.fire_due_triggers().await;
+    common::poll("the next launch", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
+    assert!(s.queue(chat).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

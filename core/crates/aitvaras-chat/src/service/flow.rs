@@ -871,6 +871,7 @@ impl ChatService {
                 }
             }
         }
+        self.retry_local_waits().await;
         started + self.wake_conversations().await
     }
 

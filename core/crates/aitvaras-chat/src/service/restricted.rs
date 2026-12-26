@@ -90,6 +90,29 @@ impl ChatService {
         }
     }
 
+    /// Lets the queues go on of chats whose model may have come back.
+    pub(super) async fn retry_local_waits(self: &Arc<Self>) {
+        let now = self.store.now_ms();
+        let due: Vec<ChatId> = lock(&self.local_waits)
+            .iter()
+            .filter(|(_, again)| **again <= now)
+            .map(|(chat, _)| *chat)
+            .collect();
+        for chat in due {
+            match self.record(chat).await {
+                Ok(record) => {
+                    if self.wakes_now(&record).await {
+                        self.kick_queue(chat);
+                    }
+                }
+                Err(ChatError::NotFound(_)) => {
+                    lock(&self.local_waits).remove(&chat);
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
     /// Whether the chat's model may get a turn that nobody typed. A server
     /// that doesn't answer is asked again in a minute, not at every change.
     pub(super) async fn wakes_now(&self, record: &ChatRecord) -> bool {

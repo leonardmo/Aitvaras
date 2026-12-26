@@ -274,6 +274,13 @@ fn a_mirror_takes_the_mark_no_later_than_the_text() {
             Ok(())
         })
         .unwrap();
+    // That head ends it, also when it says nothing.
+    let later = head(chat, 3, 1, None);
+    store
+        .write_blocking(move |ctx| mirrors::apply(ctx, &later, &[], true))
+        .unwrap();
+    let held = store.read(|conn| mirrors::get(conn, chat)).unwrap();
+    assert!(held.unwrap().unsaid());
 }
 
 /// The update gives copies made before it no mark of its own, which would have
