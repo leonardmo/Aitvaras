@@ -9616,6 +9616,13 @@ data class ChatSummary (
     var `fullAccessOpen`: kotlin.Boolean = false 
     , 
     /**
+     * On a local model in Full access: the user may let the agent leave the
+     * sandbox, or bring it back, between two turns (D31). Never in a chat
+     * they didn't start. An older peer sends none and offers neither.
+     */
+    var `mayLeaveSandbox`: kotlin.Boolean = false 
+    , 
+    /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
      */
@@ -9665,6 +9672,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalULong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeStuckKind.read(buf),
         )
     }
@@ -9692,6 +9700,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.allocationSize(value.`effort`) +
             FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`) +
             FfiConverterBoolean.allocationSize(value.`fullAccessOpen`) +
+            FfiConverterBoolean.allocationSize(value.`mayLeaveSandbox`) +
             FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
             FfiConverterOptionalTypeStuckKind.allocationSize(value.`stuck`)
     )
@@ -9719,6 +9728,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.write(value.`effort`, buf)
             FfiConverterOptionalULong.write(value.`fullAccessEndsMs`, buf)
             FfiConverterBoolean.write(value.`fullAccessOpen`, buf)
+            FfiConverterBoolean.write(value.`mayLeaveSandbox`, buf)
             FfiConverterBoolean.write(value.`proposalWaits`, buf)
             FfiConverterOptionalTypeStuckKind.write(value.`stuck`, buf)
     }

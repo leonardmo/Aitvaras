@@ -249,6 +249,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func setLeavesSandbox(chat: String, leaves: Bool) async throws {
+        switch self {
+        case .mac(let c): try await c.setLeavesSandbox(chatId: chat, leaves: leaves)
+        case .device(let r): try await r.setLeavesSandbox(chatId: chat, leaves: leaves)
+        }
+    }
+
     func endFullAccess(chat: String) async throws {
         switch self {
         case .mac(let c): try await c.endFullAccess(chatId: chat)

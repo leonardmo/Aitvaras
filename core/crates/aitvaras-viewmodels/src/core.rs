@@ -3850,6 +3850,29 @@ async move {
         Ok(self.chats.end_full_access(chat_id(chat)?).await?)
     }
 
+    /// Whether this device still has to show what can go wrong with a local
+    /// model (local-models.md, "Warnings"). It only informs: nothing waits.
+    pub async fn local_model_warning_unread(&self) -> Result<bool, CoreError> {
+        self.read_blocking(aitvaras_store::model_servers::warning_unread)
+            .await
+    }
+
+    /// Got It: it never shows again on this device.
+    pub async fn local_model_warning_read(&self) -> Result<(), CoreError> {
+        Ok(self
+            .store
+            .write(aitvaras_store::model_servers::warning_read)
+            .await?)
+    }
+
+    /// The user lets a local model's agent leave the sandbox in this Full
+    /// access, or brings it back. Only for the user, like
+    /// [`Core::set_full_access`]; refused during a turn.
+    pub async fn set_leaves_sandbox(&self, chat: &str, leaves: bool) -> Result<(), CoreError> {
+        let chat = chat_id(chat)?;
+        Ok(self.chats.set_leaves_sandbox(chat, leaves).await?)
+    }
+
     /// Add an Hour: Full access in the chat lasts an hour longer.
     pub async fn add_full_access_hour(&self, chat: &str) -> Result<(), CoreError> {
         self.chats.add_full_access_hour(chat_id(chat)?).await?;
@@ -4997,6 +5020,14 @@ impl RemoteDevice {
         self.done(Action::SetFullAccess {
             chat: chat.to_owned(),
             open,
+        })
+        .await
+    }
+
+    pub async fn set_leaves_sandbox(&self, chat: &str, leaves: bool) -> Result<(), CoreError> {
+        self.done(Action::SetLeavesSandbox {
+            chat: chat.to_owned(),
+            leaves,
         })
         .await
     }

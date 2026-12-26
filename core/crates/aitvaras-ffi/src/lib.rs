@@ -683,6 +683,29 @@ impl AitvarasCore {
             .await
     }
 
+    /// Whether this device still has to show the first warning on local
+    /// models. Nothing waits for it.
+    pub async fn local_model_warning_unread(&self) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.local_model_warning_unread().await })
+            .await
+    }
+
+    /// Got It.
+    pub async fn local_model_warning_read(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.local_model_warning_read().await })
+            .await
+    }
+
+    /// The user lets a local model's agent leave the sandbox in this Full
+    /// access (`ChatSummary.may_leave_sandbox`), or brings it back.
+    pub async fn set_leaves_sandbox(&self, chat_id: String, leaves: bool) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_leaves_sandbox(&chat_id, leaves).await })
+            .await
+    }
+
     /// Add an Hour: Full access in the chat lasts an hour longer.
     pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
@@ -1879,6 +1902,13 @@ impl RemoteCore {
     pub async fn end_full_access(&self, chat_id: String) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.end_full_access(&chat_id).await })
+            .await
+    }
+
+    /// Out of the sandbox or back, on the device that runs the chat.
+    pub async fn set_leaves_sandbox(&self, chat_id: String, leaves: bool) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_leaves_sandbox(&chat_id, leaves).await })
             .await
     }
 
