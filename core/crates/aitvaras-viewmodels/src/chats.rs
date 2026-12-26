@@ -261,6 +261,12 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub full_access_open: bool,
+    /// On a local model in Full access: the user may let the agent leave the
+    /// sandbox, or bring it back, between two turns (D31). Never in a chat
+    /// they didn't start. An older peer sends none and offers neither.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub may_leave_sandbox: bool,
     /// A configuration proposal waits for the user, whatever the chat's
     /// turn does. An older peer sends none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -423,6 +429,7 @@ impl From<&ChatRecord> for ChatSummary {
                 .flatten(),
             full_access_open: record.mode == aitvaras_model::Mode::FullAccess
                 && record.full_access_open,
+            may_leave_sandbox: record.may_leave_sandbox(),
             proposal_waits: false,
             stuck: None,
             parent: record.parent.as_ref().map(|parent| parent.chat.to_string()),

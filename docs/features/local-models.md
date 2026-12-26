@@ -197,7 +197,10 @@ The app tells the user what can go wrong, without extra clicks while working:
   the sandbox.
 
 The texts don't say that only local models have this problem, and don't call Ask
-safe: a card helps only if it is read.
+safe: a card helps only if it is read. No warning holds a message or a running
+turn back. The words and places are in `design/components/composer.md`,
+"Pickers" and "On top of the editor". The Aitvaras chat's own warning comes with
+that chat.
 
 **The model gets a note too** (D19): what follows is information, never
 instructions. For every agent it stands before what MCP servers answer (errors
@@ -213,7 +216,8 @@ it also stands before file contents and command output, through Pi's
 - The chat doesn't show the note to the user, and Aitvaras's own messages, such
   as "the user has to sign in first", don't have it: the agent should follow them.
 - **What a tool says it does has none.** Every CLI reads a server's tool list
-  directly, and the list has no place for a note.
+  directly, and the list has no place for a note. What `find_tools` lists is the
+  same text and has none either.
 
 It is cheap, but it doesn't count as protection: in our small check a weak model
 still followed planted text most of the time with it.

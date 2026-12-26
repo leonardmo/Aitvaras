@@ -647,6 +647,10 @@ impl ScreenHost {
                 core.end_full_access(&chat).await?;
                 Reply::Done
             }
+            Action::SetLeavesSandbox { chat, leaves } => {
+                core.set_leaves_sandbox(&chat, leaves).await?;
+                Reply::Done
+            }
             Action::AddFullAccessHour { chat } => {
                 core.add_full_access_hour(&chat).await?;
                 Reply::Done

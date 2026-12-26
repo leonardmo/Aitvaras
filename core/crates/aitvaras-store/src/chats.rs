@@ -224,8 +224,9 @@ impl ChatRecord {
     }
 
     /// Whether the chat's agent runs inside Aitvaras's sandbox (D31): always
-    /// in a subchat. Elsewhere not in Full access in a chat the user started, if it was chosen for this
-    /// agent, and on Pi only with the user's choice to leave it.
+    /// in a subchat. Elsewhere not in Full access in a chat the user started,
+    /// if it was chosen for this agent, and on Pi only with the user's choice
+    /// to leave it.
     pub fn sandboxed(&self) -> bool {
         let agent = self.running_agent();
         let leaves = match self.full_access_for {
@@ -244,6 +245,17 @@ impl ChatRecord {
             ..self.clone()
         };
         chosen.sandboxed()
+    }
+
+    /// Whether the user may choose where Pi runs: only in Full access chosen
+    /// for it, and in a chat they started that is no subchat (D31).
+    pub fn may_leave_sandbox(&self) -> bool {
+        self.mode == Mode::FullAccess
+            && self.user_started
+            && self.parent.is_none()
+            && is_pi(&self.agent)
+            && !self.switch_pending()
+            && FullAccessFor::fits(self.full_access_for, &self.agent)
     }
 
     /// The user let Pi leave the sandbox in this Full access.
