@@ -32,7 +32,7 @@ use aitvaras_viewmodels::{ChatAgent, ChatMode, SendTiming, TurnAction};
 use live_common::{Peer, TURN, last_answer, peer, status, until};
 
 /// Long enough that the turn still runs when the test queues and stops.
-const LONG: &str = "Write the numbers from one to two hundred in words, one per line. \
+const LONG: &str = "Write the numbers from one to three hundred in words, one per line. \
                     Nothing else.";
 const QUEUED: &str = "Reply with exactly this and nothing else: QUEUED-OK";
 
@@ -75,7 +75,8 @@ async fn running_a_while(peer: &Peer, chat: &str) {
         status(peer, chat) == Some(ChatStatus::Running)
     })
     .await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // Not longer: a small model writes 300 lines in a few seconds.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(
         status(peer, chat),
         Some(ChatStatus::Running),
@@ -219,8 +220,8 @@ async fn into_turn(agent: ChatAgent) {
 
     // During a command: the same turn answers it.
     const COMMAND: &str = "Run the shell command `sleep 12` in the foreground, once, and wait \
-                           for it. Then reply with exactly: COMMAND-OK";
-    const ADDED: &str = "Also write STEERED-OK at the end of that reply.";
+                           for it. Then reply with one line that has COMMAND-OK in it.";
+    const ADDED: &str = "One more thing: that line must have STEERED-OK in it too.";
     let chat = mac
         .core
         .start_chat_in_mode(&project, agent, COMMAND, ChatMode::Auto)
@@ -243,13 +244,7 @@ async fn into_turn(agent: ChatAgent) {
     assert_eq!(arrived(&mac, &chat, ADDED), (1, 1));
 
     // While it writes: read in this turn or the next one, once.
-    mac.core
-        .send_message(
-            &chat,
-            "Write the numbers from one to eighty in words, one per line.",
-        )
-        .await
-        .unwrap();
+    mac.core.send_message(&chat, LONG).await.unwrap();
     running_a_while(&mac, &chat).await;
     mac.core.send_message(&chat, QUEUED).await.unwrap();
     until("both were answered", TURN * 2, || {
