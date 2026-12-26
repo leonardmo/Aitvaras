@@ -72,14 +72,15 @@ const place = (id, title, body, { actions = '', lead = '' } = {}) => `<div class
 const samples = {
   sync: { title: 'Fix flaky sync test', glyph: 'bug', project: 'Website', device: 'Home server', state: 'running', doing: 'Running the sync test 20 times', time: '0:38' },
   notes: { title: 'Draft release notes', glyph: 'doc', project: 'Website', device: 'Mac', state: 'needs', doing: 'Wants to run a command', time: '2 min' },
+  migration: { title: 'Check the migration', glyph: 'list', project: 'Website', device: 'Home server', state: 'running', doing: 'Reading the old schema', time: '1:12' },
   branch: { title: 'Branch cleanup', glyph: 'branch', project: 'Website', device: 'Mac', state: null, doing: 'Mac', time: '2 d' },
   week: { title: 'Plan the week', glyph: 'calendar', project: 'Garden planner', device: 'Home server', state: 'finished', doing: 'Finished on Home server', time: '14 min' },
   chart: { title: 'Usage chart for the dashboard', glyph: 'chart', project: 'Garden planner', device: 'Home server', state: 'failed', doing: 'Failed: the data file is empty', time: '1 h' },
   script: { title: 'Migrate build script', glyph: 'terminal', project: 'Garden planner', device: 'Mac', state: 'stopped', doing: 'Stopped by you', time: '3 h' },
 };
-const chatRow = (id, { dim = false, doing, time } = {}) => {
+const chatRow = (id, { dim = false, sub = false, parent = false, doing, time } = {}) => {
   const c = samples[id];
-  return `<button class="ph-row ${c.state === 'needs' && !dim ? 'needs-row' : ''} ${dim ? 'is-away' : ''}" data-ph="open:${id}" data-menu="${id}">${glyph(c.glyph, dim ? null : c.state)}<span class="ph-text"><b>${c.title}</b><span>${doing ?? c.doing}</span></span>${dim ? ic('copy', 14, 'dim') : ''}<span class="ph-time num">${time ?? c.time}</span></button>`;
+  return `<button class="ph-row ${c.state === 'needs' && !dim ? 'needs-row' : ''} ${dim ? 'is-away' : ''} ${sub ? 'is-sub' : ''}" data-ph="open:${id}" data-menu="${id}">${glyph(c.glyph, dim ? null : c.state)}<span class="ph-text"><b>${c.title}</b><span>${doing ?? c.doing}</span></span>${dim ? ic('copy', 14, 'dim') : ''}<span class="ph-time num">${time ?? c.time}</span>${parent ? ic('chevronDown', 18, 'dim') : ''}</button>`;
 };
 const count = (running, waiting) => running + waiting ? `<span class="active-count num ${waiting ? 'waits' : ''}" title="${[waiting && `${waiting} waiting`, running && `${running} running`].filter(Boolean).join(', ')}">${running + waiting}</span>` : '';
 // A project's box, as in the Mac's sidebar.
@@ -89,7 +90,7 @@ const folder = (name, symbol, rows, { open = true, running = 0, waiting = 0, end
 const aiRow = (waiting = 2) => `<button class="ph-row ph-ai" data-ph="aitvaras">${ember(28)}<span class="ph-text"><b>Aitvaras</b><span>${waiting ? 'What’s left on the garden plan?' : 'One chat for everything'}</span></span>${waiting ? `<span class="wait-count num" title="${waiting} waiting for you">${waiting}</span>` : ''}</button>`;
 const homeActions = () => round('search', 'Search', 'search');
 const chatsPlace = (body, waiting) => place('chats', 'Chats', `${aiRow(waiting)}${body ?? `
-    ${folder('Website', 'globe', [chatRow('sync'), chatRow('notes'), chatRow('branch')], { more: true, running: 1, waiting: 1 })}
+    ${folder('Website', 'globe', [chatRow('sync', { parent: true }), chatRow('migration', { sub: true }), chatRow('notes'), chatRow('branch')], { more: true, running: 2, waiting: 1 })}
     ${folder('Garden planner', 'home', [chatRow('week'), chatRow('chart'), chatRow('script')])}
     ${folder('Recipes app', 'food', [chatRow('branch', { doing: 'Home server', time: '5 d' })], { open: false, waiting: 1 })}
     ${folder('Travel 2027', 'trip', [], { open: false })}

@@ -84,7 +84,9 @@ the cutoff stay. The activity log records how many entries were cleared.
 - **What the user sees.** A readable diff in plain words, for example "New MCP
   server Notion (HTTPS, OAuth), this project only, writes need approval". It
   appears as a card in the chat that asked, in Home's attention list, and as a
-  notification when the user isn't looking.
+  notification when the user isn't looking. A subchat's proposal goes to its
+  parent first, which can turn it down or pass it on ([chat.md](chat.md),
+  "Subchats").
 - **An allowed command for chats on Pi** ([local-models.md](local-models.md)) can
   be proposed for the chat's own project only. The card shows the exact command
   and folder as they would be stored, never the agent's own wording.

@@ -178,10 +178,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
   greyed out, with the last state it sent, or from the copy kept there, and
   an open chat goes to its copy. Its waiting approvals are no longer listed.
   Both come back with the permission.
-  A worker the user started on a device still reports back to its chat here,
-  also when that device may not use this one. That holds on the device the
-  worker was started from: if the chat moves to another one, that one has to
-  allow the worker's device for more reports to arrive.
+  A subchat the user started on a device still reports back to its parent here,
+  and its questions and proposals reach it, also when that device may not use this one. That holds on the device the
+  subchat was started from: if the parent moves to another one, that one has to
+  allow the subchat's device for more reports to arrive.
 
 ## Capabilities and the mesh
 

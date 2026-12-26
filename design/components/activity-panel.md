@@ -20,8 +20,8 @@ From top to bottom, a turn is:
 3. the **panel**, below all the work so far, so it is always at the end of the
    chat while the agent works;
 4. the **cards that need the user**, oldest first: approvals, questions and
-   plans, and at the very end worker starts, configuration proposals and what
-   the policy asks about Aitvaras' own tools;
+   plans, and at the very end subchats to start, configuration proposals and what
+   the policy asks about Aitvaras' own tools, then the cards of subchats;
 5. when the turn is over, the **answer**, below the panel, which is now the
    summary.
 
