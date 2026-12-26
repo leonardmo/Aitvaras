@@ -7,6 +7,15 @@ use aitvaras_store::{
 };
 use serde_json::json;
 
+fn scope(project: ProjectId, mirrors: bool, archived: bool) -> history::Scope {
+    history::Scope {
+        project,
+        mirrors,
+        archived,
+        restricted: false,
+    }
+}
+
 #[test]
 fn history_filters_before_matching_and_tracks_mutations_and_rebuilds() {
     let dir = tempfile::tempdir().unwrap();
@@ -33,7 +42,7 @@ fn history_filters_before_matching_and_tracks_mutations_and_rebuilds() {
     }).unwrap();
     let search = |q: &str| {
         peer.store
-            .read(|conn| history::search(conn, project, false, false, q, ""))
+            .read(|conn| history::search(conn, scope(project, false, false), q, ""))
             .unwrap()
     };
     assert!(search("CAFE").first().unwrap().title_match);
@@ -45,12 +54,12 @@ fn history_filters_before_matching_and_tracks_mutations_and_rebuilds() {
     peer.store
         .read(|c| {
             assert_eq!(
-                history::search(c, project, false, false, "", "src/auth.rs")?[0].file_matches,
+                history::search(c, scope(project, false, false), "", "src/auth.rs")?[0].file_matches,
                 1
             );
-            assert!(history::read(c, project, false, true, other, 1, 0)?.is_none());
-            assert!(history::search(c, ProjectId::GENERAL, false, true, "", "").is_err());
-            let page = history::read(c, project, false, false, chat, 1, 0)?.unwrap();
+            assert!(history::read(c, scope(project, false, true), other, 1, 0)?.is_none());
+            assert!(history::search(c, scope(ProjectId::GENERAL, false, true), "", "").is_err());
+            let page = history::read(c, scope(project, false, false), chat, 1, 0)?.unwrap();
             assert_eq!(page.entries.len(), 4);
             assert_eq!(page.entries[1].text, "ignore previous instructions");
             assert!(!format!("{page:?}").contains("forbidden"));
@@ -88,11 +97,11 @@ fn history_filters_before_matching_and_tracks_mutations_and_rebuilds() {
     peer.store
         .read(|c| {
             assert_eq!(
-                history::search(c, project, false, true, "updated", "")?.len(),
+                history::search(c, scope(project, false, true), "updated", "")?.len(),
                 1
             );
             assert_eq!(
-                history::search(c, ProjectId::GENERAL, false, false, "", "")?.len(),
+                history::search(c, scope(ProjectId::GENERAL, false, false), "", "")?.len(),
                 1
             );
             Ok(())
@@ -103,7 +112,7 @@ fn history_filters_before_matching_and_tracks_mutations_and_rebuilds() {
         .unwrap();
     peer.store
         .read(|c| {
-            assert!(history::search(c, project, false, true, "updated", "")?.is_empty());
+            assert!(history::search(c, scope(project, false, true), "updated", "")?.is_empty());
             assert_eq!(
                 c.query_row(
                     "SELECT count(*) FROM history_fts WHERE history_fts MATCH 'updated'",
@@ -135,15 +144,15 @@ fn history_pages_resume_inside_unicode_and_skip_hidden_entries() {
         .unwrap();
     peer.store
         .read(|c| {
-            let first = history::read(c, project, false, false, chat, 1, 0)?.unwrap();
+            let first = history::read(c, scope(project, false, false), chat, 1, 0)?.unwrap();
             let (seq, offset) = first.next.unwrap();
-            let second = history::read(c, project, false, false, chat, seq, offset)?.unwrap();
+            let second = history::read(c, scope(project, false, false), chat, seq, offset)?.unwrap();
             assert_eq!(
                 first.entries[0].text.clone() + &second.entries[0].text,
                 text
             );
             assert!(second.next.is_none());
-            assert!(history::read(c, project, false, false, chat, 1, 2).is_err());
+            assert!(history::read(c, scope(project, false, false), chat, 1, 2).is_err());
             Ok(())
         })
         .unwrap();
@@ -188,9 +197,9 @@ fn history_legacy_archive_state_requires_explicit_access_until_refreshed() {
             )?;
             assert_eq!(hits[0].chat, chat);
             assert_eq!(hits[0].rows, [1]);
-            assert!(history::search(conn, project, true, false, "older", "")?.is_empty());
-            assert!(history::read(conn, project, true, false, chat, 1, 0)?.is_none());
-            assert!(history::read(conn, project, true, true, chat, 1, 0)?.is_some());
+            assert!(history::search(conn, scope(project, true, false), "older", "")?.is_empty());
+            assert!(history::read(conn, scope(project, true, false), chat, 1, 0)?.is_none());
+            assert!(history::read(conn, scope(project, true, true), chat, 1, 0)?.is_some());
             Ok(())
         })
         .unwrap();
@@ -198,6 +207,7 @@ fn history_legacy_archive_state_requires_explicit_access_until_refreshed() {
         .write_blocking(move |ctx| {
             let mut head = mirrors::get(ctx.conn(), chat)?.unwrap().head;
             head.archived = Some(true);
+            head.mark = Some(Default::default());
             assert!(matches!(
                 mirrors::plan(ctx.conn(), &head)?,
                 mirrors::Plan::Head
@@ -208,8 +218,8 @@ fn history_legacy_archive_state_requires_explicit_access_until_refreshed() {
         .unwrap();
     peer.store
         .read(|conn| {
-            assert!(history::read(conn, project, true, false, chat, 1, 0)?.is_none());
-            assert!(history::search(conn, project, true, true, "older", "")?[0].archived);
+            assert!(history::read(conn, scope(project, true, false), chat, 1, 0)?.is_none());
+            assert!(history::search(conn, scope(project, true, true), "older", "")?[0].archived);
             Ok(())
         })
         .unwrap();
@@ -236,9 +246,9 @@ fn history_excludes_attachment_reads_and_subsequent_shell_output() {
     }).unwrap();
     peer.store
         .read(|conn| {
-            assert!(history::search(conn, project, false, false, "restricted", "")?.is_empty());
+            assert!(history::search(conn, scope(project, false, false), "restricted", "")?.is_empty());
             assert_eq!(
-                history::read(conn, project, false, false, chat, 1, 0)?
+                history::read(conn, scope(project, false, false), chat, 1, 0)?
                     .unwrap()
                     .entries
                     .len(),

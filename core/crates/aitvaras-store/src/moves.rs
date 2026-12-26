@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::chats::{self, COLUMNS, ChatRecord, ChatStatus};
 use crate::error::StoreError;
+use crate::restricted::Mark;
 use crate::store::{Change, WriteCtx};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +109,7 @@ pub struct ArrivingChat {
     pub continued_from: Option<(ChatId, String)>,
     /// Its handovers (JSON), the one to this device last.
     pub handovers: String,
+    pub mark: Mark,
 }
 
 fn move_record(row: &rusqlite::Row<'_>) -> Result<MoveRecord, StoreError> {
@@ -410,8 +412,8 @@ pub fn stage(
     )?;
     ctx.conn().execute(
         "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, \
-         user_started, arriving, hops, continued_from, continued_owner, handovers, glyph, archived, title_pending, automation_paused, queue_paused) \
-         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)",
+         user_started, arriving, hops, continued_from, continued_owner, handovers, glyph, archived, title_pending, automation_paused, queue_paused, restricted, web_answer) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, ?18, ?19)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -432,6 +434,8 @@ pub fn stage(
             chat.archived,
             chat.title_pending,
             chat.automation_paused,
+            chat.mark.restricted,
+            chat.mark.web,
         ],
     )?;
     Ok(())

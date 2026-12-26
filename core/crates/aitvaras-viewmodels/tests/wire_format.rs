@@ -359,12 +359,14 @@ fn remote_messages_as_json() {
         AppMessage::OpsChanged,
         AppMessage::MirrorHeads {
             after: Some("c".into()),
+            marks: true,
         },
         AppMessage::MirrorRows {
             chat: "c".into(),
             hops: 1,
             since: 4,
             after_seq: 10,
+            marks: true,
         },
         AppMessage::MirrorsChanged,
         AppMessage::MirrorOwnerOnline {
@@ -534,6 +536,11 @@ fn remote_messages_as_json() {
     let head = WireHead {
         archived: None,
         archive_sig: None,
+        mark: Some(aitvaras_store::restricted::Mark {
+            restricted: true,
+            web: Some(false),
+        }),
+        mark_sig: Some("c2ln".into()),
         chat: "c".into(),
         owner: "ab".repeat(32),
         owner_name: "Mac".into(),

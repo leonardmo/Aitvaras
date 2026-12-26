@@ -14,6 +14,7 @@ use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::Store;
 use aitvaras_store::chats::ChatRecord;
 use aitvaras_store::memory::{self, Access};
+use aitvaras_store::restricted;
 use aitvaras_tools::LaunchConnection;
 use aitvaras_tools::network::Commands;
 use aitvaras_tools::outside::passed_env;
@@ -66,7 +67,7 @@ impl LaunchMode {
             mode: record.mode,
             user_started: record.user_started,
             leaves_sandbox: !record.sandboxed(),
-            web,
+            web: web && restricted::may_browse(record.mark),
         }
     }
 }
@@ -153,6 +154,12 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
     /// for it: Pi's sessions.
     async fn forget_chat(&self, _chat: ChatId) {}
 
+    /// Whether a chat on `backend` with `model` runs on a local model now.
+    /// Everything else counts as cloud (local-models.md).
+    async fn counts_as_local(&self, _backend: &Backend, _model: &str) -> bool {
+        false
+    }
+
     /// How to start the Auto reviewer (D33) for a chat on `backend` that
     /// runs `model` (empty: the CLI's default): a one-shot run of the same
     /// agent, account and model, so a review goes only where the chat
@@ -185,8 +192,11 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
 pub trait LocalModels: Send + Sync + std::fmt::Debug {
     /// How one launch reaches `model`, with a token of its own, and what
     /// answers for it on the launch's port. The error says why it can't, in
-    /// words for the chat.
-    async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String>;
+    /// words for the chat. With whether the model counts as local.
+    async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel, bool), String>;
+
+    /// Whether `model` counts as local now.
+    async fn counts_as_local(&self, model: &str) -> bool;
 }
 
 /// Pi on this device.
@@ -486,6 +496,13 @@ impl Launcher for CliLauncher {
         tokio::task::spawn_blocking(move || pi::usable_session(&sessions, &cwd, &session).is_some())
             .await
             .unwrap_or(false)
+    }
+
+    async fn counts_as_local(&self, backend: &Backend, model: &str) -> bool {
+        match (&self.pi, backend.kind) {
+            (Some(pi), AgentKind::Pi) => pi.models.counts_as_local(model).await,
+            _ => false,
+        }
     }
 
     fn reviewer(&self, backend: &Backend, model: &str) -> Option<aitvaras_review::agent::Launch> {
@@ -799,13 +816,21 @@ impl CliLauncher {
         let resumed_codex = kind == AgentKind::Codex && !matches!(&start, SessionStart::New);
         let mut spec = self.spec(cwd, mode, chat, resumed_codex).await;
         let mut answers = None;
+        let mut local = false;
         if let (AgentKind::Pi, Some(pi)) = (kind, &self.pi) {
             let chat = chat.ok_or_else(|| LaunchError::Failed("Pi only runs chats".into()))?;
             spec.profile = self.pi_profile(chat.chat, mode)?;
             let model = spec.model.as_deref().unwrap_or_default();
-            let (access, model) = pi.models.access(model).await.map_err(LaunchError::Failed)?;
+            let access = pi.models.access(model).await;
+            let (access, model, counts) = access.map_err(LaunchError::Failed)?;
+            local = counts;
             spec.model_access = Some(access);
             answers = Some(model);
+        }
+        // Nothing of a restricted chat is started on a cloud model.
+        if let Some(chat) = chat {
+            restricted::may_run(chat.mark, local)
+                .map_err(|error| LaunchError::Failed(error.to_string()))?;
         }
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
@@ -849,7 +874,7 @@ impl CliLauncher {
                         }),
                     None => Ok(()),
                 };
-                match reachable.and_then(|()| gateway.open(&spec, kind, chat, commands)) {
+                match reachable.and_then(|()| gateway.open(&spec, kind, chat, commands, local)) {
                     Ok((entry, connection)) => {
                         spec.gateway = Some(entry);
                         spec.allow_chat_title = chat.title_input.is_some();
@@ -1362,6 +1387,7 @@ mod tests {
             turn: None,
         });
         let chat = ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -1667,6 +1693,7 @@ mod mode_tests {
             turn: None,
         });
         let chat = ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -1751,6 +1778,7 @@ mod mode_tests {
     async fn a_chat_launches_with_its_model_and_effort() {
         let launcher = CliLauncher::from_environment();
         let chat = |model: &str, effort: &str| ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -1802,7 +1830,11 @@ mod mode_tests {
     #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
-        async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
+        async fn counts_as_local(&self, _model: &str) -> bool {
+            false
+        }
+
+        async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel, bool), String> {
             if model != "small:1b" {
                 return Err(format!("There is no model {model:?}."));
             }
@@ -1813,7 +1845,7 @@ mod mode_tests {
                 images: false,
                 tools: true,
             };
-            Ok((access, LaunchModel(Arc::new(Self))))
+            Ok((access, LaunchModel(Arc::new(Self)), false))
         }
     }
 
@@ -1831,6 +1863,7 @@ mod mode_tests {
     #[cfg(target_os = "macos")]
     fn pi_chat(model: &str) -> ChatLaunch {
         ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -1988,6 +2021,7 @@ mod mode_tests {
             turn: None,
         });
         let mut chat = ChatLaunch {
+            mark: Default::default(),
             instructions: "Write in German.".into(),
             account: None,
             edit_hook: None,

@@ -292,6 +292,18 @@ async fn running(
 }
 
 impl ModelServers {
+    /// Whether the model counts as local now. Not while its server doesn't
+    /// answer.
+    pub async fn counts_as_local(&self, server: Uuid, model: &str) -> bool {
+        let wanted = Wanted {
+            server,
+            model: model.to_owned(),
+            min_context_tokens: 0,
+            priority: Priority::Chat,
+        };
+        check(self, &wanted).await.is_ok_and(|found| found.local)
+    }
+
     /// Makes one model ready for one launch, loading it if its context isn't
     /// known otherwise. The caller decides what a model that isn't
     /// [`ModelRoute::local`] may be used for.

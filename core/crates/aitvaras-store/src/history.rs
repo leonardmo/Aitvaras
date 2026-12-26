@@ -1,7 +1,7 @@
 //! D34. A derived, local projection. Never index a raw transcript blob:
 //! search, ranking and reads use exactly the same allow-listed fields.
 
-use crate::{StoreError, activity, settings};
+use crate::{StoreError, activity, restricted::HIDDEN_TITLE, settings};
 use aitvaras_model::{ChatId, ProjectId, settings::id};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -145,14 +145,16 @@ pub fn permitted(conn: &Connection, project: ProjectId) -> Result<bool, StoreErr
 
 /// Snapshot of heads eligible for this read. Never use global FTS corpus
 /// statistics: another project's vocabulary must not affect the scores.
+///
+/// A restricted chat has no text here unless the read is open (?4).
 const HEADS: &str = "WITH heads AS (
- SELECT id,0 mirror,'' owner,title,archived,updated_ms,rows,rev,status,agent FROM chats WHERE project=?1 AND arriving IS NULL
+ SELECT id,0 mirror,'' owner,title,archived,updated_ms,rows,rev,status,agent,restricted FROM chats WHERE project=?1 AND arriving IS NULL
  UNION ALL
- SELECT id,1,owner,title,coalesce(archived,1) archived,updated_ms,rows,owner_rev,status,agent FROM mirrors
+ SELECT id,1,owner,title,coalesce(archived,1) archived,updated_ms,rows,owner_rev,status,agent,coalesce(restricted,1) FROM mirrors
  WHERE project=?1 AND ?2 AND NOT EXISTS(SELECT 1 FROM chats c WHERE c.id=mirrors.id)
 ), eligible AS NOT MATERIALIZED (
  SELECT h.*,d.seq,d.id doc FROM heads h JOIN history_docs d ON h.mirror=d.mirror AND h.id=d.chat
- WHERE (?3 OR NOT h.archived) AND d.seq<=h.rows AND
+ WHERE (?3 OR NOT h.archived) AND (?4 OR NOT h.restricted) AND d.seq<=h.rows AND
  (NOT h.mirror OR d.seq=0 OR EXISTS (SELECT 1 FROM mirror_rows r WHERE r.chat=h.id AND r.seq=d.seq AND r.owner_rev<=h.rev))
 ) ";
 
@@ -170,17 +172,30 @@ pub struct Hit {
     pub title_match: bool,
     pub file_matches: u32,
     pub first_match: Option<u64>,
+    /// Its text is a restricted chat's: [`crate::restricted::pass`] comes
+    /// before it reaches an agent. A version that doesn't know this refuses
+    /// the whole answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
+}
+
+/// What one read covers.
+#[derive(Clone, Copy, Debug)]
+pub struct Scope {
+    pub project: ProjectId,
+    pub mirrors: bool,
+    pub archived: bool,
+    /// Restricted chats too. Without it a list says only that there is one.
+    pub restricted: bool,
 }
 
 pub fn search(
     conn: &Connection,
-    project: ProjectId,
-    mirrors: bool,
-    archived: bool,
+    scope: Scope,
     query: &str,
     file: &str,
 ) -> Result<Vec<Hit>, StoreError> {
-    if !permitted(conn, project)? {
+    if !permitted(conn, scope.project)? {
         return Err(StoreError::Refused("History in General is off"));
     }
     let terms = activity::search_terms(query);
@@ -211,25 +226,26 @@ pub fn search(
     // would repeat the FTS scan for every transcript entry in the project.
     let sql = format!(
         "{HEADS}, matches AS MATERIALIZED (
-           SELECT rowid AS doc,1 AS file_hit FROM history_fts WHERE NOT ?4 AND history_fts MATCH ?5
+           SELECT rowid AS doc,1 AS file_hit FROM history_fts WHERE NOT ?5 AND history_fts MATCH ?6
            UNION ALL
-           SELECT rowid,0 FROM history_fts WHERE NOT ?4 AND history_fts MATCH ?6
+           SELECT rowid,0 FROM history_fts WHERE NOT ?5 AND history_fts MATCH ?7
          ), hits AS (
            SELECT e.*,m.file_hit FROM (SELECT doc,max(file_hit) file_hit FROM matches GROUP BY doc) m
            JOIN eligible e ON e.doc=m.doc
            UNION ALL
-           SELECT e.*,0 FROM eligible e WHERE ?4 AND e.seq=0
+           SELECT e.*,0 FROM eligible e WHERE ?5 AND e.seq=0
          )
          SELECT id,owner,substr(title,1,160),archived,updated_ms,
-           sum(seq>0),max(seq=0 AND NOT ?4),sum(file_hit),
-           min(CASE WHEN seq>0 THEN seq END),status,agent
+           sum(seq>0),max(seq=0 AND NOT ?5),sum(file_hit),
+           min(CASE WHEN seq>0 THEN seq END),status,agent,max(restricted)
          FROM hits GROUP BY id,mirror"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
     let mut rows = stmt.query(params![
-        project.as_bytes().as_slice(),
-        mirrors,
-        archived,
+        scope.project.as_bytes().as_slice(),
+        scope.mirrors,
+        scope.archived,
+        scope.restricted,
         listing,
         format!("files : ({file_terms})"),
         format!("body : ({words})")
@@ -249,9 +265,45 @@ pub fn search(
             title_match: r.get(6)?,
             file_matches: r.get(7)?,
             first_match: r.get::<_, Option<i64>>(8)?.map(|x| x as u64),
+            restricted: r.get(11)?,
         });
     }
+    if listing && !scope.restricted {
+        hidden(conn, scope, &mut result)?;
+    }
     Ok(result)
+}
+
+/// The restricted chats a list only counts.
+fn hidden(conn: &Connection, scope: Scope, hits: &mut Vec<Hit>) -> Result<(), StoreError> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "{HEADS} SELECT id,owner,archived,updated_ms FROM heads
+         WHERE restricted AND NOT ?4 AND (?3 OR NOT archived)"
+    ))?;
+    let mut rows = stmt.query(params![
+        scope.project.as_bytes().as_slice(),
+        scope.mirrors,
+        scope.archived,
+        scope.restricted
+    ])?;
+    while let Some(r) = rows.next()? {
+        hits.push(Hit {
+            chat: ChatId::from_slice(&r.get::<_, Vec<u8>>(0)?)
+                .ok_or(StoreError::Refused("Invalid chat"))?,
+            owner: r.get(1)?,
+            title: HIDDEN_TITLE.into(),
+            archived: r.get(2)?,
+            updated_ms: r.get::<_, i64>(3)? as u64,
+            status: String::new(),
+            agent: String::new(),
+            matching_rows: 0,
+            title_match: false,
+            file_matches: 0,
+            first_match: None,
+            restricted: false,
+        });
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -270,35 +322,47 @@ pub struct Page {
     pub title: String,
     pub entries: Vec<Entry>,
     pub next: Option<(u64, u64)>,
+    /// As [`Hit::restricted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
 }
 
 pub fn read(
     conn: &Connection,
-    project: ProjectId,
-    mirrors: bool,
-    archived: bool,
+    scope: Scope,
     chat: ChatId,
     start: u64,
     offset: u64,
 ) -> Result<Option<Page>, StoreError> {
-    if !permitted(conn, project)? {
+    if !permitted(conn, scope.project)? {
         return Err(StoreError::Refused("History in General is off"));
     }
     let sql = format!(
-        "{HEADS} SELECT owner,substr(title,1,160),e.seq,kind,body
+        "{HEADS} SELECT owner,substr(title,1,160),e.seq,kind,body,restricted
          FROM eligible e JOIN history_docs d ON d.id=e.doc
-         WHERE e.id=?4 AND (e.seq=0 OR e.seq>=?5) ORDER BY e.seq LIMIT 22"
+         WHERE e.id=?5 AND (e.seq=0 OR e.seq>=?6) ORDER BY e.seq LIMIT 22"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
     let mut rows = stmt.query(params![
-        project.as_bytes().as_slice(),
-        mirrors,
-        archived,
+        scope.project.as_bytes().as_slice(),
+        scope.mirrors,
+        scope.archived,
+        scope.restricted,
         chat.as_bytes().as_slice(),
         i64::try_from(start).map_err(|_| StoreError::Refused("Invalid sequence"))?
     ])?;
     let Some(head) = rows.next()? else {
-        return Ok(None);
+        let mut hits = Vec::new();
+        hidden(conn, scope, &mut hits)?;
+        let found = hits.into_iter().find(|hit| hit.chat == chat);
+        return Ok(found.map(|hit| Page {
+            chat,
+            owner: hit.owner,
+            title: hit.title,
+            entries: Vec::new(),
+            next: None,
+            restricted: false,
+        }));
     };
     let mut page = Page {
         chat,
@@ -306,6 +370,7 @@ pub fn read(
         title: head.get(1)?,
         entries: Vec::new(),
         next: None,
+        restricted: head.get(5)?,
     };
     let mut remaining = 24 * 1024;
     while let Some(row) = rows.next()? {

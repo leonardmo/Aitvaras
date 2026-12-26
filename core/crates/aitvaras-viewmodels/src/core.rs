@@ -259,7 +259,7 @@ pub struct Core {
     worker_start: tokio::sync::Mutex<()>,
     worker_cache: tokio::sync::Mutex<BTreeMap<(ProjectId, String), workers::Capacity>>,
     mail_ready: Arc<tokio::sync::Notify>,
-    offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
+    offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer, bool)>>,
     chats: Arc<ChatService>,
     /// The MCP gateway every chat launch gets its tools through.
     pub(crate) mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,

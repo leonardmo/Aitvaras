@@ -403,6 +403,8 @@ pub struct FakeLauncher {
     pub kept: std::sync::Mutex<Vec<ChatId>>,
     /// Agents launched from now on never acknowledge a message.
     pub no_ack: std::sync::atomic::AtomicBool,
+    /// Pi's models count as local.
+    pub local: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLauncher {
@@ -437,6 +439,10 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, _model: &str) -> bool {
+        backend.kind == AgentKind::Pi && self.local.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     async fn launch_chat(
         &self,
         kind: AgentKind,

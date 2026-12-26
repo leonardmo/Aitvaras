@@ -25,6 +25,8 @@ pub struct FakeLauncher {
     pub refuse: std::sync::atomic::AtomicBool,
     /// What `models` answers; empty: the CLI can't list them.
     pub models: Mutex<Vec<aitvaras_agents::ModelInfo>>,
+    /// Pi's models count as local.
+    pub local: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLauncher {
@@ -48,6 +50,10 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, _model: &str) -> bool {
+        backend.kind == AgentKind::Pi && self.local.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     async fn launch(
         &self,
         _kind: AgentKind,

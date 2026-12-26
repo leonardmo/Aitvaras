@@ -96,7 +96,7 @@ impl Launcher for ToolLauncher {
         let _slow = self.slow.lock().await;
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
         spec.policy = mode.policy();
-        let opened = self.gateway.get().unwrap().open(&spec, kind, chat, None);
+        let opened = self.gateway.get().unwrap().open(&spec, kind, chat, None, false);
         let agent = FakeAgent::new();
         let (entry, connection, missing_tools) = match opened {
             Ok((entry, connection)) => (Some(entry), Some(connection), None),

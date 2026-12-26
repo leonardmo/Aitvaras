@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, Weak};
 use aitvaras_agents::launch::LaunchSpec;
 use aitvaras_agents::sandbox::may_leave_sandbox;
 use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_store::restricted::Reach;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
@@ -73,6 +74,9 @@ pub struct LaunchContext {
     pub(crate) reviewer: Option<CallReviewer>,
     /// Changes through the user's servers ask in Auto too, or need a grant.
     pub(crate) server_changes_ask: bool,
+    /// What it runs with, which decides about sensitive text. Cloud until
+    /// [`LaunchContext::with_local_model`].
+    pub reach: Reach,
 }
 
 impl LaunchContext {
@@ -101,6 +105,10 @@ impl LaunchContext {
             title_input: None,
             reviewer: None,
             server_changes_ask: false,
+            reach: Reach {
+                local: false,
+                web: spec.web,
+            },
         }
     }
 
@@ -113,6 +121,12 @@ impl LaunchContext {
 
     pub(crate) fn commands(&self) -> Option<&crate::network::Commands> {
         self.commands.as_ref()
+    }
+
+    /// Whether the launch's model counts as local.
+    pub fn with_local_model(mut self, local: bool) -> Self {
+        self.reach.local = local;
+        self
     }
 
     /// The Auto reviewer for the launch's calls (D33).

@@ -1,0 +1,273 @@
+//! A restricted chat's own model (local-models.md, "Restricted chats"):
+//! nothing of it reaches a model that counts as cloud, whichever way the
+//! turn starts.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, Role};
+use aitvaras_chat::ChatError;
+use aitvaras_model::conversation::{Draft, Kind, Message, Status, grants};
+use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_store::chats::{self, ChatStatus, NewChat};
+use aitvaras_store::restricted::{self, Access};
+use aitvaras_store::{StoreError, conversation};
+use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
+
+const CLAUDE: AgentKind = AgentKind::Claude;
+const PI: AgentKind = AgentKind::Pi;
+const WEB_SETTING: &str = aitvaras_model::settings::id::WEB_ACCESS;
+
+/// An idle chat on a local model with one answered turn.
+async fn local_chat() -> (Setup, Arc<FakeLauncher>, ChatId, Arc<FakeAgent>) {
+    let fake = Arc::new(FakeLauncher::default());
+    fake.local.store(true, Ordering::SeqCst);
+    *fake.models.lock().unwrap() = vec![ModelInfo {
+        id: "m-1".into(),
+        aliases: Vec::new(),
+        name: "m-1".into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }];
+    *fake.version.lock().unwrap() = Some("1.0.0".into());
+    let s = setup(fake.clone()).await;
+    for kind in [CLAUDE, PI] {
+        s.service.refresh_models(kind, false).await.unwrap();
+    }
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, PI, "the blood results")
+        .await
+        .unwrap();
+    s.wait_until("the launch", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    end(&s, chat, &agent).await;
+    (s, fake, chat, agent)
+}
+
+async fn end(s: &Setup, chat: ChatId, agent: &FakeAgent) {
+    agent.emit(AgentEvent::SessionStarted {
+        session: "native-1".into(),
+    });
+    agent.emit(AgentEvent::Message {
+        item: "answer".into(),
+        role: Role::Assistant,
+        text: "They look fine.".into(),
+        input: None,
+        commentary: false,
+    });
+    agent.end_turn();
+    idle(s, chat).await;
+}
+
+async fn idle(s: &Setup, chat: ChatId) {
+    s.wait_until("the turn's end", |s| {
+        (s.chat(chat).status == ChatStatus::Idle).then_some(())
+    })
+    .await;
+}
+
+async fn restrict(s: &Setup, chat: ChatId) {
+    s.store
+        .write(move |ctx| restricted::restrict(ctx, chat))
+        .await
+        .unwrap();
+}
+
+fn refused<T: std::fmt::Debug>(result: Result<T, ChatError>) {
+    match result {
+        Err(ChatError::Store(StoreError::Refused(why))) => assert_eq!(why, restricted::NEEDS_LOCAL),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_cant_pick_a_cloud_model() {
+    let (s, fake, chat, agent) = local_chat().await;
+    restrict(&s, chat).await;
+    refused(s.service.set_agent(chat, CLAUDE, "m-1", "").await);
+    assert_eq!(s.chat(chat).agent, "pi");
+    assert_eq!(fake.launched(), 1);
+    // On its own model it goes on.
+    s.service.send(chat, "and the second page?").await.unwrap();
+    common::poll("the next launch", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
+    assert_eq!(agent.sent().len(), 1);
+}
+
+/// Web access is on by default. The user's yes brings it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_has_no_web_without_the_users_yes() {
+    let (s, fake, chat, _agent) = local_chat().await;
+    let web = |n: usize| fake.modes.lock().unwrap()[n].web;
+    assert!(web(0));
+    for (n, answer, expected) in [(1, None, false), (2, Some(true), true), (3, Some(false), false)]
+    {
+        restrict(&s, chat).await;
+        s.store
+            .write(move |ctx| {
+                ctx.conn().execute(
+                    "UPDATE chats SET web_answer = ?2 WHERE id = ?1",
+                    rusqlite::params![chat.as_bytes().as_slice(), answer],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        s.service.send(chat, "go on").await.unwrap();
+        common::poll("the launch", || fake.launched() == n + 1).await;
+        let agent = fake.latest();
+        wait_sent(&agent, 1).await;
+        assert_eq!(web(n), expected);
+        end(&s, chat, &agent).await;
+    }
+}
+
+/// The switch was picked before the running turn got sensitive text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_switch_to_a_cloud_model_gets_nothing() {
+    let (s, fake, chat, agent) = local_chat().await;
+    s.service.send(chat, "look again").await.unwrap();
+    wait_sent(&agent, 2).await;
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+    // While both are open, what comes in may reach either.
+    assert_eq!(
+        s.service.takes_restricted(chat).await.unwrap(),
+        Access::Never
+    );
+    restrict(&s, chat).await;
+    agent.end_turn();
+    idle(&s, chat).await;
+    refused(s.service.send(chat, "now you").await);
+    assert_eq!(s.chat(chat).status, ChatStatus::Idle);
+    assert_eq!(fake.kinds.lock().unwrap().as_slice(), [PI]);
+    // Nor through the queue.
+    assert!(s.queue(chat).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_no_longer_counts_as_local_gets_nothing() {
+    let (s, fake, chat, agent) = local_chat().await;
+    restrict(&s, chat).await;
+    fake.local.store(false, Ordering::SeqCst);
+    refused(s.service.send(chat, "and the second page?").await);
+    refused(s.service.send_note(chat, "prepare the Move").await);
+    assert_eq!(agent.sent().len(), 1);
+    fake.local.store(true, Ordering::SeqCst);
+    s.service.send(chat, "and the second page?").await.unwrap();
+    common::poll("the next launch", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
+}
+
+/// The mark arrives after the turn was accepted and before its text goes
+/// out: the check right before sending sees it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mark_set_while_the_agent_starts_still_stops_the_turn() {
+    let gated = common::GatedLauncher::new();
+    let s = setup(gated.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "the blood results")
+        .await
+        .unwrap();
+    common::poll("the launch", || gated.waiting.load(Ordering::SeqCst) == 1).await;
+    restrict(&s, chat).await;
+    gated.open();
+    s.wait_until("the turn's end", |s| {
+        (s.chat(chat).status == ChatStatus::Failed).then_some(())
+    })
+    .await;
+    assert!(gated.inner.latest().sent().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_restricted_chat_is_listed_without_title_branch_or_files() {
+    let (s, _fake, chat, agent) = local_chat().await;
+    s.service.send(chat, "look again").await.unwrap();
+    wait_sent(&agent, 2).await;
+    let listed = async || {
+        let rows = s.service.running_chats(ProjectId::GENERAL).await.unwrap();
+        rows.into_iter().find(|row| row.chat == chat).unwrap()
+    };
+    assert!(!listed().await.restricted);
+    restrict(&s, chat).await;
+    let row = listed().await;
+    assert_eq!(row.title, restricted::HIDDEN_TITLE);
+    assert!(row.restricted && row.branch.is_none() && row.files.is_empty());
+}
+
+fn message(s: &Setup, source: ChatId, chat: ChatId, permission: String) -> Message {
+    Message {
+        id: s.store.ids().new_uuid(),
+        project: ProjectId::GENERAL,
+        source,
+        draft: Draft {
+            chat,
+            kind: Kind::Info,
+            text: "the blood results".into(),
+            reply_to: None,
+            wake_on_receipt: false,
+        },
+        permission,
+        status: Status::Delivered,
+        reported: false,
+        dispatched: true,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_from_a_restricted_chat_marks_the_chat_or_stays_out() {
+    let (s, fake, chat, _agent) = local_chat().await;
+    let source = ChatId::new(s.store.ids().as_ref());
+    let permission = s
+        .store
+        .write(move |ctx| {
+            let new = NewChat {
+                mode: Some(Mode::Ask),
+                ..NewChat::by_user(source, ProjectId::GENERAL, "pi", "Clinic")
+            };
+            chats::create(ctx, &new)?;
+            restricted::restrict(ctx, source)?;
+            ctx.set_grant(&grants(ProjectId::GENERAL, source, chat)[0], true)?;
+            let conn = ctx.conn();
+            Ok(conversation::permission(conn, ProjectId::GENERAL, source, chat, None)?.unwrap())
+        })
+        .await
+        .unwrap();
+    let message = message(&s, source, chat, permission);
+    let stored = || {
+        s.store
+            .read(|conn| conversation::find(conn, chat, message.id))
+            .unwrap()
+            .is_some()
+    };
+
+    fake.local.store(false, Ordering::SeqCst);
+    let sent = s.service.store_message(chat, message.clone(), true).await;
+    assert!(sent.is_err() && !stored());
+    assert!(!s.chat(chat).mark.restricted);
+
+    // It has web access, and the user wasn't asked.
+    fake.local.store(true, Ordering::SeqCst);
+    let sent = s.service.store_message(chat, message.clone(), true).await;
+    assert!(sent.is_err() && !stored());
+    assert!(!s.chat(chat).mark.restricted);
+
+    s.store
+        .write(|ctx| ctx.set_setting(WEB_SETTING, None, false.into()))
+        .await
+        .unwrap();
+    s.service
+        .store_message(chat, message.clone(), true)
+        .await
+        .unwrap();
+    assert!(stored() && s.chat(chat).mark.restricted);
+}

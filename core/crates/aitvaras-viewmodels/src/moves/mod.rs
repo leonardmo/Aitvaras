@@ -1130,6 +1130,7 @@ impl Mover {
             wakeups,
             automation_paused: frozen.automation_paused,
             queue_next,
+            mark: frozen.mark,
         };
         let digest = offer_digest(&offer);
         let (done, mut ended) = watch::channel(None);
@@ -1145,7 +1146,9 @@ impl Mover {
         );
         let _remove = RemoveOutgoing(Arc::clone(self), id);
         let offer = Box::new(offer);
-        let message = if offer.automation_paused {
+        let message = if offer.mark.restricted {
+            AppMessage::RestrictedMoveOffer { offer }
+        } else if offer.automation_paused {
             AppMessage::PausedMoveOffer { offer }
         } else {
             AppMessage::MoveOffer { offer }
@@ -1628,6 +1631,7 @@ impl Mover {
             // Its handovers come with the source's answer that the Move
             // committed.
             handovers: "[]".into(),
+            mark: offer.mark,
             continued_from: offer
                 .continued_from
                 .as_deref()
@@ -2183,7 +2187,9 @@ impl Mover {
             AppMessage::MoveCheck { check } => Reply::Checked {
                 checked: self.checked(from, check).await?,
             },
-            AppMessage::MoveOffer { offer } | AppMessage::PausedMoveOffer { offer } => {
+            AppMessage::MoveOffer { offer }
+            | AppMessage::PausedMoveOffer { offer }
+            | AppMessage::RestrictedMoveOffer { offer } => {
                 self.offered(from, *offer).await?;
                 Reply::Done
             }

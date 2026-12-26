@@ -21,6 +21,7 @@ use aitvaras_policy::{
 };
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
+use aitvaras_store::restricted::Mark;
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
 use aitvaras_store::{Change, Store, StoreError, approvals, drafts, moves, ops, usage};
 use aitvaras_tools::{CallState, LaunchConnection};
@@ -47,6 +48,7 @@ mod changes;
 mod mail;
 mod overlap;
 mod pulse;
+mod restricted;
 mod worktrees;
 pub use overlap::Sibling;
 pub use pulse::{Stuck, StuckKind};
@@ -1271,6 +1273,9 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
+        if !record.status.is_active() {
+            self.check_next_model(&record).await?;
+        }
         if record.status.is_active()
             && matches!(opening, Opening::User)
             && text == COMPACT_COMMAND
@@ -1931,7 +1936,11 @@ impl ChatService {
         answer: &str,
     ) -> Option<crate::title::ChatName> {
         use aitvaras_review::Model;
-        let launch = self.launcher.reviewer(&session.backend, &session.model())?;
+        let model = session.model();
+        self.check_restricted(session.chat, &session.backend, &model)
+            .await
+            .ok()?;
+        let launch = self.launcher.reviewer(&session.backend, &model)?;
         let project = session.project;
         let wanted = self
             .read(move |store| store.read(|conn| aitvaras_tools::glyphs::wanted(conn, project)))
@@ -2515,6 +2524,16 @@ impl ChatService {
             .catch_up
             .clone()
             .map(|note| (turn_input.id, note));
+        // Last, so nothing that came into the chat meanwhile goes out with
+        // this turn: every text for the agent has been read by now.
+        if let Err(error) = self.check_turn(&session).await {
+            if session.is_current(turn) {
+                let notice = Marker::Notice(error.to_string());
+                self.end_turn(&session, Some(notice), ChatStatus::Failed)
+                    .await;
+            }
+            return;
+        }
         let sent = agent.send(turn_input).await;
         if sent.is_ok() && session.is_current(turn) {
             lock(&session.overlaps)
@@ -2731,6 +2750,9 @@ impl ChatService {
             reviewer: self.gateway_reviewer(session, &cwd, &record.running_model().0),
             model: record.running_model().0,
             effort: record.running_model().1,
+            // As it is now: a restricted chat's agent starts only on a local
+            // model. Unreadable counts as restricted.
+            mark: current.as_ref().map_or(Mark::UNKNOWN, |now| now.mark),
         };
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
@@ -2824,10 +2846,14 @@ impl ChatService {
     /// The user's "Web access" setting (D36). A change restarts the agent
     /// at the next turn, as a new mode does. Off if it can't be read.
     async fn web_access(&self) -> bool {
+        self.web_setting().await.unwrap_or(false)
+    }
+
+    async fn web_setting(&self) -> Result<bool, StoreError> {
         let id = aitvaras_model::settings::id::WEB_ACCESS;
         self.read(move |store| store.read(|conn| aitvaras_store::settings::value(conn, id, None)))
             .await
-            .is_ok_and(|on| on == true)
+            .map(|on| on == true)
     }
 
     /// What the user tells agents in this project. Unreadable counts as

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use aitvaras_agents::launch::{self, GATEWAY_SERVER, LaunchSpec, LaunchToken, McpOrigin};
 use aitvaras_agents::{AgentKind, McpServerInfo};
 use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_store::restricted::Mark;
 use aitvaras_tools::network::Commands;
 use aitvaras_tools::{CallState, Gateway, LaunchConnection, LaunchContext};
 use tokio::sync::watch;
@@ -47,6 +48,8 @@ pub struct ChatLaunch {
     /// The chat's model and effort; empty: the CLI's default (#282).
     pub model: String,
     pub effort: String,
+    /// Whether its text may go to a cloud model.
+    pub mark: Mark,
 }
 
 /// The gateway as chats use it.
@@ -85,11 +88,14 @@ impl ChatGateway {
         kind: AgentKind,
         launch: &ChatLaunch,
         commands: Option<Commands>,
+        local: bool,
     ) -> Result<(launch::Gateway, LaunchConnection), String> {
         if !is_executable(&self.helper.program) {
             return Err("the aitvaras-mcp helper isn't installed".into());
         }
-        let context = context(spec, kind, launch).with_commands(commands);
+        let context = context(spec, kind, launch)
+            .with_commands(commands)
+            .with_local_model(local);
         let connection = self
             .gateway
             .open_launch(&self.dir, context)
@@ -158,6 +164,7 @@ mod tests {
             model: String::new(),
             effort: String::new(),
             edit_hook: None,
+            mark: Default::default(),
         };
         let spec = LaunchSpec::new("/", launch::Profile::default_home("default"));
         for (kind, asks) in [

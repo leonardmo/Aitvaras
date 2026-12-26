@@ -53,6 +53,7 @@ pub mod moves;
 pub mod ops;
 pub mod proposals;
 pub mod replication;
+pub mod restricted;
 pub mod settings;
 mod store;
 pub mod turns;

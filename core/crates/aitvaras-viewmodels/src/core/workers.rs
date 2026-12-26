@@ -12,7 +12,7 @@ use aitvaras_model::{
     ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, ToolCall};
-use aitvaras_store::{StoreError, accounts, chats, ops, workers};
+use aitvaras_store::{StoreError, accounts, chats, ops, restricted, workers};
 use aitvaras_tools::{AitvarasTool, LaunchContext};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -157,7 +157,8 @@ impl Core {
     pub(crate) async fn reports_to_creator(&self, from: DeviceId, message: &AppMessage) -> bool {
         let (creator, worker) = match message {
             AppMessage::ChatAddress { chat, .. } => (*chat, None),
-            AppMessage::OfferMail { offer, .. } => (offer.target, Some(offer.source)),
+            AppMessage::OfferMail { offer, .. }
+            | AppMessage::OfferRestrictedMail { offer, .. } => (offer.target, Some(offer.source)),
             _ => return false,
         };
         self.read_blocking(move |c| workers::sent_to(c, creator, worker, &from.to_hex()))
@@ -400,6 +401,13 @@ impl Tool for Bound {
         core.store
             .write(move |ctx| {
                 let record = chats::get(ctx.conn(), creator)?.ok_or_else(invalid)?;
+                // A worker's agent is always a cloud one, and its brief is
+                // text of this chat.
+                if record.mark.restricted {
+                    return Err(StoreError::Refused(
+                        "This chat has sensitive text, so it can't start a worker",
+                    ));
+                }
                 if record.project != project
                     || !record.status.is_active()
                     || record.archived
@@ -489,6 +497,8 @@ impl Tool for Decision {
 
 fn check_creator(c: &rusqlite::Connection, order: &Approved) -> Result<(), StoreError> {
     let owner = chats::get(c, order.creator)?.ok_or_else(invalid)?;
+    // Workers run on cloud agents only, and the brief is this chat's text.
+    restricted::may_run(owner.mark, false)?;
     if owner.archived
         || owner.project != order.project
         || owner.status == chats::ChatStatus::Moving

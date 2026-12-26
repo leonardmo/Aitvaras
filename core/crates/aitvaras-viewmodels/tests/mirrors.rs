@@ -529,6 +529,8 @@ async fn rows_out_of_order_and_twice_never_replace_newer_ones() {
     let head = move |rev: u64, rows: u64| Head {
         archived: Some(false),
         archive_sig: None,
+        mark: Some(Default::default()),
+        mark_sig: None,
         chat,
         owner: "ab".repeat(32),
         owner_name: "Laptop".into(),
@@ -634,6 +636,8 @@ async fn malformed_heads_are_skipped_and_the_rest_still_arrive() {
             let head = Head {
                 archived: Some(false),
                 archive_sig: None,
+                mark: Some(Default::default()),
+                mark_sig: None,
                 chat: own_claim,
                 owner: server_id,
                 owner_name: "Server".into(),
@@ -1527,6 +1531,8 @@ async fn a_relay_can_pass_chats_on_but_never_change_forge_or_bury_them() {
             let head = Head {
                 archived: Some(false),
                 archive_sig: None,
+                mark: Some(Default::default()),
+                mark_sig: None,
                 chat: fake,
                 owner: mac_id.clone(),
                 owner_name: "Mac".into(),
@@ -3914,3 +3920,6 @@ async fn tool_rows_name_their_files_only_where_the_files_are() {
     eventually(|| served.window().seqs() == [1, 2, 3]).await;
     assert_eq!(files(&served), (Vec::new(), Vec::new()), "served elsewhere");
 }
+
+#[path = "restricted/mirrors.rs"]
+mod restricted_chats;

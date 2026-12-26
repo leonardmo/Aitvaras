@@ -185,7 +185,7 @@ impl ChatService {
                 reply_to: None,
             },
         };
-        self.store_message(chat, message).await.map(|_| ())
+        self.store_message(chat, message, false).await.map(|_| ())
     }
 
     pub(super) async fn wake_conversations(self: &Arc<Self>) -> usize {

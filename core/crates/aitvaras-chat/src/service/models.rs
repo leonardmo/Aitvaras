@@ -179,8 +179,9 @@ impl ChatService {
         }
         let backend = parse_backend(&record.agent)?;
         let kind = backend.kind;
-        let models = self.agent_models(backend).await?;
+        let models = self.agent_models(backend.clone()).await?;
         let (model, effort) = pin_choice(kind, &models, model, effort)?;
+        self.check_restricted(chat, &backend, &model).await?;
         self.store
             .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, true))
             .await?;
@@ -194,7 +195,7 @@ impl ChatService {
         let record = self.record(chat).await?;
         let backend = parse_backend(&record.agent)?;
         let kind = backend.kind;
-        let models = self.agent_models(backend).await?;
+        let models = self.agent_models(backend.clone()).await?;
         if model_state(&record, &models) == ModelState::Ok {
             return Ok(());
         }
@@ -208,6 +209,7 @@ impl ChatService {
             ));
         }
         let (model, effort) = pin_default(kind, &models, "", &record.effort);
+        self.check_restricted(chat, &backend, &model).await?;
         self.store
             .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, false))
             .await?;

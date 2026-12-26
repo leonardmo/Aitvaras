@@ -3307,3 +3307,6 @@ async fn a_chat_moved_in_open_full_access_arrives_without_it() {
     assert!(!record.full_access_open);
     assert_eq!(record.full_access_until_ms, None);
 }
+
+#[path = "restricted/moves.rs"]
+mod restricted_chats;
