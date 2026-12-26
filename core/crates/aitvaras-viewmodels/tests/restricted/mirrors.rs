@@ -251,6 +251,7 @@ async fn a_lifted_mark_reaches_the_copies() {
             aitvaras_store::activity::range(conn, last, last)
         })
         .unwrap();
+    assert_eq!(logged[0].provenance.chat, Some(chat));
     assert!(!format!("{logged:?}").contains("Clinic"));
     assert!(format!("{logged:?}").contains("chat.lift_restriction"));
     server.core.pull_mirrors().await.unwrap();

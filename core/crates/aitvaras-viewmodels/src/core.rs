@@ -2486,9 +2486,9 @@ async move {
         input: serde_json::Value,
         project: Option<aitvaras_model::ProjectId>,
         requested_by: Option<&DeviceId>,
-        message: Option<(ChatId, uuid::Uuid)>,
+        chat: Option<(ChatId, Option<uuid::Uuid>)>,
     ) -> Result<(), CoreError> {
-        self.user_call_output(tool, input, project, requested_by, message)
+        self.user_call_output(tool, input, project, requested_by, chat)
             .await
             .map(drop)
     }
@@ -2499,7 +2499,7 @@ async move {
         input: serde_json::Value,
         project: Option<aitvaras_model::ProjectId>,
         requested_by: Option<&DeviceId>,
-        message: Option<(ChatId, uuid::Uuid)>,
+        chat: Option<(ChatId, Option<uuid::Uuid>)>,
     ) -> Result<ToolOutput, CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
         let mut reference = requested_by.map(|device| {
@@ -2508,7 +2508,7 @@ async move {
                 device.to_hex().chars().take(12).collect::<String>()
             )
         });
-        if let Some((_, id)) = message {
+        if let Some((_, Some(id))) = chat {
             reference = Some(match reference {
                 Some(peer) => format!("{peer}, message {id}"),
                 None => format!("message {id}"),
@@ -2519,7 +2519,7 @@ async move {
             input,
             project,
             provenance: Provenance {
-                chat: message.map(|(chat, _)| chat),
+                chat: chat.map(|(chat, _)| chat),
                 input: reference,
                 trigger: Trigger::User,
                 ..Provenance::default()
@@ -3351,11 +3351,12 @@ async move {
             .read_blocking(move |conn| aitvaras_store::chats::get(conn, chat))
             .await?
             .ok_or_else(|| CoreError::not_found("chat"))?;
-        self.user_call(
+        self.user_call_with_context(
             crate::mirrors::LIFT_TOOL,
             serde_json::json!({"chat": chat.to_string()}),
             Some(record.project),
             requested_by,
+            Some((chat, None)),
         )
         .await
     }

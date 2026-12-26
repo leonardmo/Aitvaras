@@ -3130,6 +3130,9 @@ impl ChatService {
             if !wrong {
                 continue;
             }
+            // A question about sensitive text can be open with no turn
+            // running, such as at the handover card.
+            let turn = session.state.lock().await.edit_turn.is_some();
             let session = Arc::clone(&session);
             let _ = self
                 .store
@@ -3143,7 +3146,7 @@ impl ChatService {
                     let asked = lock(&session.live).asks_the_user();
                     let status = match record.status {
                         ChatStatus::Running if card => ChatStatus::NeedsYou,
-                        ChatStatus::NeedsYou if !card && !asked => ChatStatus::Running,
+                        ChatStatus::NeedsYou if !card && !asked && turn => ChatStatus::Running,
                         _ => return Ok(()),
                     };
                     chats::set_status(ctx, chat, status, None)?;

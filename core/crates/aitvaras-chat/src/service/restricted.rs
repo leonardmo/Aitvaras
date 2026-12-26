@@ -158,7 +158,7 @@ impl ChatService {
         // keep the text if that changed again. Its next turn starts it anew.
         let session = lock(&self.sessions).get(&record.id).cloned();
         if local == Some(true)
-            && record.status == ChatStatus::Running
+            && record.status.is_active()
             && session.is_some_and(|session| {
                 session.agent().is_some() && !session.launched_local.load(Ordering::SeqCst)
             })
@@ -279,7 +279,7 @@ impl ChatService {
 
     /// The user lifts the restriction, after the app warned them. Between
     /// turns only, so nothing of a running one is half way out.
-    pub async fn lift_restriction(&self, chat: ChatId) -> Result<(), ChatError> {
+    pub async fn lift_restriction(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
         let (_session, _sending) = self.locked_session(chat).await?;
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
@@ -291,7 +291,10 @@ impl ChatService {
         self.store
             .write(move |ctx| restricted::lift(ctx, chat))
             .await?;
-        lock(&self.local_waits).remove(&chat);
+        // What waited for a local model goes on.
+        if lock(&self.local_waits).remove(&chat).is_some() {
+            self.kick_queue(chat);
+        }
         Ok(())
     }
 

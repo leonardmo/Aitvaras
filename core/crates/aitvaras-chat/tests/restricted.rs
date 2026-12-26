@@ -449,6 +449,12 @@ async fn an_agent_from_before_its_model_counted_takes_nothing_in() {
     wait_sent(&agent, 1).await;
     let takes = async || s.service.takes_restricted(chat).await.unwrap();
     assert_eq!(takes().await, Access::NotAllowed);
+    // Nor while the turn waits for the user.
+    s.store
+        .write(move |ctx| chats::set_status(ctx, chat, ChatStatus::NeedsYou, None))
+        .await
+        .unwrap();
+    assert_eq!(takes().await, Access::NotAllowed);
     end(&s, chat, &agent).await;
     assert_eq!(takes().await, Access::Open);
 }
@@ -751,4 +757,41 @@ async fn a_lifted_chat_goes_to_a_cloud_model_again() {
     s.service.lift_restriction(chat).await.unwrap();
     assert!(!s.chat(chat).mark.restricted);
     s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+}
+
+/// A message waits for a local model that is gone. Lifting the mark lets it
+/// go on by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn lifting_the_mark_lets_a_waiting_message_go_on() {
+    let (s, fake, chat, agent) = local_chat().await;
+    s.service.send(chat, "look again").await.unwrap();
+    wait_sent(&agent, 2).await;
+    s.service.send(chat, "and the second page?").await.unwrap();
+    restrict(&s, chat).await;
+    fake.counts_local.store(false, Ordering::SeqCst);
+    agent.end_turn();
+    s.wait_until("the notice", |s| {
+        let rows = format!("{:?}", s.rows(chat));
+        rows.contains(restricted::NEEDS_LOCAL).then_some(())
+    })
+    .await;
+    assert_eq!(s.queue(chat).len(), 1);
+    s.service.lift_restriction(chat).await.unwrap();
+    s.wait_until("the queue", |s| s.queue(chat).is_empty().then_some(()))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moving_chat_keeps_its_mark() {
+    let (s, _fake, chat, _agent) = local_chat().await;
+    restrict(&s, chat).await;
+    s.store
+        .write(move |ctx| chats::set_status(ctx, chat, ChatStatus::Moving, None))
+        .await
+        .unwrap();
+    assert!(matches!(
+        s.service.lift_restriction(chat).await,
+        Err(ChatError::Moving)
+    ));
+    assert!(s.chat(chat).mark.restricted);
 }

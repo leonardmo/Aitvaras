@@ -1178,7 +1178,6 @@ pub(crate) fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aitvaras_model::ProjectId;
 
     /// The reviewer must never see files in the project (D33, D19). Its
     /// prompt goes through the agent's ordinary input, where `@secret.txt`
@@ -1462,7 +1461,7 @@ mod tests {
             account: None,
             edit_hook: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
-            project: ProjectId::GENERAL,
+            project: aitvaras_model::ProjectId::GENERAL,
             state: state.1,
             title_input: None,
             hosts: vec!["files.example.org".into()],

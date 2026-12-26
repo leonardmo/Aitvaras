@@ -3300,19 +3300,20 @@ async fn a_similar_sensitive_memory_restricts_the_chat() {
 /// was in it, so what it saves is sensitive.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_an_agent_of_a_missing_chat_saves_is_sensitive() {
-    let (s, _user, _) = sensitive_setup(None).await;
-    let agent = memory_chat(&s, n(1), s.project, Mode::Auto).await;
-    s.store
-        .write(|ctx| aitvaras_store::mirrors::delete_own(ctx, n(1)))
-        .await
-        .unwrap();
-    asks(
-        &agent,
-        SAVE,
-        json!({"title": "Late", "text": "Last words."}),
-    )
-    .await;
-    assert!(is_sensitive(&s, "Late"));
+    for reach in [CLOUD, LOCAL] {
+        let (s, _user, _) = sensitive_setup(None).await;
+        let agent = memory_chat_on(&s, n(1), s.project, Mode::Auto, reach).await;
+        s.store
+            .write(|ctx| aitvaras_store::mirrors::delete_own(ctx, n(1)))
+            .await
+            .unwrap();
+        // Its mark can't be stored, so it gets no sensitive one either.
+        let found = asks(&agent, FIND, json!({"query": "pollen"})).await;
+        assert!(!found.contains("birch"), "{found}");
+        let late = json!({"title": "Late", "text": "Last words."});
+        asks(&agent, SAVE, late).await;
+        assert!(is_sensitive(&s, "Late"));
+    }
 }
 
 #[tokio::test]

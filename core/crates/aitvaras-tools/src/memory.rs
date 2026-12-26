@@ -334,10 +334,14 @@ impl Caller {
     /// Restricts the chat after its agent wrote a sensitive memory: what it
     /// says is in the chat. An agent on a cloud model has sent it out already.
     fn wrote_sensitive(&self, ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
-        if self.reach.local {
-            restricted::restrict(ctx, self.id)?;
+        if !self.reach.local {
+            return Ok(());
         }
-        Ok(())
+        match restricted::restrict(ctx, self.id) {
+            // The chat is gone, and its text with it.
+            Err(StoreError::NotFound(_)) => Ok(()),
+            other => other,
+        }
     }
 }
 

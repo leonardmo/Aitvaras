@@ -765,7 +765,7 @@ impl Core {
             json!({"chat":chat,"message":message}),
             None,
             peer,
-            Some((chat, message)),
+            Some((chat, Some(message))),
         )
         .await
     }
