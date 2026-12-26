@@ -100,7 +100,7 @@ class StayConnected : Service() {
         val channel = NotificationChannel(CHANNEL, "Connection", NotificationManager.IMPORTANCE_LOW)
         channel.setShowBadge(false)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_mono)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Staying connected").setContentText("So a chat can tell you when it needs you.")
             .setContentIntent(PendingIntent.getActivity(this, ID, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true).build()

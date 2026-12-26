@@ -68,7 +68,7 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         )
     }
 
-    private fun builder(channel: String) = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_launcher_mono)
+    private fun builder(channel: String) = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_notification)
 
     companion object {
         const val DEVICE = "device"

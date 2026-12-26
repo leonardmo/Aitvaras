@@ -58,6 +58,7 @@ import app.aitvaras.android.ui.EmptyState
 import app.aitvaras.android.ui.GlassButton
 import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.MotionScale
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
@@ -189,19 +190,30 @@ val DeviceRow.status: String
         DeviceLink.UPDATE_NEEDED -> "Needs an update"
     }
 
+/**
+ * What to do about a device that syncs through a server but can't be reached from here. It may only be asleep: the
+ * phone can't tell that from a network that keeps the two apart.
+ */
+val DeviceRow.outOfReach: String?
+    get() = if (syncsThrough == null) null else
+        "It's off or asleep, or this phone can't reach it. For a Mac that's awake, put both on the same network or VPN. Then check on the Mac, in Settings on its own page, that this phone may use it and that it's reachable on that network. Phones can't be used from here."
+
 /** What does something on a phone. The updater, the Mac's backdrop and its shortcuts don't. */
 fun SettingRow.isForPhone() = id !in setOf(
     "device.updates.check", "device.updates.automatic", "device.updates.keepVersion", "device.notifications.sound",
     // The backdrop has its own swatches.
-    Backdrop.SETTING, "appearance.backdropColors", "appearance.alwaysAnimate", "appearance.chatTextSize",
+    Backdrop.SETTING, "appearance.backdropColors", "appearance.chatTextSize",
 ) && when (control) {
     is SettingControl.Toggle, is SettingControl.Choice, is SettingControl.Text -> true
     is SettingControl.ColorPair, is SettingControl.Addresses, is SettingControl.Port, is SettingControl.Action -> false
 }
 
+/** The core names the Mac's setting; Android calls it something else. */
+private fun SettingRow.onPhone() = if (id == MotionScale.SETTING) copy(name = "Always play animations", hint = "Also when Android is set to remove animations") else this
+
 @Composable
 private fun RegistryPage(session: Session, title: String, pages: List<SettingsPage>, back: () -> Unit, more: LazyListScope.() -> Unit = {}) {
-    val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }
+    val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
     SubPage(title, back) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
         registry(rows) { row, json -> session.set(row, json) }
@@ -312,6 +324,9 @@ private fun DeviceState(device: PairedDevice) = Column(
 ) {
     Tile(device.row.symbol, Modifier.padding(bottom = T.Space.sm), device.isOnline, 76.dp, 32.dp, raised = true)
     Text(device.row.status, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold), textAlign = TextAlign.Center)
+    device.row.outOfReach?.let {
+        Text(it, Modifier.padding(horizontal = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center)
+    }
     val more = listOfNotNull(device.running, device.row.appVersion?.let { "version $it" }).joinToString(", ").replaceFirstChar { it.uppercase() }
     if (more.isNotEmpty()) Text(more, color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center)
 }

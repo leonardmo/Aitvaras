@@ -51,6 +51,7 @@ import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.age
 import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.chats.icon
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.group
 import app.aitvaras.android.ui.horizontal
@@ -236,7 +237,7 @@ private fun MemorySheet(session: Session, memory: MemoryRow?, close: () -> Unit)
 
     if (choosing) {
         SheetGroupTitle("Used in", first = true)
-        val projects = session.projects.rows.filterNot { it.isGeneral }.map { Option<String?>(it.id, it.name, symbol = R.drawable.sym_folder) }
+        val projects = session.projects.rows.filterNot { it.isGeneral }.map { Option<String?>(it.id, it.name, symbol = it.icon.drawable) }
         OptionList(listOf(Option<String?>(null, "Everywhere", symbol = R.drawable.sym_language)) + projects, project) {
             project = it
             choosing = false

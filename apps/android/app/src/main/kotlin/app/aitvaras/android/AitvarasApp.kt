@@ -23,6 +23,7 @@ import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.words
+import app.aitvaras.android.ui.MotionScale
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,8 @@ class AitvarasApp : Application() {
             val setting = session?.settings?.rows?.firstOrNull { it.id == "appearance.mode" } ?: return Look.of(remembered.getString(LOOK, null))
             return Look.of(SettingValues.string(setting.valueJson))
         }
+    /** How long animations take; one for the process, because it listens to Android's setting. */
+    val motion by lazy { MotionScale(this) { session?.settings?.rows.orEmpty() } }
     private val remembered by lazy { getSharedPreferences("look", MODE_PRIVATE) }
 
     override fun onCreate() {
