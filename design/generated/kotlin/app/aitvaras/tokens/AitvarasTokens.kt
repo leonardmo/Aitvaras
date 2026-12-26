@@ -172,6 +172,16 @@ object AitvarasTokens {
         val lg = 16.dp
         /** Capsules: chips, gauges, Send, state dots. */
         val full = 999.dp
+        /** Phones: buttons, choices, command boxes and other wells. Rounder because a button is 48 dp high there, not 28 pt. */
+        val smTouch = 14.dp
+        /** Phones: cards, message bubbles, the groups in Settings, the working pill. Rounder because they stand 12 to 20 dp from a screen with round corners. */
+        val lgTouch = 20.dp
+        /** Phones: the 40 dp icon tile that leads a card. */
+        val tileTouch = 12.dp
+        /** Phones: a bottom sheet, 8 dp from the edges, so its corners follow the screen's. */
+        val sheetTouch = 36.dp
+        /** Phones: a dialog, as in Android's own. */
+        val dialogTouch = 28.dp
     }
     object Space {
         val xxs = 2.dp
@@ -197,6 +207,12 @@ object AitvarasTokens {
         val badgeSm = 7.dp
         /** Every mark in the activity step list (done, running, failed, pending) has this size. */
         val stepMark = 12.dp
+        /** Every state dot on phones, chat glyphs included. */
+        val badgeTouch = 11.dp
+        /** Phones: the state dot on the 76 dp tile that heads a device's page. */
+        val badgeLargeTouch = 16.dp
+        /** Every mark in the activity step list on phones. */
+        val stepMarkTouch = 16.dp
     }
     object Control {
         val heightSm = 22.dp

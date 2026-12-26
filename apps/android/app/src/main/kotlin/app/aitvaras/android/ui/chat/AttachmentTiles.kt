@@ -143,7 +143,7 @@ fun AttachButton(session: Session, attachments: Attachments) {
 internal fun AttachBody(photos: () -> Unit, camera: () -> Unit, files: () -> Unit) =
     Row(Modifier.padding(top = 6.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
         for ((symbol, name, pick) in listOf(Triple(R.drawable.sym_image, "Photos", photos), Triple(R.drawable.sym_photo_camera, "Camera", camera), Triple(R.drawable.sym_description, "Files", files))) Column(
-            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(T.Color.Surface.cardWell()).clickable(role = Role.Button, onClick = pick).heightIn(min = 104.dp)
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(T.Radius.sheetTouch - 14.dp)).background(T.Color.Surface.cardWell()).clickable(role = Role.Button, onClick = pick).heightIn(min = 104.dp)
                 .padding(T.Space.sm),
             Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
         ) {

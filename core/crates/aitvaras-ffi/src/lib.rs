@@ -268,6 +268,18 @@ impl AitvarasCore {
         ScreenSubscription::new(self.core.subscribe_permissions(listener), &self.runtime)
     }
 
+    /// Lets chats on Pi run one exact command in the project's folder on this
+    /// device. The error says why a command can't be on the list.
+    pub async fn allow_command(
+        &self,
+        project_id: String,
+        command: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.allow_command(&project_id, &command).await })
+            .await
+    }
+
     /// Removes one "Always allow" (a row's id); the tool asks again.
     pub async fn remove_grant(&self, grant_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
@@ -612,11 +624,26 @@ impl AitvarasCore {
             .await
     }
 
-    /// Sets the chat's mode (Ask, Auto, Full access); it applies from the
-    /// next turn, and new chats in its project start in it.
+    /// Sets the chat's mode (Ask, Auto, Full access); it counts from the
+    /// agent's next call, and new chats in its project start in it.
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.set_chat_mode(&chat_id, mode).await })
+            .await
+    }
+
+    /// Full access in the chat for the usual time, or (`open`) until the
+    /// user turns it off.
+    pub async fn set_full_access(&self, chat_id: String, open: bool) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_full_access(&chat_id, open).await })
+            .await
+    }
+
+    /// End Now: the chat goes back to the mode it had before Full access.
+    pub async fn end_full_access(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.end_full_access(&chat_id).await })
             .await
     }
 
@@ -1273,6 +1300,7 @@ impl AitvarasCore {
 
     /// The user chose `value` for a chat in the project (agent, model, effort
     /// or mode) that runs on another device; new chats here start with it.
+    /// An empty mode forgets a Full access remembered there.
     pub async fn remember_chat_choice(
         &self,
         project_id: String,
@@ -1807,6 +1835,20 @@ impl RemoteCore {
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_mode(&chat_id, mode).await })
+            .await
+    }
+
+    /// Full access there, for the usual time or until the user turns it off.
+    pub async fn set_full_access(&self, chat_id: String, open: bool) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_full_access(&chat_id, open).await })
+            .await
+    }
+
+    /// End Now, on the device that runs the chat.
+    pub async fn end_full_access(&self, chat_id: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.end_full_access(&chat_id).await })
             .await
     }
 

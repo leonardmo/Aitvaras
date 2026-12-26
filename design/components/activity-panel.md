@@ -290,7 +290,7 @@ on screen, so the button stays under the pointer; pressing it again hides them.
 They are closed at first and open for one turn at a time by the user only.
 Find opens the one row it looks at.
 
-Android still shows a history list inside the panel instead.
+Android still shows a history list inside the panel instead (#503).
 
 ## Service and MCP icons
 

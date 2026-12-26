@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
@@ -51,7 +52,7 @@ import app.aitvaras.android.ui.chat.hint
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.tokens.AitvarasTokens as T
 
-private val GROUP_RADIUS = 20.dp
+private val GROUP_RADIUS = T.Radius.lgTouch
 
 @Composable
 fun GroupTitle(text: String, modifier: Modifier = Modifier) = Text(
@@ -142,7 +143,9 @@ private fun Modifier.slice(index: Int, count: Int): Modifier {
 @Composable
 fun ListRow(
     label: String, hint: String = "", modifier: Modifier = Modifier, @DrawableRes symbol: Int? = null, online: Boolean = false, onClick: (() -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null, below: (@Composable () -> Unit)? = null, lead: (@Composable () -> Unit)? = null, trailing: @Composable () -> Unit = {},
+    onLongClick: (() -> Unit)? = null, below: (@Composable () -> Unit)? = null, lead: (@Composable () -> Unit)? = null,
+    /** A command, which has to read exactly as it is. */
+    mono: Boolean = false, trailing: @Composable () -> Unit = {},
 ) = Row(
     modifier.fillMaxWidth().then(
         when {
@@ -155,7 +158,7 @@ fun ListRow(
 ) {
     if (lead != null) lead() else if (symbol != null) Tile(symbol, online = online)
     Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
-        Text(label, color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        Text(label, color = T.Color.Text.primary(), style = TypeRole.Body.style().let { if (mono) it.copy(fontFamily = FontFamily.Monospace) else it })
         if (hint.isNotEmpty()) Text(hint, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         below?.invoke()
     }

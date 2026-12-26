@@ -516,6 +516,7 @@ impl Core {
             tool: definition.name.clone(),
             input: json!({"message":offer.id}),
             project: Some(offer.project),
+            chat_mode: false,
             mode: Mode::Ask,
             provenance: Provenance {
                 chat: Some(offer.target),

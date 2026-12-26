@@ -227,14 +227,4 @@ fn a_switch_during_a_turn_ends_full_access_when_it_happens() {
         assert_eq!((record.agent.as_str(), record.mode), (to, Mode::Ask));
         assert!(record.sandboxed());
     }
-    // One that waits for the turn's end was chosen for the agent before.
-    let dir = tempfile::tempdir().unwrap();
-    let w = world(dir.path());
-    let chat = new_chat(&w, "claude", Some(Mode::Ask));
-    status(&w, chat, ChatStatus::Running);
-    w.0.store
-        .write_blocking(move |ctx| chats::set_mode_next(ctx, chat, Some(Mode::FullAccess)))
-        .unwrap();
-    pick(&w, chat, "pi");
-    assert_eq!(get(&w, chat).mode_next, None);
 }

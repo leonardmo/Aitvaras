@@ -37,8 +37,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -113,11 +115,11 @@ fun AskCard(
     }
 }
 
-private val CARD = 20.dp
+private val CARD = T.Radius.lgTouch
 
 @Composable
 private fun CardTile(@DrawableRes symbol: Int, tone: CardTone) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(T.Radius.tileTouch)
     val gloss = T.Color.Surface.gloss()
     val ground = when (tone) {
         CardTone.NeedsYou -> Modifier.background(T.Gradient.needsYou().diagonal())
@@ -174,7 +176,7 @@ private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolea
 /** The exact request: the command in a terminal, the rest in a well, what makes it risky at the edges. */
 @Composable
 fun RequestBody(request: RequestContent) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch))) {
         request.stopped?.let { RiskLine(R.drawable.sym_visibility, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
         request.unreviewed?.let { NoteLine(R.drawable.sym_visibility, it) }
         val terminal = request.command != null
@@ -194,6 +196,16 @@ fun RequestBody(request: RequestContent) {
             val text = request.warnings.joinToString(", ")
             RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text")
         }
+        request.alwaysCommand?.let {
+            NoteLine(
+                R.drawable.sym_checklist,
+                buildAnnotatedString {
+                    append("Always allow stores exactly this, for this project's folder:\n")
+                    withStyle(SpanStyle(color = T.Color.Text.primary(), fontFamily = FontFamily.Monospace)) { append(it) }
+                    append("\n${RequestContent.LIST_NOTE}")
+                },
+            )
+        }
     }
 }
 
@@ -211,7 +223,10 @@ fun command(line: String) = buildAnnotatedString {
 }
 
 @Composable
-private fun NoteLine(@DrawableRes symbol: Int, text: String) {
+private fun NoteLine(@DrawableRes symbol: Int, text: String) = NoteLine(symbol, AnnotatedString(text))
+
+@Composable
+private fun NoteLine(@DrawableRes symbol: Int, text: AnnotatedString) {
     Row(
         Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()).padding(horizontal = T.Space.md, vertical = T.Space.sm)
             .semantics(mergeDescendants = true) {},
@@ -281,7 +296,7 @@ private fun Option(option: QuestionOptionView, question: QuestionView, inputs: C
 
 @Composable
 private fun Modifier.well(on: Boolean): Modifier {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(T.Radius.smTouch)
     return fillMaxWidth().clip(shape).background(if (on) T.Color.Surface.selection() else T.Color.Surface.cardWell())
         .then(if (on) Modifier.border(1.5.dp, T.Color.Line.focus(), shape) else Modifier)
         .heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 14.dp, vertical = T.Space.xs)

@@ -30,34 +30,52 @@ expression: snapshot(&run)
       "text": "Run this with the Bash tool: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
     },
     {
-      "call": "toolu_000000000000000000000009",
+      "call": "toolu_000000000000000000000010",
       "event": "tool_started",
       "input": {
         "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
-        "description": "Print three ticks with 2-second pauses"
+        "description": "Print three ticks with two-second pauses"
       },
       "name": "Bash"
+    },
+    {
+      "call": "toolu_000000000000000000000010",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000026",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
+            "description": "Print three ticks with two-second pauses"
+          },
+          "tool": "Bash"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000026"
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
           "length": 18000,
-          "resets_at": 1796576400,
-          "used_percent": 30
+          "resets_at": 1798240200,
+          "used_percent": 2
         },
         "weekly": {
           "length": 604800,
-          "resets_at": 1796846400,
-          "used_percent": 40
+          "resets_at": 1798660800,
+          "used_percent": 44
         }
       },
       "rejected": false,
-      "resets_at": 1796576400,
+      "resets_at": 1798240200,
       "window": "five_hour"
     },
     {
-      "call": "toolu_000000000000000000000009",
+      "call": "toolu_000000000000000000000010",
       "event": "tool_finished",
       "output": "tick 1\ntick 2\ntick 3",
       "status": "succeeded"
@@ -70,23 +88,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000037",
+      "item": "00000000-0000-4000-8000-000000000040",
       "role": "assistant",
       "text": "Done."
     },
     {
-      "cache_read_tokens": 33066,
-      "cache_write_tokens": 11000,
-      "context_tokens": 22114,
+      "cache_read_tokens": 33065,
+      "cache_write_tokens": 10864,
+      "context_tokens": 22045,
       "context_window": 1000000,
-      "cost_usd": 0.0025860600000000003,
+      "cost_usd": 0.00255835,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 110
+      "output_tokens": 109
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000037",
+      "fork_point": "00000000-0000-4000-8000-000000000040",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -102,10 +120,10 @@ expression: snapshot(&run)
       "text": "Run this with the Bash tool: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
     },
     {
-      "call": "toolu_000000000000000000000009",
+      "call": "toolu_000000000000000000000010",
       "input": {
         "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
-        "description": "Print three ticks with 2-second pauses"
+        "description": "Print three ticks with two-second pauses"
       },
       "name": "Bash",
       "output": "tick 1\ntick 2\ntick 3",
@@ -113,8 +131,23 @@ expression: snapshot(&run)
       "state": "succeeded"
     },
     {
+      "answered": true,
+      "call": "toolu_000000000000000000000010",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
+            "description": "Print three ticks with two-second pauses"
+          },
+          "tool": "Bash"
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000026",
+      "row": "card"
+    },
+    {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000037",
+      "item": "00000000-0000-4000-8000-000000000040",
       "row": "assistant",
       "text": "Done."
     }

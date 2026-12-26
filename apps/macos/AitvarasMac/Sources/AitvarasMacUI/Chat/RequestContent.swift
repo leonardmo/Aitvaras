@@ -24,6 +24,16 @@ struct RequestContent: Equatable {
     /// What the button that remembers the answer says. For a command with
     /// hosts of its own it opens the hosts, and later commands still ask.
     var always = "Always allow in this project"
+    /// The one command it would store instead, exactly as it is stored
+    /// (#543). The card shows it whole.
+    var alwaysCommand: String?
+
+    /// What the list can't promise; Settings says it too.
+    static let listNote =
+        "It can still do anything the sandbox allows: the agent can change the files it runs."
+
+    /// The longest command a button names itself.
+    static let longestOnButton = 32
 
     var risky: Bool { alwaysRisky || !warnings.isEmpty || stopped != nil }
 
@@ -33,6 +43,16 @@ struct RequestContent: Equatable {
         var content = self
         content.stopped = reason.map(Self.visible).flatMap { $0.isEmpty ? nil : $0 }
         content.unreviewed = unreviewed.map(Self.visible).flatMap { $0.isEmpty ? nil : $0 }
+        return content
+    }
+
+    /// The same request, whose "Always allow" stores only `command`.
+    func allowing(_ command: String?) -> RequestContent {
+        guard let command else { return self }
+        var content = self
+        let shown = Self.visible(command)
+        content.alwaysCommand = shown
+        content.always = shown.count > Self.longestOnButton ? "Always allow this command" : "Always allow \(shown)"
         return content
     }
 

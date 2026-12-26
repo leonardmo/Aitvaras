@@ -549,6 +549,7 @@ async fn the_push_tool_pushes_only_the_chats_own_branch() {
             trigger: Trigger::User,
             ..Provenance::default()
         },
+        chat_mode: false,
         mode: Mode::Auto,
     };
     let engine = Arc::clone(&s.engine);

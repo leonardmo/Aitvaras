@@ -301,6 +301,7 @@ impl Core {
             tool: tool.definition.name.clone(),
             input,
             project: Some(project),
+            chat_mode: false,
             mode: Mode::Ask,
             provenance: Provenance {
                 chat: Some(caller),

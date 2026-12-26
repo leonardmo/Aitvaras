@@ -8728,6 +8728,12 @@ data class ApprovalCardView (
      */
     var `canAllowForProject`: kotlin.Boolean
     , 
+    /**
+     * The one command "Always allow" would store, exactly as it is stored
+     * (#543); `None` where it would allow the whole tool.
+     */
+    var `alwaysCommand`: kotlin.String? = null 
+    , 
     var `conversation`: kotlin.Boolean = false 
     , 
     /**
@@ -8780,6 +8786,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterSequenceString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -8797,6 +8804,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterSequenceString.allocationSize(value.`warnings`) +
             FfiConverterOptionalString.allocationSize(value.`projectName`) +
             FfiConverterBoolean.allocationSize(value.`canAllowForProject`) +
+            FfiConverterOptionalString.allocationSize(value.`alwaysCommand`) +
             FfiConverterBoolean.allocationSize(value.`conversation`) +
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
@@ -8813,6 +8821,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterSequenceString.write(value.`warnings`, buf)
             FfiConverterOptionalString.write(value.`projectName`, buf)
             FfiConverterBoolean.write(value.`canAllowForProject`, buf)
+            FfiConverterOptionalString.write(value.`alwaysCommand`, buf)
             FfiConverterBoolean.write(value.`conversation`, buf)
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
@@ -9535,10 +9544,17 @@ data class ChatSummary (
     var `mode`: ChatMode
     , 
     /**
-     * The agent runs inside Aitvaras's sandbox. False only in Full access
-     * in a chat the user started; the chat header says so (D31).
+     * The agent runs inside Aitvaras's sandbox now. False only in Full
+     * access in a chat the user started, and until the end of a turn that
+     * began in it; the chat header says so (D31).
      */
     var `sandboxed`: kotlin.Boolean
+    , 
+    /**
+     * Where the next turn runs, when that differs from the running one:
+     * the sandbox changes only between turns (D14).
+     */
+    var `sandboxNext`: kotlin.Boolean? = null 
     , 
     /**
      * The chat this one continues (Continue from mirror, D11).
@@ -9574,14 +9590,15 @@ data class ChatSummary (
     var `effort`: kotlin.String = "" 
     , 
     /**
-     * When Full access ends (unix ms), in a chat in Full access.
+     * When Full access ends (unix ms), in a chat in Full access with a
+     * time limit.
      */
     var `fullAccessEndsMs`: kotlin.ULong? = null 
     , 
     /**
-     * A mode chosen during the running turn, which applies when it ends.
+     * The chat is in Full access until the user turns it off.
      */
-    var `pendingMode`: ChatMode? = null 
+    var `fullAccessOpen`: kotlin.Boolean = false 
     , 
     /**
      * A configuration proposal waits for the user, whatever the chat's
@@ -9623,6 +9640,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterULong.read(buf),
             FfiConverterTypeChatMode.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalTypeChatLink.read(buf),
             FfiConverterSequenceTypeChatLink.read(buf),
             FfiConverterOptionalTypeChatWorktree.read(buf),
@@ -9630,7 +9648,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalULong.read(buf),
-            FfiConverterOptionalTypeChatMode.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeStuckKind.read(buf),
         )
@@ -9650,6 +9668,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterULong.allocationSize(value.`updatedMs`) +
             FfiConverterTypeChatMode.allocationSize(value.`mode`) +
             FfiConverterBoolean.allocationSize(value.`sandboxed`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`sandboxNext`) +
             FfiConverterOptionalTypeChatLink.allocationSize(value.`continuedFrom`) +
             FfiConverterSequenceTypeChatLink.allocationSize(value.`continuedAs`) +
             FfiConverterOptionalTypeChatWorktree.allocationSize(value.`worktree`) +
@@ -9657,7 +9676,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.allocationSize(value.`model`) +
             FfiConverterString.allocationSize(value.`effort`) +
             FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`) +
-            FfiConverterOptionalTypeChatMode.allocationSize(value.`pendingMode`) +
+            FfiConverterBoolean.allocationSize(value.`fullAccessOpen`) +
             FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
             FfiConverterOptionalTypeStuckKind.allocationSize(value.`stuck`)
     )
@@ -9676,6 +9695,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterULong.write(value.`updatedMs`, buf)
             FfiConverterTypeChatMode.write(value.`mode`, buf)
             FfiConverterBoolean.write(value.`sandboxed`, buf)
+            FfiConverterOptionalBoolean.write(value.`sandboxNext`, buf)
             FfiConverterOptionalTypeChatLink.write(value.`continuedFrom`, buf)
             FfiConverterSequenceTypeChatLink.write(value.`continuedAs`, buf)
             FfiConverterOptionalTypeChatWorktree.write(value.`worktree`, buf)
@@ -9683,7 +9703,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterString.write(value.`model`, buf)
             FfiConverterString.write(value.`effort`, buf)
             FfiConverterOptionalULong.write(value.`fullAccessEndsMs`, buf)
-            FfiConverterOptionalTypeChatMode.write(value.`pendingMode`, buf)
+            FfiConverterBoolean.write(value.`fullAccessOpen`, buf)
             FfiConverterBoolean.write(value.`proposalWaits`, buf)
             FfiConverterOptionalTypeStuckKind.write(value.`stuck`, buf)
     }
@@ -10342,9 +10362,16 @@ data class GrantRow (
     var `projectName`: kotlin.String
     , 
     /**
-     * The tool as agents call it (`claude.Bash`, `notes.create`).
+     * The tool as agents call it (`claude.Bash`, `notes.create`), or the
+     * one command allowed, exactly as it is stored.
      */
     var `tool`: kotlin.String
+    , 
+    /**
+     * For one command (#543): the project folder it is allowed in, for
+     * chats on Pi.
+     */
+    var `folder`: kotlin.String? = null 
     
 ){
     
@@ -10365,6 +10392,7 @@ public object FfiConverterTypeGrantRow: FfiConverterRustBuffer<GrantRow> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -10372,7 +10400,8 @@ public object FfiConverterTypeGrantRow: FfiConverterRustBuffer<GrantRow> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`projectId`) +
             FfiConverterString.allocationSize(value.`projectName`) +
-            FfiConverterString.allocationSize(value.`tool`)
+            FfiConverterString.allocationSize(value.`tool`) +
+            FfiConverterOptionalString.allocationSize(value.`folder`)
     )
 
     override fun write(value: GrantRow, buf: ByteBuffer) {
@@ -10380,6 +10409,7 @@ public object FfiConverterTypeGrantRow: FfiConverterRustBuffer<GrantRow> {
             FfiConverterString.write(value.`projectId`, buf)
             FfiConverterString.write(value.`projectName`, buf)
             FfiConverterString.write(value.`tool`, buf)
+            FfiConverterOptionalString.write(value.`folder`, buf)
     }
 }
 
@@ -12587,6 +12617,12 @@ data class ProjectRow (
      * The user chose the icon; otherwise Aitvaras picked it.
      */
     var `glyphChosen`: kotlin.Boolean = false 
+    , 
+    /**
+     * How long Full access lasts when the user picks it with a limit, from
+     * the settings of the device that has the row. Absent on older peers.
+     */
+    var `fullAccessMinutes`: kotlin.UInt? = null 
     
 ){
     
@@ -12615,6 +12651,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUInt.read(buf),
         )
     }
 
@@ -12630,7 +12667,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterString.allocationSize(value.`instructions`) +
             FfiConverterSequenceTypeProjectLink.allocationSize(value.`links`) +
             FfiConverterString.allocationSize(value.`glyph`) +
-            FfiConverterBoolean.allocationSize(value.`glyphChosen`)
+            FfiConverterBoolean.allocationSize(value.`glyphChosen`) +
+            FfiConverterOptionalUInt.allocationSize(value.`fullAccessMinutes`)
     )
 
     override fun write(value: ProjectRow, buf: ByteBuffer) {
@@ -12646,6 +12684,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterSequenceTypeProjectLink.write(value.`links`, buf)
             FfiConverterString.write(value.`glyph`, buf)
             FfiConverterBoolean.write(value.`glyphChosen`, buf)
+            FfiConverterOptionalUInt.write(value.`fullAccessMinutes`, buf)
     }
 }
 
@@ -20534,6 +20573,10 @@ sealed class TranscriptItem {
          * Whether "Always allow in this project" can be offered.
          */
         val `canAllowForProject`: kotlin.Boolean, 
+        /**
+         * The one command it would store instead, exactly as it is stored.
+         */
+        val `alwaysCommand`: kotlin.String? = null , 
         val `answered`: kotlin.Boolean, 
         /**
          * Whether its buttons work now.
@@ -20676,6 +20719,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterString.read(buf),
                 FfiConverterSequenceString.read(buf),
                 FfiConverterBoolean.read(buf),
+                FfiConverterOptionalString.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterOptionalTypeReviewingView.read(buf),
@@ -20773,6 +20817,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterString.allocationSize(value.`detail`)
                 + FfiConverterSequenceString.allocationSize(value.`warnings`)
                 + FfiConverterBoolean.allocationSize(value.`canAllowForProject`)
+                + FfiConverterOptionalString.allocationSize(value.`alwaysCommand`)
                 + FfiConverterBoolean.allocationSize(value.`answered`)
                 + FfiConverterBoolean.allocationSize(value.`actionable`)
                 + FfiConverterOptionalTypeReviewingView.allocationSize(value.`reviewing`)
@@ -20874,6 +20919,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterString.write(value.`detail`, buf)
                 FfiConverterSequenceString.write(value.`warnings`, buf)
                 FfiConverterBoolean.write(value.`canAllowForProject`, buf)
+                FfiConverterOptionalString.write(value.`alwaysCommand`, buf)
                 FfiConverterBoolean.write(value.`answered`, buf)
                 FfiConverterBoolean.write(value.`actionable`, buf)
                 FfiConverterOptionalTypeReviewingView.write(value.`reviewing`, buf)

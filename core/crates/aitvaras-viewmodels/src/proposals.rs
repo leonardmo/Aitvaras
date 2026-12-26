@@ -1,6 +1,11 @@
 //! Agent-facing configuration tools and the separate user decision action.
 
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use aitvaras_model::StoredMark;
 use aitvaras_model::settings::{REGISTRY, SettingKind, ValueType};
@@ -27,14 +32,17 @@ use crate::CoreError;
 pub(crate) struct ConfigurationTool {
     store: Store,
     secrets: Arc<dyn McpSecrets>,
+    /// Where General's chats work ([`crate::permissions::entry`]).
+    workspace: PathBuf,
     submit: bool,
 }
 
 impl ConfigurationTool {
-    pub(crate) fn all(store: &Store, secrets: &Arc<dyn McpSecrets>) -> [Self; 2] {
+    pub(crate) fn all(store: &Store, secrets: &Arc<dyn McpSecrets>, workspace: &Path) -> [Self; 2] {
         [false, true].map(|submit| Self {
             store: store.clone(),
             secrets: secrets.clone(),
+            workspace: workspace.to_owned(),
             submit,
         })
     }
@@ -75,6 +83,7 @@ impl AitvarasTool for ConfigurationTool {
             project,
             provenance,
             secrets: self.secrets.clone(),
+            workspace: self.workspace.clone(),
             submit: self.submit,
         }))
     }
@@ -107,6 +116,9 @@ fn proposal_schema() -> Value {
     let link_project = json!({"type": "object", "required": ["kind", "project", "reads"], "additionalProperties": false,
                  "description": "Ask to let chats of one project read another project's files. Use the current project's ID and one from aitvaras_find_projects. Go on without it if the user doesn't answer.",
                  "properties": {"kind": {"const": "link_project"}, "project": {"type": "string"}, "reads": {"type": "string"}}});
+    let allow_command = json!({"type": "object", "required": ["kind", "project", "command"], "additionalProperties": false,
+                 "description": "Ask to let chats on Pi run one exact command in the current project's folder without asking each time, such as a test run. One program with its arguments: no pipes, redirects, variables or globs.",
+                 "properties": {"kind": {"const": "allow_command"}, "project": {"type": "string"}, "command": {"type": "string"}}});
     let start_chat = json!({"type": "object", "required": ["kind", "project", "message"], "additionalProperties": false,
                  "description": "Propose to continue in a new chat of another project. The user reads the whole message first, so make it complete on its own.",
                  "properties": {"kind": {"const": "start_chat"}, "project": {"type": "string"}, "message": {"type": "string", "maxLength": 8192}}});
@@ -149,6 +161,7 @@ fn proposal_schema() -> Value {
                 {"type": "object", "required": ["kind", "project", "name"], "additionalProperties": false,
                  "properties": {"kind": {"const": "rename_project"}, "project": {"type": "string"}, "name": {"type": "string"}}},
                 link_project,
+                allow_command,
                 start_chat,
                 add_model_server,
                 remove_model_server,
@@ -173,6 +186,7 @@ struct ConfigurationCall {
     project: ProjectId,
     provenance: Provenance,
     secrets: Arc<dyn McpSecrets>,
+    workspace: PathBuf,
     submit: bool,
 }
 
@@ -207,7 +221,7 @@ impl Tool for ConfigurationCall {
             if input.to_string().len() > 16_384 {
                 return Err(ToolError::InvalidInput("The proposal is too large.".into()));
             }
-            let request: Submission = serde_json::from_value(input).map_err(|_| {
+            let mut request: Submission = serde_json::from_value(input).map_err(|_| {
                 ToolError::InvalidInput("Use the proposal's configuration schema.".into())
             })?;
             let project = self.project;
@@ -215,6 +229,19 @@ impl Tool for ConfigurationCall {
             let chat = provenance
                 .chat
                 .ok_or_else(|| ToolError::Failed("No chat for this proposal.".into()))?;
+            for change in &mut request.changes {
+                if let ChangeRequest::AllowCommand {
+                    project,
+                    command,
+                    folder,
+                } = change
+                {
+                    let entry =
+                        crate::permissions::entry(&self.store, &self.workspace, *project, command)
+                            .await?;
+                    (*command, *folder) = (entry.command, entry.folder);
+                }
+            }
             let id = self
                 .store
                 .write(move |ctx| proposals::stage(ctx, chat, project, provenance, request.changes))
@@ -606,6 +633,7 @@ pub(crate) async fn decide(
         input: Value::Null,
         project: Some(proposal.project),
         provenance,
+        chat_mode: false,
         mode: Mode::Auto,
     };
 
@@ -1014,6 +1042,7 @@ pub(crate) async fn review_server(
         input: Value::Null,
         project: Some(proposal.project),
         provenance,
+        chat_mode: false,
         mode: Mode::Auto,
     };
     let definition = definition(
@@ -1073,6 +1102,128 @@ mod tests {
         serde_json::from_str(&line).unwrap()
     }
 
+    /// An agent can only propose an entry of the list (#543). The card shows
+    /// what would be stored, in the project's real folder, whatever the agent
+    /// says about it.
+    #[tokio::test]
+    async fn an_agent_proposes_a_command_and_only_the_user_adds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::CoreConfig::new(dir.path().join("test.sqlite"));
+        config.agents = crate::AgentSource::Disabled;
+        let secrets: Arc<dyn McpSecrets> = Arc::new(StoredMcpSecrets(Arc::new(
+            aitvaras_mesh::MemorySecretStore::new(),
+        )));
+        config.mcp_secrets = Some(secrets.clone());
+        let core = crate::Core::open(config, Arc::new(NoNotifier))
+            .await
+            .unwrap();
+        let store = core.store();
+        let folder = dir.path().canonicalize().unwrap().display().to_string();
+        let chat = ChatId::new(store.ids().as_ref());
+        let (project, other) = store
+            .write({
+                let folder = folder.clone();
+                move |ctx| {
+                    let project = ctx.create_project("Site")?.id;
+                    let other = ctx.create_project("Shop")?.id;
+                    for project in [project, other] {
+                        chats::set_folder(ctx, project, Some(&folder))?;
+                    }
+                    chats::create(ctx, &NewChat::by_user(chat, project, "pi", "Test it."))?;
+                    Ok((project, other))
+                }
+            })
+            .await
+            .unwrap();
+        let propose_in = async |chat: ChatId, project: ProjectId, turn: &str, change: Value| {
+            let (_mode, state) = tokio::sync::watch::channel(CallState {
+                mode: Mode::FullAccess,
+                turn: Some(turn.into()),
+            });
+            let spec = LaunchSpec::new(dir.path(), Profile::default_home("example"));
+            let launch = LaunchContext::new(&spec, "pi", Some(chat), Some(project), state);
+            let [_, submit] = ConfigurationTool::all(store, &secrets, dir.path());
+            let tool = submit.for_launch(&launch).unwrap();
+            tool.run(json!({ "changes": [change] })).await
+        };
+        let propose =
+            async |turn: &str, change: Value| propose_in(chat, project, turn, change).await;
+        for command in [
+            "npm test && id",
+            "npm test > a",
+            "rm a",
+            "ls",
+            "n\u{440}m test",
+            "",
+        ] {
+            let change = json!({"kind": "allow_command", "project": project, "command": command});
+            assert!(propose("bad", change).await.is_err(), "{command}");
+        }
+        let elsewhere = json!({"kind": "allow_command", "project": other, "command": "npm test"});
+        assert!(propose("bad", elsewhere).await.is_err());
+
+        let grants = || store.read(ops::active_grants).unwrap();
+        let mut entries = Vec::new();
+        for (turn, approve) in [("1", false), ("2", true)] {
+            let command = format!("npm  'run' t{turn}");
+            let change = json!({"kind": "allow_command", "project": project, "command": command,
+                                "folder": "/somewhere/else"});
+            propose(turn, change).await.unwrap();
+            let card = store
+                .read(move |conn| proposals::waiting(conn, chat))
+                .unwrap()
+                .remove(0);
+            assert_eq!(card.diff[0].after, format!("npm run t{turn}\nin {folder}"));
+            assert_eq!(
+                card.diff[0].warning.as_deref(),
+                Some(aitvaras_model::allowed::LIST_NOTE)
+            );
+            assert_eq!(grants(), entries, "nothing before the answer");
+            core.decide_proposal(&card.id.to_string(), 1, approve, vec![])
+                .await
+                .unwrap();
+            if approve {
+                let entry = aitvaras_model::AllowedCommand {
+                    command: format!("npm run t{turn}"),
+                    folder: folder.clone(),
+                };
+                entries.push(entry.grant(project));
+            }
+            assert_eq!(grants(), entries);
+        }
+
+        // General's chats have a folder without the user choosing one.
+        let general = ChatId::new(store.ids().as_ref());
+        store
+            .write(move |ctx| {
+                chats::create(
+                    ctx,
+                    &NewChat::by_user(general, ProjectId::GENERAL, "pi", "Test it."),
+                )
+            })
+            .await
+            .unwrap();
+        let change =
+            json!({"kind": "allow_command", "project": ProjectId::GENERAL, "command": "npm test"});
+        propose_in(general, ProjectId::GENERAL, "3", change)
+            .await
+            .unwrap();
+        let card = store
+            .read(move |conn| proposals::waiting(conn, general))
+            .unwrap()
+            .remove(0);
+        core.decide_proposal(&card.id.to_string(), 1, true, vec![])
+            .await
+            .unwrap();
+        let entry = grants()
+            .iter()
+            .filter(|grant| grant.project == ProjectId::GENERAL)
+            .find_map(|grant| aitvaras_model::AllowedCommand::from_tool(&grant.tool))
+            .unwrap();
+        assert!(entry.folder.ends_with("/general"), "{}", entry.folder);
+        core.shutdown().await;
+    }
+
     #[tokio::test]
     async fn full_access_mcp_stages_a_card_and_cannot_decide_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -1099,7 +1250,7 @@ mod tests {
             .await
             .unwrap();
         let gateway = Gateway::new(store.clone(), core.engine().clone(), secrets.clone());
-        for tool in ConfigurationTool::all(store, &secrets) {
+        for tool in ConfigurationTool::all(store, &secrets, dir.path()) {
             gateway.add_tool(Arc::new(tool));
         }
         let (_mode, state) = tokio::sync::watch::channel(CallState {

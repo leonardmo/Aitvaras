@@ -33,10 +33,29 @@ expression: snapshot(&run)
       "call": "exec-00000000-0000-4000-8000-000000000005",
       "event": "tool_started",
       "input": {
-        "command": "/bin/zsh -lc 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
+        "command": "/bin/zsh -c 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
         "cwd": "/tmp/project"
       },
       "name": "shell"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "request",
+      "id": "0",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -c 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "0"
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000005",
@@ -50,27 +69,27 @@ expression: snapshot(&run)
       "status": "succeeded"
     },
     {
-      "cache_read_tokens": 6784,
+      "cache_read_tokens": 11520,
       "cache_write_tokens": null,
-      "context_tokens": 14028,
+      "context_tokens": 14414,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 13977,
-      "output_tokens": 51
+      "input_tokens": 14368,
+      "output_tokens": 46
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
           "length": 18000,
-          "resets_at": 1796579119,
-          "used_percent": 31
+          "resets_at": 1798240549,
+          "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796579119,
+      "resets_at": 1798240549,
       "window": "primary"
     },
     {
@@ -79,12 +98,12 @@ expression: snapshot(&run)
         "five_hour": null,
         "weekly": {
           "length": 604800,
-          "resets_at": 1796894021,
-          "used_percent": 50
+          "resets_at": 1798322309,
+          "used_percent": 72
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1798322309,
       "window": "secondary"
     },
     {
@@ -100,13 +119,13 @@ expression: snapshot(&run)
       "text": "done"
     },
     {
-      "cache_read_tokens": 13824,
+      "cache_read_tokens": 14365,
       "cache_write_tokens": null,
-      "context_tokens": 14069,
+      "context_tokens": 14454,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14064,
+      "input_tokens": 14449,
       "output_tokens": 5
     },
     {
@@ -114,13 +133,13 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": {
           "length": 18000,
-          "resets_at": 1796579119,
-          "used_percent": 32
+          "resets_at": 1798240551,
+          "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796579119,
+      "resets_at": 1798240551,
       "window": "primary"
     },
     {
@@ -129,12 +148,12 @@ expression: snapshot(&run)
         "five_hour": null,
         "weekly": {
           "length": 604800,
-          "resets_at": 1796894021,
-          "used_percent": 50
+          "resets_at": 1798322309,
+          "used_percent": 72
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1798322309,
       "window": "secondary"
     },
     {
@@ -157,13 +176,29 @@ expression: snapshot(&run)
     {
       "call": "exec-00000000-0000-4000-8000-000000000005",
       "input": {
-        "command": "/bin/zsh -lc 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
+        "command": "/bin/zsh -c 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
         "cwd": "/tmp/project"
       },
       "name": "shell",
       "output": "tick 1\ntick 2\ntick 3\n",
       "row": "tool",
       "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -c 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      },
+      "request": "0",
+      "row": "card"
     },
     {
       "commentary": false,

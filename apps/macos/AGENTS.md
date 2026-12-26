@@ -19,7 +19,7 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
   (gitignored).
 
 A change to what the user sees starts in the spec and reaches the Android app
-too, or the PR says `Not on Android: #<issue>` (`AGENTS.md`, "One design,
+too, or the PR says `Not on Android:` with the issue, or the spec section that says why (`AGENTS.md`, "One design,
 every app").
 
 ## Commands
@@ -50,4 +50,5 @@ every app").
   draws, and a resize re-measures only the window's rows.
   `ScrollRuleTests` and `TranscriptScrollTests` check the rule pixel-exact
   and count measurements. Keep them green.
-- Approval cards are never auto-accepted and never time out (D14).
+- Approval cards never time out, and the app never answers one by itself. Only
+  the core does, for the ordinary ones, when the user picks Full access (D14).

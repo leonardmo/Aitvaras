@@ -184,3 +184,69 @@ async fn fresh(h: &Harness) -> Vec<GrantRow> {
         .await;
     mirror.rows()
 }
+
+/// A project with a folder on this device.
+async fn project_with_folder(h: &Harness) -> (String, String) {
+    let project = h.core.create_project("Site").await.unwrap().id;
+    let folder = h.dir.path().join("site");
+    std::fs::create_dir(&folder).unwrap();
+    let id: aitvaras_model::ProjectId = project.parse().unwrap();
+    let path = folder.display().to_string();
+    h.core
+        .store()
+        .write(move |ctx| aitvaras_store::chats::set_folder(ctx, id, Some(&path)))
+        .await
+        .unwrap();
+    let real = folder.canonicalize().unwrap().display().to_string();
+    (project, real)
+}
+
+/// Settings adds one exact command (#543), shows it as it is stored, with
+/// its folder, and removes it. All of it is logged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_added_in_settings_is_listed_and_removed() {
+    let h = open().await;
+    let (project, folder) = project_with_folder(&h).await;
+    for refused in [
+        "",
+        "ls",
+        "npm test && id",
+        "npm test > out",
+        "npm test $HOME",
+        "rm -rf build",
+        "./run",
+        "npm t\u{435}st",
+    ] {
+        let answer = h.core.allow_command(&project, refused).await;
+        assert!(
+            matches!(answer, Err(CoreError::Invalid { .. })),
+            "{refused}"
+        );
+    }
+    assert!(fresh(&h).await.is_empty());
+    let none = h.core.create_project("No folder").await.unwrap().id;
+    assert!(h.core.allow_command(&none, "npm test").await.is_err());
+
+    h.core
+        .allow_command(&project, " npm  \"test\" ")
+        .await
+        .unwrap();
+    let rows = fresh(&h).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tool, "npm test");
+    assert_eq!(rows[0].folder.as_deref(), Some(folder.as_str()));
+    h.core.remove_grant(&rows[0].id).await.unwrap();
+    assert!(fresh(&h).await.is_empty());
+    // General works in a folder of its own without the user choosing one.
+    let general = aitvaras_model::ProjectId::GENERAL.to_string();
+    h.core.allow_command(&general, "npm test").await.unwrap();
+    let rows = fresh(&h).await;
+    assert!(rows[0].folder.as_deref().unwrap().ends_with("/general"));
+    h.core.remove_grant(&rows[0].id).await.unwrap();
+    let log = h.core.search_activity("allowing".into(), 10).await.unwrap();
+    assert!(
+        log.hits
+            .iter()
+            .any(|hit| hit.summary == "Stop always allowing npm test")
+    );
+}

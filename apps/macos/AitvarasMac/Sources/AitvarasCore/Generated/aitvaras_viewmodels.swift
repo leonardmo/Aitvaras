@@ -5410,6 +5410,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      * a project, and not for a call the reviewer stopped (D33).
      */
     public var canAllowForProject: Bool
+    /**
+     * The one command "Always allow" would store, exactly as it is stored
+     * (#543); `None` where it would allow the whole tool.
+     */
+    public var alwaysCommand: String?
     public var conversation: Bool
     /**
      * Why the Auto reviewer stopped this call (D33); `None` for a card
@@ -5454,7 +5459,11 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Whether "Always allow in this project" can be offered: not without
          * a project, and not for a call the reviewer stopped (D33).
-         */canAllowForProject: Bool, conversation: Bool = false, 
+         */canAllowForProject: Bool, 
+        /**
+         * The one command "Always allow" would store, exactly as it is stored
+         * (#543); `None` where it would allow the whole tool.
+         */alwaysCommand: String? = nil, conversation: Bool = false, 
         /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
@@ -5480,6 +5489,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.warnings = warnings
         self.projectName = projectName
         self.canAllowForProject = canAllowForProject
+        self.alwaysCommand = alwaysCommand
         self.conversation = conversation
         self.blocked = blocked
         self.unreviewed = unreviewed
@@ -5511,6 +5521,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 warnings: FfiConverterSequenceString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
+                alwaysCommand: FfiConverterOptionString.read(from: &buf), 
                 conversation: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
                 unreviewed: FfiConverterOptionString.read(from: &buf), 
@@ -5528,6 +5539,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.warnings, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
+        FfiConverterOptionString.write(value.alwaysCommand, into: &buf)
         FfiConverterBool.write(value.conversation, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterOptionString.write(value.unreviewed, into: &buf)
@@ -6472,10 +6484,16 @@ public struct ChatSummary: Equatable, Hashable {
     public var updatedMs: UInt64
     public var mode: ChatMode
     /**
-     * The agent runs inside Aitvaras's sandbox. False only in Full access
-     * in a chat the user started; the chat header says so (D31).
+     * The agent runs inside Aitvaras's sandbox now. False only in Full
+     * access in a chat the user started, and until the end of a turn that
+     * began in it; the chat header says so (D31).
      */
     public var sandboxed: Bool
+    /**
+     * Where the next turn runs, when that differs from the running one:
+     * the sandbox changes only between turns (D14).
+     */
+    public var sandboxNext: Bool?
     /**
      * The chat this one continues (Continue from mirror, D11).
      */
@@ -6504,13 +6522,14 @@ public struct ChatSummary: Equatable, Hashable {
      */
     public var effort: String
     /**
-     * When Full access ends (unix ms), in a chat in Full access.
+     * When Full access ends (unix ms), in a chat in Full access with a
+     * time limit.
      */
     public var fullAccessEndsMs: UInt64?
     /**
-     * A mode chosen during the running turn, which applies when it ends.
+     * The chat is in Full access until the user turns it off.
      */
-    public var pendingMode: ChatMode?
+    public var fullAccessOpen: Bool
     /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
@@ -6538,9 +6557,14 @@ public struct ChatSummary: Equatable, Hashable {
          * Bold title: something happened since the user last looked.
          */unseen: Bool, updatedMs: UInt64, mode: ChatMode, 
         /**
-         * The agent runs inside Aitvaras's sandbox. False only in Full access
-         * in a chat the user started; the chat header says so (D31).
+         * The agent runs inside Aitvaras's sandbox now. False only in Full
+         * access in a chat the user started, and until the end of a turn that
+         * began in it; the chat header says so (D31).
          */sandboxed: Bool, 
+        /**
+         * Where the next turn runs, when that differs from the running one:
+         * the sandbox changes only between turns (D14).
+         */sandboxNext: Bool? = nil, 
         /**
          * The chat this one continues (Continue from mirror, D11).
          */continuedFrom: ChatLink?, 
@@ -6563,11 +6587,12 @@ public struct ChatSummary: Equatable, Hashable {
          * The effort; empty: the model's default or none.
          */effort: String = "", 
         /**
-         * When Full access ends (unix ms), in a chat in Full access.
+         * When Full access ends (unix ms), in a chat in Full access with a
+         * time limit.
          */fullAccessEndsMs: UInt64? = nil, 
         /**
-         * A mode chosen during the running turn, which applies when it ends.
-         */pendingMode: ChatMode? = nil, 
+         * The chat is in Full access until the user turns it off.
+         */fullAccessOpen: Bool = false, 
         /**
          * A configuration proposal waits for the user, whatever the chat's
          * turn does. An older peer sends none.
@@ -6589,6 +6614,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.updatedMs = updatedMs
         self.mode = mode
         self.sandboxed = sandboxed
+        self.sandboxNext = sandboxNext
         self.continuedFrom = continuedFrom
         self.continuedAs = continuedAs
         self.worktree = worktree
@@ -6596,7 +6622,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.model = model
         self.effort = effort
         self.fullAccessEndsMs = fullAccessEndsMs
-        self.pendingMode = pendingMode
+        self.fullAccessOpen = fullAccessOpen
         self.proposalWaits = proposalWaits
         self.stuck = stuck
     }
@@ -6630,6 +6656,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 updatedMs: FfiConverterUInt64.read(from: &buf), 
                 mode: FfiConverterTypeChatMode.read(from: &buf), 
                 sandboxed: FfiConverterBool.read(from: &buf), 
+                sandboxNext: FfiConverterOptionBool.read(from: &buf), 
                 continuedFrom: FfiConverterOptionTypeChatLink.read(from: &buf), 
                 continuedAs: FfiConverterSequenceTypeChatLink.read(from: &buf), 
                 worktree: FfiConverterOptionTypeChatWorktree.read(from: &buf), 
@@ -6637,7 +6664,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
                 fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
-                pendingMode: FfiConverterOptionTypeChatMode.read(from: &buf), 
+                fullAccessOpen: FfiConverterBool.read(from: &buf), 
                 proposalWaits: FfiConverterBool.read(from: &buf), 
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf)
         )
@@ -6657,6 +6684,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.updatedMs, into: &buf)
         FfiConverterTypeChatMode.write(value.mode, into: &buf)
         FfiConverterBool.write(value.sandboxed, into: &buf)
+        FfiConverterOptionBool.write(value.sandboxNext, into: &buf)
         FfiConverterOptionTypeChatLink.write(value.continuedFrom, into: &buf)
         FfiConverterSequenceTypeChatLink.write(value.continuedAs, into: &buf)
         FfiConverterOptionTypeChatWorktree.write(value.worktree, into: &buf)
@@ -6664,7 +6692,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.model, into: &buf)
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
-        FfiConverterOptionTypeChatMode.write(value.pendingMode, into: &buf)
+        FfiConverterBool.write(value.fullAccessOpen, into: &buf)
         FfiConverterBool.write(value.proposalWaits, into: &buf)
         FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
     }
@@ -7552,9 +7580,15 @@ public struct GrantRow: Equatable, Hashable {
     public var projectId: String
     public var projectName: String
     /**
-     * The tool as agents call it (`claude.Bash`, `notes.create`).
+     * The tool as agents call it (`claude.Bash`, `notes.create`), or the
+     * one command allowed, exactly as it is stored.
      */
     public var tool: String
+    /**
+     * For one command (#543): the project folder it is allowed in, for
+     * chats on Pi.
+     */
+    public var folder: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7563,12 +7597,18 @@ public struct GrantRow: Equatable, Hashable {
          * Pass it to Remove.
          */id: String, projectId: String, projectName: String, 
         /**
-         * The tool as agents call it (`claude.Bash`, `notes.create`).
-         */tool: String) {
+         * The tool as agents call it (`claude.Bash`, `notes.create`), or the
+         * one command allowed, exactly as it is stored.
+         */tool: String, 
+        /**
+         * For one command (#543): the project folder it is allowed in, for
+         * chats on Pi.
+         */folder: String? = nil) {
         self.id = id
         self.projectId = projectId
         self.projectName = projectName
         self.tool = tool
+        self.folder = folder
     }
 
     
@@ -7590,7 +7630,8 @@ public struct FfiConverterTypeGrantRow: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 projectId: FfiConverterString.read(from: &buf), 
                 projectName: FfiConverterString.read(from: &buf), 
-                tool: FfiConverterString.read(from: &buf)
+                tool: FfiConverterString.read(from: &buf), 
+                folder: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -7599,6 +7640,7 @@ public struct FfiConverterTypeGrantRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.projectId, into: &buf)
         FfiConverterString.write(value.projectName, into: &buf)
         FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterOptionString.write(value.folder, into: &buf)
     }
 }
 
@@ -10520,6 +10562,11 @@ public struct ProjectRow: Equatable, Hashable {
      * The user chose the icon; otherwise Aitvaras picked it.
      */
     public var glyphChosen: Bool
+    /**
+     * How long Full access lasts when the user picks it with a limit, from
+     * the settings of the device that has the row. Absent on older peers.
+     */
+    public var fullAccessMinutes: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10554,7 +10601,11 @@ public struct ProjectRow: Equatable, Hashable {
          */glyph: String = "", 
         /**
          * The user chose the icon; otherwise Aitvaras picked it.
-         */glyphChosen: Bool = false) {
+         */glyphChosen: Bool = false, 
+        /**
+         * How long Full access lasts when the user picks it with a limit, from
+         * the settings of the device that has the row. Absent on older peers.
+         */fullAccessMinutes: UInt32? = nil) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
@@ -10567,6 +10618,7 @@ public struct ProjectRow: Equatable, Hashable {
         self.links = links
         self.glyph = glyph
         self.glyphChosen = glyphChosen
+        self.fullAccessMinutes = fullAccessMinutes
     }
 
     
@@ -10596,7 +10648,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 instructions: FfiConverterString.read(from: &buf), 
                 links: FfiConverterSequenceTypeProjectLink.read(from: &buf), 
                 glyph: FfiConverterString.read(from: &buf), 
-                glyphChosen: FfiConverterBool.read(from: &buf)
+                glyphChosen: FfiConverterBool.read(from: &buf), 
+                fullAccessMinutes: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
@@ -10613,6 +10666,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterSequenceTypeProjectLink.write(value.links, into: &buf)
         FfiConverterString.write(value.glyph, into: &buf)
         FfiConverterBool.write(value.glyphChosen, into: &buf)
+        FfiConverterOptionUInt32.write(value.fullAccessMinutes, into: &buf)
     }
 }
 
@@ -20095,7 +20149,10 @@ public enum TranscriptItem: Equatable, Hashable {
          */warnings: [String], 
         /**
          * Whether "Always allow in this project" can be offered.
-         */canAllowForProject: Bool, answered: Bool, 
+         */canAllowForProject: Bool, 
+        /**
+         * The one command it would store instead, exactly as it is stored.
+         */alwaysCommand: String? = nil, answered: Bool, 
         /**
          * Whether its buttons work now.
          */actionable: Bool, 
@@ -20168,7 +20225,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
+        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), alwaysCommand: try FfiConverterOptionString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 7: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -20234,7 +20291,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked,unreviewed,label):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,alwaysCommand,answered,actionable,reviewing,blocked,unreviewed,label):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
@@ -20243,6 +20300,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(detail, into: &buf)
             FfiConverterSequenceString.write(warnings, into: &buf)
             FfiConverterBool.write(canAllowForProject, into: &buf)
+            FfiConverterOptionString.write(alwaysCommand, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
             FfiConverterBool.write(actionable, into: &buf)
             FfiConverterOptionTypeReviewingView.write(reviewing, into: &buf)

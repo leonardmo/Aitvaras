@@ -169,6 +169,16 @@ public enum AitvarasTokens {
         public static let lg: CGFloat = 16
         /// Capsules: chips, gauges, Send, state dots.
         public static let full: CGFloat = 999
+        /// Phones: buttons, choices, command boxes and other wells. Rounder because a button is 48 dp high there, not 28 pt.
+        public static let smTouch: CGFloat = 14
+        /// Phones: cards, message bubbles, the groups in Settings, the working pill. Rounder because they stand 12 to 20 dp from a screen with round corners.
+        public static let lgTouch: CGFloat = 20
+        /// Phones: the 40 dp icon tile that leads a card.
+        public static let tileTouch: CGFloat = 12
+        /// Phones: a bottom sheet, 8 dp from the edges, so its corners follow the screen's.
+        public static let sheetTouch: CGFloat = 36
+        /// Phones: a dialog, as in Android's own.
+        public static let dialogTouch: CGFloat = 28
     }
     public enum Space {
         public static let xxs: CGFloat = 2
@@ -194,6 +204,12 @@ public enum AitvarasTokens {
         public static let badgeSm: CGFloat = 7
         /// Every mark in the activity step list (done, running, failed, pending) has this size.
         public static let stepMark: CGFloat = 12
+        /// Every state dot on phones, chat glyphs included.
+        public static let badgeTouch: CGFloat = 11
+        /// Phones: the state dot on the 76 dp tile that heads a device's page.
+        public static let badgeLargeTouch: CGFloat = 16
+        /// Every mark in the activity step list on phones.
+        public static let stepMarkTouch: CGFloat = 16
     }
     public enum Control {
         public static let heightSm: CGFloat = 22

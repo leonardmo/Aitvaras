@@ -106,7 +106,7 @@ private fun LazyListScope.groups(session: Session, project: ProjectRow, own: Pro
     item(key = "grants") {
         val grants = session.grants.rows.filter { it.projectId == project.id }
         if (grants.isNotEmpty()) Group(title = "Always allowed here") {
-            for (grant in grants) ListRow(grant.tool) { LineButton("Remove") { session.act { core.removeGrant(grant.id) } } }
+            for (grant in grants) ListRow(grant.tool, grant.folder?.let { "For chats on Pi, in $it" }.orEmpty(), mono = grant.folder != null) { LineButton("Remove") { session.act { core.removeGrant(grant.id) } } }
         }
     }
     if (!project.isGeneral) item(key = "delete") {

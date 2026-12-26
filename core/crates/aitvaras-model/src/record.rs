@@ -125,6 +125,9 @@ pub struct ApprovalCard {
     /// because of it (D33).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// No grant covers the call, so the card can only be allowed once.
+    #[serde(default)]
+    pub once_only: bool,
     pub provenance: Provenance,
     pub created_ms: u64,
     pub state: CardState,

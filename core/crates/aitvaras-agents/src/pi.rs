@@ -278,11 +278,8 @@ impl Folder {
         args: &mut Vec<String>,
         env: &mut Vec<(String, String)>,
     ) -> std::io::Result<()> {
-        let base_url = match (&self.access.base_url, port) {
-            (Some(url), _) => url.clone(),
-            (None, Some(port)) => format!("http://127.0.0.1:{port}/v1"),
-            (None, None) => return Err(std::io::Error::other("the model has no address")),
-        };
+        let port = port.ok_or_else(|| std::io::Error::other("the model has no address"))?;
+        let base_url = format!("http://127.0.0.1:{port}/v1");
         let agent = temp.join("pi");
         std::fs::create_dir(&agent)?;
         let mut files = vec![
@@ -324,6 +321,7 @@ impl Folder {
             env.retain(|(set, _)| set != key);
             env.push((key.to_owned(), "127.0.0.1".to_owned()));
         }
+        env.push((RUNTIME_IDLE.to_owned(), "0".to_owned()));
         Ok(())
     }
 
@@ -355,6 +353,12 @@ impl Folder {
         json!({
             "defaultProvider": PROVIDER,
             "defaultModel": self.access.model,
+            // Pi would give up after five silent minutes and ask again,
+            // behind every other chat. The model's address has its own
+            // limit. `RUNTIME_IDLE` is the other half.
+            "httpIdleTimeoutMs": 0,
+            // The commands' own programs keep their limit.
+            "shellCommandPrefix": format!("unset {RUNTIME_IDLE}"),
             "compaction": {
                 "enabled": true,
                 "reserveTokens": quarter.min(16_384),
@@ -382,6 +386,10 @@ impl Folder {
         json!({ "mcpServers": servers, "autoEnableCodemode": false })
     }
 }
+
+/// How long Pi's runtime waits for a silent server, in seconds: about six
+/// minutes by itself, whatever Pi's own setting says. 0 is no limit.
+const RUNTIME_IDLE: &str = "BUN_CONFIG_HTTP_IDLE_TIMEOUT";
 
 fn write_read_only(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -1147,7 +1155,9 @@ impl PiProtocol {
             return;
         }
         // The gateway asks for its own tools, so a call has one card.
-        if self.policy == PermissionPolicy::FullAccess || (gateway && self.gateway_decides) {
+        // Every other call goes on to Aitvaras, also in Full access: only the
+        // core knows the mode, which can change during a turn (D14).
+        if gateway && self.gateway_decides {
             let frame = self.decide(question, id, None);
             out.frames.push(frame);
             return;
@@ -1627,7 +1637,6 @@ mod tests {
         let mut spec = LaunchSpec::new(sessions, Profile::default_home("default"));
         spec.profile.home = Some(sessions.to_path_buf());
         spec.model_access = Some(ModelAccess {
-            base_url: None,
             token: LaunchToken::new("token"),
             model: "small:1b".into(),
             context_tokens: 32_768,
@@ -1703,7 +1712,8 @@ mod tests {
             .unwrap();
         let mut keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["NO_PROXY", "PATH", "no_proxy"]);
+        assert_eq!(keys, [RUNTIME_IDLE, "NO_PROXY", "PATH", "no_proxy"]);
+        assert!(env.contains(&(RUNTIME_IDLE.to_owned(), "0".to_owned())));
 
         let pi = temp.join("pi");
         let mut made: Vec<PathBuf> = std::fs::read_dir(&pi)
@@ -1723,6 +1733,11 @@ mod tests {
         let settings = std::fs::read_to_string(pi.join("settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&settings).unwrap();
         assert_eq!(settings["compaction"]["reserveTokens"], 8_192);
+        assert_eq!(settings["httpIdleTimeoutMs"], 0, "it waits for its turn");
+        assert_eq!(
+            settings["shellCommandPrefix"],
+            "unset BUN_CONFIG_HTTP_IDLE_TIMEOUT"
+        );
     }
 
     #[cfg(unix)]

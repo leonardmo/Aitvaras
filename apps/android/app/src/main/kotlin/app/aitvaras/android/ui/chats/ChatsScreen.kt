@@ -162,7 +162,7 @@ private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, new
             )
             ActiveCount(folder.running, folder.waiting)
         }
-        if (!open) folder.ended?.let { StateDot(it, Modifier.padding(start = T.Space.sm), size = 14.dp) }
+        if (!open) folder.ended?.let { StateDot(it, Modifier.padding(start = T.Space.sm)) }
         if (filed) IconAction(R.drawable.sym_add, "New chat in ${folder.name}", tint = T.Color.Text.secondary(), size = 19.dp, onClick = new)
         else Spacer(Modifier.width(T.Space.sm))
         Symbol(R.drawable.sym_chevron_right, Modifier.rotate(turn), tint = T.Color.Text.secondary(), size = 18.dp)

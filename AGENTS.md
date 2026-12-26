@@ -129,10 +129,15 @@ reaches every app:
    `scripts/check-both-apps.py`):
 
    ```
-   Not on Android: #123            (or the reason it doesn't apply; also: Not on Mac)
+   Not on Android: #123            (not built yet; also: Not on Mac)
+   Not on Android: on purpose, design/components/android.md, "Chat"
    Spec unchanged: <reason>        (such as a fix back to what the spec says)
    No visible change: <what>       (a refactor; covers both of the above)
    ```
+
+   "Not built yet" always names an issue. "Different on purpose" names the
+   place in the spec that says so and why; if the spec doesn't, add it there
+   first.
 
 `make design` finds what the compiler can't: new hard-coded values, and state
 of the core that one app shows and another never reads

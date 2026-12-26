@@ -21,6 +21,7 @@
 .ask-cmd { border-radius: var(--radius-sm); overflow: hidden; }
 .ask-cmd .terminal { margin: 0; border-radius: 0; padding: 12px 14px; line-height: 18px; overflow-wrap: anywhere; }
 .ask-risk { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; font-weight: var(--font-weight-medium); color: var(--color-risk-text); background: var(--color-risk-fill); }
+.ask-note { display: flex; gap: 8px; padding: 8px 12px; margin-top: 6px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); background: var(--color-surface-card-well); }
 .ask-cmd .ask-risk { border-radius: 0; }
 
 .ask-changes { display: flex; flex-wrap: wrap; gap: 8px; }

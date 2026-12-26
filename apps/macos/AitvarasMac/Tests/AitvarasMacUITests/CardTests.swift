@@ -253,6 +253,30 @@ final class CardTests: XCTestCase {
         XCTAssertNotEqual(note.tone, .risk)
     }
 
+    /// #543: the card says exactly what "Always allow" stores, even when the
+    /// button is too short for it.
+    func testOneCommandIsNamedAsItIsStored() {
+        func card(_ command: String?) -> (RequestContent, [String])? {
+            let layout = TranscriptLayouts.layout(
+                .approval(
+                    request: "r", cardId: "c", tool: "bash", summary: "npm test 2>&1 | tail -5",
+                    detail: #"{"command":"npm test 2>&1 | tail -5"}"#, warnings: [],
+                    canAllowForProject: command != nil, alwaysCommand: command, answered: false,
+                    actionable: true, reviewing: nil, blocked: nil, unreviewed: nil),
+                actions: TranscriptActions())
+            guard case .card(let content, _) = layout.parts.first, case .request(let request) = content.body
+            else { return nil }
+            return (request, content.buttons.map(\.title))
+        }
+        XCTAssertEqual(card(nil)?.1, ["Deny", "Allow once"])
+        XCTAssertNil(card(nil)?.0.alwaysCommand)
+        XCTAssertEqual(card("npm test")?.1, ["Always allow npm test", "Deny", "Allow once"])
+        XCTAssertEqual(card("npm test")?.0.alwaysCommand, "npm test")
+        let long = "npm run a-script-with-a-very-long-name"
+        XCTAssertEqual(card(long)?.1.first, "Always allow this command")
+        XCTAssertEqual(card(long)?.0.alwaysCommand, long)
+    }
+
     /// T3: every call is one line until it's opened; then its output shows.
     func testAToolShowsItsOutputOnlyWhenOpened() {
         func parts(_ state: ToolRowState, open: Bool = false) -> Int {

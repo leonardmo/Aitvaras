@@ -33,10 +33,24 @@ data class RequestContent(
      * hosts of its own it opens the hosts, and later commands still ask.
      */
     val always: String = "Always allow in this project",
+    /** The one command it would store instead, exactly as it is stored (#543). The card shows it whole. */
+    val alwaysCommand: String? = null,
 ) {
+    /** The same request, whose "Always allow" stores only [command]. */
+    fun allowing(command: String?): RequestContent {
+        val shown = visible(command ?: return this)
+        return copy(alwaysCommand = shown, always = if (shown.length > LONGEST_ON_BUTTON) "Always allow this command" else "Always allow $shown")
+    }
+
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 
     companion object {
+        /** What the list can't promise; Settings says it too. */
+        const val LIST_NOTE = "It can still do anything the sandbox allows: the agent can change the files it runs."
+
+        /** The longest command a button names itself. */
+        private const val LONGEST_ON_BUTTON = 32
+
         private const val OUTSIDE_TITLE = "Run a command outside the sandbox"
 
         /** Tools whose `command` is a shell line. */

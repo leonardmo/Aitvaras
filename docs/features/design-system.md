@@ -22,7 +22,9 @@ Decisions: D23, D24.
 - **A new component starts as a spec.** Then the catalog, then the apps.
 - **Platform differences are written into the spec once**, for example:
   translucent material on Mac; solid surface on Android unless blur is
-  available. Nobody re-decides them per app.
+  available. Nobody re-decides them per app. Each has a token with a name and
+  a reason; the phone's are in `design/components/android.md`, "Different from
+  the Mac on purpose".
 - **Figma is optional**, for sketching new screens. If used, its variables
   sync with the tokens file, which stays the source of truth.
 
@@ -46,7 +48,8 @@ Decisions: D23, D24.
   native app never draw the same pixels.
 - **Both apps or an issue.** A PR that changes one app's UI, a component spec
   or the catalog changes the other apps and the spec too, or its description
-  names the issue or the reason (`AGENTS.md`, "One design, every app";
+  names the issue (not built yet) or the spec's section that gives the reason
+  (different on purpose; `AGENTS.md`, "One design, every app";
   `scripts/check-both-apps.py`). It sees which files change, not whether the
   apps end up the same; that is for the review.
 - **Side by side.** Both apps draw the states named in `design/samples.json`,
