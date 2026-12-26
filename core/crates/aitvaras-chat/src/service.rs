@@ -708,6 +708,8 @@ pub struct ChatService {
     forge: Arc<Mutex<crate::git::Forge>>,
     /// Due triggers that couldn't fire yet, and when to try them again.
     trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
+    /// Restricted chats that wait for a local model, and when to look again.
+    local_waits: Mutex<HashMap<ChatId, u64>>,
     /// Every chat's attachments; by default next to the workspace.
     attachments: std::sync::OnceLock<Attachments>,
     /// One model-list read at a time (#282).
@@ -756,6 +758,7 @@ impl ChatService {
             worktree_home: std::sync::OnceLock::new(),
             forge,
             trigger_waits: Mutex::new(HashMap::new()),
+            local_waits: Mutex::new(HashMap::new()),
             attachments: std::sync::OnceLock::new(),
             models_refresh: tokio::sync::Mutex::new(()),
         })

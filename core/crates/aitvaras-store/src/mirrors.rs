@@ -108,11 +108,24 @@ pub struct Mirror {
     pub head: Head,
     /// This device's revision of the rows (for screens).
     pub local_rev: u64,
+    /// The copy is from before restricted chats, so it isn't one.
+    pub before_marks: bool,
 }
 
 impl Mirror {
     pub fn mark(&self) -> Mark {
-        self.head.mark.unwrap_or(Mark::UNKNOWN)
+        match self.head.mark {
+            Some(mark) => mark,
+            None if self.before_marks => Mark::default(),
+            None => Mark::UNKNOWN,
+        }
+    }
+
+    /// Whether the owner didn't say if the chat is restricted. Its text goes
+    /// to no agent then: one that got it would be restricted for good, and
+    /// maybe for nothing.
+    pub fn unsaid(&self) -> bool {
+        self.head.mark.is_none() && !self.before_marks
     }
 
     /// The mirror in the shape of a chat of this device's own, for
@@ -232,13 +245,14 @@ fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
             },
         },
         local_rev: row.get::<_, i64>(13)? as u64,
+        before_marks: row.get(25)?,
     })
 }
 
 /// The mirror of `chat`, if this device holds one.
 pub fn get(conn: &Connection, chat: ChatId) -> Result<Option<Mirror>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {MIRROR_COLUMNS} FROM mirrors WHERE id = ?1"
+        "SELECT {MIRROR_COLUMNS}, before_marks FROM mirrors WHERE id = ?1"
     ))?;
     let mut rows = statement.query(params![chat.as_bytes().as_slice()])?;
     match rows.next()? {
@@ -250,7 +264,7 @@ pub fn get(conn: &Connection, chat: ChatId) -> Result<Option<Mirror>, StoreError
 /// Every mirror held here, most recently active first.
 pub fn list(conn: &Connection) -> Result<Vec<Mirror>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {MIRROR_COLUMNS} FROM mirrors ORDER BY updated_ms DESC, id DESC"
+        "SELECT {MIRROR_COLUMNS}, before_marks FROM mirrors ORDER BY updated_ms DESC, id DESC"
     ))?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
@@ -384,6 +398,7 @@ pub fn plan(conn: &Connection, head: &Head) -> Result<Plan, StoreError> {
     let Some(held) = get(conn, head.chat)? else {
         return Ok(Plan::Rows { since: 0 });
     };
+    let before_marks = held.before_marks;
     let held = held.head;
     // Another owner at the same hops is no Move: keep the copy held.
     if head.key() <= held.key() || (head.hops == held.hops && head.owner != held.owner) {
@@ -394,7 +409,7 @@ pub fn plan(conn: &Connection, head: &Head) -> Result<Plan, StoreError> {
     }
     // Rows that come in pages are stored before their head. Those of a chat
     // restricted since wait for it, so none is here without the mark.
-    if held.mark != head.mark && head.rev > held.rev {
+    if (held.mark != head.mark || before_marks) && head.rev > held.rev {
         return Ok(Plan::Rows { since: 0 });
     }
     if head.rev > held.rev {

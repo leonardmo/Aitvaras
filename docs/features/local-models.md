@@ -569,16 +569,22 @@ every way out goes through it:
 - A new chat the agent proposes gets the mark with the message. If it would start
   on a cloud model, the approval is refused and the card stays open.
 - While a model's server doesn't answer, nothing is sent to it. Messages from
-  restricted chats wait instead of failing.
+  restricted chats wait instead of failing, and so do queued messages and
+  wake-ups of a restricted chat. The user gets one notice.
 - A keyword search restricts the local chat that gets a hit. For everyone else
   the chat has no hits, not even by its title.
-- The owner signs the mark of a mirror. A copy without one counts as restricted.
+- The owner signs the mark of a mirror. If a copy comes without one, nobody can
+  say whether the chat is restricted: no agent gets its text, local ones too, and
+  it can't be continued until its owner has said so. A copy made before this
+  existed isn't restricted.
   Devices get restricted chats, their messages and Moves only in requests that an
   older version doesn't know.
 - Restricted chats start no workers, because those run only on cloud agents.
 
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP
-server's tool. The warning for leaving the sandbox says so. Neither is what a
+server's tool. Commands in the sandbox also reach GitHub, the package registries
+and the hosts the user allowed in the project, as in every chat with web access
+off. The warning for leaving the sandbox says so. Neither is what a
 cloud agent in Full access finds in Aitvaras's own files, because it runs
 without a sandbox.

@@ -254,12 +254,33 @@ fn a_mirror_takes_the_mark_no_later_than_the_text() {
         .unwrap()
         .unwrap();
     assert_eq!(held.mark(), Mark::UNKNOWN);
+
+    // From before the update: not restricted, and later text comes only with
+    // the head that says what it is.
+    store
+        .write_blocking(|ctx| {
+            ctx.conn().execute(
+                "UPDATE mirrors SET before_marks = 1, restricted = NULL, web_answer = NULL",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    store
+        .read(|conn| {
+            assert_eq!(mirrors::get(conn, chat)?.unwrap().mark(), Mark::default());
+            let plan = mirrors::plan(conn, &head(chat, 3, 2, None))?;
+            assert_eq!(plan, Plan::Rows { since: 0 });
+            Ok(())
+        })
+        .unwrap();
 }
 
-/// The update gives copies made before it no mark of its own: it would have
-/// no signature, and the copy would count as forged.
+/// The update gives copies made before it no mark of its own, which would have
+/// no signature and make the copy count as forged. It notes that they can't be
+/// restricted.
 #[test]
-fn copies_from_before_the_mark_count_as_unsaid() {
+fn copies_from_before_the_mark_are_noted_as_such() {
     let at = aitvaras_store::MIGRATIONS
         .iter()
         .position(|(name, _)| *name == "0039_restricted_chats")
@@ -280,10 +301,12 @@ fn copies_from_before_the_mark_count_as_unsaid() {
     ))
     .unwrap();
     aitvaras_store::migrate_to(&mut conn, at + 1).unwrap();
-    let mark: (Option<bool>, Option<Vec<u8>>) = conn
-        .query_row("SELECT restricted, mark_sig FROM mirrors", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+    let mark: (Option<bool>, Option<Vec<u8>>, bool) = conn
+        .query_row(
+            "SELECT restricted, mark_sig, before_marks FROM mirrors",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
         .unwrap();
-    assert_eq!(mark, (None, None));
+    assert_eq!(mark, (None, None, true));
 }

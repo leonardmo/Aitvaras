@@ -88,14 +88,11 @@ impl ChatGateway {
         kind: AgentKind,
         launch: &ChatLaunch,
         commands: Option<Commands>,
-        local: bool,
     ) -> Result<(launch::Gateway, LaunchConnection), String> {
         if !is_executable(&self.helper.program) {
             return Err("the aitvaras-mcp helper isn't installed".into());
         }
-        let context = context(spec, kind, launch)
-            .with_commands(commands)
-            .with_local_model(local);
+        let context = context(spec, kind, launch).with_commands(commands);
         let connection = self
             .gateway
             .open_launch(&self.dir, context)

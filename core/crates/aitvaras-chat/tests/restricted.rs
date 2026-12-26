@@ -442,3 +442,52 @@ async fn an_agent_from_before_its_model_counted_takes_nothing_in() {
     end(&s, chat, &agent).await;
     assert_eq!(takes().await, Access::Open);
 }
+
+/// A message waits to wake the chat while its model's server is down: the
+/// user hears it once, and nothing is tried at every change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_isnt_woken_over_and_over() {
+    let (s, fake, chat, agent) = local_chat().await;
+    let source = ChatId::new(s.store.ids().as_ref());
+    let permission = s
+        .store
+        .write(move |ctx| {
+            let new = NewChat::by_user(source, ProjectId::GENERAL, "pi", "Other");
+            chats::create(ctx, &new)?;
+            ctx.set_grant(&grants(ProjectId::GENERAL, source, chat)[0], true)?;
+            restricted::restrict(ctx, chat)?;
+            let conn = ctx.conn();
+            Ok(conversation::permission(conn, ProjectId::GENERAL, source, chat, None)?.unwrap())
+        })
+        .await
+        .unwrap();
+    let mut message = message(&s, source, chat, permission);
+    message.draft.kind = Kind::Request;
+    s.service.store_message(chat, message, false).await.unwrap();
+    fake.silent.store(true, Ordering::SeqCst);
+    let told = || {
+        let rows = s.rows(chat);
+        let is_it = |row: &&_| format!("{row:?}").contains(restricted::NEEDS_LOCAL);
+        rows.iter().filter(is_it).count()
+    };
+    let tried = || {
+        s.store
+            .read(|conn| {
+                let sql = "SELECT count(*) FROM activity WHERE tool = 'chat.wake'";
+                Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?)
+            })
+            .unwrap()
+    };
+    for _ in 0..3 {
+        for _ in 0..3 {
+            s.service.fire_due_triggers().await;
+        }
+        s.clock.advance_ms(61_000);
+    }
+    assert_eq!((told(), tried(), agent.sent().len()), (1, 0, 1));
+    fake.silent.store(false, Ordering::SeqCst);
+    s.service.fire_due_triggers().await;
+    common::poll("the next launch", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
+    assert_eq!((told(), tried()), (1, 1));
+}

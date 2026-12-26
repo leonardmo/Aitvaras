@@ -76,7 +76,35 @@ impl ChatService {
     pub(super) async fn check_next_model(&self, record: &ChatRecord) -> Result<(), ChatError> {
         let backend = parse_backend(&record.agent)?;
         self.check_restricted(record.id, &backend, &record.model)
-            .await
+            .await?;
+        lock(&self.local_waits).remove(&record.id);
+        Ok(())
+    }
+
+    /// The chat's own work waits for a local model. The user hears it once,
+    /// until it goes on.
+    pub(super) async fn wait_for_local(&self, chat: ChatId) {
+        let again = self.store.now_ms() + flow::TRIGGER_POLL.as_millis() as u64;
+        if lock(&self.local_waits).insert(chat, again).is_none() {
+            let _ = self.notice(chat, restricted::NEEDS_LOCAL).await;
+        }
+    }
+
+    /// Whether the chat's model may get a turn that nobody typed. A server
+    /// that doesn't answer is asked again in a minute, not at every change.
+    pub(super) async fn wakes_now(&self, record: &ChatRecord) -> bool {
+        let again = lock(&self.local_waits).get(&record.id).copied();
+        if again.is_some_and(|again| self.store.now_ms() < again) {
+            return false;
+        }
+        match self.check_next_model(record).await {
+            Err(ChatError::Store(StoreError::Refused(_))) => {
+                self.wait_for_local(record.id).await;
+                false
+            }
+            // Anything else is for the turn's start to say.
+            _ => true,
+        }
     }
 
     /// What the chat's agent runs with. With a switch waiting, both models

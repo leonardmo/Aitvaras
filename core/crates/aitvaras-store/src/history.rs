@@ -146,15 +146,17 @@ pub fn permitted(conn: &Connection, project: ProjectId) -> Result<bool, StoreErr
 /// Snapshot of heads eligible for this read. Never use global FTS corpus
 /// statistics: another project's vocabulary must not affect the scores.
 ///
-/// A restricted chat has no text here unless the read is open (?4).
+/// A restricted chat (1) has no text here unless the read is open (?4), and
+/// a mirror whose owner didn't say (2) never has any.
 const HEADS: &str = "WITH heads AS (
  SELECT id,0 mirror,'' owner,title,archived,updated_ms,rows,rev,status,agent,restricted FROM chats WHERE project=?1 AND arriving IS NULL
  UNION ALL
- SELECT id,1,owner,title,coalesce(archived,1) archived,updated_ms,rows,owner_rev,status,agent,coalesce(restricted,1) FROM mirrors
+ SELECT id,1,owner,title,coalesce(archived,1) archived,updated_ms,rows,owner_rev,status,agent,
+  CASE WHEN before_marks AND restricted IS NULL THEN 0 ELSE coalesce(restricted,2) END FROM mirrors
  WHERE project=?1 AND ?2 AND NOT EXISTS(SELECT 1 FROM chats c WHERE c.id=mirrors.id)
 ), eligible AS NOT MATERIALIZED (
  SELECT h.*,d.seq,d.id doc FROM heads h JOIN history_docs d ON h.mirror=d.mirror AND h.id=d.chat
- WHERE (?3 OR NOT h.archived) AND (?4 OR NOT h.restricted) AND d.seq<=h.rows AND
+ WHERE (?3 OR NOT h.archived) AND h.restricted<=?4 AND d.seq<=h.rows AND
  (NOT h.mirror OR d.seq=0 OR EXISTS (SELECT 1 FROM mirror_rows r WHERE r.chat=h.id AND r.seq=d.seq AND r.owner_rev<=h.rev))
 ) ";
 
@@ -268,17 +270,17 @@ pub fn search(
             restricted: r.get(11)?,
         });
     }
-    if listing && !scope.restricted {
+    if listing {
         hidden(conn, scope, &mut result)?;
     }
     Ok(result)
 }
 
-/// The restricted chats a list only counts.
+/// The chats a list only counts.
 fn hidden(conn: &Connection, scope: Scope, hits: &mut Vec<Hit>) -> Result<(), StoreError> {
     let mut stmt = conn.prepare_cached(&format!(
         "{HEADS} SELECT id,owner,archived,updated_ms FROM heads
-         WHERE restricted AND NOT ?4 AND (?3 OR NOT archived)"
+         WHERE restricted>?4 AND (?3 OR NOT archived)"
     ))?;
     let mut rows = stmt.query(params![
         scope.project.as_bytes().as_slice(),

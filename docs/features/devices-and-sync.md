@@ -346,7 +346,7 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
     the same revision. A separate signature keeps
     the original head verifiable by older apps. The mark of a restricted
     chat ([local-models.md](local-models.md), "Restricted chats") is signed
-    the same way. A copy without it counts as restricted, and a device that
+    the same way. Agents get nothing of a copy without it, and a device that
     doesn't ask with `marks` gets no restricted chat.
   - Mirrors pass through any device: each one pulls from every device that
     talks to it and serves what it holds, so a phone reads a Mac's chats

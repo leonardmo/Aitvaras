@@ -74,8 +74,8 @@ pub struct LaunchContext {
     pub(crate) reviewer: Option<CallReviewer>,
     /// Changes through the user's servers ask in Auto too, or need a grant.
     pub(crate) server_changes_ask: bool,
-    /// What it runs with, which decides about sensitive text. Cloud until
-    /// [`LaunchContext::with_local_model`].
+    /// What it runs with, which decides about sensitive text. Only from the
+    /// launch's spec, too.
     pub reach: Reach,
 }
 
@@ -106,7 +106,7 @@ impl LaunchContext {
             reviewer: None,
             server_changes_ask: false,
             reach: Reach {
-                local: false,
+                local: spec.model_access.as_ref().is_some_and(|model| model.local),
                 web: spec.web,
             },
         }
@@ -121,12 +121,6 @@ impl LaunchContext {
 
     pub(crate) fn commands(&self) -> Option<&crate::network::Commands> {
         self.commands.as_ref()
-    }
-
-    /// Whether the launch's model counts as local.
-    pub fn with_local_model(mut self, local: bool) -> Self {
-        self.reach.local = local;
-        self
     }
 
     /// The Auto reviewer for the launch's calls (D33).
@@ -357,6 +351,34 @@ mod tests {
         );
         spec.policy = policy;
         spec
+    }
+
+    /// Claude Code and Codex have no model access of their own, so they never
+    /// count as local, whatever a caller believes.
+    #[test]
+    fn only_a_model_access_that_says_so_counts_as_local() {
+        let mut spec = spec(aitvaras_agents::PermissionPolicy::Auto);
+        let (_, state) = watch::channel(CallState {
+            mode: Mode::Auto,
+            turn: None,
+        });
+        let local = |spec: &LaunchSpec| {
+            LaunchContext::new(spec, "pi", None, None, state.clone())
+                .reach
+                .local
+        };
+        assert!(!local(&spec));
+        for counts in [false, true] {
+            spec.model_access = Some(aitvaras_agents::launch::ModelAccess {
+                token: aitvaras_agents::launch::LaunchToken::new("token"),
+                model: "small:1b".into(),
+                context_tokens: 32_768,
+                images: false,
+                tools: true,
+                local: counts,
+            });
+            assert_eq!(local(&spec), counts);
+        }
     }
 
     #[test]

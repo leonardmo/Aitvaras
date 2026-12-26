@@ -39,7 +39,7 @@ const WAKEUP_MAX_S: f64 = 3600.0;
 pub const EDIT_LEASE: Duration = Duration::from_secs(60);
 
 /// The longest the trigger loop sleeps without looking again.
-const TRIGGER_POLL: Duration = Duration::from_secs(60);
+pub(super) const TRIGGER_POLL: Duration = Duration::from_secs(60);
 
 /// A due trigger that couldn't fire yet: the trigger loop looks again at
 /// `until_ms`, or as soon as the chat's status is no longer `status`.
@@ -468,9 +468,9 @@ impl ChatService {
             {
                 // It stays queued, and the user learns why.
                 Err(ChatError::Store(StoreError::Refused(
-                    why @ aitvaras_store::restricted::NEEDS_LOCAL,
+                    aitvaras_store::restricted::NEEDS_LOCAL,
                 ))) => {
-                    let _ = self.notice(chat, why).await;
+                    self.wait_for_local(chat).await;
                     return;
                 }
                 Err(ChatError::Store(StoreError::Refused(_))) => {}

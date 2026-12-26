@@ -197,8 +197,8 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
 pub trait LocalModels: Send + Sync + std::fmt::Debug {
     /// How one launch reaches `model`, with a token of its own, and what
     /// answers for it on the launch's port. The error says why it can't, in
-    /// words for the chat. With whether the model counts as local.
-    async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel, bool), String>;
+    /// words for the chat.
+    async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String>;
 
     /// Whether `model` counts as local now; `None` while its server doesn't
     /// answer.
@@ -822,17 +822,16 @@ impl CliLauncher {
         let resumed_codex = kind == AgentKind::Codex && !matches!(&start, SessionStart::New);
         let mut spec = self.spec(cwd, mode, chat, resumed_codex).await;
         let mut answers = None;
-        let mut local = false;
         if let (AgentKind::Pi, Some(pi)) = (kind, &self.pi) {
             let chat = chat.ok_or_else(|| LaunchError::Failed("Pi only runs chats".into()))?;
             spec.profile = self.pi_profile(chat.chat, mode)?;
             let model = spec.model.as_deref().unwrap_or_default();
             let access = pi.models.access(model).await;
-            let (access, model, counts) = access.map_err(LaunchError::Failed)?;
-            local = counts;
+            let (access, model) = access.map_err(LaunchError::Failed)?;
             spec.model_access = Some(access);
             answers = Some(model);
         }
+        let local = spec.model_access.as_ref().is_some_and(|m| m.local);
         // Nothing of a restricted chat is started on a cloud model.
         if let Some(chat) = chat {
             restricted::may_run(chat.mark, local)
@@ -880,7 +879,7 @@ impl CliLauncher {
                         }),
                     None => Ok(()),
                 };
-                match reachable.and_then(|()| gateway.open(&spec, kind, chat, commands, local)) {
+                match reachable.and_then(|()| gateway.open(&spec, kind, chat, commands)) {
                     Ok((entry, connection)) => {
                         spec.gateway = Some(entry);
                         spec.allow_chat_title = chat.title_input.is_some();
@@ -1841,7 +1840,7 @@ mod mode_tests {
             Some(false)
         }
 
-        async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel, bool), String> {
+        async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
             if model != "small:1b" {
                 return Err(format!("There is no model {model:?}."));
             }
@@ -1851,8 +1850,9 @@ mod mode_tests {
                 context_tokens: 32_768,
                 images: false,
                 tools: true,
+                local: false,
             };
-            Ok((access, LaunchModel(Arc::new(Self)), false))
+            Ok((access, LaunchModel(Arc::new(Self))))
         }
     }
 

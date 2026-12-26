@@ -911,6 +911,13 @@ impl Mirrorer {
                 clean(&head.owner_name, MAX_NAME)
             )));
         }
+        if mirror.unsaid() {
+            return Err(invalid(format!(
+                "Whether this chat is restricted to local models isn't known yet. Open Aitvaras \
+                 on {} once, updated, then continue it.",
+                clean(&head.owner_name, MAX_NAME)
+            )));
+        }
         let project = head.project;
         let settings = self
             .read(move |conn| {
@@ -1068,9 +1075,12 @@ impl Mirrorer {
                     return Err(StoreError::NotFound("project"));
                 }
                 // As it is now: the text above was read before this.
-                let mark = stored::get(ctx.conn(), chat)?
-                    .ok_or(StoreError::NotFound("mirrored chat"))?
-                    .mark();
+                let mark =
+                    stored::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("mirrored chat"))?;
+                if mark.unsaid() {
+                    return Err(StoreError::Refused("The chat changed. Try again."));
+                }
+                let mark = mark.mark();
                 chats::create(ctx, &record)?;
                 restricted::inherit(ctx, new_chat, mark)?;
                 stored::set_continued_from(ctx, new_chat, Some((chat, &owner)))?;

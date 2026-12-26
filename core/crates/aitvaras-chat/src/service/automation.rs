@@ -213,6 +213,9 @@ impl ChatService {
             .unwrap_or_default();
         let mut started = 0;
         for (record, id) in candidates {
+            if !self.wakes_now(&record).await {
+                continue;
+            }
             if self.automation(record, Action::Wake(id)).await.is_ok() {
                 started += 1;
             }

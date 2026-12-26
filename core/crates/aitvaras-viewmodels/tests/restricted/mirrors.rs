@@ -33,12 +33,19 @@ fn tools(
     use aitvaras_tools::{AitvarasTool, CallState, LaunchContext};
     let mut spec = LaunchSpec::new(peer.dir.path(), Profile::default_home("default"));
     spec.web = reach.web;
+    spec.model_access = Some(aitvaras_agents::launch::ModelAccess {
+        token: aitvaras_agents::launch::LaunchToken::new("token"),
+        model: "small:1b".into(),
+        context_tokens: 32_768,
+        images: false,
+        tools: true,
+        local: reach.local,
+    });
     let (_, state) = tokio::sync::watch::channel(CallState {
         mode: Mode::Ask,
         turn: Some("turn".into()),
     });
-    let launch = LaunchContext::new(&spec, "pi", Some(caller), Some(project), state)
-        .with_local_model(reach.local);
+    let launch = LaunchContext::new(&spec, "pi", Some(caller), Some(project), state);
     aitvaras_viewmodels::HistoryTool::all(&peer.core).map(|t| t.for_launch(&launch).unwrap())
 }
 
@@ -349,8 +356,11 @@ async fn a_paused_restricted_chat_is_listed_without_its_title() {
     assert_eq!(title(&mac).await, HIDDEN_TITLE);
 }
 
-/// What the update leaves of the copies already here: no mark. They stay
-/// readable and guarded, pass on, and get the mark from their owner.
+/// What the update leaves of the copies already here: no mark, and the note
+/// that they are from before. They work as they did. Where such a copy goes
+/// next, nobody can say whether the chat is restricted: agents don't get its
+/// text, and it can't be continued, so no chat is restricted for nothing. The
+/// owner settles it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_copy_from_before_the_mark_passes_on_and_heals() {
     let (server, mac, phone, net, project) = three().await;
@@ -361,7 +371,8 @@ async fn a_copy_from_before_the_mark_passes_on_and_heals() {
     server
         .store()
         .write(move |ctx| {
-            let sql = "UPDATE mirrors SET restricted = NULL, mark_sig = NULL WHERE id = ?1";
+            let sql = "UPDATE mirrors SET restricted = NULL, mark_sig = NULL, \
+                       before_marks = 1 WHERE id = ?1";
             ctx.conn().execute(sql, [key])?;
             Ok(())
         })
@@ -374,7 +385,37 @@ async fn a_copy_from_before_the_mark_passes_on_and_heals() {
         .unwrap();
     phone.core.pull_mirrors().await.unwrap();
     eventually(|| phone.mirror(chat).is_some()).await;
-    assert!(phone.mirror(chat).unwrap().mark().restricted);
+    assert!(phone.mirror(chat).unwrap().unsaid());
+
+    let p: ProjectId = project.parse().unwrap();
+    let local = Reach {
+        local: true,
+        web: false,
+    };
+    for (peer, open) in [(&server, true), (&phone, false)] {
+        let caller = peer.chat(&project, "Caller", vec![user("hi")]).await;
+        peer.store()
+            .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Running, None))
+            .await
+            .unwrap();
+        let [search, read] = tools(peer, p, caller, local);
+        let found = history_call(peer, &search, p, caller, json!({"query":"beds"})).await;
+        assert_eq!(found.to_string().contains("Garden"), open, "{found}");
+        let page = history_call(peer, &read, p, caller, json!({"chat":chat})).await;
+        assert_eq!(page.to_string().contains("beds"), open, "{page}");
+        assert!(!is_restricted(peer, caller));
+        peer.store()
+            .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Idle, None))
+            .await
+            .unwrap();
+
+        let continued = peer.core.continue_from_mirror(&chat.to_string()).await;
+        match (open, continued) {
+            (true, Ok(new)) => assert!(!is_restricted(peer, new.parse().unwrap())),
+            (false, Err(why)) => assert!(format!("{why:?}").contains("isn't known yet")),
+            (_, other) => panic!("{other:?}"),
+        }
+    }
 
     // The same revision, now with the owner's word.
     net.set_online(mac.mesh.local_id(), true);

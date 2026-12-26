@@ -34,7 +34,7 @@ impl LocalModels for ServerModels {
         }
     }
 
-    async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel, bool), String> {
+    async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
         let (server, model) = chosen(model).ok_or("Choose a model for this chat first.")?;
         let route = self.0.route(Wanted {
             server,
@@ -49,9 +49,9 @@ impl LocalModels for ServerModels {
             context_tokens: route.context_tokens(),
             images: route.images(),
             tools: route.tools(),
+            local: route.local(),
         };
-        let local = route.local();
-        Ok((access, LaunchModel(Arc::new(route)), local))
+        Ok((access, LaunchModel(Arc::new(route))))
     }
 }
 
@@ -95,9 +95,9 @@ mod tests {
         for (id, context, _) in &servers {
             let choice = model_choice(*id, "hf.co/org/small:4b");
             assert!(aitvaras_agents::models::safe_value(&choice), "{choice}");
-            let (access, _, local) = models.access(&choice).await.unwrap();
+            let (access, _) = models.access(&choice).await.unwrap();
             assert_eq!(access.model, "hf.co/org/small:4b");
-            assert!(local && models.counts_as_local(&choice).await == Some(true));
+            assert!(access.local && models.counts_as_local(&choice).await == Some(true));
             assert_eq!(access.context_tokens, *context);
             assert!(access.tools && !access.images);
             tokens.push(access.token.expose().to_owned());
