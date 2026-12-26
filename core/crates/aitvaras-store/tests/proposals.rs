@@ -526,6 +526,12 @@ fn a_hosted_servers_key_comes_later_or_never() {
         ConnectProblem::SecretsLocked,
     ] {
         failed(problem.clone());
+        // News of a sign-in is only for a card that asks for one.
+        store
+            .write_blocking(move |ctx| {
+                proposals::sign_in_is(ctx, id, server, ConnectProblem::SignInNeeded)
+            })
+            .unwrap();
         assert_eq!((review().asks, review().problem), (None, Some(problem)));
         add().unwrap();
     }

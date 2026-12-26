@@ -1645,9 +1645,10 @@ pub fn ask_for_key(
     Ok(())
 }
 
-/// Keeps why a server's browser sign-in couldn't start. Without it, only the
-/// device this runs on knows.
-pub fn sign_in_failed(
+/// Keeps how a server's browser sign-in stands: why it couldn't start, or
+/// `SignInNeeded` once it can. Without it, only the device this runs on
+/// knows.
+pub fn sign_in_is(
     ctx: &mut WriteCtx<'_>,
     proposal_id: Uuid,
     server_id: Uuid,
@@ -1659,7 +1660,10 @@ pub fn sign_in_failed(
         .iter_mut()
         .find(|server| server.id == server_id)
         .ok_or(StoreError::NotFound("proposal server"))?;
-    if server.check == ServerCheck::Failed && server.asks == Some(Asks::SignIn) {
+    if server.check == ServerCheck::Failed
+        && server.asks == Some(Asks::SignIn)
+        && server.problem.as_ref() != Some(&problem)
+    {
         server.problem = Some(problem);
         save(ctx, &proposal)?;
     }

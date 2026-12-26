@@ -254,7 +254,7 @@ impl Core {
                             }
                             error => {
                                 let problem = ConnectProblem::SignIn(error.to_string());
-                                proposals::sign_in_failed(ctx, proposal, server, problem)
+                                proposals::sign_in_is(ctx, proposal, server, problem)
                             }
                         })
                         .await?;

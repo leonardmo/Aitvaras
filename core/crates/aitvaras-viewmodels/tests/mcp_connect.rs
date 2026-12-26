@@ -648,6 +648,16 @@ async fn a_sign_in_that_cant_start_says_why_on_every_device() {
     again.unwrap();
     s.page().await;
     assert!(s.server().needs_sign_in && s.server().problem.is_none());
+
+    // Also when the user starts it in Settings, not on the card.
+    s.world
+        .change(|b| b.register_status = Some("503 Service Unavailable"));
+    let again = s.core.review_proposal_server(&card, &id, None).await;
+    again.unwrap();
+    assert!(s.server().problem.is_some());
+    s.world.change(|b| b.register_status = None);
+    s.core.connect_mcp_server(&id).await.unwrap();
+    assert!(s.server().needs_sign_in && s.server().problem.is_none());
 }
 
 /// A command that can't start says so, too.
