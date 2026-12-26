@@ -302,6 +302,8 @@ title generation, routine review, drafting a proposal, and the like.
   loopback addresses, other schemes and addresses with a login are refused
   before any card. An error (404, a file, a timeout) is a sentence the agent
   can act on. The "Web access" setting takes the tool away.
+- **`aitvaras_web_search`** searches with the service the user set up, for chats
+  on Pi only (`local-models.md`, "Web access").
 - **Project history (D34).** `aitvaras_search_project_chats` finds earlier
   work and `aitvaras_read_project_chat` pages through permitted entries.
   `aitvaras_project_chats` lists the other running chats and the files

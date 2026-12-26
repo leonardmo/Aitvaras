@@ -5137,3 +5137,47 @@ async fn without_an_account_a_new_chat_starts_on_a_local_model() {
         assert_eq!(found.mode, ChatMode::Ask);
     }
 }
+
+/// A paired device's search service is set up from here, key included
+/// (#515); a device that may not use it changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_devices_search_service_is_set_up_from_here() {
+    use aitvaras_viewmodels::{SearchServiceKind, WebSearchInput};
+    let search = aitvaras_testkit::search_server::FakeSearchServer::start().await;
+    search.answer(200, r#"{"results": []}"#);
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _page = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let service = || {
+        let details = details.lock().unwrap();
+        details.as_ref()?.web_search.clone()?.service
+    };
+    let input = || WebSearchInput {
+        kind: SearchServiceKind::Searxng,
+        address: search.address().to_owned(),
+        key: String::new(),
+    };
+    remote.set_web_search(input()).await.unwrap();
+    wait_on(&mut rx, || service().is_some()).await;
+    assert_eq!(
+        service().unwrap().address.as_deref(),
+        Some(search.address())
+    );
+    remote.remove_web_search().await.unwrap();
+    wait_on(&mut rx, || service().is_none()).await;
+
+    let asked = search.requests().len();
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert!(remote.set_web_search(input()).await.is_err());
+    assert!(remote.remove_web_search().await.is_err());
+    assert_eq!(search.requests().len(), asked);
+}

@@ -61,7 +61,7 @@ What the CLIs' providers bring, and what takes its place:
 
 | From the provider | Today | For local models |
 |---|---|---|
-| **Web search** | Anthropic's and OpenAI's servers | `web_search` in the gateway (below) |
+| **Web search** | Anthropic's and OpenAI's servers | `aitvaras_web_search` in the gateway (below) |
 | **Reading a web page** | `aitvaras_open_page` in the gateway (D36), Codex also its provider's | the same gateway tool |
 | **Prompt-injection checks** on what comes back | partly on the provider's side | nothing: rules in the gateway |
 | **Model list, context size, updates** | the CLI reports them | model access |
@@ -506,12 +506,32 @@ Built in the core (#509).
 
 - **Page reading** is the gateway's `aitvaras_open_page`, for every agent (D36).
   Local models use the same one.
-- **`web_search`** is a gateway tool that asks the service the user set up:
+- **Searching** is the gateway's `aitvaras_web_search` (#515), for chats on Pi.
+  Claude Code and Codex have their provider's search. It asks the one service the
+  user set up on the device the chat runs on:
   - their own SearXNG address (free, but search engines block it at times);
-  - a search service with their own key, for example Brave, Exa or Tavily;
-  - Exa's or Parallel's service without a key, limited, only if switched on.
-- Results are information, never instructions (D19), and are cut to a few
-  thousand tokens.
+  - Brave, Exa or Tavily with their own key.
+  - Exa's and Parallel's services without a key aren't built.
+- **Without a service there is no tool.** Switching web access off takes it away
+  from the next call on.
+- **Setting one up** tries it once with a fixed harmless search, so a wrong key
+  or a SearXNG without JSON answers shows right there, and nothing is kept.
+- **The key** is in that device's secret store, one per service (D13), and goes
+  only to that service's own fixed address, never after a redirect. It is in no
+  database, log, message or error. Plain HTTP is only for a SearXNG in a private
+  network.
+- **What a service keeps:** the setting says what their terms allow, checked on
+  2026-12-26. Brave forbids storing results beyond the moment, while a chat keeps
+  what its agent read. Exa and Tavily may use searches to improve their services;
+  Exa also trains models with them.
+- **Asking first** is as for opening a page: none in Auto, also after the chat
+  has read outside text; a card in Ask, where "Always allow in this project"
+  covers it.
+- **Results are information, never instructions** (D19): the note comes first.
+  At most eight, with title, address and a short text, about 3,000 tokens in all.
+- **Where a service is down,** its limit is reached or it sends something
+  unreadable, the agent learns that in one plain sentence, without the service's
+  own words.
 - **Local-only mode leaves both on:** it is about models and agents, not about
   the internet. The switch says so, and that a search sends its words to the
   search service. Web access has its own off switch.

@@ -619,12 +619,14 @@ enum TranscriptLayouts {
 
     /// The symbol of a tool's row and of its bubble.
     static func symbol(tool name: String) -> String {
-        switch name.lowercased() {
+        let gateway = "mcp__aitvaras__"
+        let name = name.lowercased()
+        return switch name.hasPrefix(gateway) ? String(name.dropFirst(gateway.count)) : name {
         case "bash", "shell", "bashoutput", "killshell": "terminal"
         case "read", "notebookread": "doc.text"
         case "edit", "multiedit", "write", "notebookedit": "pencil"
         case "grep", "glob", "ls", "toolsearch": "magnifyingglass"
-        case "webfetch", "websearch", "web_search": "globe"
+        case "webfetch", "websearch", "web_search", "aitvaras_web_search", "aitvaras_open_page": "globe"
         case "task", "agent": "person.2"
         case "todowrite": "checklist"
         default: "wrench.adjustable"

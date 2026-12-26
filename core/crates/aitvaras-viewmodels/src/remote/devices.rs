@@ -185,6 +185,10 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
     pub model_servers: Vec<ModelServerRow>,
+    /// Its search service. An older peer has none to set up.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub web_search: Option<crate::WebSearchView>,
 }
 
 impl DeviceDetails {
@@ -218,6 +222,7 @@ impl DeviceDetails {
             network: None,
             pi: None,
             model_servers: Vec::new(),
+            web_search: None,
         }
     }
 }

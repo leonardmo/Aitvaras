@@ -27,6 +27,7 @@ pub mod replay;
 pub mod sanitize;
 pub mod scenario;
 pub mod scripted_model;
+pub mod search_server;
 pub mod sink;
 pub mod tracker;
 

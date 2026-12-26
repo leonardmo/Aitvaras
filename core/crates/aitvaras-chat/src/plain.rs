@@ -3,7 +3,7 @@
 //! JSON.
 
 use aitvaras_model::{
-    is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
+    is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts, is_web_search,
 };
 use serde_json::Value;
 
@@ -77,6 +77,8 @@ fn words(
 )> {
     let tool = if is_open_page(tool) {
         "webfetch".to_owned()
+    } else if is_web_search(tool) {
+        "websearch".to_owned()
     } else if is_run_with_hosts(tool) {
         "run_with_hosts".to_owned()
     } else {
@@ -177,7 +179,11 @@ mod tests {
     #[test]
     fn a_web_search_names_its_query() {
         let input = json!({"mode": "standard", "query": "say \"hi\"  there"});
-        for tool in ["WebSearch", "web_search"] {
+        for tool in [
+            "WebSearch",
+            "web_search",
+            "mcp__aitvaras__aitvaras_web_search",
+        ] {
             assert_eq!(target(tool, &input), "say \"hi\" there");
             assert_eq!(label(tool, Tense::Done), Some("Searched the web"));
             assert_eq!(label(tool, Tense::Now), Some("Searching the web"));

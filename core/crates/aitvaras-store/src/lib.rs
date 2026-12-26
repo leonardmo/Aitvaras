@@ -20,6 +20,7 @@
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
 //! - [`model_servers`]: model servers the user runs (this device's own).
+//! - [`web_search`]: the search service set up (this device's own).
 //! - [`drafts`]: messages not sent yet (this device's own).
 //! - [`usage`]: the last usage limits each agent reported (owned).
 //! - [`replication`]: what a peer sends another so op logs converge.
@@ -58,6 +59,7 @@ pub mod settings;
 mod store;
 pub mod turns;
 pub mod usage;
+pub mod web_search;
 pub mod workers;
 pub mod worktrees;
 mod writer;

@@ -146,6 +146,7 @@ struct ThisMacPage: View {
             UpdateSection(updates: session.updates)
             AgentsGroup(session: session, place: .mac)
             ModelServersGroup(session: session, place: .mac)
+            WebSearchGroup(session: session, place: .mac)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
             RegistryGroups(model: session.settings, rows: rows)
             if let network {
@@ -375,6 +376,7 @@ struct DevicePage: View {
                 if details.mayUse {
                     AgentsGroup(session: session, place: .device(device.id))
                     ModelServersGroup(session: session, place: .device(device.id))
+                    WebSearchGroup(session: session, place: .device(device.id))
                 }
                 AccessGroup(session: session, place: .device(device.id), rows: details.access)
             }

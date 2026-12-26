@@ -655,6 +655,15 @@ fn remote_messages_as_json() {
         details: DeviceDetails {
             may_use: true,
             model_servers: Vec::new(),
+            web_search: Some(aitvaras_viewmodels::WebSearchView {
+                service: Some(aitvaras_viewmodels::WebSearchService {
+                    kind: aitvaras_viewmodels::SearchServiceKind::Searxng,
+                    name: "SearXNG".into(),
+                    address: Some("http://127.0.0.1:8888".into()),
+                    problem: None,
+                }),
+                web_access: true,
+            }),
             pi: Some(BundledPi {
                 version: "1.11.0".into(),
                 found: true,

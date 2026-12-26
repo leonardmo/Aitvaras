@@ -104,6 +104,8 @@ const modelServers = () => group('Model servers',
   row('Workshop', 'LM Studio, 2 models, http://192.0.2.10:1234. Counts as cloud until you say it’s yours.', btn('My Own Machine…') + btn('•••', 'plain'), { lead: tile('server') }),
   row('Attic', 'Can’t be reached, http://192.0.2.11:8080', btn('•••', 'plain'), { lead: tile('server') }),
   row('Another server', 'Ollama, LM Studio, llama.cpp or another one with an OpenAI-compatible address', btn('Add Server…')));
+const webSearch = () => group('Web search',
+  row('Brave Search', 'With your key', btn('•••', 'plain'), { lead: tile('globe') }));
 const settingsPages = {
   chats: () => `<h3>Chats</h3>
     ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude, Opus, Medium')), row('Mode', '', popup('Auto')))}
@@ -129,6 +131,7 @@ const settingsPages = {
     ${group('', row('Aitvaras 1.4 is ready', 'You have 1.3', btn('Update', 'primary')), row('Update on its own', 'When no chat is running', sw(false)))}
     ${agents()}
     ${modelServers()}
+    ${webSearch()}
     ${group('Notifications', row('When a chat needs you', '', sw(true)))}
     ${group('Other devices', row('May use this Mac', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('All networks')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}`,
@@ -141,6 +144,7 @@ const settingsPages = {
     ${group('', row('Version 1.4 is ready', 'Chats there stop for a moment', btn('Update', 'primary')))}
     ${agents()}
     ${modelServers()}
+    ${webSearch()}
     ${group('Other devices', row('May use Home server', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}
     ${btn('Unpair…', 'destructive')}`,
