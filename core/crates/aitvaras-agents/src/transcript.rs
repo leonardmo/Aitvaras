@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use aitvaras_model::{
-    CONFIGURATION_PROPOSAL_TOOL, CommandWarning, history_call, is_configuration_proposal_call,
-    is_memory_call,
+    CONFIGURATION_PROPOSAL_TOOL, CommandWarning, RESULT_NOTE, history_call,
+    is_configuration_proposal_call, is_memory_call,
 };
 use uuid::Uuid;
 
@@ -727,19 +727,35 @@ impl Transcript {
 }
 
 /// A tool's final output as text: a string, or the text blocks of a
-/// content array.
+/// content array. Without the gateway's note, which is for the model.
 fn output_text(output: &Value) -> Option<String> {
     match output {
-        Value::String(text) => Some(text.clone()),
+        Value::String(text) => {
+            let noted = text.strip_prefix(RESULT_NOTE);
+            Some(without_note(noted.map_or(text.as_str(), str::trim_start)))
+        }
         Value::Array(blocks) => {
+            let noted = blocks
+                .first()
+                .is_some_and(|block| block["text"] == RESULT_NOTE);
             let texts: Vec<&str> = blocks
                 .iter()
+                .skip(usize::from(noted))
                 .filter(|block| block["type"] == "text")
                 .filter_map(|block| block["text"].as_str())
                 .collect();
-            (!texts.is_empty()).then(|| texts.join("\n"))
+            (!texts.is_empty()).then(|| without_note(&texts.join("\n")))
         }
         _ => None,
+    }
+}
+
+/// Aitvaras's own tools answer with an object whose first field is the note.
+fn without_note(text: &str) -> String {
+    let field = format!("{{\"note\":{},", Value::from(RESULT_NOTE));
+    match text.strip_prefix(&field) {
+        Some(rest) => format!("{{{rest}"),
+        None => text.to_owned(),
     }
 }
 
@@ -747,6 +763,29 @@ fn output_text(output: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::event::{InputId, ToolStatus};
+
+    /// The gateway's note is for the model; the user sees the answer alone.
+    #[test]
+    fn the_note_before_a_result_isnt_shown() {
+        let block = |text: &str| serde_json::json!({"type": "text", "text": text});
+        let shown = |output: Value| output_text(&output);
+        let noted = serde_json::json!([block(RESULT_NOTE), block("milk")]);
+        assert_eq!(shown(noted).as_deref(), Some("milk"));
+        let joined = format!("{RESULT_NOTE}\nmilk");
+        assert_eq!(shown(joined.into()).as_deref(), Some("milk"));
+        // Aitvaras's own tools have it in their answer.
+        let own = serde_json::json!({"note": RESULT_NOTE, "source": "x"}).to_string();
+        assert_eq!(
+            shown(own.clone().into()).as_deref(),
+            Some(r#"{"source":"x"}"#)
+        );
+        let own = serde_json::json!([block(&own)]);
+        assert_eq!(shown(own).as_deref(), Some(r#"{"source":"x"}"#));
+        // Only where the gateway puts it.
+        let later = serde_json::json!([block("milk"), block(RESULT_NOTE)]);
+        assert!(shown(later).unwrap().contains(RESULT_NOTE));
+        assert_eq!(shown(" milk".into()).as_deref(), Some(" milk"));
+    }
 
     #[test]
     fn history_reads_never_copy_the_other_chats_text_into_transcripts() {

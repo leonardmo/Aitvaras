@@ -3625,7 +3625,10 @@ async fn overlap_matches_linked_folders_and_ignores_independent_clones() {
     assert_eq!(tool.definition().risk, aitvaras_model::Risk::Read);
     assert!(tool.run(json!({"project":general()})).await.is_err());
     let read = async || {
-        serde_json::from_str::<Value>(&tool.run(json!({})).await.unwrap().summary).unwrap()["untrustedData"].clone()
+        let answer = tool.run(json!({})).await.unwrap().summary;
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["note"], aitvaras_model::RESULT_NOTE);
+        answer["untrustedData"].clone()
     };
     let data = read().await;
     assert_eq!(data.as_array().unwrap().len(), 1);
