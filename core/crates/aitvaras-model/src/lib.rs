@@ -15,6 +15,7 @@
 //! - [`warning`]: fixed warnings about commands agents run (D30).
 //! - [`mcp`]: MCP server definitions the user set up (#123).
 //! - [`model_server`]: addresses of the model servers the user runs.
+//! - [`search`]: the web search services a user can set up.
 //! - [`settings`]: the settings registry, one list of every setting (D16).
 
 pub mod allowed;
@@ -28,6 +29,7 @@ pub mod model_server;
 pub mod provenance;
 pub mod record;
 pub mod risk;
+pub mod search;
 pub mod settings;
 pub mod tool;
 pub mod usage;
@@ -47,8 +49,8 @@ pub use risk::Risk;
 pub use tool::{
     CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, MEMORY_TOOLS, MemoryEffect, MemoryReceipt,
     OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RESULT_NOTE, RUN_WITH_HOSTS_TOOL, Screening, Tool,
-    ToolDefinition, ToolError, ToolOutput, history_call, is_configuration_proposal_call,
-    is_memory_call, is_open_page, is_run_with_hosts,
+    ToolDefinition, ToolError, ToolOutput, WEB_SEARCH_TOOL, history_call,
+    is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts, is_web_search,
 };
 pub use usage::{LimitWindow, UsageLimits};
 pub use warning::CommandWarning;

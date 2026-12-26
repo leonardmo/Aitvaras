@@ -677,6 +677,11 @@ pub enum Action {
     UnconfirmModelServer {
         server: String,
     },
+    /// Sets the device's search service up, its key among it (#515).
+    SetWebSearch {
+        input: crate::WebSearchInput,
+    },
+    RemoveWebSearch,
     /// Lets `device` use the device that gets this, or no longer (D35).
     SetAccess {
         device: String,

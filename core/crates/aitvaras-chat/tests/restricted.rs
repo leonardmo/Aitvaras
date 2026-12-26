@@ -82,6 +82,33 @@ async fn restrict(s: &Setup, chat: ChatId) {
         .unwrap();
 }
 
+/// Pi reads its tools once, so a search service that is set up or removed
+/// reaches a chat with its next message (#515).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_service_applies_from_the_next_message() {
+    use aitvaras_model::search::{SearchProvider, SearchService};
+    let (s, fake, chat, _agent) = local_chat().await;
+    let exa = SearchService::new(SearchProvider::Exa, "").unwrap();
+    let brave = SearchService::new(SearchProvider::Brave, "").unwrap();
+    // Another service is the same tool.
+    for (service, launches) in [(Some(exa), 2), (Some(brave), 2), (None, 3)] {
+        s.store
+            .write(move |ctx| aitvaras_store::web_search::set(ctx, service.as_ref()))
+            .await
+            .unwrap();
+        s.service.send(chat, "again").await.unwrap();
+        s.wait_until("the turn", |s| {
+            s.chat(chat).status.is_active().then_some(())
+        })
+        .await;
+        s.wait_until("the agent", |_| (fake.launched() == launches).then_some(()))
+            .await;
+        fake.latest().end_turn();
+        idle(&s, chat).await;
+        assert_eq!(fake.launched(), launches);
+    }
+}
+
 fn refused<T: std::fmt::Debug>(result: Result<T, ChatError>) {
     match result {
         Err(ChatError::Store(StoreError::Refused(why))) => assert_eq!(why, restricted::NEEDS_LOCAL),

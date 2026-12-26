@@ -19,7 +19,7 @@ Groups, top to bottom, each only where it applies:
    on that device. On This Mac its row has Licenses…, a sheet with the license of
    Pi and of everything compiled into it. The phone shows no licenses, because
    it carries no Pi; a server keeps them in a file next to its own.
-3. **Model servers:** see below.
+3. **Model servers** and **Web search:** see below.
 4. **Notifications.**
 5. **Other devices:** whether they may use this one, and where it is reachable.
 6. **Activity:** how long entries are kept, Clear….
@@ -53,6 +53,34 @@ came with Aitvaras. One row each:
   setup, once. Removed, it stays away until the user adds it.
 - The phone shows the group on the page of each device it may use. A tap on a
   row opens a sheet with what the Mac has in the menu and the button.
+
+## Web search
+
+The search service that device's chats on local models use
+(`docs/features/local-models.md`, "Web access"). The group is where Model servers
+is, below it, with one row:
+
+- **None yet:** "No search service yet", hint "Local models can't search the web
+  without one. Opening pages works." Button **Set Up…**.
+- **Set up:** the service's name; hint: a SearXNG's address, or "With your key".
+  Menu (•••): **Change…** and **Remove…**, which asks first and says that local
+  models can't search then. The key is deleted with it.
+- With web access off for all chats the hint says "Web access is off, so nothing
+  is searched."
+
+The sheet, **Set up web search**:
+
+- **Service:** a menu with SearXNG, Brave Search, Exa and Tavily.
+- **Address** (SearXNG) or **Key** (a password field, the others). A saved key
+  never shows again; changing a service asks for its key again.
+- **Below, always:** "Searches send their words to this service." and what that
+  service keeps or allows, in one or two sentences from the core, the same on
+  every device.
+- **Save** tries one search first and says "Checking…". What is wrong shows in
+  the sheet, which stays open, and nothing is saved.
+- The phone shows the group on the page of each device it may use. Without a
+  service its row is "Set up web search" and opens the sheet; otherwise a tap
+  opens a sheet with what the Mac has in the menu. The services are a list.
 
 ## Add device
 

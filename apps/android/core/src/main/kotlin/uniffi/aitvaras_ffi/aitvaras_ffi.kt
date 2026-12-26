@@ -131,6 +131,8 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeStreamChange
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTranscriptListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTurnAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUsageListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchInput
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWindowRequest
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorkerEdit
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorktreeRemovalResult
@@ -179,6 +181,8 @@ import uniffi.aitvaras_viewmodels.StreamChange
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.UsageListener
+import uniffi.aitvaras_viewmodels.WebSearchInput
+import uniffi.aitvaras_viewmodels.WebSearchListener
 import uniffi.aitvaras_viewmodels.WindowRequest
 import uniffi.aitvaras_viewmodels.WorkerEdit
 import uniffi.aitvaras_viewmodels.WorktreeRemovalResult
@@ -251,6 +255,8 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferStreamChange
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTranscriptListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTurnAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUsageListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchInput
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWindowRequest
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorkerEdit
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorktreeRemovalResult
@@ -1226,6 +1232,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_chat(
@@ -1294,6 +1302,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_web_search(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_sign_in_states(
@@ -1351,6 +1361,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree(
     ): Int
@@ -1442,6 +1454,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_remove_model_server(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_remove_web_search(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_rename_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat(
@@ -1473,6 +1487,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_setting(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_web_search(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat(
     ): Int
@@ -1703,6 +1719,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_web_search(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_agent(`ptr`: Long,`account`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,
@@ -1771,6 +1789,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_setting(`ptr`: Long,`settingId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`valueJson`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_web_search(`ptr`: Long,`input`: RustBufferWebSearchInput.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_shutdown(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_sign_in_states(`ptr`: Long,
@@ -1828,6 +1848,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_transcript(`ptr`: Long,`chatId`: RustBuffer.ByValue,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_usage(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_suggests_worktree(`ptr`: Long,`projectId`: RustBuffer.ByValue,
     ): Long
@@ -1957,6 +1979,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_remove_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_remove_web_search(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_rename_agent(`ptr`: Long,`account`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,
@@ -1988,6 +2012,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_project_folder(`ptr`: Long,`projectId`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_setting(`ptr`: Long,`settingId`: RustBuffer.ByValue,`valueJson`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_web_search(`ptr`: Long,`input`: RustBufferWebSearchInput.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_start_chat(`ptr`: Long,`projectId`: RustBuffer.ByValue,`agent`: RustBufferChatAgent.ByValue,`text`: RustBuffer.ByValue,
     ): Long
@@ -2394,6 +2420,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server() and 0xFFFF) != 39982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search() and 0xFFFF) != 13486) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent() and 0xFFFF) != 47241) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2496,6 +2525,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() and 0xFFFF) != 34927) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_web_search() and 0xFFFF) != 23684) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() and 0xFFFF) != 6135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2581,6 +2613,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage() and 0xFFFF) != 22686) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search() and 0xFFFF) != 41370) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() and 0xFFFF) != 52355) {
@@ -2718,6 +2753,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_remove_model_server() and 0xFFFF) != 55655) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_remove_web_search() and 0xFFFF) != 57322) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_rename_agent() and 0xFFFF) != 6567) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2764,6 +2802,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_setting() and 0xFFFF) != 43763) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_web_search() and 0xFFFF) != 48219) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat() and 0xFFFF) != 47860) {
@@ -3988,6 +4029,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `removeModelServer`(`serverId`: kotlin.String)
     
+    suspend fun `removeWebSearch`()
+    
     suspend fun `renameAgent`(`account`: kotlin.String, `name`: kotlin.String)
     
     suspend fun `renameChat`(`chatId`: kotlin.String, `title`: kotlin.String)
@@ -4137,6 +4180,12 @@ public interface AitvarasCoreInterface {
     suspend fun `setSetting`(`settingId`: kotlin.String, `projectId`: kotlin.String?, `valueJson`: kotlin.String?)
     
     /**
+     * Searches once with what the user entered and keeps it if that
+     * worked; the key only in the secret store.
+     */
+    suspend fun `setWebSearch`(`input`: WebSearchInput)
+    
+    /**
      * Ends every agent process and lets another copy of the app open the
      * database. Call it when the app quits; don't use the core after it.
      */
@@ -4274,6 +4323,11 @@ public interface AitvarasCoreInterface {
      * This device's usage limits.
      */
     fun `subscribeUsage`(`listener`: UsageListener): ScreenSubscription
+    
+    /**
+     * The search service chats on local models use on this device.
+     */
+    fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription
     
     /**
      * The composer's default for "Work in a worktree".
@@ -6321,6 +6375,28 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `removeWebSearch`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_web_search(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `renameAgent`(`account`: kotlin.String, `name`: kotlin.String) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -7182,6 +7258,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Searches once with what the user entered and keeps it if that
+     * worked; the key only in the secret store.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setWebSearch`(`input`: WebSearchInput) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_set_web_search(
+                uniffiHandle,
+                
+        FfiConverterTypeWebSearchInput.lower(`input`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Ends every agent process and lets another copy of the app open the
      * database. Call it when the app quits; don't use the core after it.
      */
@@ -7783,6 +7886,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         it,
         
         FfiConverterTypeUsageListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The search service chats on local models use on this device.
+     */override fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(
+        it,
+        
+        FfiConverterTypeWebSearchListener.lower(`listener`),_status)
 }
     }
     )
@@ -10164,6 +10284,8 @@ public interface RemoteCoreInterface {
     
     suspend fun `removeModelServer`(`serverId`: kotlin.String)
     
+    suspend fun `removeWebSearch`()
+    
     suspend fun `renameAgent`(`account`: kotlin.String, `name`: kotlin.String)
     
     suspend fun `renameChat`(`chatId`: kotlin.String, `title`: kotlin.String)
@@ -10221,6 +10343,11 @@ public interface RemoteCoreInterface {
      * `value_json` `None` resets it.
      */
     suspend fun `setSetting`(`settingId`: kotlin.String, `valueJson`: kotlin.String?)
+    
+    /**
+     * Sets that device's search service up, after one search with it there.
+     */
+    suspend fun `setWebSearch`(`input`: WebSearchInput)
     
     suspend fun `startChat`(`projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String): kotlin.String
     
@@ -11094,6 +11221,28 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `removeWebSearch`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_remove_web_search(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `renameAgent`(`account`: kotlin.String, `name`: kotlin.String) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -11493,6 +11642,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 
         FfiConverterString.lower(`settingId`),
         FfiConverterOptionalString.lower(`valueJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Sets that device's search service up, after one search with it there.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setWebSearch`(`input`: WebSearchInput) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_set_web_search(
+                uniffiHandle,
+                
+        FfiConverterTypeWebSearchInput.lower(`input`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -13191,6 +13366,10 @@ public object FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer<
         }
     }
 }
+
+
+
+
 
 
 
