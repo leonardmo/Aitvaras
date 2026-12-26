@@ -583,8 +583,8 @@ every way out goes through it:
 
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP
-server's tool. Commands in the sandbox also reach GitHub, the package registries
-and the hosts the user allowed in the project, as in every chat with web access
-off. The warning for leaving the sandbox says so. Neither is what a
-cloud agent in Full access finds in Aitvaras's own files, because it runs
-without a sandbox.
+server's tool. The warning for leaving the sandbox says so. Commands inside it
+still reach GitHub, the package registries and the hosts the user allowed in the
+project, as in every chat without web access. Also not covered is what a cloud
+agent in Full access finds in Aitvaras's own files, because it runs without a
+sandbox.
