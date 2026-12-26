@@ -193,7 +193,8 @@ async fn a_long_answer_is_cut_with_a_pointer_to_the_rest() {
 async fn stop_leaves_subchats_running_and_stop_all_ends_them() {
     let p = pair(Mode::Ask).await;
     p.s.service.stop(p.parent).await.unwrap();
-    assert_eq!(p.s.chat(p.parent).status, ChatStatus::Stopped);
+    let stopped = |chat| p.s.chat(chat).status == ChatStatus::Stopped;
+    poll("the parent stops", || stopped(p.parent)).await;
     assert!(p.s.chat(p.child).status.is_active());
     p.s.service.stop_all(p.parent).await.unwrap();
     poll("stopped", || {

@@ -107,9 +107,7 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
     eventually("worker accepted", || !worker.sent().is_empty()).await;
     assert_eq!(server.launcher.launched(), 1);
     let sent = &worker.sent()[0];
-    assert!(
-        sent.contains("Worker brief:\n/compact Check the tables") && sent.contains(&a.to_string())
-    );
+    assert!(sent.starts_with("/compact Check the tables") && sent.contains(&a.to_string()));
     assert!(!sent.contains("Hello") && !sent.contains("Do the task"));
     let row = server
         .core

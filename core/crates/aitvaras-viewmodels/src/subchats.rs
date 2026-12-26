@@ -100,14 +100,15 @@ impl SubchatsScreen {
     ) -> Result<Option<SubchatRow>, StoreError> {
         let id = record.id;
         let chat = summary(conn, &self.service, record)?;
-        let proposals: Vec<ProposalView> = if chat.proposal_waits {
-            proposals::shown(conn, id)?
-                .into_iter()
-                .map(Into::into)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut proposals: Vec<ProposalView> = Vec::new();
+        if chat.proposal_waits {
+            for proposal in proposals::shown(conn, id)? {
+                // One its parent still has isn't the user's yet.
+                if !aitvaras_store::subchats::with_parent(conn, id, proposal.id)? {
+                    proposals.push(proposal.into());
+                }
+            }
+        }
         let approvals = approvals::outside_transcript(conn, id)?;
         let cards = if record.status.is_active() {
             waiting_rows(conn, &self.service, id)?

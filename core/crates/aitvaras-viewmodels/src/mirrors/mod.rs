@@ -553,9 +553,11 @@ impl Mirrorer {
     /// A head of this device's own chat as it goes out: in the shape a
     /// receiver reads it back in, then signed.
     fn signed(&self, head: Head) -> Option<Head> {
-        let proof = head.proof.clone();
+        let (proof, parent) = (head.proof.clone(), head.parent);
         let mut head = from_wire(&to_wire(&head)).ok()?;
         head.proof = proof;
+        // Read back it doesn't count without its signature.
+        head.parent = parent;
         proof::sign_head(self.mesh.as_ref(), &mut head)?;
         Some(head)
     }

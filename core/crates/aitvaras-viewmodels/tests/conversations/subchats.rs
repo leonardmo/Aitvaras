@@ -429,7 +429,10 @@ async fn stop_all_reaches_every_device_and_stop_only_the_parent() {
         Vec::<String>::new()
     );
     for chat in [f.child, second] {
-        assert_eq!(record(&f.server, chat).status, ChatStatus::Stopped);
+        eventually("stopped", || {
+            record(&f.server, chat).status == ChatStatus::Stopped
+        })
+        .await;
     }
     let interrupted =
         |agent: &FakeAgent| agent.interrupted.load(std::sync::atomic::Ordering::SeqCst);
@@ -728,6 +731,8 @@ async fn the_parent_turns_a_proposal_down_or_passes_it_on() {
         let write = f.server.core.store().write(move |ctx| {
             let provenance = Provenance {
                 chat: Some(child),
+                // One proposal per turn.
+                input: Some(format!("turn {value}")),
                 trigger: Trigger::Agent,
                 ..Default::default()
             };
@@ -744,14 +749,17 @@ async fn the_parent_turns_a_proposal_down_or_passes_it_on() {
     let there = f.mac.core.on(&device(1).to_hex()).unwrap();
     let _rows = there.subscribe_subchats(&f.parent.to_string(), rows.clone());
 
+    f.below.emit(AgentEvent::TurnStarted {
+        origin: aitvaras_agents::TurnOrigin::User,
+    });
     propose("dark").await;
     eventually("the parent has it", || open_ask(&f.mac, f.parent).is_some()).await;
     let ask = open_ask(&f.mac, f.parent).unwrap();
     let open = || {
         let store = f.server.core.store();
-        store.read(|c| proposals::shown(c, child)).unwrap().len()
+        store.read(|c| proposals::needs_user(c, child)).unwrap()
     };
-    assert_eq!(open(), 0, "not the user's yet");
+    assert!(!open(), "not the user's yet");
     ask_tool(&f.mac, f.parent, ask, Some("Keep it light."))
         .await
         .unwrap();
@@ -763,7 +771,7 @@ async fn the_parent_turns_a_proposal_down_or_passes_it_on() {
             .any(|(_, m)| m.draft.text.contains("Keep it light."))
     })
     .await;
-    assert_eq!(open(), 0);
+    assert!(!open());
 
     propose("light").await;
     eventually("the next one", || {
@@ -777,4 +785,16 @@ async fn the_parent_turns_a_proposal_down_or_passes_it_on() {
         .until(|| rows.get(&id).is_some_and(|row| row.proposals.len() == 1))
         .await;
     assert_eq!(rows.get(&id).unwrap().urgency, 0);
+
+    // One the parent still has doesn't come along with it.
+    propose("system").await;
+    eventually("the third", || {
+        open_ask(&f.mac, f.parent).is_some_and(|next| next != ask)
+    })
+    .await;
+    assert_eq!(rows.get(&id).unwrap().proposals.len(), 1);
+    let fresh = SubchatsMirror::new();
+    let _fresh = there.subscribe_subchats(&f.parent.to_string(), fresh.clone());
+    fresh.deliveries.until(|| fresh.get(&id).is_some()).await;
+    assert_eq!(fresh.get(&id).unwrap().proposals.len(), 1);
 }
