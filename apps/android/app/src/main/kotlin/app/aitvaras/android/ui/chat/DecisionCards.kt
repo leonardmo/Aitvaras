@@ -2,6 +2,7 @@ package app.aitvaras.android.ui.chat
 
 import androidx.compose.runtime.CompositionLocalProvider
 import app.aitvaras.android.session.cardCount
+import app.aitvaras.android.session.waits
 import uniffi.aitvaras_viewmodels.ProposalChangeView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -119,7 +120,7 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
 internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transcript): List<String> {
     val live = transcript.live
     return listOfNotNull(live?.worker?.takeIf { it.creator == chat && it.state == WorkerState.DRAFT }?.id) +
-        live?.proposals.orEmpty().filter { it.status == "pending" }.map { it.id } + Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows).map { it.id }
+        live?.proposals.orEmpty().filter { it.waits }.map { it.id } + Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows).map { it.id }
 }
 
 object WorkerWords {

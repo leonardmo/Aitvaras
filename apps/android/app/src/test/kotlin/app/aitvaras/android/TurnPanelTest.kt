@@ -7,15 +7,20 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.Transcript
@@ -92,6 +97,36 @@ class TurnPanelTest {
         assertTrue("above the summary", top("Go") < top("the call") && top("the call") < top("Watered.") && top("Watered.") < top("the answer"))
         compose.onNodeWithText("Details").performClick()
         compose.onAllNodesWithText("the call").assertCountEquals(0)
+    }
+
+    /** The pill still lies behind the open panel: a tap goes to what is seen. */
+    @Test
+    fun anOpenPanelClosesAtItsHead() {
+        val turn = TurnActivity(TurnPhase.WORKING, true, emptyList(), emptyList(), 0u, 0u, null, null, 0uL, null, 1uL)
+        compose.setContent { AitvarasTheme(dark = false) { TurnPanel(turn, Modifier.testTag("turn"), starts = true, memory = PanelMemory()) } }
+        for (part in listOf(0.2f, 0.5f, 0.95f)) {
+            compose.onNodeWithText("Tool calls land here").assertExists()
+            compose.onNodeWithTag("turn").performTouchInput { click(Offset(width * part, 20.dp.toPx())) }
+            compose.onAllNodesWithText("Tool calls land here").assertCountEquals(0)
+            compose.onNodeWithTag("turn").performTouchInput { click(Offset(width * 0.3f, 20.dp.toPx())) }
+        }
+    }
+
+    /** A long output shows its end, and all of it when asked or when Find is at it. */
+    @Test
+    fun aLongOutputOpens() {
+        val row = TranscriptRow(1uL, TranscriptItem.Command("make", (1..30).joinToString("\n") { "line $it" }))
+        var found by mutableStateOf(false)
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(row, { CardInputs() }, FollowTest.None, found) } }
+        fun shown(line: String) = compose.onAllNodesWithText("$line\n", substring = true).fetchSemanticsNodes().size
+        assertEquals(0, shown("line 2"))
+        compose.onNodeWithText("Show all").performClick()
+        assertEquals(1, shown("line 2"))
+        compose.onNodeWithText("Show less").performClick()
+        assertEquals(0, shown("line 2"))
+        found = true
+        compose.waitForIdle()
+        assertEquals(1, shown("line 2"))
     }
 
     /** transcript-and-cards.md, "Code and pictures". */

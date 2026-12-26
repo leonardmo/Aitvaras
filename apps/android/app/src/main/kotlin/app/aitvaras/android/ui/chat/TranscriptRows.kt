@@ -117,7 +117,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
             Text(item.detail, color = T.Color.Text.primary(), style = chatText())
             if (item.cancellable) LineButton("Cancel message") { actions.cancelMessage(item.id) }
         }
-        is TranscriptItem.Command -> Terminal(item.command, item.output)
+        is TranscriptItem.Command -> Terminal(item.command, item.output, found)
         is TranscriptItem.Approval -> Approval(item, inputs, actions)
         is TranscriptItem.Plan -> {
             val plan = @Composable { SelectionContainer { MarkdownView(item.plan.blocks, T.Color.Text.primary()) } }
@@ -280,20 +280,28 @@ private fun rememberOpen(found: Boolean): MutableState<Boolean> {
 
 /** The newest lines of what a command printed. */
 private fun lastLines(output: String): String {
-    val lines = output.removeSuffix("\n").split("\n")
-    return if (lines.size <= LINES) lines.joinToString("\n") else "…\n" + lines.takeLast(LINES).joinToString("\n")
+    val lines = output.split("\n")
+    return if (lines.size <= LINES) output else "…\n" + lines.takeLast(LINES).joinToString("\n")
 }
 
 private const val LINES = 12
 
-/** What the user ran themself. */
+/** What the user ran themself. A long output shows its end until it is opened. */
 @Composable
-private fun Terminal(line: String, output: String) = SelectionContainer {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(terminalGround()).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = T.Space.md),
-    ) {
-        Text(command(line), style = monoText(CODE), softWrap = false)
-        if (output.isNotEmpty()) Text(lastLines(output), color = T.Color.Text.terminal(), style = monoText(CODE), softWrap = false)
+private fun Terminal(line: String, output: String, found: Boolean) {
+    var open by rememberOpen(found)
+    val all = shortened(output.removeSuffix("\n"))
+    val end = lastLines(all)
+    Column {
+        SelectionContainer {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(terminalGround()).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = T.Space.md),
+            ) {
+                Text(command(line), style = monoText(CODE), softWrap = false)
+                if (output.isNotEmpty()) Text(if (open) all else end, color = T.Color.Text.terminal(), style = monoText(CODE), softWrap = false)
+            }
+        }
+        if (end != all) LineButton(if (open) "Show less" else "Show all") { open = !open }
     }
 }
 
@@ -310,7 +318,7 @@ internal fun ToolRow(item: TranscriptItem.Tool, found: Boolean = false) {
         }
         Warnings(item.warnings)
         // Never behind Show: the call already ran, and this is the only sign of it.
-        item.flagged?.let { RiskLine(R.drawable.sym_warning, "The reviewer would have stopped this: $it", "The reviewer would have stopped this: $it") }
+        item.flagged?.let { RiskMark(R.drawable.sym_gpp_maybe, "The reviewer would have stopped this: $it") }
         if (open) {
             item.reason?.takeIf { it.isNotEmpty() }?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
             if (item.output.isNotEmpty()) SelectionContainer { CodeBlock((if (item.outputCut) "…\n" else "") + item.output, color = T.Color.Text.secondary()) }
@@ -319,10 +327,10 @@ internal fun ToolRow(item: TranscriptItem.Tool, found: Boolean = false) {
 }
 
 @Composable
-private fun Warnings(warnings: List<String>) {
+internal fun Warnings(warnings: List<String>) {
     if (warnings.isEmpty()) return
     val text = warnings.joinToString(", ")
-    RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text")
+    RiskMark(R.drawable.sym_gpp_maybe, text, "Careful: $text")
 }
 
 /** A tool call in one line, with its one status (S2). */

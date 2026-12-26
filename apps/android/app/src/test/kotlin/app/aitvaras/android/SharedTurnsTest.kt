@@ -20,6 +20,8 @@ import uniffi.aitvaras_viewmodels.ActivityStepState
 import uniffi.aitvaras_viewmodels.CheckResult
 import uniffi.aitvaras_viewmodels.FileChange
 import uniffi.aitvaras_viewmodels.Markdown
+import uniffi.aitvaras_viewmodels.ProposalServerView
+import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptRow
@@ -89,6 +91,16 @@ class SharedTurnsTest {
             assertEquals(name, if (case.isNull("said")) null else case.getString("said"), TurnWords.narration(turn))
             assertEquals(name, case.getString("meta"), TurnFacts.meta(turn, 0))
             assertEquals(name, case.getJSONArray("facts").map { it as String }, TurnFacts.of(turn).map(::line))
+        }
+    }
+
+    @Test
+    fun theSameProposalsWait() {
+        val proposals = cases.getJSONArray("proposals").map { it as JSONObject }
+        assertTrue(proposals.isNotEmpty())
+        for (case in proposals) {
+            val servers = case.getJSONArray("servers").map { ProposalServerView("s", "s", it as String, emptyList(), false, false, emptyList()) }
+            assertEquals(case.getString("name"), case.getBoolean("waits"), ProposalView("p", 1u, case.getString("status"), false, emptyList(), emptyList(), servers).waits)
         }
     }
 

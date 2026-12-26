@@ -13,6 +13,14 @@ final class SharedTurnsTests: XCTestCase {
     private struct Cases: Decodable {
         let place: [Place]
         let summary: [Summary]
+        let proposals: [Proposal]
+    }
+
+    private struct Proposal: Decodable {
+        let name: String
+        let status: String
+        let servers: [String]
+        let waits: Bool
     }
 
     private struct Place: Decodable {
@@ -144,6 +152,19 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(model.narration, summary.said, summary.name)
             XCTAssertEqual(TurnSummary(model: model).meta, summary.meta, summary.name)
             XCTAssertEqual(TurnSummary.facts(turn).map(line), summary.facts, summary.name)
+        }
+    }
+
+    func testTheSameProposalsWait() throws {
+        let proposals = try cases().proposals
+        XCTAssertFalse(proposals.isEmpty)
+        for proposal in proposals {
+            let servers = proposal.servers.map {
+                ProposalServerView(id: "s", name: "s", status: $0, tools: [], hosted: false, needsSignIn: false, keys: [])
+            }
+            let view = ProposalView(
+                id: "p", revision: 1, status: proposal.status, mayRepeat: false, changes: [], fields: [], servers: servers)
+            XCTAssertEqual(view.waits, proposal.waits, proposal.name)
         }
     }
 

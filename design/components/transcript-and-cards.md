@@ -112,6 +112,9 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   "Waiting for you". Failed: "Failed" in the destructive color with the output
   below. Denied: "Denied". A call the turn stopped before it ran: "Not run"
   in secondary text, never "Failed".
+- **Risky call:** under its line (on the Mac at the end of it), a shield and the
+  words ("Works outside the project folder") in the risk color, without a
+  ground. The filled strip belongs to a card's body, never to a row.
 - **Reviewing:** a call the Auto reviewer judges, before it has a card: the
   running dot, name, target in mono, then "Reviewing, quick check" and "0:03" (or
   "taking a closer look"), the time counting up each second, in tabular

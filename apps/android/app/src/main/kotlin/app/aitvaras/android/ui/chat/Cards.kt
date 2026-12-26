@@ -1,7 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.ui.graphics.lerp
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -243,6 +244,19 @@ private fun NoteLine(@DrawableRes symbol: Int, text: AnnotatedString) {
     }
 }
 
+/** What a call may do or did, under its line: the sign in the column of the call's own, and the words. No ground of its own. */
+@Composable
+fun RiskMark(@DrawableRes symbol: Int, text: String, spoken: String = text) {
+    Row(
+        Modifier.padding(bottom = T.Space.xs).semantics(mergeDescendants = true) { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(T.Space.sm),
+    ) {
+        Box(Modifier.width(T.Icon.frameMd), contentAlignment = Alignment.Center) { Symbol(symbol, tint = T.Color.Risk.text(), size = T.Icon.frameSm) }
+        Text(text, color = T.Color.Risk.text(), style = TypeRole.Footnote.style(T.FontWeight.medium))
+    }
+}
+
+/** What is risky about a request, on the edge of its body: whoever shows it alone rounds it. */
 @Composable
 fun RiskLine(@DrawableRes symbol: Int, text: String, spoken: String) {
     Row(

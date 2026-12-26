@@ -26,6 +26,7 @@ use aitvaras_viewmodels::{
     Network, NewChatsRunOn, ProjectStorage,
 };
 use async_trait::async_trait;
+use common::ProjectsMirror;
 use common::chat::{FakeLauncher, message};
 
 /// Device `n`'s key, the same every time it's asked for.
@@ -726,6 +727,17 @@ async fn a_project_keeps_the_device_it_was_started_for() {
         .await
         .unwrap();
     assert_eq!(row.created_on, Some(server.id()));
+    // The project's row says so, too: new chats go by it.
+    let mirror = ProjectsMirror::new();
+    let _sub = mac.core.subscribe_projects(mirror.clone());
+    mirror
+        .deliveries
+        .until(|| {
+            let rows = mirror.rows.lock().unwrap();
+            rows.iter()
+                .any(|r| r.id == row.id && r.created_on == Some(server.id()))
+        })
+        .await;
     let created_on = |id: &str| {
         let id: aitvaras_model::ProjectId = id.parse().unwrap();
         server

@@ -177,6 +177,9 @@ The one entry for everything the user wants done.
   is in the row's menu.
 - **Wide content** (tables, code) scrolls sideways inside its own block, never
   the page.
+- **A command the user ran** shows the last 12 lines of a long output, as on the
+  Mac, where selecting the row opens it. Here **Show all** below it does, and so
+  does a match of Find.
 - **Cards** (approval, plan, questions, proposal, worker) are as wide as the
   transcript. Their buttons share the row, the main one at the right; an
   "Always allow" is a quiet row below them. They stack when a label doesn't fit.

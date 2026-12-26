@@ -1,10 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import androidx.compose.animation.togetherWith
-import androidx.compose.ui.util.lerp
-import androidx.compose.ui.geometry.Size
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.text.TextStyle
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
@@ -14,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -54,10 +51,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -67,20 +66,22 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.TurnStage
 import app.aitvaras.android.session.TurnWords
-import app.aitvaras.android.session.isActive
-import app.aitvaras.android.session.stopsBy
-import app.aitvaras.android.session.isBad
-import app.aitvaras.android.session.hasDetails
 import app.aitvaras.android.session.clock
+import app.aitvaras.android.session.hasDetails
+import app.aitvaras.android.session.isActive
+import app.aitvaras.android.session.isBad
+import app.aitvaras.android.session.stopsBy
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.StateDot
@@ -195,7 +196,8 @@ private fun RunningTurn(
             Box(Modifier.graphicsLayer { alpha = pillSeen }.then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) {
                 WorkingPill(activity, if (activity.panel) ({ want(true) }) else null, if (activity.hasDetails) toggleDetails else null, detailsOpen, stop)
             }
-            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage, detailsOpen, toggleDetails, stop) { want(false) } } }
+            // Takes every touch while it is open: the pill still lies behind it.
+            Box(Modifier.pointerInput(Unit) {}) { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage, detailsOpen, toggleDetails, stop) { want(false) } } }
         },
         modifier.then(if (panelSeen > 0f) Modifier.softShadow(T.Shadow.floating, radius) { panelSeen } else Modifier).clip(RoundedCornerShape(radius))
             .then(if (panelSeen > 0f) Modifier.background(T.Color.Surface.card().copy(alpha = panelSeen)) else Modifier),
@@ -205,7 +207,7 @@ private fun RunningTurn(
         shape.pill = small.height
         if (large.height > 0) shape.panel = large.height
         layout(constraints.maxWidth, shape.at(part.value).roundToInt()) {
-            large.place(0, 0)
+            large.place(0, 0, if (open) 1f else 0f)
             small.place(0, 0)
         }
     }

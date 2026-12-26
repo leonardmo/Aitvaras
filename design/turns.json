@@ -137,5 +137,11 @@
         "open Not done: 1", "open Not done: 2", "open Not done: 3", "open 2 more steps not done", "memory 3 memories changed"
       ]
     }
+  ],
+  "proposals": [
+    { "name": "One to answer", "status": "pending", "servers": [], "waits": true },
+    { "name": "Allowed, but its server isn't on yet", "status": "approved", "servers": ["enabled", "approved"], "waits": true },
+    { "name": "Allowed, and every server is on", "status": "approved", "servers": ["enabled", "enabled"], "waits": false },
+    { "name": "To answer, with a server that is on", "status": "pending", "servers": ["enabled"], "waits": true }
   ]
 }

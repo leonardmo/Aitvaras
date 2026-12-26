@@ -1,5 +1,6 @@
 package app.aitvaras.android.session
 
+import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
@@ -75,3 +76,6 @@ fun place(rows: List<TranscriptRow>, open: Set<ULong>, found: ULong? = null): Li
 
 /** "1 of 3": a card's place among those that wait in one chat. Nothing when it's the only one. */
 fun cardCount(index: Int, total: Int): String? = if (total > 1) "${index + 1} of $total" else null
+
+/** Whether a proposal still needs the user: servers that are all on only tell so. */
+val ProposalView.waits get() = status == "pending" || servers.isEmpty() || servers.any { it.status != "enabled" }

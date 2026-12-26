@@ -59,8 +59,8 @@ Decisions: D23, D24.
   other. A PR that changes one of these parts looks at them. A state one app
   doesn't draw fails that app's tests; how it looks is for the eye only.
 - **The same transcript.** `design/turns.json` has what a chat shows: which
-  rows and panels in which order, "1 of 3" on the cards that wait, and what a
-  turn's summary says. Each app's tests run every case (`SharedTurnsTest.kt`,
+  rows and panels in which order, "1 of 3" on the cards that wait, which
+  proposals still wait, and what a turn's summary says. Each app's tests run every case (`SharedTurnsTest.kt`,
   `SharedTurnsTests.swift`), so an app that shows something else fails.
 - **Generated code drift.** Generated token code is checked in, and CI fails
   if regenerating it changes anything.
