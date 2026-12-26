@@ -735,13 +735,11 @@ async fn a_question_that_is_moot_is_withdrawn() {
 /// The user lifts the mark between turns; what comes in later sets it again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lifted_chat_goes_to_a_cloud_model_again() {
-    let (s, _fake, chat, agent) = local_chat().await;
+    let (s, fake, chat, agent) = local_chat().await;
     restrict(&s, chat).await;
     s.service.send(chat, "go on").await.unwrap();
-    s.wait_until("the turn", |s| {
-        s.chat(chat).status.is_active().then_some(())
-    })
-    .await;
+    common::poll("the launch", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
     assert!(matches!(
         s.service.lift_restriction(chat).await,
         Err(ChatError::Busy)
@@ -865,6 +863,110 @@ async fn the_answer_about_the_web_decides_for_the_running_turn_too() {
             assert!(agent.steered().is_empty());
         }
     }
+}
+
+/// A message already waits to go into the turn when a sensitive memory
+/// restricts the chat. The local agent still gets it, if it has no web access
+/// or the user said yes to it. Otherwise it waits for a turn without.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_message_follows_a_mark_set_during_the_turn() {
+    for (web, answer, goes_in) in [
+        (false, None, true),
+        (true, Some(true), true),
+        (true, Some(false), false),
+        (true, None, false),
+    ] {
+        let case = format!("web {web}, answer {answer:?}");
+        let (s, fake, chat, _) = local_chat().await;
+        s.store
+            .write(move |ctx| ctx.set_setting(WEB_SETTING, None, web.into()))
+            .await
+            .unwrap();
+        s.service.send(chat, "go on").await.unwrap();
+        s.wait_until("the turn", |_| {
+            fake.latest()
+                .sent()
+                .last()
+                .is_some_and(|input| input.contains("go on"))
+                .then_some(())
+        })
+        .await;
+        let agent = fake.latest();
+        let launched = fake.launched();
+        // Not at a step where it takes one yet. The try is over before the
+        // chat is restricted, or the message would rightly still go in.
+        into_turn(&s, chat, "the second page").await;
+        common::poll("a try", || agent.refused_steers.load(Ordering::SeqCst) > 0).await;
+        restrict(&s, chat).await;
+        agent.steers.store(true, Ordering::SeqCst);
+        // Looked at without an answer: not yet, if it has the web.
+        tool_finished(&agent);
+        if let Some(yes) = answer {
+            s.service.ask_about_sensitive(chat);
+            let card = question(&s).await;
+            if yes {
+                s.engine
+                    .approve(card.id, ApprovalScope::Once)
+                    .await
+                    .unwrap();
+            } else {
+                s.engine.deny(card.id, None).await.unwrap();
+            }
+            s.wait_until("the answer", |s| {
+                (s.chat(chat).mark.web == answer).then_some(())
+            })
+            .await;
+        }
+        if goes_in {
+            common::poll("the message", || agent.steered().len() == 1).await;
+            continue;
+        }
+        agent.end_turn();
+        common::poll("a launch", || fake.launched() == launched + 1).await;
+        wait_sent(&fake.latest(), 1).await;
+        assert!(agent.steered().is_empty(), "{case}");
+        assert!(!fake.modes.lock().unwrap()[launched].web, "{case}");
+    }
+}
+
+/// What the user writes into the turn is never their answer to the question
+/// about web access, which stays open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_into_the_turn_doesnt_answer_the_question() {
+    let (s, _fake, chat, agent) = taking(true).await;
+    let service = Arc::clone(&s.service);
+    let asked = tokio::spawn(async move { service.may_use_sensitive(chat).await });
+    let card = question(&s).await;
+    into_turn(&s, chat, "yes").await;
+    common::poll("the message", || agent.steered().len() == 1).await;
+    agent.read_steered();
+    s.wait_until("it is read", |s| s.queue(chat).is_empty().then_some(()))
+        .await;
+    tool_finished(&agent);
+    end(&s, chat, &agent).await;
+    let open: Vec<_> = cards(&s).into_iter().map(|card| card.id).collect();
+    assert_eq!(open, [card.id]);
+    assert!(!asked.is_finished());
+    assert_eq!(s.chat(chat).mark.web, None);
+    s.engine.deny(card.id, None).await.unwrap();
+    assert!(!asked.await.unwrap());
+    assert_eq!(s.chat(chat).mark.web, Some(false));
+}
+
+/// A turn that waits for the user still runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_mark_is_lifted_while_a_turn_waits_at_a_card() {
+    let (s, _fake, chat, agent) = taking(false).await;
+    agent.request("r1", "Bash");
+    s.wait_until("the card", |s| {
+        (s.chat(chat).status == ChatStatus::NeedsYou).then_some(())
+    })
+    .await;
+    assert!(matches!(
+        s.service.lift_restriction(chat).await,
+        Err(ChatError::Busy)
+    ));
+    assert!(s.chat(chat).mark.restricted);
 }
 
 /// The running model stopped counting as local: it gets nothing more, also
